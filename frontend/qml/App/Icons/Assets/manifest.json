@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-07-31T04:31:19.689Z",
+  "generatedAt": "2026-12-16T18:19:34.684Z",
   "ui": {
     "workspace": "streamline-flex:workspace-desk",
     "archive": "streamline-flex:archive-box",
@@ -45,7 +45,6 @@
     "reveal": "streamline-flex:focus-frame",
     "refresh": "codicon:refresh",
     "settings": "streamline-flex:cog",
-    "send": "hand-drawn",
     "attach": "streamline-flex:new-file",
     "expand": "streamline-flex:arrow-expand",
     "collapse": "streamline-flex:new-file",
@@ -62,12 +61,10 @@
     "warning": "streamline-flex:cloud-warning",
     "error": "streamline-flex:monitor-error",
     "info": "streamline-flex:information-circle",
-    "git-branch": "streamline-flex:new-file",
+    "git-branch": "hand-drawn",
     "lock": "hand-drawn",
     "home": "hand-drawn",
-    "arrow-left-right": "streamline-flex:line-arrow-rotate-left-2-remix",
-    "actual-size": "streamline-flex:focus-frame",
-    "context-memory": "streamline-flex:database",
+    "send": "hand-drawn",
     "stop-square": "hand-drawn",
     "pin": "hand-drawn",
     "bell": "hand-drawn",
@@ -78,7 +75,10 @@
     "history": "hand-drawn",
     "arrow-right": "hand-drawn",
     "span-full": "hand-drawn",
-    "span-half": "hand-drawn"
+    "span-half": "hand-drawn",
+    "arrow-left-right": "streamline-flex:line-arrow-rotate-left-2-remix",
+    "actual-size": "streamline-flex:focus-frame",
+    "context-memory": "streamline-flex:database"
   },
   "languages": {
     "default": "seti-font:_default",

@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Read-only check that the vendored icons match scripts/vendor-icons.mjs.
+# Fails when the generator fails, even if the working tree is unchanged, and
+# when the working tree changed, even if the generator reported success.
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ICON_PATHS=(
+  frontend/qml/App/Icons
+  frontend/CMakeLists.txt
+)
+
+cd "$ROOT" || exit 1
+TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/archivist-icons-verify.XXXXXX")" || exit 1
+trap 'rm -rf "$TEMP_DIR"' EXIT
+
+snapshot_icon_state() {
+  {
+    git status --porcelain=v1 --untracked-files=all -- "${ICON_PATHS[@]}"
+    git diff --binary -- "${ICON_PATHS[@]}"
+    git diff --cached --binary -- "${ICON_PATHS[@]}"
+  } > "$1"
+}
+
+snapshot_icon_state "$TEMP_DIR/before.txt" || exit 1
+generator_status=0
+node scripts/vendor-icons.mjs --check || generator_status=$?
+snapshot_icon_state "$TEMP_DIR/after.txt" || exit 1
+
+if ! cmp -s "$TEMP_DIR/before.txt" "$TEMP_DIR/after.txt"; then
+  printf '\nIcon verification changed the working tree. It must be read-only.\n'
+  git status --short -- "${ICON_PATHS[@]}"
+  exit 1
+fi
+
+if (( generator_status != 0 )); then
+  printf '\nIcon verification failed (exit %d). See the output above.\n' "$generator_status"
+  exit "$generator_status"
+fi

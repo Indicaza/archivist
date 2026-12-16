@@ -430,11 +430,19 @@ record** on, an agent can do the same:
 npm run observatory -- live record --duration 30 --json
 ```
 
-Regenerate the locally vendored icon assets and Seti registry after changing the icon manifest or vendor script:
+Check that the vendored icon assets and Seti registry match the generator. The check is read-only and fails without changing files when inputs are missing or output differs:
+
+```bash
+npm run icons:check
+```
+
+Regenerate them after changing the icon manifest or vendor script. Regeneration replaces only generated files, leaves hand-drawn icons alone, and refuses to overwrite uncommitted edits unless you pass `--force`:
 
 ```bash
 npm run icons:vendor
 ```
+
+Both need VS Code's Seti theme. Set `ARCHIVIST_SETI_THEME_DIR` to the folder containing `seti.woff` and `vs-seti-icon-theme.json` if VS Code is not installed in a standard location. `npm run test:icons` covers the check and regeneration rules with fixtures.
 
 The generated assets live under `frontend/qml/App/Icons/Assets/`. Keep `frontend/qml/App/Icons/THIRD_PARTY_ICONS.md` synchronized with every vendored source.
 

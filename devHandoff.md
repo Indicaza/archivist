@@ -65,6 +65,7 @@ npm run diagnose:chat-viewport
 npm run diagnose:language-support
 ./scripts/qt-typography-audit
 ./scripts/qt-typography-audit --check
+npm run icons:check
 npm run icons:vendor
 npm run test:chat-agents
 npm run test:collections
