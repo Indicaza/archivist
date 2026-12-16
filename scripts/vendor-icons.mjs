@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -11,10 +12,13 @@ import zlib from "node:zlib";
 //   node scripts/vendor-icons.mjs            verify (default, read-only)
 //   node scripts/vendor-icons.mjs --check    verify (read-only)
 //   node scripts/vendor-icons.mjs --write    regenerate and publish
+//   --allow-unpinned-seti                    accept a Seti theme that differs from the pin
 //
 // Every run resolves and validates all inputs (Seti theme and font, icon
 // sets, output paths), then generates the complete output into a temporary
-// tree. --check compares that tree with the tracked assets and never writes
+// tree. The Seti files must match the checksums pinned in
+// scripts/icon-inputs.json (npm run icons:fetch-seti downloads them).
+// --check compares that tree with the tracked assets and never writes
 // to the repository. --write replaces only the files this script owns, and
 // only after generation succeeded; it refuses to overwrite files with
 // uncommitted changes unless --force is given. Hand-drawn icons (see
@@ -27,6 +31,15 @@ const iconsRelativeDirectory = "frontend/qml/App/Icons";
 const assetsRelativeDirectory = "Assets";
 const registryRelativePath = "GeneratedSetiRegistry.js";
 const handDrawnOnlyTones = new Set(["ink"]);
+// The Seti theme version that reproduces the committed assets.
+const setiPin = JSON.parse(
+  fs.readFileSync(path.join(scriptDirectory, "icon-inputs.json"), "utf8"),
+).seti;
+const fetchedSetiDirectory = path.join(
+  defaultRootDirectory,
+  "build/icon-inputs",
+  `seti-${setiPin.tag}`,
+);
 
 class InputError extends Error {}
 
@@ -745,6 +758,18 @@ function setiThemeFiles(directory) {
   };
 }
 
+function missingSetiMessage() {
+  return [
+    "Archivist could not find the Seti icon theme it needs to verify the vendored icons.",
+    `Run npm run icons:fetch-seti to download the pinned copy (VS Code ${setiPin.tag}),`,
+    "or set ARCHIVIST_SETI_THEME_DIR to a folder containing seti.woff and",
+    "vs-seti-icon-theme.json. Looked in:",
+    `  ${fetchedSetiDirectory}`,
+    ...setiThemeCandidates().map((candidate) => `  ${candidate}`),
+    "Building and running the app does not need this; it uses the committed icons.",
+  ].join("\n");
+}
+
 function findSetiTheme() {
   // An explicit directory is authoritative: a wrong path must fail rather
   // than silently fall back to whichever editor happens to be installed.
@@ -761,18 +786,43 @@ function findSetiTheme() {
     return source;
   }
 
-  for (const directory of setiThemeCandidates()) {
+  for (const directory of [fetchedSetiDirectory, ...setiThemeCandidates()]) {
     const source = setiThemeFiles(directory);
     if (fs.existsSync(source.font) && fs.existsSync(source.theme)) {
       return source;
     }
   }
 
-  throw new InputError(
-    "Archivist could not find VS Code's built-in Seti icon theme. "
-      + "Install VS Code/Cursor or set ARCHIVIST_SETI_THEME_DIR to the folder "
-      + "containing seti.woff and vs-seti-icon-theme.json.",
-  );
+  throw new InputError(missingSetiMessage());
+}
+
+function checkSetiPin(source, allowUnpinned) {
+  const mismatches = [];
+  for (const [name, expected] of Object.entries(setiPin.files)) {
+    const actual = crypto.createHash("sha256")
+      .update(fs.readFileSync(path.join(source.directory, name)))
+      .digest("hex");
+    if (actual !== expected) {
+      mismatches.push(`  ${name}: SHA-256 ${actual}, pinned ${expected}`);
+    }
+  }
+  if (mismatches.length === 0) {
+    return;
+  }
+
+  const message = [
+    `The Seti theme in ${source.directory} is not the pinned version`,
+    `(VS Code ${setiPin.tag}, scripts/icon-inputs.json):`,
+    ...mismatches,
+  ].join("\n");
+  if (!allowUnpinned) {
+    throw new InputError(
+      `${message}\nRun npm run icons:fetch-seti and unset ARCHIVIST_SETI_THEME_DIR, `
+        + "or point it at the pinned files. To adopt a new Seti version, regenerate "
+        + "with --allow-unpinned-seti and update the pin.",
+    );
+  }
+  console.warn(`${message}\nContinuing because --allow-unpinned-seti was given.`);
 }
 
 function setiDefinitionForFile(theme, fileName, languageId) {
@@ -874,7 +924,12 @@ function injectedFault(stage) {
 }
 
 function parseArguments(argv) {
-  const options = { mode: "check", force: false, root: defaultRootDirectory };
+  const options = {
+    mode: "check",
+    force: false,
+    allowUnpinnedSeti: false,
+    root: defaultRootDirectory,
+  };
   let explicitMode = "";
 
   for (let index = 0; index < argv.length; index += 1) {
@@ -888,6 +943,8 @@ function parseArguments(argv) {
       options.mode = mode;
     } else if (argument === "--force") {
       options.force = true;
+    } else if (argument === "--allow-unpinned-seti") {
+      options.allowUnpinnedSeti = true;
     } else if (argument === "--root") {
       const value = argv[index + 1];
       if (!value) {
@@ -940,13 +997,14 @@ function loadValidatedIconSet(packageName) {
   return set;
 }
 
-function resolveInputs(rootDirectory) {
+function resolveInputs(rootDirectory, allowUnpinnedSeti) {
   const iconsDirectory = path.join(rootDirectory, iconsRelativeDirectory);
   if (!fs.statSync(iconsDirectory, { throwIfNoEntry: false })?.isDirectory()) {
     throw new InputError(`Icon directory not found: ${iconsDirectory}`);
   }
 
   const seti = findSetiTheme();
+  checkSetiPin(seti, allowUnpinnedSeti);
   const theme = readJsonInput(seti.theme, "Seti theme");
   if (!theme || typeof theme.iconDefinitions !== "object" || theme.iconDefinitions === null) {
     throw new InputError(`Seti theme at ${seti.theme} has no iconDefinitions.`);
@@ -1269,9 +1327,12 @@ function usage() {
     "  --write   Regenerate and replace generated icon assets.",
     "  --force   With --write, overwrite generated files that have uncommitted edits.",
     "  --root    Repository root to verify or write (default: this checkout).",
+    "  --allow-unpinned-seti",
+    "            Accept a Seti theme whose checksums differ from scripts/icon-inputs.json.",
     "",
-    "Set ARCHIVIST_SETI_THEME_DIR to the folder containing seti.woff and",
-    "vs-seti-icon-theme.json when VS Code is not installed in a standard location.",
+    "Seti is looked up in ARCHIVIST_SETI_THEME_DIR (only, when set), then",
+    `${path.relative(defaultRootDirectory, fetchedSetiDirectory)} (npm run icons:fetch-seti),`,
+    "then standard VS Code, Cursor and VSCodium install locations.",
   ].join("\n");
 }
 
@@ -1282,7 +1343,7 @@ function run(argv) {
     return 0;
   }
 
-  const inputs = resolveInputs(options.root);
+  const inputs = resolveInputs(options.root, options.allowUnpinnedSeti);
   const existingManifest = readExistingManifest(inputs.iconsDirectory);
   const stagingDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "archivist-icons-"));
 
