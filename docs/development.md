@@ -1,0 +1,73 @@
+# Developing Archivist
+
+Start with the [macOS setup](../README.md#run-it-on-macos). Run commands from the repository root.
+
+## What starts when you run the app
+
+`npm run dev` builds the embedded editor, compiles the Qt desktop app, launches it, and follows its log. The native app opens SQLite and runs the AI and IDE services in process. You don't need to start an Express server.
+
+The build expects Node 24, npm 10+, a C++20 compiler, CMake 3.24+, Ninja, SQLite with FTS5, and Qt 6.8+ with Network, PDF, Quick, Quick Controls, Quick Dialogs, WebChannel, and WebEngine Quick. Native tests also need Qt Test. See [CMakeLists.txt](../frontend/CMakeLists.txt) for the exact module names.
+
+If you use nvm, run `nvm install` and `nvm use` in the checkout to select the version in `.nvmrc`. If CMake can't find Qt, check the missing module named in its output and point `CMAKE_PREFIX_PATH` at the matching Qt installation.
+
+## Everyday commands
+
+| Task | Command |
+| --- | --- |
+| Build without launching | `npm run build` |
+| Reuse an unchanged editor bundle | `npm run build:fast` |
+| Run in the foreground | `npm run dev:foreground` |
+| Restart on QML changes | `npm run dev:qml` |
+| Follow the desktop log | `npm run dev:logs:follow` |
+| Stop the managed session | `npm run dev:stop` |
+| Check installed language tools | `npm run lsp:doctor` |
+| Install optional language tools | `npm run lsp:install` |
+
+Save your work before using the QML watcher. It restarts the app and can reset focus and scroll position. Restart with `npm run dev` after changing C++, CMake, or the web editor. The [language test lab](../language-test-lab/README.md) contains intentional errors for checking editor diagnostics.
+
+## Where to make a change
+
+| If you're changing… | Start here |
+| --- | --- |
+| Startup and connections between services | [main.cpp](../frontend/src/main.cpp) |
+| Panels, docking, and chat presentation | [Workbench](../frontend/qml/App/Workbench) and the [workspace model](../frontend/src/Core/Domains/Workspace/README.md) |
+| UI state and actions | [App stores](../frontend/src/App/Domains) |
+| AI requests and evidence selection | [Context assembly](../frontend/src/Core/Domains/Context/CONTEXT_ASSEMBLY.md), [retrieval](../frontend/src/Core/Domains/Retrieval/RETRIEVAL.md), and [AI tools](../frontend/src/Core/Domains/AI/AI_TOOLS.md) |
+| Wiki claims and background maintenance | [Knowledge](../frontend/src/Core/Domains/Knowledge/KNOWLEDGE.md) and [Librarians](../frontend/src/Core/Domains/Knowledge/LIBRARIAN.md) |
+| Editor and terminal | [Web UI](../frontend/qml/App/Workbench/IdeHost/Web) and [native IDE host](../frontend/src/Core/Domains/Ide) |
+| Database and migrations | [Native database](../frontend/src/Core/Database) and [migration source](../backend/src/database/migrations.ts) |
+
+The old server still supplies the migration generator. Preserve existing `backend/data` and `backend/.env` files. The app can use a pre-existing development database there. A fresh checkout normally uses the operating system's app data directory.
+
+## Check your work
+
+Choose the checks that cover your change. The native suite builds registered tests and runs CTest. The IDE check runs TypeScript without producing a bundle.
+
+```sh
+npm run test:native
+npm run check:ide -w frontend
+npm run test:observatory
+node scripts/test-chat-workspace.mjs
+node scripts/test-gravity-wells.mjs
+```
+
+For schema changes, build the migration source and compare it with the bundled SQL.
+
+```sh
+npm run build -w backend
+node scripts/core-migrations.mjs --check
+```
+
+## Vendored icons
+
+`npm run icons:check` confirms that the vendored icons and Seti registry match the generator. It is read-only and fails without changing files when an input is missing or the output differs. `npm run check:pre-pr` runs the same check.
+
+Run `npm run icons:vendor` to regenerate after changing the icon manifest or `scripts/vendor-icons.mjs`. It replaces only generated files and leaves hand-drawn icons alone. It also refuses to overwrite uncommitted edits unless you pass `-- --force`. Both commands need VS Code's Seti theme. If VS Code isn't installed in a standard location, set `ARCHIVIST_SETI_THEME_DIR` to the folder containing `seti.woff` and `vs-seti-icon-theme.json`. `npm run test:icons` covers these rules with fixtures. Keep [THIRD_PARTY_ICONS.md](../frontend/qml/App/Icons/THIRD_PARTY_ICONS.md) in sync with every vendored source.
+
+**Known issues.** The standalone typography check, `./scripts/qt-typography-audit --check`, also has existing failures. Avoid `npm run clean` for routine rebuilds because it deletes the lockfile.
+
+## Investigate a slow build or UI interaction
+
+Use `npm run observatory:build` to capture build timings or `npm run observatory:cpp-profile` to inspect slow C++ files with Clang. Debug builds use precompiled headers by default. To compare timings, toggle `ARCHIVIST_DEBUG_PCH` in CMake and measure subsequent incremental builds after the initial rebuild.
+
+For UI timings, run `npm run observatory:ui` on macOS or open **Observatory Here** from a panel menu. See the [Observatory guide](../scripts/observatory/README.md) for recording, baselines, and the dashboard.
