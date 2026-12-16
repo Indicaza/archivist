@@ -741,12 +741,12 @@ function setiThemeCandidates() {
     "/Applications/Visual Studio Code - Insiders.app/Contents/Resources/app/extensions/theme-seti/icons",
     "/Applications/Cursor.app/Contents/Resources/app/extensions/theme-seti/icons",
     "/Applications/VSCodium.app/Contents/Resources/app/extensions/theme-seti/icons",
-    path.join(home, "Applications/Visual Studio Code.app/Contents/Resources/app/extensions/theme-seti/icons"),
+    home && path.join(home, "Applications/Visual Studio Code.app/Contents/Resources/app/extensions/theme-seti/icons"),
     "/usr/share/code/resources/app/extensions/theme-seti/icons",
     "/usr/share/codium/resources/app/extensions/theme-seti/icons",
     "/opt/visual-studio-code/resources/app/extensions/theme-seti/icons",
-    path.join(localAppData, "Programs/Microsoft VS Code/resources/app/extensions/theme-seti/icons"),
-    path.join(programFiles, "Microsoft VS Code/resources/app/extensions/theme-seti/icons"),
+    localAppData && path.join(localAppData, "Programs/Microsoft VS Code/resources/app/extensions/theme-seti/icons"),
+    programFiles && path.join(programFiles, "Microsoft VS Code/resources/app/extensions/theme-seti/icons"),
   ].filter((candidate) => candidate.length > 0);
 }
 
