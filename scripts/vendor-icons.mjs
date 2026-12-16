@@ -1,16 +1,34 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
 
+// Vendored icon assets.
+//
+//   node scripts/vendor-icons.mjs            verify (default, read-only)
+//   node scripts/vendor-icons.mjs --check    verify (read-only)
+//   node scripts/vendor-icons.mjs --write    regenerate and publish
+//
+// Every run resolves and validates all inputs (Seti theme and font, icon
+// sets, output paths), then generates the complete output into a temporary
+// tree. --check compares that tree with the tracked assets and never writes
+// to the repository. --write replaces only the files this script owns, and
+// only after generation succeeded; it refuses to overwrite files with
+// uncommitted changes unless --force is given. Hand-drawn icons (see
+// handDrawnUiIcons and Assets/ui/ink/) are never touched.
+
 const require = createRequire(import.meta.url);
 const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
-const rootDirectory = path.resolve(scriptDirectory, "..");
-const outputDirectory = path.join(
-  rootDirectory,
-  "frontend/qml/App/Icons/Assets",
-);
+const defaultRootDirectory = path.resolve(scriptDirectory, "..");
+const iconsRelativeDirectory = "frontend/qml/App/Icons";
+const assetsRelativeDirectory = "Assets";
+const registryRelativePath = "GeneratedSetiRegistry.js";
+const handDrawnOnlyTones = new Set(["ink"]);
+
+class InputError extends Error {}
 
 const tones = {
   muted: "#9a9387",
@@ -704,10 +722,8 @@ function setiThemeCandidates() {
   const home = process.env.HOME ?? "";
   const localAppData = process.env.LOCALAPPDATA ?? "";
   const programFiles = process.env.ProgramFiles ?? "";
-  const configured = process.env.ARCHIVIST_SETI_THEME_DIR ?? "";
 
   return [
-    configured,
     "/Applications/Visual Studio Code.app/Contents/Resources/app/extensions/theme-seti/icons",
     "/Applications/Visual Studio Code - Insiders.app/Contents/Resources/app/extensions/theme-seti/icons",
     "/Applications/Cursor.app/Contents/Resources/app/extensions/theme-seti/icons",
@@ -721,17 +737,38 @@ function setiThemeCandidates() {
   ].filter((candidate) => candidate.length > 0);
 }
 
-function findSetiTheme() {
-  for (const directory of setiThemeCandidates()) {
-    const font = path.join(directory, "seti.woff");
-    const theme = path.join(directory, "vs-seti-icon-theme.json");
+function setiThemeFiles(directory) {
+  return {
+    directory,
+    font: path.join(directory, "seti.woff"),
+    theme: path.join(directory, "vs-seti-icon-theme.json"),
+  };
+}
 
-    if (fs.existsSync(font) && fs.existsSync(theme)) {
-      return { directory, font, theme };
+function findSetiTheme() {
+  // An explicit directory is authoritative: a wrong path must fail rather
+  // than silently fall back to whichever editor happens to be installed.
+  const configured = process.env.ARCHIVIST_SETI_THEME_DIR ?? "";
+  if (configured.length > 0) {
+    const source = setiThemeFiles(path.resolve(configured));
+    const missing = [source.font, source.theme].filter((file) => !fs.existsSync(file));
+    if (missing.length > 0) {
+      throw new InputError(
+        `ARCHIVIST_SETI_THEME_DIR is set to ${source.directory}, but it does not contain `
+          + missing.map((file) => path.basename(file)).join(" or ") + ".",
+      );
+    }
+    return source;
+  }
+
+  for (const directory of setiThemeCandidates()) {
+    const source = setiThemeFiles(directory);
+    if (fs.existsSync(source.font) && fs.existsSync(source.theme)) {
+      return source;
     }
   }
 
-  throw new Error(
+  throw new InputError(
     "Archivist could not find VS Code's built-in Seti icon theme. "
       + "Install VS Code/Cursor or set ARCHIVIST_SETI_THEME_DIR to the folder "
       + "containing seti.woff and vs-seti-icon-theme.json.",
@@ -805,24 +842,135 @@ function generatedSetiRegistry(glyphs, colors) {
     + `}\n`;
 }
 
-function writeFile(relativePath, content) {
-  const filename = path.join(outputDirectory, relativePath);
-  fs.mkdirSync(path.dirname(filename), { recursive: true });
-  fs.writeFileSync(filename, content, "utf8");
+class StagedTree {
+  constructor(directory) {
+    this.directory = directory;
+    this.files = [];
+  }
+
+  write(relativePath, content) {
+    const filename = path.join(this.directory, relativePath);
+    fs.mkdirSync(path.dirname(filename), { recursive: true });
+    fs.writeFileSync(filename, content);
+    this.files.push(relativePath);
+  }
+
+  read(relativePath) {
+    return fs.readFileSync(path.join(this.directory, relativePath));
+  }
 }
 
-function writeBinaryFile(relativePath, content) {
-  const filename = path.join(outputDirectory, relativePath);
-  fs.mkdirSync(path.dirname(filename), { recursive: true });
-  fs.writeFileSync(filename, content);
+function assetPath(...parts) {
+  return path.posix.join(assetsRelativeDirectory, ...parts);
 }
 
-function cleanOutput() {
-  fs.rmSync(outputDirectory, { recursive: true, force: true });
-  fs.mkdirSync(outputDirectory, { recursive: true });
+function injectedFault(stage) {
+  // Test-only fault injection: ARCHIVIST_VENDOR_ICONS_FAULT=generate fails
+  // halfway through generation; publish:<n> fails after n replacements.
+  const fault = process.env.ARCHIVIST_VENDOR_ICONS_FAULT ?? "";
+  if (fault.length > 0 && fault === stage) {
+    throw new Error(`Injected vendor-icons fault at ${stage}.`);
+  }
 }
 
-function vendorUiIcons(streamlineSet, codiconSet) {
+function parseArguments(argv) {
+  const options = { mode: "check", force: false, root: defaultRootDirectory };
+  let explicitMode = "";
+
+  for (let index = 0; index < argv.length; index += 1) {
+    const argument = argv[index];
+    if (argument === "--check" || argument === "--write") {
+      const mode = argument.slice(2);
+      if (explicitMode && explicitMode !== mode) {
+        throw new InputError("Use either --check or --write, not both.");
+      }
+      explicitMode = mode;
+      options.mode = mode;
+    } else if (argument === "--force") {
+      options.force = true;
+    } else if (argument === "--root") {
+      const value = argv[index + 1];
+      if (!value) {
+        throw new InputError("--root needs a directory.");
+      }
+      options.root = path.resolve(value);
+      index += 1;
+    } else if (argument === "-h" || argument === "--help") {
+      options.mode = "help";
+    } else {
+      throw new InputError(`Unknown option: ${argument}`);
+    }
+  }
+
+  if (options.force && options.mode !== "write") {
+    throw new InputError("--force only applies to --write.");
+  }
+
+  return options;
+}
+
+function readJsonInput(filename, label) {
+  let text;
+  try {
+    text = fs.readFileSync(filename, "utf8");
+  } catch (error) {
+    throw new InputError(`Could not read ${label} at ${filename}: ${error.message}`);
+  }
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    throw new InputError(`${label} at ${filename} is not valid JSON: ${error.message}`);
+  }
+}
+
+function loadValidatedIconSet(packageName) {
+  let filename;
+  try {
+    filename = require.resolve(`${packageName}/icons.json`);
+  } catch {
+    throw new InputError(
+      `Icon set ${packageName} is not installed. Run npm ci from the repository root.`,
+    );
+  }
+
+  const set = readJsonInput(filename, `Icon set ${packageName}`);
+  if (!set || typeof set.icons !== "object" || set.icons === null) {
+    throw new InputError(`Icon set ${packageName} at ${filename} has no icons.`);
+  }
+  return set;
+}
+
+function resolveInputs(rootDirectory) {
+  const iconsDirectory = path.join(rootDirectory, iconsRelativeDirectory);
+  if (!fs.statSync(iconsDirectory, { throwIfNoEntry: false })?.isDirectory()) {
+    throw new InputError(`Icon directory not found: ${iconsDirectory}`);
+  }
+
+  const seti = findSetiTheme();
+  const theme = readJsonInput(seti.theme, "Seti theme");
+  if (!theme || typeof theme.iconDefinitions !== "object" || theme.iconDefinitions === null) {
+    throw new InputError(`Seti theme at ${seti.theme} has no iconDefinitions.`);
+  }
+
+  let ttf;
+  try {
+    ttf = woffToTtf(fs.readFileSync(seti.font));
+  } catch (error) {
+    throw new InputError(`Seti font at ${seti.font} is invalid: ${error.message}`);
+  }
+
+  return {
+    rootDirectory,
+    iconsDirectory,
+    seti,
+    theme,
+    ttf,
+    streamlineFlex: loadValidatedIconSet("@iconify-json/streamline-flex"),
+    codicon: loadValidatedIconSet("@iconify-json/codicon"),
+  };
+}
+
+function vendorUiIcons(tree, streamlineSet, codiconSet) {
   const manifest = {};
 
   for (const [logicalName, candidates] of Object.entries(uiIcons)) {
@@ -836,6 +984,11 @@ function vendorUiIcons(streamlineSet, codiconSet) {
     let resolvedName = sourceName;
     let resolvedIcon = icon;
     let resolvedSet = codiconName.length > 0 ? "codicon" : "streamline-flex";
+
+    if (handDrawnUiIcons.has(logicalName)) {
+      manifest[logicalName] = "hand-drawn";
+      continue;
+    }
 
     if (!resolvedIcon) {
       resolvedName = chooseIconName(
@@ -854,16 +1007,11 @@ function vendorUiIcons(streamlineSet, codiconSet) {
       throw new Error("No usable fallback icon was found.");
     }
 
-    if (handDrawnUiIcons.has(logicalName)) {
-      manifest[logicalName] = "hand-drawn";
-      continue;
-    }
-
     manifest[logicalName] = `${resolvedSet}:${resolvedName}`;
 
     for (const [toneName, color] of Object.entries(tones)) {
-      writeFile(
-        path.join("ui", toneName, `${logicalName}.svg`),
+      tree.write(
+        assetPath("ui", toneName, `${logicalName}.svg`),
         svgFor(resolvedIcon, monochromeBody(resolvedIcon.body, color)),
       );
     }
@@ -872,15 +1020,12 @@ function vendorUiIcons(streamlineSet, codiconSet) {
   return manifest;
 }
 
-function vendorLanguageIcons() {
-  const source = findSetiTheme();
-  const theme = JSON.parse(fs.readFileSync(source.theme, "utf8"));
-  const ttf = woffToTtf(fs.readFileSync(source.font));
+function vendorLanguageIcons(tree, theme, ttf) {
   const glyphs = {};
   const colors = {};
   const manifest = {};
 
-  writeBinaryFile(path.join("fonts", "seti.ttf"), ttf);
+  tree.write(assetPath("fonts", "seti.ttf"), ttf);
 
   for (const logicalName of Object.keys(languageIcons)) {
     const representativeFile = setiRepresentativeFiles[logicalName] ?? `file.${logicalName}`;
@@ -907,48 +1052,314 @@ function vendorLanguageIcons() {
     manifest[logicalName] = `seti-font:${definitionName}`;
   }
 
-  const registryFilename = path.join(
-    rootDirectory,
-    "frontend/qml/App/Icons/GeneratedSetiRegistry.js",
-  );
-  fs.writeFileSync(
-    registryFilename,
-    generatedSetiRegistry(glyphs, colors),
-    "utf8",
-  );
-
-  console.log(`Using Seti theme from ${source.directory}`);
+  tree.write(registryRelativePath, generatedSetiRegistry(glyphs, colors));
   return manifest;
 }
 
-const existingManifestPath = path.join(outputDirectory, "manifest.json");
-let existingManifest = null;
-
-try {
-  existingManifest = JSON.parse(fs.readFileSync(existingManifestPath, "utf8"));
-} catch {
-  existingManifest = null;
+function readExistingManifest(iconsDirectory) {
+  try {
+    return JSON.parse(
+      fs.readFileSync(path.join(iconsDirectory, assetPath("manifest.json")), "utf8"),
+    );
+  } catch {
+    return null;
+  }
 }
 
-cleanOutput();
-const streamlineFlex = loadIconSet("@iconify-json/streamline-flex");
-const codicon = loadIconSet("@iconify-json/codicon");
-const ui = vendorUiIcons(streamlineFlex, codicon);
-const languages = vendorLanguageIcons();
-const generatedContentChanged =
-  JSON.stringify(existingManifest?.ui ?? null) !== JSON.stringify(ui)
-  || JSON.stringify(existingManifest?.languages ?? null) !== JSON.stringify(languages);
-const manifest = {
-  generatedAt:
-    generatedContentChanged || typeof existingManifest?.generatedAt !== "string"
-      ? new Date().toISOString()
-      : existingManifest.generatedAt,
-  ui,
-  languages,
-};
-writeFile("manifest.json", `${JSON.stringify(manifest, null, 2)}\n`);
+function generate(inputs, tree, existingManifest) {
+  const ui = vendorUiIcons(tree, inputs.streamlineFlex, inputs.codicon);
+  injectedFault("generate");
+  const languages = vendorLanguageIcons(tree, inputs.theme, inputs.ttf);
+  const generatedContentChanged =
+    JSON.stringify(existingManifest?.ui ?? null) !== JSON.stringify(ui)
+    || JSON.stringify(existingManifest?.languages ?? null) !== JSON.stringify(languages);
+  const manifest = {
+    generatedAt:
+      generatedContentChanged || typeof existingManifest?.generatedAt !== "string"
+        ? new Date().toISOString()
+        : existingManifest.generatedAt,
+    ui,
+    languages,
+  };
+  tree.write(assetPath("manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+  return manifest;
+}
 
-console.log(
-  `Vendored ${Object.keys(manifest.ui).length} UI icons and `
-    + `${Object.keys(manifest.languages).length} language/brand icons.`,
-);
+function listFiles(directory, prefix = "") {
+  const entries = fs.readdirSync(path.join(directory, prefix), { withFileTypes: true });
+  const files = [];
+  for (const entry of entries) {
+    if (entry.name.startsWith(".")) {
+      continue; // .DS_Store and similar editor/OS litter
+    }
+    const relativePath = path.posix.join(prefix, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...listFiles(directory, relativePath));
+    } else {
+      files.push(relativePath);
+    }
+  }
+  return files;
+}
+
+function isHandDrawnAsset(relativePath) {
+  const parts = relativePath.split("/");
+  if (parts.length !== 4 || parts[0] !== assetsRelativeDirectory || parts[1] !== "ui") {
+    return false;
+  }
+  if (handDrawnOnlyTones.has(parts[2])) {
+    return true;
+  }
+  return Object.hasOwn(tones, parts[2])
+    && handDrawnUiIcons.has(path.posix.basename(parts[3], ".svg"));
+}
+
+// A file is owned by this script when the generator writes it, or when a
+// previous run generated it (listed in the tracked manifest as vendored).
+function isPreviouslyGeneratedAsset(relativePath, existingManifest) {
+  const parts = relativePath.split("/");
+  if (parts.length !== 4 || parts[0] !== assetsRelativeDirectory || parts[1] !== "ui") {
+    return false;
+  }
+  const logicalName = path.posix.basename(parts[3], ".svg");
+  const previous = existingManifest?.ui?.[logicalName];
+  return Object.hasOwn(tones, parts[2])
+    && typeof previous === "string"
+    && previous !== "hand-drawn"
+    && !handDrawnUiIcons.has(logicalName);
+}
+
+function compareTrees(inputs, tree, existingManifest) {
+  const generated = new Set(tree.files);
+  const result = { changed: [], missing: [], stale: [], unexpected: [], missingHandDrawn: [] };
+
+  for (const relativePath of [...generated].sort()) {
+    const target = path.join(inputs.iconsDirectory, relativePath);
+    if (!fs.existsSync(target)) {
+      result.missing.push(relativePath);
+    } else if (!fs.readFileSync(target).equals(tree.read(relativePath))) {
+      result.changed.push(relativePath);
+    }
+  }
+
+  const assetsDirectory = path.join(inputs.iconsDirectory, assetsRelativeDirectory);
+  const existing = fs.existsSync(assetsDirectory)
+    ? listFiles(inputs.iconsDirectory, assetsRelativeDirectory)
+    : [];
+  for (const relativePath of existing.sort()) {
+    if (generated.has(relativePath) || isHandDrawnAsset(relativePath)) {
+      continue;
+    }
+    if (isPreviouslyGeneratedAsset(relativePath, existingManifest)) {
+      result.stale.push(relativePath);
+    } else {
+      result.unexpected.push(relativePath);
+    }
+  }
+
+  for (const logicalName of [...handDrawnUiIcons].sort()) {
+    for (const toneName of Object.keys(tones)) {
+      const relativePath = assetPath("ui", toneName, `${logicalName}.svg`);
+      if (!fs.existsSync(path.join(inputs.iconsDirectory, relativePath))) {
+        result.missingHandDrawn.push(relativePath);
+      }
+    }
+  }
+
+  return result;
+}
+
+function printList(label, files) {
+  if (files.length === 0) {
+    return;
+  }
+  const limit = 20;
+  console.error(`${label} (${files.length}):`);
+  for (const file of files.slice(0, limit)) {
+    console.error(`  ${path.posix.join(iconsRelativeDirectory, file)}`);
+  }
+  if (files.length > limit) {
+    console.error(`  ... and ${files.length - limit} more`);
+  }
+}
+
+function uncommittedChanges(rootDirectory, relativePaths) {
+  if (relativePaths.length === 0) {
+    return [];
+  }
+  const repoPaths = relativePaths.map((file) => path.posix.join(iconsRelativeDirectory, file));
+  const result = spawnSync(
+    "git",
+    ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ...repoPaths],
+    { cwd: rootDirectory, encoding: "utf8" },
+  );
+  if (result.error || result.status !== 0) {
+    throw new InputError(
+      `Could not check ${rootDirectory} for uncommitted icon changes with git. `
+        + "Re-run with --force to overwrite without that check.",
+    );
+  }
+  return result.stdout
+    .split("\0")
+    .filter((entry) => entry.length > 3)
+    .map((entry) => entry.slice(3));
+}
+
+// Replace files in two phases so a failure part-way through restores the
+// original tree: first stage every new file next to its target, then swap
+// each one in, keeping a backup until all swaps succeeded.
+function publish(inputs, tree, replacements, removals) {
+  const token = `${process.pid}-${Date.now()}`;
+  const staged = [];
+  const swapped = [];
+
+  try {
+    for (const relativePath of replacements) {
+      const target = path.join(inputs.iconsDirectory, relativePath);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      const temporary = `${target}.vendor-new-${token}`;
+      fs.writeFileSync(temporary, tree.read(relativePath));
+      staged.push({ target, temporary });
+    }
+    for (const relativePath of removals) {
+      staged.push({ target: path.join(inputs.iconsDirectory, relativePath), temporary: null });
+    }
+
+    for (const [index, entry] of staged.entries()) {
+      injectedFault(`publish:${index}`);
+      const backup = `${entry.target}.vendor-old-${token}`;
+      const hadOriginal = fs.existsSync(entry.target);
+      if (hadOriginal) {
+        fs.renameSync(entry.target, backup);
+      }
+      swapped.push({ ...entry, backup, hadOriginal });
+      if (entry.temporary) {
+        fs.renameSync(entry.temporary, entry.target);
+      }
+    }
+  } catch (error) {
+    for (const entry of swapped.reverse()) {
+      if (entry.temporary && fs.existsSync(entry.target) && !fs.existsSync(entry.temporary)) {
+        fs.rmSync(entry.target, { force: true });
+      }
+      if (entry.hadOriginal) {
+        fs.renameSync(entry.backup, entry.target);
+      }
+    }
+    for (const entry of staged) {
+      if (entry.temporary) {
+        fs.rmSync(entry.temporary, { force: true });
+      }
+    }
+    throw new Error(`Publishing failed and the original icons were restored: ${error.message}`);
+  }
+
+  for (const entry of swapped) {
+    if (entry.hadOriginal) {
+      fs.rmSync(entry.backup, { force: true });
+    }
+  }
+}
+
+function usage() {
+  return [
+    "Usage: node scripts/vendor-icons.mjs [--check | --write [--force]] [--root <repo>]",
+    "",
+    "  --check   Verify tracked icon assets match the generator (default, read-only).",
+    "  --write   Regenerate and replace generated icon assets.",
+    "  --force   With --write, overwrite generated files that have uncommitted edits.",
+    "  --root    Repository root to verify or write (default: this checkout).",
+    "",
+    "Set ARCHIVIST_SETI_THEME_DIR to the folder containing seti.woff and",
+    "vs-seti-icon-theme.json when VS Code is not installed in a standard location.",
+  ].join("\n");
+}
+
+function run(argv) {
+  const options = parseArguments(argv);
+  if (options.mode === "help") {
+    console.log(usage());
+    return 0;
+  }
+
+  const inputs = resolveInputs(options.root);
+  const existingManifest = readExistingManifest(inputs.iconsDirectory);
+  const stagingDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "archivist-icons-"));
+
+  try {
+    const tree = new StagedTree(stagingDirectory);
+    const manifest = generate(inputs, tree, existingManifest);
+    const comparison = compareTrees(inputs, tree, existingManifest);
+    const summary = `${Object.keys(manifest.ui).length} UI icons and `
+      + `${Object.keys(manifest.languages).length} language/brand icons`;
+    console.log(`Using Seti theme from ${inputs.seti.directory}`);
+
+    if (comparison.missingHandDrawn.length > 0) {
+      printList("Hand-drawn icons are missing; restore them from git", comparison.missingHandDrawn);
+      return 1;
+    }
+
+    const outOfDate = [...comparison.changed, ...comparison.missing, ...comparison.stale];
+
+    if (options.mode === "check") {
+      if (outOfDate.length === 0 && comparison.unexpected.length === 0) {
+        console.log(`Vendored icons match the generator (${summary}).`);
+        return 0;
+      }
+      console.error("Vendored icons do not match the generator. Nothing was changed.");
+      printList("Differs from generated output", comparison.changed);
+      printList("Missing generated files", comparison.missing);
+      printList("No longer generated", comparison.stale);
+      printList(
+        "Not generated and not registered as hand-drawn (add to handDrawnUiIcons or remove)",
+        comparison.unexpected,
+      );
+      console.error("Review the differences, then run npm run icons:vendor to regenerate.");
+      return 1;
+    }
+
+    if (outOfDate.length === 0) {
+      console.log(`Vendored icons are already up to date (${summary}).`);
+    } else {
+      if (!options.force) {
+        const dirty = uncommittedChanges(inputs.rootDirectory, outOfDate);
+        if (dirty.length > 0) {
+          console.error("Refusing to overwrite icon files with uncommitted changes. Nothing was changed.");
+          printList("Uncommitted", dirty.map((file) => path.posix.relative(iconsRelativeDirectory, file)));
+          console.error("Commit or discard those edits, or re-run with --force.");
+          return 1;
+        }
+      }
+      publish(
+        inputs,
+        tree,
+        [...comparison.changed, ...comparison.missing],
+        comparison.stale,
+      );
+      console.log(
+        `Vendored ${summary}: ${comparison.changed.length} updated, `
+          + `${comparison.missing.length} added, ${comparison.stale.length} removed.`,
+      );
+    }
+
+    if (comparison.unexpected.length > 0) {
+      printList("Left in place (not generated, not registered as hand-drawn)", comparison.unexpected);
+    }
+    return 0;
+  } finally {
+    fs.rmSync(stagingDirectory, { recursive: true, force: true });
+  }
+}
+
+try {
+  process.exitCode = run(process.argv.slice(2));
+} catch (error) {
+  if (error instanceof InputError) {
+    console.error(`vendor-icons: ${error.message}`);
+    console.error("Nothing was changed.");
+  } else {
+    console.error(error);
+    console.error("vendor-icons failed. Nothing was changed.");
+  }
+  process.exitCode = 1;
+}
