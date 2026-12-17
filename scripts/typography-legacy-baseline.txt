@@ -15,11 +15,6 @@ frontend/qml/App/Workbench/ArtifactDrawer/ContextInspector/ContextInspector.qml|
 frontend/qml/App/Workbench/ArtifactDrawer/ContextInspector/ContextInspector.qml|14|2
 frontend/qml/App/Workbench/ArtifactDrawer/ContextInspector/ContextInspector.qml|8|5
 frontend/qml/App/Workbench/ArtifactDrawer/ContextInspector/ContextInspector.qml|9|6
-frontend/qml/App/Workbench/ChatDock/AgentEditor/AgentEditor.qml|10|2
-frontend/qml/App/Workbench/ChatDock/AgentEditor/AgentEditor.qml|11|3
-frontend/qml/App/Workbench/ChatDock/AgentEditor/AgentEditor.qml|18|1
-frontend/qml/App/Workbench/ChatDock/AgentEditor/AgentEditor.qml|21|1
-frontend/qml/App/Workbench/ChatDock/AgentEditor/AgentEditor.qml|9|14
 frontend/qml/App/Workbench/ChatDock/ChatAgentPicker/ChatAgentPicker.qml|10|4
 frontend/qml/App/Workbench/ChatDock/ChatAgentPicker/ChatAgentPicker.qml|17|2
 frontend/qml/App/Workbench/ChatDock/ChatAgentPicker/ChatAgentPicker.qml|8|2
