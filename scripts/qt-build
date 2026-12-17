@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
+# Mac/Linux wrapper kept for existing workflows; see scripts/native-build.mjs.
 set -euo pipefail
-
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BUILD_DIR="$ROOT/build/frontend-debug"
-
-"$ROOT/scripts/qt-configure" --if-needed
-cmake --build "$BUILD_DIR"
+exec node "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/native-build.mjs" debug "$@"
