@@ -75,7 +75,7 @@ npm run test:ai-edit-proposals
 npm run test:ai-edit-transactions
 npm run test:ai-runtime
 node scripts/test-chat-workspace.mjs
-npm run test:library-index -- "a term you know exists"
+npm run test:library-index
 npm run check:pre-pr
 ```
 
@@ -633,10 +633,10 @@ npm run check:pre-pr
 
 The verifier builds the backend once, then runs AI edit proposal, AI edit transaction, AI tools, AI tool-loop, AI runtime, Chat Agent, Collection, and Chat workspace tests before IDE, language-tool, typography, diff-hygiene, and native frontend verification. It stops at the first failure and writes the complete output to `backend/data/runtime/logs/pre-pr.log`.
 
-The Library-index smoke test remains intentionally separate because it requires a running backend, an active Library, and a search term known to exist:
+The Library-index check builds its own Library in a temporary folder and never reads your database or needs a running backend. It runs the native scan, index and search fixtures (see `docs/legacy-test-map.md`):
 
 ```bash
-npm run test:library-index -- "a term you know exists"
+npm run test:library-index
 ```
 
 Use this only when the full pre-PR output is useful:

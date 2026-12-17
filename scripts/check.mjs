@@ -29,6 +29,7 @@ const scriptTests = [
   "scripts/test-build-ide.mjs",
   "scripts/test-typography-audit.mjs",
   "scripts/test-doctor.mjs",
+  "scripts/test-legacy-test-map.mjs",
   "scripts/test-native-config.mjs",
   "scripts/test-native-test.mjs",
   "scripts/test-app-launcher.mjs",
