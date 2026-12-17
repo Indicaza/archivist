@@ -19,6 +19,7 @@ API key or a network connection, retrieval is exactly what it was.
 | `embedding_index.{h,cpp}` | Repository | Every SQL statement: vectors, sources, consent, jobs, usage, status |
 | `vector_store.{h,cpp}` | Search backend | `VectorStore` interface; `ExactVectorStore` (bounded exact scan) |
 | `embedding_indexer.{h,cpp}` | Scheduling | `EmbeddingIndexer`: the persistent job queue, batching, retries, budgets |
+| `library_retrieval.{h,cpp}` | Keyword search | `LibraryRetrieval`: FTS5 over Library chunks with subject-aware reranking, and index repair |
 | `hybrid_retrieval.{h,cpp}` | Ranking | `HybridPolicy`, exact-term detection, reciprocal rank fusion, `searchLibrary()` |
 | `semantic_index_service.{h,cpp}` | App boundary | The "ArchivistEmbeddings" thread and the `SemanticIndex` QML singleton |
 
@@ -34,6 +35,21 @@ ai_runtime ──► ContextSources::hybridLibraryEvidence ──► hybrid_retr
 
 Nothing in this folder depends on the UI, the AI runtime or Context Assembly.
 Context Assembly depends on it through one adapter in `context_sources`.
+
+### Boundaries
+
+- **Keyword and hybrid search include nothing from AI.** `LibraryRetrieval`
+  lived in `Domains/AI/` until M1 10c, which made `hybrid_retrieval` (and
+  Context) include AI only to reach plain SQLite search. It now lives here;
+  the AI tools (`ai_tools_read`, `chat_evidence`) call it like any other
+  caller. `scripts/test-retrieval-boundary.mjs` keeps it that way.
+- **The one remaining AI include is the OpenAI connection.**
+  `embedding_client.h` and `semantic_index_service.cpp` read
+  `AIProvider::OpenAIConfig` (API key, base URL) so embeddings use the same
+  account as chat. Moving that config into its own domain would break the
+  AI ↔ Retrieval include loop, but it would also split provider settings that
+  are edited and stored together, so it is left for the provider redesign
+  after M1.
 
 ## Storage (migration 22)
 
