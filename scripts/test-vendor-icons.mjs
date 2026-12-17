@@ -352,7 +352,7 @@ describe("fetch-seti-theme", () => {
         if (request.url.endsWith("/seti.woff")) { response.end("tampered font"); return; }
         response.writeHead(404); response.end();
       });
-      server.listen(0, "127.0.0.1", () => console.log(server.address().port));
+      server.listen(0, "127.0.0.1", () => process.stdout.write(String(server.address().port) + "\\n"));
     `);
     const server = spawn(process.execPath, [serverScript], { stdio: ["ignore", "pipe", "inherit"] });
     try {
