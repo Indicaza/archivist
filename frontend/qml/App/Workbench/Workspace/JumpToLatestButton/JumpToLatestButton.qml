@@ -84,7 +84,7 @@ Item {
         text: root.label
         color: root.theme.appText
         font.family: root.theme.chatFontFamily
-        font.pixelSize: root.theme.typeSize(9)
+        font.pixelSize: root.theme.textCaptionSize
         font.weight: Font.DemiBold
     }
 
@@ -101,7 +101,7 @@ Item {
             : root.hovered
                 ? root.theme.appText
                 : root.theme.mutedText
-        font.pixelSize: root.theme.typeSize(15)
+        font.pixelSize: root.theme.typeBody
         font.weight: Font.DemiBold
         horizontalAlignment: Text.AlignHCenter
     }

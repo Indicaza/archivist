@@ -46,7 +46,7 @@ Item {
             text: root.section
             color: root.theme.mutedText
             font.family: root.theme.chatFontFamily
-            font.pixelSize: root.theme.typeSize(9)
+            font.pixelSize: root.theme.textCaptionSize
             font.weight: Font.DemiBold
             font.letterSpacing: 0.3
         }
