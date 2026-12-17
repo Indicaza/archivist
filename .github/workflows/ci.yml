@@ -42,14 +42,6 @@ jobs:
       - run: npm ci
       - name: npm run check:fast
         run: node scripts/check.mjs fast --base "origin/${{ github.base_ref || 'main' }}"
-      # Ninja stops at the first failure; keep going once so the job summary
-      # lists every source file that still fails on Windows (M1 4a).
-      - name: List remaining compile errors (Windows)
-        if: failure() && runner.os == 'Windows'
-        shell: bash
-        run: |
-          cmake --build build/frontend-debug -- -k 0 > build/compile-keep-going.log 2>&1 || true
-          node scripts/compile-errors.mjs build/compile-keep-going.log --markdown | tee -a "$GITHUB_STEP_SUMMARY"
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -136,6 +128,14 @@ jobs:
         run: node scripts/doctor.mjs
       - name: Build (IDE bundle and desktop app)
         run: npm run build
+      # Ninja stops at the first failure; keep going once so the job summary
+      # lists every source file that still fails on Windows (M1 4a).
+      - name: List remaining compile errors (Windows)
+        if: failure() && runner.os == 'Windows'
+        shell: bash
+        run: |
+          cmake --build build/frontend-debug -- -k 0 > build/compile-keep-going.log 2>&1 || true
+          node scripts/compile-errors.mjs build/compile-keep-going.log --markdown | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Native tests
         env:
           QT_QPA_PLATFORM: offscreen
