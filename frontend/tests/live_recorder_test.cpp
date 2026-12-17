@@ -103,8 +103,11 @@ private slots:
         QTest::qWait(600);
         QVERIFY(QFile::exists(QDir(m_root.path()).filePath(QStringLiteral("runs/%1/live-stream.ndjson").arg(runId))));
 
+        // Slow or virtual displays present fewer frames per second (12-13 in
+        // 0.8 s on a GitHub macOS runner); wait until enough have been
+        // recorded rather than for a fixed time.
+        QTRY_VERIFY_WITH_TIMEOUT(recorder.status().value(QStringLiteral("frames")).toInt() > 20, 3000);
         const QVariantMap during = recorder.status();
-        QVERIFY(during.value(QStringLiteral("frames")).toInt() > 10);
         QVERIFY(during.value(QStringLiteral("remainingMs")).toDouble() < 15000);
 
         const QVariantMap stopped = recorder.stop();

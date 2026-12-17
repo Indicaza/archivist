@@ -11,6 +11,15 @@
 #include <mach/mach.h>
 #endif
 
+#if defined(Q_OS_WIN)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <psapi.h>
+#include <tlhelp32.h>
+#endif
+
 #if defined(Q_OS_LINUX)
 #include <QByteArray>
 #include <QFile>
@@ -92,6 +101,43 @@ void readProc(Reading &reading)
     }
 }
 #endif
+#if defined(Q_OS_WIN)
+qint64 fromFileTime(const FILETIME &time)
+{
+    // 100-nanosecond units.
+    return ((static_cast<qint64>(time.dwHighDateTime) << 32) | time.dwLowDateTime) * 100;
+}
+
+void readWindows(Reading &reading)
+{
+    FILETIME created {}, exited {}, kernel {}, user {};
+    if (GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user)) {
+        reading.cpuTimeNs = fromFileTime(kernel) + fromFileTime(user);
+    }
+
+    PROCESS_MEMORY_COUNTERS memory {};
+    if (GetProcessMemoryInfo(GetCurrentProcess(), &memory, sizeof(memory))) {
+        reading.rssBytes = static_cast<qint64>(memory.WorkingSetSize);
+    }
+
+    const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (snapshot != INVALID_HANDLE_VALUE) {
+        const DWORD self = GetCurrentProcessId();
+        THREADENTRY32 entry {};
+        entry.dwSize = sizeof(entry);
+        int threads = 0;
+        for (BOOL more = Thread32First(snapshot, &entry); more; more = Thread32Next(snapshot, &entry)) {
+            if (entry.th32OwnerProcessID == self) {
+                ++threads;
+            }
+        }
+        CloseHandle(snapshot);
+        if (threads > 0) {
+            reading.threads = threads;
+        }
+    }
+}
+#endif
 } // namespace
 
 Reading read()
@@ -104,6 +150,8 @@ Reading read()
     readMach(reading);
 #elif defined(Q_OS_LINUX)
     readProc(reading);
+#elif defined(Q_OS_WIN)
+    readWindows(reading);
 #endif
     return reading;
 }

@@ -56,6 +56,15 @@ inline constexpr qint64 kRunningGraceMs = 5 * 60 * 1000;
 // requested length (its pid may have been reused). Returns the run ids it finished.
 QStringList recoverInterrupted(const QString &root, const std::function<bool(qint64)> &isAlive);
 
+enum class ProcessState {
+    Running,
+    Exited,
+    // The platform could not tell, e.g. no permission to look.
+    Unknown,
+};
+ProcessState processState(qint64 pid);
+// False only when the process has certainly exited: a recording whose app
+// state is unknown is kept until it is past its length.
 bool processAlive(qint64 pid);
 
 // The working tree the app was built from (dev builds only; git is run with

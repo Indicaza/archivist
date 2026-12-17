@@ -16,6 +16,13 @@
 
 #include <algorithm>
 
+#if defined(Q_OS_WIN)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 #if defined(Q_OS_UNIX)
 #include <cerrno>
 #include <signal.h>
@@ -153,17 +160,41 @@ bool finish(const QString &directory, QJsonObject running, const Snapshot &snaps
     return eventsOk;
 }
 
+ProcessState processState(qint64 pid)
+{
+    if (pid <= 0) {
+        return ProcessState::Exited;
+    }
+#if defined(Q_OS_UNIX)
+    if (::kill(static_cast<pid_t>(pid), 0) == 0 || errno == EPERM) {
+        return ProcessState::Running;
+    }
+    return errno == ESRCH ? ProcessState::Exited : ProcessState::Unknown;
+#elif defined(Q_OS_WIN)
+    const HANDLE process = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, static_cast<DWORD>(pid));
+    if (!process) {
+        const DWORD error = ::GetLastError();
+        // No process has this id; one we may not open still exists.
+        if (error == ERROR_INVALID_PARAMETER) {
+            return ProcessState::Exited;
+        }
+        return error == ERROR_ACCESS_DENIED ? ProcessState::Running : ProcessState::Unknown;
+    }
+    // An exited process stays openable while handles to it remain.
+    const DWORD wait = ::WaitForSingleObject(process, 0);
+    ::CloseHandle(process);
+    if (wait == WAIT_TIMEOUT) {
+        return ProcessState::Running;
+    }
+    return wait == WAIT_OBJECT_0 ? ProcessState::Exited : ProcessState::Unknown;
+#else
+    return ProcessState::Unknown;
+#endif
+}
+
 bool processAlive(qint64 pid)
 {
-#if defined(Q_OS_UNIX)
-    if (pid <= 0) {
-        return false;
-    }
-    return ::kill(static_cast<pid_t>(pid), 0) == 0 || errno == EPERM;
-#else
-    Q_UNUSED(pid);
-    return false;
-#endif
+    return processState(pid) != ProcessState::Exited;
 }
 
 namespace

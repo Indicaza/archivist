@@ -1,9 +1,14 @@
 #include "Core/Domains/AI/edit_file_system.h"
+#include "Core/Support/file_identity.h"
 
 #include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
 #include <QtTest>
+
+#ifdef Q_OS_UNIX
+#include <unistd.h>
+#endif
 
 // The contract every EditFileSystem implementation keeps (M1 4b/4c): each
 // call does what it says or throws and leaves the files as they were.
@@ -142,6 +147,116 @@ private slots:
         QVERIFY(EditFileSystem::writable(path(QStringLiteral("plain.txt"))));
         QVERIFY(EditFileSystem::writable(m_directory.path()));
         QVERIFY(!EditFileSystem::writable(path(QStringLiteral("missing.txt"))));
+    }
+
+    void readOnlyFilesKeepTheirModeAndCanBeRemoved()
+    {
+        const QString file = path(QStringLiteral("locked-down.txt"));
+        EditFileSystem::writeExclusive(file, QStringLiteral("keep"), 0444);
+        QCOMPARE(EditFileSystem::mode(file), EditFileSystem::Mode(0444));
+        QCOMPARE(read(file), QByteArray("keep"));
+#ifdef Q_OS_UNIX
+        const bool superuser = ::geteuid() == 0;
+#else
+        const bool superuser = false;
+#endif
+        if (!superuser) {
+            QVERIFY(!EditFileSystem::writable(file));
+        }
+
+        // POSIX unlink ignores the file's own permission bits; Windows must
+        // remove a read-only name the same way.
+        EditFileSystem::unlink(file);
+        QVERIFY(!QFileInfo::exists(file));
+    }
+
+    void aFailedWriteLeavesNothingBehind()
+    {
+        const QString file = path(QStringLiteral("half.txt"));
+        EditFileSystem::setFaultHookForTesting([](const QString &syscall, const QString &at) {
+            if (syscall == QStringLiteral("write")) {
+                throw EditFileSystem::Error(EditFileSystem::Code::NoSpace, syscall, at);
+            }
+        });
+        const auto error = errorFrom([&]() { EditFileSystem::writeExclusive(file, QStringLiteral("content")); });
+        EditFileSystem::setFaultHookForTesting({});
+        QCOMPARE(error.kind(), EditFileSystem::Code::NoSpace);
+        QVERIFY(!QFileInfo::exists(file));
+    }
+
+    void unlinkRefusesDirectories()
+    {
+        const QString folder = path(QStringLiteral("folder"));
+        EditFileSystem::mkdir(folder);
+        const auto error = errorFrom([&]() { EditFileSystem::unlink(folder); });
+        QVERIFY2(error.kind() == EditFileSystem::Code::IsDirectory || error.kind() == EditFileSystem::Code::Permission, qPrintable(error.message()));
+        QVERIFY(QFileInfo(folder).isDir());
+    }
+
+    // Past Windows' 260-character limit, with non-ASCII names at each level.
+    void longUnicodePathsWork()
+    {
+        QString folder = m_directory.path();
+        for (int level = 0; level < 6; ++level) {
+            folder += QStringLiteral("/Ordner-\u00e4\u00f6\u00fc-\u65e5\u672c-%1-").arg(level) + QString(30, QLatin1Char('x'));
+            EditFileSystem::mkdir(folder);
+        }
+        QVERIFY(folder.size() > 300);
+
+        const QString file = folder + QStringLiteral("/\u00e9t\u00e9.txt");
+        const QString renamed = folder + QStringLiteral("/\u00e9t\u00e9-2.txt");
+        EditFileSystem::writeExclusive(file, QStringLiteral("long"));
+        EditFileSystem::link(file, renamed);
+        EditFileSystem::unlink(file);
+        QCOMPARE(read(renamed), QByteArray("long"));
+        QVERIFY(EditFileSystem::writable(renamed));
+        EditFileSystem::unlink(renamed);
+
+        for (int level = 0; level < 6; ++level) {
+            EditFileSystem::rmdir(folder);
+            folder = QFileInfo(folder).path();
+        }
+        QCOMPARE(QDir(m_directory.path()).entryList(QDir::AllEntries | QDir::NoDotAndDotDot).size(), 0);
+    }
+
+#ifdef Q_OS_WIN
+    // Another program holding the file open: the change fails as Busy and
+    // the file keeps its content.
+    void lockedFilesAreBusyAndKept()
+    {
+        const QString file = path(QStringLiteral("open-elsewhere.txt"));
+        write(file, "original");
+        write(path(QStringLiteral("replacement.txt")), "replacement");
+
+        QFile holder(file);
+        QVERIFY(holder.open(QIODevice::ReadOnly));
+        const auto renameError = errorFrom([&]() { EditFileSystem::rename(path(QStringLiteral("replacement.txt")), file); });
+        const auto unlinkError = errorFrom([&]() { EditFileSystem::unlink(file); });
+        holder.close();
+
+        QVERIFY2(renameError.kind() == EditFileSystem::Code::Busy || renameError.kind() == EditFileSystem::Code::Access, qPrintable(renameError.message()));
+        QVERIFY2(unlinkError.kind() == EditFileSystem::Code::Busy, qPrintable(unlinkError.message()));
+        QCOMPARE(read(file), QByteArray("original"));
+        QCOMPARE(read(path(QStringLiteral("replacement.txt"))), QByteArray("replacement"));
+    }
+
+    void windowsErrorsKeepTheirNumber()
+    {
+        const auto error = errorFrom([&]() { EditFileSystem::rmdir(path(QStringLiteral("missing"))); });
+        QCOMPARE(error.kind(), EditFileSystem::Code::NotFound);
+        QVERIFY2(error.message().startsWith(QStringLiteral("ENOENT: no such file or directory, rmdir '")), qPrintable(error.message()));
+    }
+#endif
+
+    void fileIdentityFollowsTheFileNotTheName()
+    {
+        write(path(QStringLiteral("one.txt")), "1");
+        write(path(QStringLiteral("two.txt")), "1");
+        EditFileSystem::link(path(QStringLiteral("one.txt")), path(QStringLiteral("alias.txt")));
+        QVERIFY(FileIdentity::sameFile(path(QStringLiteral("one.txt")), path(QStringLiteral("alias.txt"))));
+        QVERIFY(!FileIdentity::sameFile(path(QStringLiteral("one.txt")), path(QStringLiteral("two.txt"))));
+        QVERIFY(!FileIdentity::sameFile(path(QStringLiteral("one.txt")), path(QStringLiteral("missing.txt"))));
+        QVERIFY(FileIdentity::sameFile(m_directory.path(), m_directory.path() + QStringLiteral("/.")));
     }
 
     void unknownErrorsKeepThePlatformCode()

@@ -141,6 +141,10 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: node scripts/native-test.mjs
+      # The built app in two throwaway profiles, on the runner's own display.
+      - name: Desktop smoke (macOS)
+        if: runner.os == 'macOS'
+        run: node scripts/smoke.mjs --repeat 2
       # The built app on a virtual X display (xcb, not offscreen), twice.
       - name: Desktop smoke (Linux, Xvfb)
         if: runner.os == 'Linux'

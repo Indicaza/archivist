@@ -228,6 +228,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Documents/document_buffers.h
     src/Core/Support/core_values.h
     src/Core/Support/js_compat.h
+    src/Core/Support/file_identity.cpp
+    src/Core/Support/file_identity.h
     src/Core/Support/secret_store.cpp
     src/Core/Support/secret_store.h
     src/Core/Support/login_environment.cpp
@@ -290,7 +292,9 @@ if(ARCHIVIST_DEBUG_PCH AND CMAKE_BUILD_TYPE STREQUAL "Debug")
 endif()
 
 # The filesystem calls behind AI edit transactions, per platform.
-if(NOT WIN32)
+if(WIN32)
+    target_sources(archivist-core PRIVATE src/Core/Domains/AI/edit_file_system_windows.cpp)
+else()
     target_sources(archivist-core PRIVATE src/Core/Domains/AI/edit_file_system_posix.cpp)
 endif()
 
@@ -304,6 +308,11 @@ endif()
 # forkpty() for the IDE terminal lives in libutil outside macOS.
 if(UNIX AND NOT APPLE)
     target_link_libraries(archivist-core PUBLIC util)
+endif()
+
+# Process memory figures for the Observatory (GetProcessMemoryInfo).
+if(WIN32)
+    target_link_libraries(archivist-core PUBLIC psapi)
 endif()
 
 # SecretStore keeps the API key in the macOS Keychain.
@@ -792,8 +801,12 @@ if(ARCHIVIST_BUILD_TESTS)
     set_target_properties(core-worktrees-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-worktrees-test COMMAND core-worktrees-test)
 
+    # Copies stdin to stdout: the language server core-ide-test launches.
+    add_executable(echo-language-server tests/fixtures/echo_language_server.cpp)
     qt_add_executable(core-ide-test tests/core_ide_test.cpp)
     target_link_libraries(core-ide-test PRIVATE archivist-core Qt6::Network Qt6::Test)
+    add_dependencies(core-ide-test echo-language-server)
+    target_compile_definitions(core-ide-test PRIVATE ECHO_LANGUAGE_SERVER="$<TARGET_FILE:echo-language-server>")
     set_target_properties(core-ide-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-ide-test COMMAND core-ide-test)
 

@@ -1,6 +1,7 @@
 #include "Core/Database/core_database.h"
 #include "Core/Domains/Chats/chat_repository.h"
 #include "Core/Domains/Ide/ide_server.h"
+#include "Core/Domains/Ide/language_support.h"
 #include "Core/Support/login_environment.h"
 #include "Core/Domains/Libraries/library_files.h"
 #include "Core/Domains/Libraries/library_repository.h"
@@ -225,6 +226,40 @@ private:
     QString m_distribution;
     QString m_root;
     QString m_libraryId;
+    QString m_toolBin;
+    QString m_marksman;
+
+#ifdef Q_OS_WIN
+    static constexpr auto exe = ".exe";
+#else
+    static constexpr auto exe = "";
+#endif
+
+    // Copies the echo server to `path` as an executable.
+    static bool installEcho(const QString &path)
+    {
+        QFile::remove(path);
+        return QFile::copy(QStringLiteral(ECHO_LANGUAGE_SERVER), path)
+            && QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    }
+
+    static bool writeScript(const QString &path, const QByteArray &content)
+    {
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly)) {
+            return false;
+        }
+        file.write(content);
+        file.close();
+        return file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    }
+
+    static LanguageServers::Definition markdownWith(const QStringList &candidates)
+    {
+        LanguageServers::Definition definition = *LanguageServers::definition(QStringLiteral("markdown"));
+        definition.executableCandidates = candidates;
+        return definition;
+    }
     QString m_collectionId = QStringLiteral("11111111-2222-4333-8444-555555555555");
 
     QByteArray origin(const IdeServer &server) const
@@ -268,15 +303,13 @@ private slots:
         notes.write("# Notes\n");
         notes.close();
 
-        // A stand-in language server: echoes the framed stdio messages back.
-        const QString bin = m_directory.filePath(QStringLiteral("bin"));
-        QDir().mkpath(bin);
-        QFile server(bin + QStringLiteral("/marksman"));
-        QVERIFY(server.open(QIODevice::WriteOnly));
-        server.write("#!/bin/sh\nexec cat\n");
-        server.close();
-        server.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
-        qputenv("PATH", (bin + QStringLiteral(":") + qEnvironmentVariable("PATH")).toUtf8());
+        // A stand-in language server that echoes the framed stdio messages
+        // back, on PATH from a folder with a space and a non-ASCII name.
+        m_toolBin = m_directory.filePath(QStringLiteral("tool bin \u00fc"));
+        QDir().mkpath(m_toolBin);
+        m_marksman = m_toolBin + QStringLiteral("/marksman") + QLatin1String(exe);
+        QVERIFY(installEcho(m_marksman));
+        qputenv("PATH", (QDir::toNativeSeparators(m_toolBin) + QDir::listSeparator() + qEnvironmentVariable("PATH")).toUtf8());
         qputenv("SHELL", "/bin/bash");
 
         m_databasePath = m_directory.filePath(QStringLiteral("archivist.db"));
@@ -645,6 +678,79 @@ private slots:
         QVERIFY2(second.contains("\"exitCode\":3"), second.constData());
     }
 #endif
+
+    void findsALanguageServerOnPathInAFolderWithSpaces()
+    {
+        QCOMPARE(LanguageServers::resolveExecutable(markdownWith({QStringLiteral("marksman")}), {}), m_marksman);
+    }
+
+    void aMissingToolIsReportedNotGuessed()
+    {
+        QCOMPARE(LanguageServers::resolveExecutable(markdownWith({QStringLiteral("archivist-no-such-tool")}), {}), QString());
+        QCOMPARE(LanguageServers::resolveExecutable(markdownWith({m_toolBin + QStringLiteral("/archivist-no-such-tool")}), {}), QString());
+    }
+
+    void explicitPathsWorkWithAndWithoutTheExtension()
+    {
+        QCOMPARE(LanguageServers::resolveExecutable(markdownWith({m_marksman}), {}), m_marksman);
+        QCOMPARE(LanguageServers::resolveExecutable(markdownWith({QDir::toNativeSeparators(m_marksman)}), {}), m_marksman);
+#ifdef Q_OS_WIN
+        // Like a command prompt: C:\tools\marksman finds marksman.exe.
+        QCOMPARE(LanguageServers::resolveExecutable(markdownWith({m_toolBin + QStringLiteral("/marksman")}), {}), m_marksman);
+#endif
+    }
+
+    // npm installs a shell script and, on Windows, a .cmd next to it. The
+    // workspace's own node_modules/.bin wins over PATH.
+    void prefersTheWorkspaceNpmShim()
+    {
+        const QString workspace = m_directory.filePath(QStringLiteral("work space \u00e9"));
+        const QString shims = workspace + QStringLiteral("/node_modules/.bin");
+        QVERIFY(QDir().mkpath(shims));
+        QVERIFY(writeScript(shims + QStringLiteral("/marksman"), "#!/bin/sh\nexec cat\n"));
+#ifdef Q_OS_WIN
+        QVERIFY(writeScript(shims + QStringLiteral("/marksman.cmd"), "@echo off\r\n"));
+        const QString expected = shims + QStringLiteral("/marksman.cmd");
+#else
+        const QString expected = shims + QStringLiteral("/marksman");
+#endif
+        QCOMPARE(LanguageServers::resolveExecutable(markdownWith({QStringLiteral("marksman")}), workspace), expected);
+        QCOMPARE(LanguageServers::resolveExecutable(markdownWith({QStringLiteral("marksman")}), {}), m_marksman);
+    }
+
+    void startingAMissingServerSaysItIsNotInstalled()
+    {
+        QString missing;
+        for (const LanguageServers::Definition &definition : LanguageServers::definitions()) {
+            if (LanguageServers::resolveExecutable(definition, m_root).isEmpty()) {
+                missing = definition.id;
+                break;
+            }
+        }
+        if (missing.isEmpty()) {
+            QSKIP("Every language server is installed on this machine.");
+        }
+
+        IdeServer server;
+        QVERIFY(server.start(m_databasePath, m_distribution));
+        const quint16 port = server.port();
+        HttpReply created;
+        std::atomic_bool done = false;
+        std::thread client([&]() {
+            created = request(
+                port,
+                "POST",
+                "/api/language-support/sessions",
+                QJsonDocument(QJsonObject{{QStringLiteral("libraryId"), m_libraryId}, {QStringLiteral("serverId"), missing}}).toJson(QJsonDocument::Compact),
+                {"Origin: http://127.0.0.1:" + QByteArray::number(port)}
+            );
+            done = true;
+        });
+        QTRY_VERIFY_WITH_TIMEOUT(done, 30000);
+        client.join();
+        QCOMPARE(created.status, 409);
+        QVERIFY2(created.body.contains("is not installed"), created.body.constData());
+    }
 
     void bridgesALanguageServer()
     {
