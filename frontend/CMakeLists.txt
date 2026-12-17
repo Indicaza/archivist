@@ -289,7 +289,9 @@ if(ARCHIVIST_DEBUG_PCH AND CMAKE_BUILD_TYPE STREQUAL "Debug")
 endif()
 
 # The filesystem calls behind AI edit transactions, per platform.
-if(NOT WIN32)
+if(WIN32)
+    target_sources(archivist-core PRIVATE src/Core/Domains/AI/edit_file_system_windows.cpp)
+else()
     target_sources(archivist-core PRIVATE src/Core/Domains/AI/edit_file_system_posix.cpp)
 endif()
 

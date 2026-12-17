@@ -4,6 +4,12 @@ namespace EditFileSystem
 {
 namespace
 {
+FaultHook &faultHook()
+{
+    static FaultHook hook;
+    return hook;
+}
+
 QString codeName(Code code, const QString &detail)
 {
     switch (code) {
@@ -18,6 +24,7 @@ QString codeName(Code code, const QString &detail)
     case Code::CrossDevice: return QStringLiteral("EXDEV");
     case Code::NoSpace: return QStringLiteral("ENOSPC");
     case Code::Io: return QStringLiteral("EIO");
+    case Code::Busy: return QStringLiteral("EBUSY");
     case Code::Other: break;
     }
     return detail.section(QLatin1Char(':'), 0, 0);
@@ -37,6 +44,7 @@ QString description(Code code, const QString &detail)
     case Code::CrossDevice: return QStringLiteral("cross-device link not permitted");
     case Code::NoSpace: return QStringLiteral("no space left on device");
     case Code::Io: return QStringLiteral("i/o error");
+    case Code::Busy: return QStringLiteral("resource busy or locked");
     case Code::Other: break;
     }
     return detail.section(QLatin1Char(':'), 1).trimmed();
@@ -60,5 +68,17 @@ const char *Error::what() const noexcept
 {
     m_utf8 = m_message.toUtf8();
     return m_utf8.constData();
+}
+
+void setFaultHookForTesting(FaultHook hook)
+{
+    faultHook() = std::move(hook);
+}
+
+void beforeChange(const QString &syscall, const QString &path)
+{
+    if (faultHook()) {
+        faultHook()(syscall, path);
+    }
 }
 } // namespace EditFileSystem

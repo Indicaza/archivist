@@ -2,17 +2,19 @@
 
 #include <QString>
 
+#include <functional>
 #include <stdexcept>
 
 // The filesystem calls an AI edit transaction makes, behind one small
 // interface so each platform can implement them with its own primitives
-// (edit_file_system_posix.cpp; Windows in M1 4c). Every call either does
+// (edit_file_system_posix.cpp, edit_file_system_windows.cpp). Every call either does
 // exactly what it says or throws Error and changes nothing: none of them
 // replaces or follows something it did not expect.
 namespace EditFileSystem
 {
 // Permission bits as the platform reports them: POSIX mode bits (07777)
-// on macOS and Linux.
+// on macOS and Linux. Windows reports 0444 or 0666 for a file, from its
+// read-only attribute, and 0777 for a directory.
 using Mode = unsigned int;
 inline constexpr Mode defaultFileMode = 0666;
 inline constexpr Mode defaultDirectoryMode = 0777;
@@ -30,6 +32,8 @@ enum class Code {
     CrossDevice,
     NoSpace,
     Io,
+    // Another program holds the file open or locked (Windows).
+    Busy,
     Other,
 };
 
@@ -71,4 +75,13 @@ void rmdir(const QString &path);
 [[nodiscard]] Mode mode(const QString &path);
 // True when the current user may write to the file or directory.
 [[nodiscard]] bool writable(const QString &path);
+
+// Tests only: called with the call's name ("open", "write", "link",
+// "unlink", "rename", "mkdir", "rmdir") and path before each change, so a
+// test can throw Error to inject a failure at an exact step. Pass {} to
+// clear it.
+using FaultHook = std::function<void(const QString &syscall, const QString &path)>;
+void setFaultHookForTesting(FaultHook hook);
+// Runs the hook, if one is set. Each implementation calls this first.
+void beforeChange(const QString &syscall, const QString &path);
 } // namespace EditFileSystem
