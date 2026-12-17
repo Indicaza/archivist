@@ -296,11 +296,13 @@ private:
         "$s=$Host.UI.RawUI.WindowSize; Write-Output \"$($s.Height) $($s.Width) marker-$(6*7)\"";
     static constexpr auto longCommand = "Start-Sleep -Seconds 30";
     static constexpr auto afterInterrupt = "Write-Output \"after-$(1+1)\"";
+    static bool promptShown(const QByteArray &output) { return output.contains("> "); }
 #else
     static constexpr auto answer42 = "echo archivist-$((40+2))";
     static constexpr auto sizeAndMarker = "stty size; echo marker-$((6*7))";
     static constexpr auto longCommand = "sleep 30";
     static constexpr auto afterInterrupt = "echo after-$((1+1))";
+    static bool promptShown(const QByteArray &output) { return output.contains("$ ") || output.contains("# "); }
 #endif
 
     QString m_collectionId = QStringLiteral("11111111-2222-4333-8444-555555555555");
@@ -708,8 +710,12 @@ private slots:
                 second += socket.until([](const QByteArray &all) { return all.contains("marker-42"); });
                 // Ctrl+C stops a running command and the shell carries on.
                 socket.send(typed(QString::fromLatin1(longCommand)));
+                second += socket.until([](const QByteArray &all) { return all.contains("30"); });
                 QThread::msleep(300);
                 socket.send(R"({"type":"input","data":"\u0003"})");
+                // Type the next line once the prompt is back, as a person
+                // does: Windows drops console input typed during Ctrl+C.
+                second += socket.until(promptShown);
                 socket.send(typed(QString::fromLatin1(afterInterrupt)));
                 second += socket.until([](const QByteArray &all) { return all.contains("after-2"); });
                 socket.send(typed(QStringLiteral("exit 3")));
