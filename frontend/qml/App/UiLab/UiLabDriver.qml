@@ -23,13 +23,18 @@ import Archivist.Services 1.0
 Item {
     id: root
 
-    readonly property int driverVersion: 2
+    readonly property int driverVersion: 3
     property var window: null
     property var shell: null
     property var scenario: UiLab ? UiLab.scenario : ({})
     property var plan: []
     property int cursor: 0
     property var keys: ({})
+    // Chat positions a step remembered by name (rememberChatPosition).
+    property var marks: ({})
+    // ARCHIVIST_LEGACY_WORKSPACE: the old single workspace, no docking.
+    readonly property bool legacyWorkspace: typeof ArchivistDiagnostics !== "undefined"
+        && Boolean(ArchivistDiagnostics.legacyWorkspace)
     property var actions: []
     property var report: ({})
     property double runStart: 0
@@ -116,6 +121,9 @@ Item {
 
     function ready() {
         var ws = workspace()
+        if (legacyWorkspace) {
+            return window && window.visible && ws && UiLab.lastFrameMs() >= 0
+        }
         return window && window.visible && ws && typeof ws.minimizeView === "function"
             && String(Docking.primarySurfaceId || "").length > 0
             && UiLab.lastFrameMs() >= 0
@@ -127,9 +135,9 @@ Item {
         var missing = []
         if (!window || !window.visible)
             missing.push("window not visible")
-        if (!ws || typeof ws.minimizeView !== "function")
+        if (!ws || (!legacyWorkspace && typeof ws.minimizeView !== "function"))
             missing.push("workspace not loaded")
-        if (String(Docking.primarySurfaceId || "").length === 0)
+        if (!legacyWorkspace && String(Docking.primarySurfaceId || "").length === 0)
             missing.push("no primary surface")
         if (UiLab.lastFrameMs() < 0)
             missing.push("no frame drawn")
@@ -191,6 +199,12 @@ Item {
         return { item: item }
     }
 
+    // The chat transcript, when it is shown (either workspace mode).
+    function transcript() {
+        var found = findShown("workspace.transcript")
+        return found.item || null
+    }
+
     // Performs a step. Returns { ok, method, error }.
     function dispatch(step) {
         var ws = workspace()
@@ -230,9 +244,21 @@ Item {
             return { ok: true, method: "store-call" }
         case "seedChats":
             // Deterministic fixture chats in the test profile's database.
-            return UiLab.seedChats({ seed: Number(step.seed || 1), chats: step.chats || [], files: Number(step.files || 0) })
+            return UiLab.seedChats({ seed: Number(step.seed || 1), chats: step.chats || [], files: Number(step.files || 0), collection: String(step.collection || "") })
                 ? { ok: true, method: "fixture" }
                 : { ok: false, method: "fixture", error: String(UiLab.seedStatus().error || "seeding refused") }
+        case "refreshCollections":
+            CollectionStore.refresh()
+            return { ok: true, method: "store-call" }
+        case "selectSeededCollection": {
+            // What picking the seeded Collection in the side panel does.
+            var collectionId = String(UiLab.seedStatus().collectionId || "")
+            if (!collectionId) {
+                return { ok: false, method: "store-call", error: "no seeded Collection" }
+            }
+            CollectionStore.selectCollection(collectionId)
+            return { ok: true, method: "store-call" }
+        }
         case "refreshChats":
             ChatStore.refresh()
             return { ok: true, method: "store-call" }
@@ -291,6 +317,28 @@ Item {
             // What the Stop button does.
             ChatStore.cancelActiveRun()
             return { ok: true, method: "store-call" }
+        case "scrollChat": {
+            // Moves the transcript toward older messages by `pixels`, as a
+            // scroll gesture leaves it. A direct contentY write: synthetic
+            // wheel bursts are turned into flicks whose distance depends on
+            // timing, so they can't give a repeatable position.
+            var list = findShown("workspace.transcript")
+            if (!list.item) {
+                return { ok: false, method: "ui-function", error: list.error }
+            }
+            var flick = list.item
+            var top = flick.originY - flick.topMargin
+            flick.contentY = Math.max(top, flick.contentY - Number(step.pixels || 120))
+            return { ok: true, method: "ui-function" }
+        }
+        case "rememberChatPosition": {
+            var shown = transcript()
+            if (!shown) {
+                return { ok: false, method: "none", error: "the transcript is not shown" }
+            }
+            marks[String(step.name)] = shown.distanceFromEnd
+            return { ok: true, method: "none" }
+        }
         case "noop":
             return { ok: true, method: "none" }
         default:
@@ -356,6 +404,57 @@ Item {
                     && String(last.status) === String(want.status || "complete")
                 break
             }
+            case "collectionListed": {
+                var seededCollection = String(UiLab.seedStatus().collectionId || "")
+                var collections = CollectionStore.collections || []
+                var listedNow = false
+                for (var ci = 0; ci < collections.length; ci += 1) {
+                    listedNow = listedNow || String(collections[ci].id) === seededCollection
+                }
+                ok = seededCollection.length > 0 && listedNow === (want === true)
+                break
+            }
+            case "collectionSelected":
+                ok = (String(CollectionStore.selectedCollectionId || "").length > 0
+                    && String(CollectionStore.selectedCollectionId) === String(UiLab.seedStatus().collectionId || "")) === (want === true)
+                break
+            case "workspaceMode":
+                ok = (legacyWorkspace ? "legacy" : "dock") === String(want)
+                break
+            case "chatSurfaceShown": {
+                var surface = UiLab.findItem("workspace.chatSurface")
+                var visibleNow = surface !== null && surface.visible && surface.width > 1 && surface.height > 1
+                ok = visibleNow === (want === true)
+                break
+            }
+            case "shown": {
+                // { objectName: true | false } for items that must (not) show.
+                for (var objectName in want) {
+                    var named = UiLab.findItem(String(objectName))
+                    var isShown = named !== null && named.visible && named.width > 0 && named.height > 0
+                    ok = ok && isShown === (want[objectName] === true)
+                }
+                break
+            }
+            case "chatAtEnd": {
+                // At the newest message, as the jump button judges it.
+                var atEndList = transcript()
+                ok = atEndList !== null && atEndList.nearEnd === (want === true)
+                break
+            }
+            case "chatAwayFromEnd": {
+                var awayList = transcript()
+                ok = awayList !== null && awayList.distanceFromEnd >= Number(want.min || 1)
+                break
+            }
+            case "chatPositionNear": {
+                // Back where a step remembered it, within `tolerance` pixels.
+                var nearList = transcript()
+                var mark = marks[String(want.name)]
+                ok = nearList !== null && mark !== undefined
+                    && Math.abs(nearList.distanceFromEnd - mark) <= Number(want.tolerance || 8)
+                break
+            }
             case "profileFile":
                 // A file a harness outside the app creates in the profile.
                 ok = UiLab.profileFileExists(String(want))
@@ -389,6 +488,13 @@ Item {
                 return "unknown expectation " + name
             }
             if (!ok) {
+                // Where the transcript is, for chat expectations.
+                if (name.indexOf("chat") === 0 && name !== "chatShown" && name !== "chatsListed") {
+                    var list = transcript()
+                    return list
+                        ? name + " (" + Math.round(list.distanceFromEnd) + " px from the end, " + list.count + " rows)"
+                        : name + " (transcript not shown)"
+                }
                 return name
             }
         }

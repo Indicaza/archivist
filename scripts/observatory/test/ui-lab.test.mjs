@@ -117,6 +117,16 @@ test("the lab environment isolates the profile and drops Archivist switches", ()
   assert.equal(env.QT_LOGGING_RULES, "archivist.wells.timing=true");
 });
 
+test("a legacy scenario turns the old workspace on, and only that", () => {
+  const options = { profileDir: "/tmp/archivist-ui-lab-2", scenarioFile: "/r/s.json", eventsFile: "/r/e.json" };
+  const base = { PATH: "/bin", ARCHIVIST_CHAT_TRACE: "1" };
+  const legacy = labEnvironment(base, { ...options, workspaceMode: "legacy" });
+  assert.equal(legacy.ARCHIVIST_LEGACY_WORKSPACE, "1");
+  assert.equal(legacy.ARCHIVIST_CHAT_TRACE, undefined);
+  assert.equal(labEnvironment(base, { ...options, workspaceMode: "dock" }).ARCHIVIST_LEGACY_WORKSPACE, undefined);
+  assert.equal(labEnvironment(base, options).ARCHIVIST_LEGACY_WORKSPACE, undefined);
+});
+
 test("only directories the runner made are removed", async () => {
   const other = await tempDir();
   await assert.rejects(removeProfile(other), /not a UI Lab profile/);
@@ -156,13 +166,14 @@ test("statistics use measured actions only and leave p95 out for small samples",
 
 test("scenario definitions are complete and use known operations", async () => {
   const dir = path.join(HERE, "..", "ui-scenarios");
-  const ops = new Set(["click", "dragSidebarEdge", "returnToWorkspace", "setPanelOpen", "openView", "applyLayout", "activateView", "minimizeView", "restoreView", "noop", "seedChats", "refreshChats", "selectChat", "sendChatMessage", "cancelChatRun"]);
-  const expectations = new Set(["panelOpen", "panelId", "homeActive", "sidebarSettled", "explorerWidth", "currentLayoutId", "focusedView", "minimized", "viewsOpen", "genieIdle", "seeded", "chatsListed", "chatShown", "runSettled", "runStreaming"]);
+  const ops = new Set(["click", "dragSidebarEdge", "returnToWorkspace", "setPanelOpen", "openView", "applyLayout", "activateView", "minimizeView", "restoreView", "noop", "seedChats", "refreshChats", "selectChat", "sendChatMessage", "cancelChatRun", "scrollChat", "rememberChatPosition", "selectSeededCollection", "refreshCollections"]);
+  const expectations = new Set(["panelOpen", "panelId", "homeActive", "sidebarSettled", "explorerWidth", "currentLayoutId", "focusedView", "minimized", "viewsOpen", "genieIdle", "seeded", "chatsListed", "chatShown", "runSettled", "runStreaming", "workspaceMode", "chatSurfaceShown", "shown", "chatAtEnd", "chatAwayFromEnd", "chatPositionNear", "collectionSelected", "collectionListed"]);
   for (const file of await readdir(dir)) {
     const scenario = JSON.parse(await readFile(path.join(dir, file), "utf8"));
     assert.equal(`${scenario.id}.json`, file);
     assert.ok(Number.isInteger(scenario.version) && scenario.version > 0);
     assert.ok(scenario.name && scenario.initialConditions && scenario.iterations > 0);
+    assert.ok([undefined, "dock", "legacy"].includes(scenario.workspaceMode), `${file}: workspaceMode is dock or legacy`);
     for (const step of [...scenario.setup, ...scenario.steps, ...scenario.teardown]) {
       assert.ok(ops.has(step.op), `${file}: unknown op ${step.op}`);
       assert.ok(step.label, `${file}: every step has a label`);

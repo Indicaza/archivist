@@ -14,6 +14,9 @@ import "ChatViewportPolicy.js" as ChatViewportPolicy
 Rectangle {
     id: root
 
+    // Found by the UI Lab's workspace scenarios, in both workspace modes.
+    objectName: "workspace.chatSurface"
+
     required property var theme
 
     signal contextInspectionRequested(string messageId)
@@ -1803,6 +1806,8 @@ Rectangle {
     ListView {
         id: transcript
 
+        objectName: "workspace.transcript"
+
         readonly property real distanceFromEnd: ChatViewportPolicy.distanceFromEnd(
             originY,
             contentHeight,
@@ -2320,6 +2325,7 @@ Rectangle {
     }
 
     JumpToLatestButton {
+        objectName: "workspace.jumpToLatest"
         anchors.right: parent.right
         anchors.rightMargin: 18
         anchors.bottom: parent.bottom

@@ -364,7 +364,12 @@ async function uiScenarioCommand(name, options) {
   await writeJsonAtomic(summaryPath, summary);
 
   const profileDir = await createProfile();
-  const baseEnv = labEnvironment(process.env, { profileDir, scenarioFile: scenarioPath, eventsFile: eventsPath });
+  const baseEnv = labEnvironment(process.env, {
+    profileDir,
+    scenarioFile: scenarioPath,
+    eventsFile: eventsPath,
+    workspaceMode: scenario.workspaceMode,
+  });
   if (background) baseEnv.ARCHIVIST_UI_LAB_BACKGROUND = "1";
   if (!provider.keepKey) delete baseEnv.OPENAI_API_KEY;
   let app;
