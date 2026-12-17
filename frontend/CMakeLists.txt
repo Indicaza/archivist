@@ -708,6 +708,9 @@ if(ARCHIVIST_BUILD_TESTS)
 
     qt_add_executable(core-database-test tests/core_database_test.cpp)
     target_link_libraries(core-database-test PRIVATE archivist-core Qt6::Test)
+    target_compile_definitions(core-database-test PRIVATE
+        ARCHIVIST_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+    )
     set_target_properties(core-database-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-database-test COMMAND core-database-test)
 
