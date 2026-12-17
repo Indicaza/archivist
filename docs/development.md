@@ -93,7 +93,7 @@ Building and running the app uses the committed icons and needs no editor. Check
 
 Use the Theme's size tokens (`textCaptionSize`, `textMetadataSize`, `typeLabel`, `typeBody` and so on) for font sizes. Don't use `typeSize(number)` or literal pixel sizes. `npm run check:typography` fails on a new `typeSize(number)` call beyond `scripts/typography-legacy-baseline.txt`, or on any literal `font.pixelSize`/`font.pointSize`. Don't regenerate the baseline to make it pass. Only lower an entry after removing calls, or move one with its code. `npm run test:typography` checks that the audit still catches violations.
 
-**Known issues.** Avoid `npm run clean` for routine rebuilds because it deletes the lockfile.
+`npm run clean` removes dependencies and build output but keeps `package-lock.json`, so `npm ci` afterwards reproduces the same tree.
 
 ## Investigate a slow build or UI interaction
 
