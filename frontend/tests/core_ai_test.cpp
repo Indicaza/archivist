@@ -597,6 +597,33 @@ private slots:
         );
     }
 
+    // Characterizes rename and directory creation, with non-ASCII names, so
+    // the file system port (M1 4b/4c) keeps the same behaviour everywhere.
+    void renamesAndCreatesDirectoriesWithUnicodeNames()
+    {
+        writeFile(QStringLiteral("notes.txt"), "kept\n");
+        LibraryFiles::scan(m_database, m_libraryId);
+        const QString runId = newRun().value(QStringLiteral("id")).toString();
+
+        const QVariantMap folder = tool(runId, QStringLiteral("create_directory"), {{QStringLiteral("path"), QStringLiteral("Brief\u00fc \u65e5\u672c")}});
+        QCOMPARE(m_events.last(), QStringLiteral("tool.completed"));
+        tool(runId, QStringLiteral("rename_file"), {{QStringLiteral("sourcePath"), QStringLiteral("notes.txt")}, {QStringLiteral("destinationPath"), QStringLiteral("not\u00e9s.txt")}});
+        const QString proposalId = folder.value(QStringLiteral("output")).toMap().value(QStringLiteral("proposalId")).toString();
+        QCOMPARE(AIEditProposals::requireProposal(m_database, proposalId).value(QStringLiteral("operations")).toList().size(), 2);
+        AIRunRepository::completeRun(m_database, runId, QStringLiteral("Done"), {});
+
+        const QVariantMap approved = AIEditTransactions::approve(m_database, proposalId, std::nullopt, sink());
+        QCOMPARE(approved.value(QStringLiteral("proposal")).toMap().value(QStringLiteral("status")).toString(), QStringLiteral("completed"));
+        QVERIFY(QFileInfo(QDir(m_root).filePath(QStringLiteral("Brief\u00fc \u65e5\u672c"))).isDir());
+        QCOMPARE(readFile(QStringLiteral("not\u00e9s.txt")), QByteArray("kept\n"));
+        QCOMPARE(readFile(QStringLiteral("notes.txt")), QByteArray("<missing>"));
+
+        AIEditTransactions::undo(m_database, proposalId, sink());
+        QVERIFY(!QFileInfo::exists(QDir(m_root).filePath(QStringLiteral("Brief\u00fc \u65e5\u672c"))));
+        QCOMPARE(readFile(QStringLiteral("notes.txt")), QByteArray("kept\n"));
+        QCOMPARE(readFile(QStringLiteral("not\u00e9s.txt")), QByteArray("<missing>"));
+    }
+
     void staleProposalsDoNotWrite()
     {
         writeFile(QStringLiteral("alpha.txt"), "original\n");
