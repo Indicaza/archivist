@@ -97,6 +97,10 @@ npm run build -w backend
 node scripts/core-migrations.mjs --check
 ```
 
+Shipped migrations are frozen: `core-database-test` compares their bytes with `frontend/tests/fixtures/migrations-baseline.json`, so add a new version rather than editing an old one, then add it to the baseline.
+
+**What happens at startup.** Before the app opens the database for writing, it checks the bundled manifest (valid JSON, versions 1 to N with no gaps or repeats, `latestVersion` matching, every SQL file present) and reads the database's schema version read-only. A database newer than the build is refused and left exactly as it was; the error says which versions are involved. Each migration then runs in its own transaction. If one fails, that migration is rolled back, the ones before it in the same start stay applied, and the error names the version the database is left at. Fix the cause and start again: the next start continues from that version.
+
 ## Vendored icons
 
 `npm run icons:check` confirms that the vendored icons and Seti registry match the generator. It is read-only and fails without changing files when an input is missing or the output differs. `npm run check:pre-pr` runs the same check.

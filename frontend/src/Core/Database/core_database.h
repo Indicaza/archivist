@@ -40,8 +40,21 @@ public:
     [[nodiscard]] bool hasCompileOption(const QString &option);
     [[nodiscard]] bool tableExists(const QString &name);
 
+    // Checks, without writing anything, that the migrations in `directory`
+    // are usable (valid manifest, versions 1..N without gaps or duplicates,
+    // latestVersion matching, every SQL file readable) and that the database
+    // at `path`, if it exists, is not newer than they are. Throws CoreError
+    // with an actionable message otherwise.
+    static void checkCompatibility(
+        const QString &path,
+        const QString &directory = QString::fromLatin1(migrationResourceDirectory)
+    );
+
     // Applies every bundled migration newer than PRAGMA user_version and
-    // returns how many ran. Each migration runs in its own transaction.
+    // returns how many ran. The manifest is checked first, and a database
+    // newer than the manifest is refused. Each migration runs in its own
+    // transaction: when one fails it rolls back, the ones before it stay,
+    // and the error names the version the database is left at.
     int runMigrations(const QString &directory = QString::fromLatin1(migrationResourceDirectory));
     [[nodiscard]] static int latestBundledVersion(
         const QString &directory = QString::fromLatin1(migrationResourceDirectory)
