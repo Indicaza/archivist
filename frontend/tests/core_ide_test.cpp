@@ -9,6 +9,7 @@
 #include "Core/Support/core_values.h"
 #include "Core/Support/json_values.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -386,6 +387,12 @@ private slots:
             QTRY_VERIFY_WITH_TIMEOUT(done, 10000);
             worker.join();
         };
+
+        // scripts/ide-instance.mjs matches the pid to a checkout's PID file.
+        fetch("GET", "/api/health");
+        QCOMPARE(reply.status, 200);
+        QCOMPARE(reply.json().value(QStringLiteral("app")).toString(), QStringLiteral("Archivist IDE host"));
+        QCOMPARE(reply.json().value(QStringLiteral("pid")).toLongLong(), QCoreApplication::applicationPid());
 
         fetch("GET", "/ide?surface=terminal");
         QCOMPARE(reply.status, 301);
