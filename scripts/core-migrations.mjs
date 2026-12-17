@@ -1,13 +1,14 @@
 #!/usr/bin/env node
-// Copies the backend's SQLite migrations into the native core as plain SQL.
+// Legacy comparison only (M1 6c): the native core owns the schema now.
 //
-// The Node backend and the C++ core share one archivist.db while the backend is
-// being ported, so their migrations must stay identical. This script replays
-// backend/dist/database/migrations.js against a recording stand-in for
-// better-sqlite3 and writes one .sql file per schema version.
+// frontend/src/Core/Database/Migrations is the authority (see its README).
+// This script replays backend/dist/database/migrations.js, frozen at v24,
+// against a recording stand-in for better-sqlite3 and checks that the SQL it
+// produces still matches the core's files for those versions. It no longer
+// writes anything, and it is not part of check:fast. It goes away with the
+// backend (M1 7c and 7d).
 //
-//   node scripts/core-migrations.mjs          regenerate the SQL files
-//   node scripts/core-migrations.mjs --check  fail when they have drifted
+//   npm run build -w backend && node scripts/core-migrations.mjs --check
 
 import fs from "node:fs";
 import path from "node:path";
@@ -19,7 +20,10 @@ const outputDirectory = path.join(
   root,
   "frontend/src/Core/Database/Migrations",
 );
-const checkOnly = process.argv.includes("--check");
+if (!process.argv.includes("--check")) {
+  console.error("The core owns the schema now: add migrations in frontend/src/Core/Database/Migrations (see its README). Only --check is supported.");
+  process.exit(2);
+}
 
 if (!fs.existsSync(sourcePath)) {
   console.error("Build the backend first: npm run build -w backend");
@@ -122,13 +126,7 @@ for (const migration of recorded) {
   });
 }
 
-expected.set("migrations.json", JSON.stringify(manifest, null, 2) + "\n");
-
-const actualFiles = fs.existsSync(outputDirectory)
-  ? fs.readdirSync(outputDirectory).filter((name) => /\.(sql|json)$/.test(name))
-  : [];
-
-if (checkOnly) {
+{
   const problems = [];
 
   for (const [name, content] of expected) {
@@ -141,30 +139,13 @@ if (checkOnly) {
     }
   }
 
-  for (const name of actualFiles) {
-    if (!expected.has(name)) {
-      problems.push(`unexpected ${name}`);
-    }
-  }
-
   if (problems.length > 0) {
-    console.error("Core migrations have drifted from the backend:");
+    console.error("The core's SQL differs from the legacy backend migrations:");
     for (const problem of problems) {
       console.error(`  ${problem}`);
     }
-    console.error("Run: node scripts/core-migrations.mjs");
     process.exit(1);
   }
 
-  console.log(`Core migrations match the backend (v${manifest.latestVersion}).`);
-} else {
-  fs.mkdirSync(outputDirectory, { recursive: true });
-
-  for (const [name, content] of expected) {
-    fs.writeFileSync(path.join(outputDirectory, name), content);
-  }
-
-  console.log(
-    `Wrote ${recorded.length} migrations (v${manifest.latestVersion}) to ${path.relative(root, outputDirectory)}.`,
-  );
+  console.log(`The core's migrations 1 to ${manifest.latestVersion} match the legacy backend.`);
 }
