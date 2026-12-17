@@ -326,6 +326,15 @@ function processGroupAlive(pid) {
   }
 }
 
+// "name (pid)" for each process still in the group, for the report.
+export function groupMembers(pgid) {
+  if (windows || !pgid) return [];
+  const listing = spawnSync("ps", ["-A", "-o", "pid=,pgid=,comm="], { encoding: "utf8" });
+  if (listing.status !== 0) return [];
+  return listing.stdout.split("\n").map((line) => line.trim().split(/\s+/)).filter(([, group]) => Number(group) === pgid)
+    .map(([pid, , ...command]) => `${path.basename(command.join(" "))} (${pid})`);
+}
+
 function killTree(pid, signal = "SIGTERM") {
   if (!pid) return;
   if (windows) {
@@ -346,6 +355,7 @@ const HINTS = [
   [/\[Core\] Native data layer unavailable/i, "The database did not open. Check SQLite (with FTS5) and the migration error above."],
   [/\[IDE\] (Native IDE host unavailable|Could not listen)/i, "The IDE host did not start. Look at the [IDE] lines above."],
   [/QtWebEngineProcess|WebEngine.*(not found|missing)|Could not find QtWebEngineProcess/i, "Qt WebEngine's helper or resources were not found next to the app."],
+  [/Running as root without --no-sandbox/i, "WebEngine refuses to run as root with its sandbox on (containers). In a throwaway container, set QTWEBENGINE_DISABLE_SANDBOX=1."],
   [/error while loading shared libraries|Library not loaded|was not found\. Reinstalling the program/i, "A shared library the app needs was not found. A build installed with cmake --install does not include Qt: put Qt's lib folder on the loader path (LD_LIBRARY_PATH, DYLD_FRAMEWORK_PATH or PATH) or deploy Qt next to the app."],
   [/QQmlApplicationEngine failed to load|module ".*" is not installed/i, "QML failed to load. A Qt module is missing or the QML import path is wrong."],
 ];
@@ -383,6 +393,7 @@ export async function runSmoke({
   readyTimeoutMs = 60000,
   timeoutMs = 120000,
   killGraceMs = 5000,
+  leftoverGraceMs = 5000,
   profileBase = os.tmpdir(),
   watched = developerProfilePaths({ root }),
   logDir = path.join(root, "backend", "data", "runtime", "logs"),
@@ -468,10 +479,16 @@ export async function runSmoke({
 
   // Helpers (WebEngine, language servers, terminals) must not outlive it.
   let leftovers = processGroupAlive(child.pid);
+  let leftoverNames = [];
   if (leftovers) {
-    await new Promise((resolve) => setTimeout(resolve, 1000));
+    // WebEngine's helpers take a second or so to notice the app is gone.
+    const deadline = Date.now() + leftoverGraceMs;
+    while (processGroupAlive(child.pid) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
     leftovers = processGroupAlive(child.pid);
-    if (leftovers) killTree(child.pid, "SIGKILL");
+    if (leftovers) {
+      leftoverNames = groupMembers(child.pid);
+      killTree(child.pid, "SIGKILL");
+    }
   }
 
   let events = null;
@@ -493,7 +510,7 @@ export async function runSmoke({
   result.database = database;
   check("Profile database", database.ok, database.detail);
   check("Scenario passed", events?.status === "passed" && exit.code === 0, events ? `driver ${events.status}${events.error ? `: ${events.error}` : ""}, ${exitText}` : exitText);
-  check("No leftover processes", !leftovers, leftovers ? "processes from the app's group were still running and were killed" : "none");
+  check("No leftover processes", !leftovers, leftovers ? `still running ${leftoverGraceMs / 1000} s after the app quit, now killed: ${leftoverNames.join(", ") || "unknown"}` : "none");
   const changes = compareFingerprints(before, fingerprint(watched));
   check(
     "Developer profile untouched",
