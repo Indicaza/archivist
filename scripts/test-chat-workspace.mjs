@@ -492,8 +492,13 @@ assert.match(
 );
 assert.match(
   main,
-  /qmlRegisterSingletonInstance\([\s\S]*"RuntimeTrace"[\s\S]*&runtimeTraceStore/,
+  /registerQmlService\(&runtimeTraceStore\)/,
   "The native runtime trace service must be registered for QML before the app loads.",
+);
+assert.match(
+  read(path.join(root, "frontend/src/App/Services/qml_services.cpp")),
+  /singleton<RuntimeTraceStore>\("RuntimeTrace"\)/,
+  "QML reads the trace service as RuntimeTrace.",
 );
 assert.match(
   workspace,

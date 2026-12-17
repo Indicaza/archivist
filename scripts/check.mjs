@@ -35,6 +35,7 @@ const scriptTests = [
   "scripts/test-native-test.mjs",
   "scripts/test-app-launcher.mjs",
   "scripts/test-runtime-paths.mjs",
+  "scripts/test-qml-services.mjs",
   "scripts/test-check.mjs",
   "scripts/test-smoke.mjs",
   "scripts/test-compile-errors.mjs",

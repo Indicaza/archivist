@@ -376,6 +376,8 @@ qt_add_executable(archivist-qt
     src/App/Services/runtime_trace_store.h
     src/App/Services/workspace_state_store.cpp
     src/App/Services/workspace_state_store.h
+    src/App/Services/qml_services.cpp
+    src/App/Services/qml_services.h
     src/App/Services/interface_scale.cpp
     src/App/Services/interface_scale.h
     src/App/Services/live_recorder.cpp
@@ -662,6 +664,15 @@ if(ARCHIVIST_BUILD_TESTS)
     target_link_libraries(core-database-location-test PRIVATE archivist-core Qt6::Test)
     set_target_properties(core-database-location-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-database-location-test COMMAND core-database-location-test)
+
+    # QML tooling metadata matches the registered C++ types (M1 9b).
+    add_test(
+        NAME qml-service-types
+        COMMAND ${CMAKE_COMMAND}
+            -DAPP=$<TARGET_FILE:archivist-qt>
+            -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/qml-tooling/Archivist/Services/plugins.qmltypes
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckQmlTypes.cmake
+    )
 
     qt_add_executable(core-secret-settings-test tests/core_secret_settings_test.cpp)
     target_link_libraries(core-secret-settings-test PRIVATE archivist-core Qt6::Test)
