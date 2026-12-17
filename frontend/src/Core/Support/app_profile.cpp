@@ -49,6 +49,14 @@ bool isolateSettings()
         }
         qputenv("QML_DISK_CACHE_PATH", QFile::encodeName(qmlCache));
     }
+    // So would Qt Quick's graphics pipeline cache (qtpipelinecache-* under
+    // CacheLocation, written with a real GPU or GL context). An explicit
+    // cache file replaces the automatic one.
+    if (qEnvironmentVariableIsEmpty("QSG_RHI_PIPELINE_CACHE_SAVE") && qEnvironmentVariableIsEmpty("QSG_RHI_PIPELINE_CACHE_LOAD")) {
+        const QString pipelineCache = QDir(cacheLocation()).filePath(QStringLiteral("qt-pipeline-cache.bin"));
+        qputenv("QSG_RHI_PIPELINE_CACHE_SAVE", QFile::encodeName(pipelineCache));
+        qputenv("QSG_RHI_PIPELINE_CACHE_LOAD", QFile::encodeName(pipelineCache));
+    }
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDir);
     QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, settingsDir);

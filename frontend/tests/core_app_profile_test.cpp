@@ -19,6 +19,8 @@ private slots:
         qunsetenv("ARCHIVIST_PROFILE_DIR");
         qunsetenv("ARCHIVIST_DB_PATH");
         qunsetenv("QML_DISK_CACHE_PATH");
+        qunsetenv("QSG_RHI_PIPELINE_CACHE_SAVE");
+        qunsetenv("QSG_RHI_PIPELINE_CACHE_LOAD");
     }
 
     void inactiveWithoutTheVariable()
@@ -44,11 +46,14 @@ private slots:
         QVERIFY(!AppProfile::contains(dir.path() + QStringLiteral("-sibling/archivist.db")));
 
         qunsetenv("QML_DISK_CACHE_PATH");
+        qunsetenv("QSG_RHI_PIPELINE_CACHE_SAVE");
+        qunsetenv("QSG_RHI_PIPELINE_CACHE_LOAD");
         QVERIFY(AppProfile::isolateSettings());
         // Caches, the QML disk cache included, stay in the profile too.
         QVERIFY(AppProfile::contains(AppProfile::cacheLocation()));
         QVERIFY2(AppProfile::contains(qEnvironmentVariable("QML_DISK_CACHE_PATH")), qPrintable(qEnvironmentVariable("QML_DISK_CACHE_PATH")));
         QVERIFY(QFileInfo(qEnvironmentVariable("QML_DISK_CACHE_PATH")).isDir());
+        QVERIFY(AppProfile::contains(qEnvironmentVariable("QSG_RHI_PIPELINE_CACHE_SAVE")));
         QSettings settings;
         settings.setValue(QStringLiteral("lab/check"), 1);
         settings.sync();

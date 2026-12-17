@@ -298,6 +298,7 @@ QVariantMap UiLab::isolation() const
         check(QStringLiteral("appData"), AppProfile::dataLocation()),
         check(QStringLiteral("cache"), AppProfile::cacheLocation()),
         check(QStringLiteral("qmlCache"), qEnvironmentVariable("QML_DISK_CACHE_PATH")),
+        check(QStringLiteral("pipelineCache"), qEnvironmentVariable("QSG_RHI_PIPELINE_CACHE_SAVE")),
     };
     bool ok = AppProfile::active();
     for (const QVariant &entry : checks) {
