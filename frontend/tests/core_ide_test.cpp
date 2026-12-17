@@ -260,6 +260,37 @@ private:
         definition.executableCandidates = candidates;
         return definition;
     }
+
+    // One line of terminal input as the page sends it. ConPTY expects the
+    // Enter key as a carriage return; a Unix pty takes a newline.
+    static QByteArray typed(const QString &line)
+    {
+#ifdef Q_OS_WIN
+        const QString ending = QStringLiteral("\r");
+#else
+        const QString ending = QStringLiteral("\n");
+#endif
+        return QJsonDocument(QJsonObject{{QStringLiteral("type"), QStringLiteral("input")},
+                                         {QStringLiteral("data"), line + ending}})
+            .toJson(QJsonDocument::Compact);
+    }
+
+    // The same checks in each platform's default shell (PowerShell on
+    // Windows, bash elsewhere). Each prints its marker only once the shell
+    // has evaluated the arithmetic, so the echoed input never matches.
+#ifdef Q_OS_WIN
+    static constexpr auto answer42 = "Write-Output \"archivist-$(40+2)\"";
+    static constexpr auto sizeAndMarker =
+        "$s=$Host.UI.RawUI.WindowSize; Write-Output \"$($s.Height) $($s.Width) marker-$(6*7)\"";
+    static constexpr auto longCommand = "Start-Sleep -Seconds 30";
+    static constexpr auto afterInterrupt = "Write-Output \"after-$(1+1)\"";
+#else
+    static constexpr auto answer42 = "echo archivist-$((40+2))";
+    static constexpr auto sizeAndMarker = "stty size; echo marker-$((6*7))";
+    static constexpr auto longCommand = "sleep 30";
+    static constexpr auto afterInterrupt = "echo after-$((1+1))";
+#endif
+
     QString m_collectionId = QStringLiteral("11111111-2222-4333-8444-555555555555");
 
     QByteArray origin(const IdeServer &server) const
@@ -310,7 +341,9 @@ private slots:
         m_marksman = m_toolBin + QStringLiteral("/marksman") + QLatin1String(exe);
         QVERIFY(installEcho(m_marksman));
         qputenv("PATH", (QDir::toNativeSeparators(m_toolBin) + QDir::listSeparator() + qEnvironmentVariable("PATH")).toUtf8());
+#ifndef Q_OS_WIN
         qputenv("SHELL", "/bin/bash");
+#endif
 
         m_databasePath = m_directory.filePath(QStringLiteral("archivist.db"));
         CoreDatabase database;
@@ -607,7 +640,7 @@ private slots:
                 transcript += socket.until([](const QByteArray &all) { return all.contains("\"ready\""); });
                 socket.send(R"({"type":"ping","sentAt":42})");
                 transcript += socket.until([](const QByteArray &all) { return all.contains("pong"); });
-                socket.send(R"({"type":"input","data":"echo archivist-$((40+2))\n"})");
+                socket.send(typed(QString::fromLatin1(answer42)));
                 transcript += socket.until([](const QByteArray &all) { return all.contains("archivist-42"); });
                 socket.send(R"({"type":"kill"})");
                 transcript += socket.until([](const QByteArray &all) { return all.contains("\"exit\""); });
@@ -627,8 +660,8 @@ private slots:
         QVERIFY2(transcript.contains("\"exit\""), transcript.constData());
     }
 
-#ifndef Q_OS_WIN
-    // M1 4e: what the transport split must keep working on macOS and Linux.
+    // M1 4e/4f: shell interaction through the platform transport (forkpty
+    // on macOS and Linux, ConPTY on Windows).
     void terminalResizesReconnectsInterruptsAndExits()
     {
         IdeServer server;
@@ -647,7 +680,7 @@ private slots:
                 if (socket.open(port, target, origin)) {
                     first += socket.until([](const QByteArray &all) { return all.contains("\"ready\""); });
                     socket.send(R"({"type":"resize","cols":91,"rows":17})");
-                    socket.send(R"({"type":"input","data":"stty size; echo marker-$((6*7))\n"})");
+                    socket.send(typed(QString::fromLatin1(sizeAndMarker)));
                     first += socket.until([](const QByteArray &all) { return all.contains("marker-42"); });
                 }
             } // the page closes; the shell keeps running
@@ -657,12 +690,12 @@ private slots:
                 // Reconnecting replays the scrollback.
                 second += socket.until([](const QByteArray &all) { return all.contains("marker-42"); });
                 // Ctrl+C stops a running command and the shell carries on.
-                socket.send(R"({"type":"input","data":"sleep 30\n"})");
+                socket.send(typed(QString::fromLatin1(longCommand)));
                 QThread::msleep(300);
                 socket.send(R"({"type":"input","data":"\u0003"})");
-                socket.send(R"({"type":"input","data":"echo after-$((1+1))\n"})");
+                socket.send(typed(QString::fromLatin1(afterInterrupt)));
                 second += socket.until([](const QByteArray &all) { return all.contains("after-2"); });
-                socket.send(R"({"type":"input","data":"exit 3\n"})");
+                socket.send(typed(QStringLiteral("exit 3")));
                 second += socket.until([](const QByteArray &all) { return all.contains("\"exit\""); });
             }
 
@@ -677,7 +710,6 @@ private slots:
         QVERIFY2(second.contains("after-2"), second.constData());
         QVERIFY2(second.contains("\"exitCode\":3"), second.constData());
     }
-#endif
 
     void findsALanguageServerOnPathInAFolderWithSpaces()
     {

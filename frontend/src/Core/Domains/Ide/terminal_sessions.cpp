@@ -18,6 +18,7 @@
 #include <QProcessEnvironment>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QStandardPaths>
 
 #include <QDebug>
 
@@ -266,6 +267,16 @@ PreparedShell prepareShell(const QString &stateRoot, const Context &context, con
 
     environment.insert(QStringLiteral("HISTFILE"), historyPath);
     environment.insert(QStringLiteral("ARCHIVIST_TERMINAL_HISTORY"), historyPath);
+
+    // Windows shells have no login mode; PowerShell keeps its own history.
+    if (shellName == QStringLiteral("pwsh.exe") || shellName == QStringLiteral("powershell.exe")) {
+        return {{QStringLiteral("-NoLogo")}, flatten(environment)};
+    }
+
+    if (shellName == QStringLiteral("cmd.exe")) {
+        return {{}, flatten(environment)};
+    }
+
     return {{QStringLiteral("-l")}, flatten(environment)};
 }
 }
@@ -533,6 +544,24 @@ TerminalSessionManager::~TerminalSessionManager()
 
 QString TerminalSessionManager::resolveShell()
 {
+#ifdef Q_OS_WIN
+    // PowerShell 7 if installed, else Windows PowerShell, else cmd.exe.
+    const QString pwsh = QStandardPaths::findExecutable(QStringLiteral("pwsh.exe"));
+
+    if (!pwsh.isEmpty()) {
+        return pwsh;
+    }
+
+    const QString windowsPowerShell = QDir(qEnvironmentVariable("SystemRoot", QStringLiteral("C:/Windows")))
+                                          .filePath(QStringLiteral("System32/WindowsPowerShell/v1.0/powershell.exe"));
+
+    if (QFileInfo::exists(windowsPowerShell)) {
+        return QDir::cleanPath(windowsPowerShell);
+    }
+
+    const QString commandProcessor = qEnvironmentVariable("ComSpec");
+    return commandProcessor.isEmpty() ? QStringLiteral("C:/Windows/System32/cmd.exe") : QDir::fromNativeSeparators(commandProcessor);
+#else
     const QString configured = qEnvironmentVariable("SHELL");
 
     if (!configured.isEmpty() && QFileInfo(configured).isAbsolute() && QFileInfo::exists(configured)) {
@@ -540,6 +569,7 @@ QString TerminalSessionManager::resolveShell()
     }
 
     return QFileInfo::exists(QStringLiteral("/bin/zsh")) ? QStringLiteral("/bin/zsh") : QStringLiteral("/bin/bash");
+#endif
 }
 
 TerminalSession *TerminalSessionManager::getOrCreate(CoreDatabase &database, const IdeTerminals::Context &context)
