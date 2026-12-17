@@ -1,0 +1,198 @@
+{
+  "description": "Frozen bytes of every shipped migration (M1 6a). A shipped migration never changes; add new versions after these.",
+  "latestVersion": 24,
+  "migrations": [
+    {
+      "version": 1,
+      "file": "0001.sql",
+      "bytes": 1505,
+      "sha256": "8a58d6b47816da62532f91865c3f8219028c7facf99c83734d82414965d0d273",
+      "foreignKeysDisabled": false,
+      "checkForeignKeys": false
+    },
+    {
+      "version": 2,
+      "file": "0002.sql",
+      "bytes": 242,
+      "sha256": "542997dd095662f2dfcfa9a618fa721ae7f30a1c8b76e729481305f5836f3580",
+      "foreignKeysDisabled": false,
+      "checkForeignKeys": false
+    },
+    {
+      "version": 3,
+      "file": "0003.sql",
+      "bytes": 873,
+      "sha256": "ef93e26fc9715b9be442f16f615f0337c1e3569c3306a7c339e2ecb6ca97743a",
+      "foreignKeysDisabled": false,
+      "checkForeignKeys": false
+    },
+    {
+      "version": 4,
+      "file": "0004.sql",
+      "bytes": 277,
+      "sha256": "ae7205819bfc6dd2b90440b8bb7101c0d4b2bba1c14c19f0a3441fa1afa73c85",
+      "foreignKeysDisabled": false,
+      "checkForeignKeys": false
+    },
+    {
+      "version": 5,
+      "file": "0005.sql",
+      "bytes": 230,
+      "sha256": "41ee516a404291b7ac7ad5076501594874534544ccb99f69a960047fdf840e4c",
+      "foreignKeysDisabled": false,
+      "checkForeignKeys": false
+    },
+    {
+      "version": 6,
+      "file": "0006.sql",
+      "bytes": 466,
+      "sha256": "d6660b82c0a7d02a8dd71dcfc997026411a68b528da1748f622c6ffe5554a11f",
+      "foreignKeysDisabled": false,
+      "checkForeignKeys": false
+    },
+    {
+      "version": 7,
+      "file": "0007.sql",
+      "bytes": 1454,
+      "sha256": "5d21996faba0734313f1f11a38be0cf46d2c8a3939d268444cd3fdf4b0b43e81",
+      "foreignKeysDisabled": false,
+      "checkForeignKeys": false
+    },
+    {
+      "version": 8,
+      "file": "0008.sql",
+      "bytes": 3361,
+      "sha256": "8112b8de5bfb52cddd41a22862d1ec837a7cd6652c6ac7dc5179a1e7242db8b4",
+      "foreignKeysDisabled": false,
+      "checkForeignKeys": false
+    },
+    {
+      "version": 9,
+      "file": "0009.sql",
+      "bytes": 2196,
+      "sha256": "65541083995ae2288472980e63d16b1ff684fb6819ef3aba2bc7262eeccb4ede",
+      "foreignKeysDisabled": false,
+      "checkForeignKeys": false
+    },
+    {
+      "version": 10,
+      "file": "0010.sql",
+      "bytes": 629,
+      "sha256": "fb5e5ebd52d7f15f9e1d080a15a1087407fb6de34e081387a7b00ef4d02cc1e3",
+      "foreignKeysDisabled": false,
+      "checkForeignKeys": false
+    },
+    {
+      "version": 11,
+      "file": "0011.sql",
+      "bytes": 659,
+      "sha256": "f3fc7be74c82c35a3c27884e654280bbffd79c8e78467e8c98ef3342243a9d70",
+      "foreignKeysDisabled": false,
+      "checkForeignKeys": false
+    },
+    {
+      "version": 12,
+      "file": "0012.sql",
+      "bytes": 838,
+      "sha256": "b71d31fefa7b96179526c0686cd2485092d41e0dda7198e9f3105334bac28fde",
+      "foreignKeysDisabled": false,
+      "checkForeignKeys": false
+    },
+    {
+      "version": 13,
+      "file": "0013.sql",
+      "bytes": 3279,
+      "sha256": "935c63eb331f2655782c817fca47861dda8d594beb9b8feb0324a20581b97be1",
+      "foreignKeysDisabled": false,
+      "checkForeignKeys": false
+    },
+    {
+      "version": 14,
+      "file": "0014.sql",
+      "bytes": 3292,
+      "sha256": "3b9269c3bdfea997f2589c08626ef61b07c38e70a78b9067decfb311c6f361de",
+      "foreignKeysDisabled": false,
+      "checkForeignKeys": false
+    },
+    {
+      "version": 15,
+      "file": "0015.sql",
+      "bytes": 815,
+      "sha256": "91753ff9a649a2ae2d236da313fd8308f79285b34df323a8686effcdad768431",
+      "foreignKeysDisabled": false,
+      "checkForeignKeys": false
+    },
+    {
+      "version": 16,
+      "file": "0016.sql",
+      "bytes": 2750,
+      "sha256": "e67fe0cdccf6127950f2d92f0821403017ac593d135bbbf657bb2eb03ce9d8ec",
+      "foreignKeysDisabled": true,
+      "checkForeignKeys": true
+    },
+    {
+      "version": 17,
+      "file": "0017.sql",
+      "bytes": 2104,
+      "sha256": "630fcccf169fa5e48c421e6e930c17c94330be57d3020ba8d75e875553c26533",
+      "foreignKeysDisabled": false,
+      "checkForeignKeys": false
+    },
+    {
+      "version": 18,
+      "file": "0018.sql",
+      "bytes": 1287,
+      "sha256": "6df25950361758c9efcc9248e54530a4c21675874877b20c008e0f13d0c5a823",
+      "foreignKeysDisabled": false,
+      "checkForeignKeys": false
+    },
+    {
+      "version": 19,
+      "file": "0019.sql",
+      "bytes": 2374,
+      "sha256": "b98d3c63997233b2c712ef91962d946753db6aa04f2458e5447636ad9f8708b8",
+      "foreignKeysDisabled": false,
+      "checkForeignKeys": false
+    },
+    {
+      "version": 20,
+      "file": "0020.sql",
+      "bytes": 238,
+      "sha256": "f0237a811433eb612db371c7237efed8a537dc482009604acd5d03af73750091",
+      "foreignKeysDisabled": false,
+      "checkForeignKeys": false
+    },
+    {
+      "version": 21,
+      "file": "0021.sql",
+      "bytes": 2390,
+      "sha256": "2560391da8ce36b3dd9f0e350700d67d92ed14a30864190541b9bc6681ec8176",
+      "foreignKeysDisabled": false,
+      "checkForeignKeys": false
+    },
+    {
+      "version": 22,
+      "file": "0022.sql",
+      "bytes": 4035,
+      "sha256": "50855a6d312100782112a8dc6b9f0a5b234968b22b2be77928c8246de6b0ef60",
+      "foreignKeysDisabled": false,
+      "checkForeignKeys": false
+    },
+    {
+      "version": 23,
+      "file": "0023.sql",
+      "bytes": 11577,
+      "sha256": "b1c5d39f1b94115929bf9d9d495f3fc1e6b31f91bb7608d4a4beb5161b46b0f5",
+      "foreignKeysDisabled": false,
+      "checkForeignKeys": false
+    },
+    {
+      "version": 24,
+      "file": "0024.sql",
+      "bytes": 7525,
+      "sha256": "4e259b2c1759fb429e7e75c4fb593a521dc7dcdc226a443f373596ddb46e2fcb",
+      "foreignKeysDisabled": false,
+      "checkForeignKeys": false
+    }
+  ]
+}
