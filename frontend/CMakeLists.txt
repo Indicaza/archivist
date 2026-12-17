@@ -378,6 +378,8 @@ qt_add_executable(archivist-qt
     src/App/Services/workspace_state_store.h
     src/App/Services/interface_scale.cpp
     src/App/Services/interface_scale.h
+    src/App/Services/library_updates.cpp
+    src/App/Services/library_updates.h
     src/App/Services/live_recorder.cpp
     src/App/Services/live_recorder.h
     src/App/Services/ui_lab.cpp
@@ -822,6 +824,24 @@ if(ARCHIVIST_BUILD_TESTS)
     target_link_libraries(core-ai-runtime-test PRIVATE archivist-core Qt6::Network Qt6::Test)
     set_target_properties(core-ai-runtime-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-ai-runtime-test COMMAND core-ai-runtime-test)
+
+    # Scans, saves, moves, renames and AI edits each update derived state once (M1 10d).
+    qt_add_executable(library-updates-test
+        tests/library_updates_test.cpp
+        src/App/Services/library_updates.cpp
+        src/App/Services/library_updates.h
+        src/App/Domains/Library/library_store.cpp
+        src/App/Domains/Library/library_store.h
+        src/App/Domains/Chat/chat_store.cpp
+        src/App/Domains/Chat/chat_store.h
+        src/App/Domains/Chat/chat_message_model.cpp
+        src/App/Domains/Chat/chat_message_model.h
+    )
+    target_include_directories(library-updates-test PRIVATE src)
+    target_link_libraries(library-updates-test PRIVATE archivist-core Qt6::Gui Qt6::Network Qt6::Test)
+    set_target_properties(library-updates-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME library-updates-test COMMAND library-updates-test)
+    set_tests_properties(library-updates-test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
 
     # ChatStore over the real core and AI runtime with a fake provider (M1 9d).
     qt_add_executable(chat-store-runs-test
