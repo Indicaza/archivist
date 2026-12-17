@@ -41,8 +41,12 @@ if (mode === "hang") {
 } else {
   const server = http.createServer((request, response) => {
     if (request.url === "/api/health") {
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end(JSON.stringify({ ok: true, app: "Archivist IDE host" }));
+      // busy-start: the real host shares the GUI thread, which is still
+      // loading the window when the first request arrives.
+      setTimeout(() => {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ ok: true, app: "Archivist IDE host" }));
+      }, mode === "busy-start" ? 6000 : 0);
     } else if (request.url === "/ide/" && mode !== "no-bundle") {
       response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
       response.end('<!doctype html><html><head><script type="module" src="/ide/assets/index-AbCd1234.js"></script><link rel="modulepreload" href="/ide/assets/monaco-Zz99Yy88.js"></head><body>IDE</body></html>');

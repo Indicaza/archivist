@@ -220,8 +220,11 @@ function httpGet(url, timeoutMs, maxChars = 65536) {
 }
 
 // The IDE host: its health endpoint and the web bundle's entry page.
-export async function probeIde(baseUrl, { timeoutMs = 5000 } = {}) {
-  const health = await httpGet(new URL("/api/health", baseUrl), timeoutMs);
+// The host answers on the GUI thread, and its address is logged before the
+// window has loaded, so the first request may wait for startup to finish:
+// it gets the whole ready timeout (startupTimeoutMs), the rest timeoutMs.
+export async function probeIde(baseUrl, { timeoutMs = 5000, startupTimeoutMs = timeoutMs } = {}) {
+  const health = await httpGet(new URL("/api/health", baseUrl), startupTimeoutMs);
   let healthOk = false;
   try {
     healthOk = health.status === 200 && JSON.parse(health.body).ok === true;
@@ -544,7 +547,7 @@ export async function runSmoke({
         result.ideUrl = match[1];
         probe = (async () => {
           try {
-            result.ide = await probeIde(match[1]);
+            result.ide = await probeIde(match[1], { startupTimeoutMs: readyTimeoutMs });
             if (terminal) {
               const libraryId = await waitForLibrary(databasePath(profileDir));
               result.terminal = libraryId

@@ -145,6 +145,13 @@ test("a start that hangs is stopped within the ready timeout", async (t) => {
   assert.match(formatResult(result), /never logged its address/);
 });
 
+test("an IDE host that answers only once startup finishes still passes", async (t) => {
+  const box = sandbox(t);
+  const result = await runSmoke({ ...box.options, env: environment({ FAKE_SMOKE_MODE: "busy-start" }) });
+  assert.equal(byName(result)["IDE host answered"].ok, true, byName(result)["IDE host answered"].detail);
+  assert.equal(result.ok, true, formatResult(result));
+});
+
 test("a missing IDE bundle points at the build", async (t) => {
   const box = sandbox(t);
   const result = await runSmoke({ ...box.options, env: environment({ FAKE_SMOKE_MODE: "no-bundle" }) });
