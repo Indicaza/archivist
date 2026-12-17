@@ -303,7 +303,13 @@ private:
         }
 
         if (path == QStringLiteral("/api/health") && get) {
-            respondJson(200, {{QStringLiteral("ok"), true}, {QStringLiteral("app"), QStringLiteral("Archivist IDE host")}});
+            // The pid lets scripts/ide-instance.mjs tell this checkout's app
+            // from another one on the same machine.
+            respondJson(200, {
+                {QStringLiteral("ok"), true},
+                {QStringLiteral("app"), QStringLiteral("Archivist IDE host")},
+                {QStringLiteral("pid"), static_cast<double>(QCoreApplication::applicationPid())},
+            });
             return;
         }
 
