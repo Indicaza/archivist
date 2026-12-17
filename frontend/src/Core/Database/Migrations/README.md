@@ -28,4 +28,4 @@ Before opening the database for writing, the app checks this manifest (valid JSO
 
 ## The old backend
 
-`backend/src/database/migrations.ts` is frozen at version 24 and kept only until the backend is removed (M1 7c and 7d). `node scripts/core-migrations.mjs --check`, after `npm run build -w backend`, still confirms that versions 1 to 24 here match it. It no longer writes files and is not part of `check:fast`.
+Versions 1 to 24 were generated from the old server's `backend/src/database/migrations.ts`, which is why their first line names it and `scripts/core-migrations.mjs`. Both were removed in M1 7d, after a final comparison confirmed that versions 1 to 24 here match the old source exactly. To read them, see [docs/legacy-backend.md](../../../../../docs/legacy-backend.md).

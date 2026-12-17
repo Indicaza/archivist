@@ -1,5 +1,7 @@
 #include <QCoreApplication>
 #include <QDebug>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QFileInfo>
 #include <QDir>
 #include <QUrl>
@@ -14,6 +16,7 @@
 #include <QVariantMap>
 #include <QtEnvironmentVariables>
 #include <atomic>
+#include <cstdio>
 #include <memory>
 #include <qqml.h>
 
@@ -39,6 +42,7 @@
 #include "App/Services/interface_scale.h"
 #include "App/Services/live_recorder.h"
 #include "App/Services/ui_lab.h"
+#include "Core/Support/database_location.h"
 #include "App/Services/web_engine_bootstrap.h"
 #if defined(Q_OS_MACOS)
 #include "App/Services/ui_lab_mac.h"
@@ -102,8 +106,37 @@ private:
     std::atomic<int> m_redirects {0};
 };
 
+static void setApplicationIdentity()
+{
+    QCoreApplication::setApplicationName("Archivist");
+    QCoreApplication::setApplicationVersion("0.1.0");
+    QCoreApplication::setOrganizationName("Archivist");
+    QCoreApplication::setOrganizationDomain("archivist.local");
+}
+
+// `archivist-qt --database-location` prints which database this build would
+// open, and why, as JSON, then exits without opening it or showing a window.
+static bool databaseLocationRequested(int argc, char *argv[])
+{
+    for (int index = 1; index < argc; ++index) {
+        if (qstrcmp(argv[index], "--database-location") == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 int main(int argc, char *argv[])
 {
+    if (databaseLocationRequested(argc, argv)) {
+        QCoreApplication app(argc, argv);
+        setApplicationIdentity();
+        const DatabaseLocation location = DatabaseLocations::resolve(DatabaseLocations::current());
+        const QByteArray json = QJsonDocument(QJsonObject::fromVariantMap(location.toMap())).toJson(QJsonDocument::Indented);
+        fputs(json.constData(), stdout);
+        return 0;
+    }
+
     // Startup stages are timed on the Observatory clock. They are reported
     // only when something collects events from the start (the UI Lab);
     // time before main() is not measured.
@@ -117,10 +150,7 @@ int main(int argc, char *argv[])
 #endif
     const qint64 appNs = LiveEvents::nowNs();
 
-    QCoreApplication::setApplicationName("Archivist");
-    QCoreApplication::setApplicationVersion("0.1.0");
-    QCoreApplication::setOrganizationName("Archivist");
-    QCoreApplication::setOrganizationDomain("archivist.local");
+    setApplicationIdentity();
 
     QQuickStyle::setStyle("Basic");
 
@@ -153,12 +183,16 @@ int main(int argc, char *argv[])
     CoreRuntime coreRuntime;
 
     const qint64 coreNs = LiveEvents::nowNs();
-    const bool coreStarted = coreRuntime.start(CoreRuntime::defaultDatabasePath());
+    const DatabaseLocation databaseLocation = DatabaseLocations::resolve(DatabaseLocations::current());
+    if (!databaseLocation.notice.isEmpty()) {
+        qWarning().noquote() << "[Core]" << databaseLocation.notice;
+    }
+    const bool coreStarted = coreRuntime.start(databaseLocation.path);
     // Opening the database and running its migrations.
     LiveEvents::span(QStringLiteral("startup"), QStringLiteral("core-runtime"), coreNs, LiveEvents::nowNs(), coreStarted ? 1 : 0,
                      {{QStringLiteral("schema"), coreRuntime.schemaVersion()}});
     if (coreStarted) {
-        qInfo().noquote() << "[Core]" << coreRuntime.databasePath()
+        qInfo().noquote() << "[Core]" << coreRuntime.databasePath() << "(" + databaseLocation.source + ")"
                           << "· schema v" + QString::number(coreRuntime.schemaVersion());
     } else {
         qWarning().noquote() << "[Core] Native data layer unavailable:"

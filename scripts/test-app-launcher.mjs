@@ -104,12 +104,12 @@ describe("app launcher", { skip: posix ? false : "the stand-in app is a POSIX sc
     const state = readState(checkout);
     assert.deepEqual(state.argv, ["--flag", "value with spaces"]);
     assert.equal(fs.realpathSync(state.cwd), fs.realpathSync(checkout.root));
-    assert.ok(fs.readFileSync(path.join(checkout.root, "backend/data/runtime/logs/frontend.log"), "utf8").includes("fake app ready"));
+    assert.ok(fs.readFileSync(path.join(checkout.root, "runtime/logs/frontend.log"), "utf8").includes("fake app ready"));
 
     run.child.kill("SIGINT");
     assert.equal(await run.exited, 130, run.output());
     assert.ok(await waitFor(() => !alive(state.pid) && !alive(state.helper)), "app and its child stopped");
-    assert.equal(fs.existsSync(path.join(checkout.root, "backend/data/runtime/qt-dev-frontend.pid")), false);
+    assert.equal(fs.existsSync(path.join(checkout.root, "runtime/qt-dev-frontend.pid")), false);
   });
 
   test("a failing app's exit code and log are reported", async () => {
@@ -159,11 +159,12 @@ describe("app launcher", { skip: posix ? false : "the stand-in app is a POSIX sc
     await other.exited;
   });
 
-  test("stop leaves an unrelated process that reused the recorded PID alone", async () => {
-    const checkout = makeCheckout("stale");
+  for (const [where, folder] of [["runtime folder", "runtime"], ["pre-7e folder", "backend/data/runtime"]]) {
+  test(`stop leaves an unrelated process that reused a PID recorded in the ${where} alone`, async () => {
+    const checkout = makeCheckout(`stale-${folder.replaceAll("/", "-")}`);
     const unrelated = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
     children.push(unrelated.pid);
-    const runtime = path.join(checkout.root, "backend/data/runtime");
+    const runtime = path.join(checkout.root, folder);
     fs.mkdirSync(runtime, { recursive: true });
     fs.writeFileSync(path.join(runtime, "qt-dev-frontend.pid"), `${unrelated.pid}\n`);
 
@@ -171,6 +172,8 @@ describe("app launcher", { skip: posix ? false : "the stand-in app is a POSIX sc
     assert.equal(stop.status, 0);
     assert.match(stop.stdout, new RegExp(`Leaving process ${unrelated.pid} alone`));
     assert.ok(alive(unrelated.pid));
+    assert.equal(fs.existsSync(path.join(runtime, "qt-dev-frontend.pid")), false);
     unrelated.kill("SIGKILL");
   });
+  }
 });

@@ -521,7 +521,7 @@ The Workspace store already logs minimize, restore and publish timings when
 ```bash
 QT_LOGGING_RULES="archivist.wells.timing=true" npm run dev
 # minimize and restore some panels, then quit
-npm run observatory -- ingest-runtime backend/data/runtime/logs/frontend.log
+npm run observatory -- ingest-runtime runtime/logs/frontend.log
 npm run observatory -- ingest-runtime <log> --label wells --build-run <runId>
 ```
 

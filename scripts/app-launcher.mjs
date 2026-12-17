@@ -6,13 +6,13 @@
 //   node scripts/app-launcher.mjs stop                                npm run dev:stop
 //   node scripts/app-launcher.mjs path                                print the executable
 //
-// The app's output goes to the terminal and to
-// backend/data/runtime/logs/frontend.log. Ctrl+C (or closing the terminal)
+// The app's output goes to the terminal and to runtime/logs/frontend.log
+// (see scripts/runtime-paths.mjs). Ctrl+C (or closing the terminal)
 // stops the app and everything it started, then the launcher exits with
 // 130; otherwise it exits with the app's own exit code.
 //
 // Ownership: each launch records its PID and executable in
-// backend/data/runtime/qt-dev-frontend.pid (+ .json). `stop` and the
+// runtime/qt-dev-frontend.pid (+ .json). `stop` and the
 // pre-launch cleanup only terminate that recorded process, and only if it
 // is still running this checkout's executable, so another checkout or an
 // unrelated process that reused the PID stays alive.
@@ -21,19 +21,28 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveConfiguration } from "./native-config.mjs";
+import { legacyRuntimeDirectory, runtimeDirectory } from "./runtime-paths.mjs";
 
 const scriptPath = fileURLToPath(import.meta.url);
 const defaultRoot = path.resolve(path.dirname(scriptPath), "..");
 const windows = process.platform === "win32";
 
-export function runtimePaths(root) {
-  const runtime = path.join(root, "backend", "data", "runtime");
+function pathsIn(runtime) {
   return {
     runtime,
     log: path.join(runtime, "logs", "frontend.log"),
     pidFile: path.join(runtime, "qt-dev-frontend.pid"),
     recordFile: path.join(runtime, "qt-dev-frontend.json"),
   };
+}
+
+export function runtimePaths(root, env = process.env) {
+  return pathsIn(runtimeDirectory(root, env));
+}
+
+// Where a launcher from before M1 7e recorded its instance.
+export function legacyRuntimePaths(root) {
+  return pathsIn(legacyRuntimeDirectory(root));
 }
 
 // Every place a debug build can put the app: the macOS bundle, a Linux
@@ -189,29 +198,36 @@ export async function terminate(pid, { graceMilliseconds = 4000 } = {}) {
 }
 
 // Stops the instance this checkout recorded, if it is still ours.
+// An instance a launcher from before M1 7e recorded is stopped the same way.
 export async function stopOwned(root, { executable, log = console.log } = {}) {
-  const paths = runtimePaths(root);
-  const record = readRecord(paths);
-  if (!record) {
-    log("No Archivist instance launched from this checkout is running.");
-    return false;
-  }
-  const expected = record.executable || executable || resolveAppExecutable(root);
-  if (!isAlive(record.pid)) {
+  let stopped = false;
+  let noted = false;
+  for (const paths of [runtimePaths(root), legacyRuntimePaths(root)]) {
+    const record = readRecord(paths);
+    if (!record) {
+      continue;
+    }
+    const expected = record.executable || executable || resolveAppExecutable(root);
+    if (!isAlive(record.pid)) {
+      clearRecord(paths, record.pid);
+      continue;
+    }
+    if (!expected || !runsExecutable(record.pid, expected)) {
+      clearRecord(paths, record.pid);
+      log(`Leaving process ${record.pid} alone: it is not this checkout's Archivist.`);
+      noted = true;
+      continue;
+    }
+    log(`Stopping Archivist (${record.pid})...`);
+    await terminate(record.pid);
     clearRecord(paths, record.pid);
+    log("Archivist stopped.");
+    stopped = true;
+  }
+  if (!stopped && !noted) {
     log("No Archivist instance launched from this checkout is running.");
-    return false;
   }
-  if (!expected || !runsExecutable(record.pid, expected)) {
-    clearRecord(paths, record.pid);
-    log(`Leaving process ${record.pid} alone: it is not this checkout's Archivist.`);
-    return false;
-  }
-  log(`Stopping Archivist (${record.pid})...`);
-  await terminate(record.pid);
-  clearRecord(paths, record.pid);
-  log("Archivist stopped.");
-  return true;
+  return stopped;
 }
 
 function runStep(command, args, root) {

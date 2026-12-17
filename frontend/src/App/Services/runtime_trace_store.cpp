@@ -1,5 +1,7 @@
 #include "runtime_trace_store.h"
 
+#include "Core/Support/app_profile.h"
+
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -19,9 +21,7 @@ QString configuredTracePath()
         return configured;
     }
 
-    return QDir(QDir::currentPath()).filePath(
-        "backend/data/runtime/logs/runtime-trace.jsonl"
-    );
+    return QDir(AppProfile::runtimeLocation()).filePath(QStringLiteral("logs/runtime-trace.jsonl"));
 }
 }
 

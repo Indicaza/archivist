@@ -6,12 +6,13 @@ BACKEND_PORT="3333"
 BUILD_DIR="$ROOT/build/frontend-debug"
 APP_BINARY="$BUILD_DIR/archivist-qt.app/Contents/MacOS/archivist-qt"
 PLAIN_BINARY="$BUILD_DIR/archivist-qt"
-RUNTIME_DIR="$ROOT/backend/data/runtime"
-LOG_DIR="$RUNTIME_DIR/logs"
+# shellcheck source=scripts/runtime-paths.sh
+source "$ROOT/scripts/runtime-paths.sh"
 BACKEND_LOG="$LOG_DIR/backend.log"
 FRONTEND_LOG="$LOG_DIR/frontend.log"
-PID_FILE="$RUNTIME_DIR/qt-dev-backend.pid"
+PID_FILE="$LEGACY_RUNTIME_DIR/qt-dev-backend.pid"
 FRONTEND_PID_FILE="$RUNTIME_DIR/qt-dev-frontend.pid"
+LEGACY_FRONTEND_PID_FILE="$LEGACY_RUNTIME_DIR/qt-dev-frontend.pid"
 PROCESS_TREE=()
 
 collect_process_tree() {
@@ -118,8 +119,10 @@ for stale_tail_pid in $stale_tail_pids; do
   fi
 done
 
-if [[ -f "$FRONTEND_PID_FILE" ]]; then
-  frontend_pid="$(tr -d '[:space:]' < "$FRONTEND_PID_FILE")"
+# The legacy file is where an app launched before M1 7e recorded itself.
+for pid_file in "$FRONTEND_PID_FILE" "$LEGACY_FRONTEND_PID_FILE"; do
+  [[ -f "$pid_file" ]] || continue
+  frontend_pid="$(tr -d '[:space:]' < "$pid_file")"
 
   if [[ "$frontend_pid" =~ ^[0-9]+$ ]] && kill -0 "$frontend_pid" 2>/dev/null; then
     frontend_command="$(ps -p "$frontend_pid" -o command= 2>/dev/null || true)"
@@ -133,8 +136,8 @@ if [[ -f "$FRONTEND_PID_FILE" ]]; then
     fi
   fi
 
-  rm -f "$FRONTEND_PID_FILE"
-fi
+  rm -f "$pid_file"
+done
 
 # PID files only describe the newest launch. Sweep any older native frontend
 # instances from this exact repository before touching the backend. This avoids

@@ -4,7 +4,9 @@ Start with the [macOS setup](../README.md#run-it-on-macos). Run commands from th
 
 ## What starts when you run the app
 
-`npm run dev` builds the embedded editor and the Qt desktop app as needed, then runs the app in the foreground. Its output goes to the terminal and to `backend/data/runtime/logs/frontend.log`. Ctrl+C stops the app and anything it started. This works the same way on macOS, Linux and Windows. The native app opens SQLite and runs the AI and IDE services in process. You don't need to start an Express server.
+`npm run dev` builds the embedded editor and the Qt desktop app as needed, then runs the app in the foreground. Its output goes to the terminal and to `runtime/logs/frontend.log`. Ctrl+C stops the app and anything it started. This works the same way on macOS, Linux and Windows. The native app opens SQLite and runs the AI and IDE services in process. You don't need to start an Express server.
+
+Logs, the app's PID file and chat traces live in one runtime folder per checkout: `runtime/` at the root of the checkout. Set `ARCHIVIST_RUNTIME_DIR` to put them elsewhere. When `ARCHIVIST_PROFILE_DIR` selects a test profile, they go in that profile's `runtime/` folder instead. `node scripts/runtime-paths.mjs` prints the folder in use, and `npm run dev:logs` (or `dev:logs:follow`) shows the app log. `npm run dev:stop` only stops the app this checkout started, so a second checkout keeps running.
 
 The build expects Node 24, npm 10+, a C++20 compiler, CMake 3.24+, Ninja, SQLite with FTS5, and Qt 6.8+ with Network, PDF, Quick, Quick Controls, Quick Dialogs, WebChannel, and WebEngine Quick. Native tests also need Qt Test. See [CMakeLists.txt](../frontend/CMakeLists.txt) for the exact module names.
 
@@ -37,7 +39,20 @@ Save your work before using the QML watcher. It restarts the app and can reset f
 | Editor and terminal | [Web UI](../frontend/qml/App/Workbench/IdeHost/Web) and [native IDE host](../frontend/src/Core/Domains/Ide) |
 | Database and migrations | [Native database](../frontend/src/Core/Database) and its [migrations](../frontend/src/Core/Database/Migrations/README.md) |
 
-The native core owns the schema; the old server's migrations are frozen at version 24. Preserve existing `backend/data` and `backend/.env` files. The app can use a pre-existing development database there. A fresh checkout normally uses the operating system's app data directory.
+The native core owns the schema; the old server's migrations are frozen at version 24. Preserve existing `backend/data` and `backend/.env` files.
+
+### Which database the app opens
+
+The first match wins ([database_location.h](../frontend/src/Core/Support/database_location.h)):
+
+1. `ARCHIVIST_DB_PATH`, when set.
+2. `archivist.db` inside the test profile, when `ARCHIVIST_PROFILE_DIR` is set. A profile never falls back to your own database.
+3. `backend/data/archivist.db` in this checkout, in a development build, and only if that file already exists. This keeps the database an older setup created there.
+4. `archivist.db` in the operating system's app data folder (`~/Library/Application Support/Archivist/Archivist` on macOS, `~/.local/share/Archivist/Archivist` on Linux, `%APPDATA%\Archivist\Archivist` on Windows). A fresh checkout uses this one.
+
+The app never moves, copies or deletes a database to follow this rule, and never copies keys. When another Archivist database exists that the rule passed over, or `ARCHIVIST_DB_PATH` points outside a test profile, the app log says so at startup. Run `archivist-qt --database-location` (for example `build/frontend-debug/archivist-qt --database-location`, or `…/archivist-qt.app/Contents/MacOS/archivist-qt --database-location` on macOS) to print the choice, the reason and any unused databases, without opening anything.
+
+Settings follow a fixed order too. The OpenAI key comes from `OPENAI_API_KEY` in the environment, then a `.env` file one folder above the database's folder, then the app's saved key. The OpenAI base URL comes from `OPENAI_BASE_URL`, then that `.env` file, then the public API. The local model URL comes from `ARCHIVIST_LOCAL_AI_URL`, then the app's saved URL, then the default. For the checkout database the `.env` file is `backend/.env`; for the other locations it is the folder above the database's folder, which normally has no `.env`. That lookup is older than this rule and is unchanged; `--database-location` shows the file it reads.
 
 ## Check your work
 
@@ -62,7 +77,7 @@ npm run check:pre-pr   # check:fast, then the native build, native tests and the
 11. The cached IDE build
 12. Whitespace checks on your working tree and on the commits since your branch left `origin/main` (use `--base <ref>` for another base)
 
-The command stops at the first failure and shows its last output lines. Any step that changes a tracked file fails. The summary names each skipped step and skipped test with the reason. The full output goes to `backend/data/runtime/logs/check-fast.log` (or `check-pre-pr.log`). Add `-- --follow` to stream it, or `-- --only <name>` to run some steps.
+The command stops at the first failure and shows its last output lines. Any step that changes a tracked file fails. The summary names each skipped step and skipped test with the reason. The full output goes to `runtime/logs/check-fast.log` (or `check-pre-pr.log`). Add `-- --follow` to stream it, or `-- --only <name>` to run some steps.
 
 ### Desktop smoke check
 
@@ -74,7 +89,7 @@ The command stops at the first failure and shows its last output lines. Any step
 4. While the app runs, the harness asks the IDE host for `/api/health` and `/ide/`.
 5. After the app quits, it reads the profile's database and checks that your own profile did not change: `backend/data`, and the app's data, settings and cache folders for your OS.
 
-Each check has a time limit. A failing run names the check that failed, gives a hint for known startup problems (no display, missing WebEngine pieces, a missing IDE bundle, a database error) and shows the end of the app log. The log is kept at `backend/data/runtime/logs/smoke.log`, and the profile is deleted. Add `-- --keep` to keep the profile, `-- --repeat 2` to prove two runs share nothing, or `-- --app <path>` to test another build. On Linux without a display, set `QT_QPA_PLATFORM=offscreen` or use `xvfb-run`.
+Each check has a time limit. A failing run names the check that failed, gives a hint for known startup problems (no display, missing WebEngine pieces, a missing IDE bundle, a database error) and shows the end of the app log. The log is kept at `runtime/logs/smoke.log`, and the profile is deleted. Add `-- --keep` to keep the profile, `-- --repeat 2` to prove two runs share nothing, or `-- --app <path>` to test another build. On Linux without a display, set `QT_QPA_PLATFORM=offscreen` or use `xvfb-run`.
 
 If another copy of Archivist is open while the smoke check runs, it may change your profile and fail the last check. Close it and run again.
 

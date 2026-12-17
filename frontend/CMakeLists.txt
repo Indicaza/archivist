@@ -238,6 +238,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Support/app_assets.h
     src/Core/Support/app_profile.cpp
     src/Core/Support/app_profile.h
+    src/Core/Support/database_location.cpp
+    src/Core/Support/database_location.h
 )
 
 file(GLOB ARCHIVIST_CORE_MIGRATIONS
@@ -653,7 +655,15 @@ if(ARCHIVIST_BUILD_TESTS)
     qt_add_executable(core-app-profile-test tests/core_app_profile_test.cpp)
     target_link_libraries(core-app-profile-test PRIVATE archivist-core Qt6::Test)
     set_target_properties(core-app-profile-test PROPERTIES MACOSX_BUNDLE FALSE)
+    if(ARCHIVIST_USE_REPOSITORY_PATHS)
+        target_compile_definitions(core-app-profile-test PRIVATE ARCHIVIST_TEST_REPOSITORY_ROOT="${ARCHIVIST_REPOSITORY_ROOT}")
+    endif()
     add_test(NAME core-app-profile-test COMMAND core-app-profile-test)
+
+    qt_add_executable(core-database-location-test tests/core_database_location_test.cpp)
+    target_link_libraries(core-database-location-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-database-location-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-database-location-test COMMAND core-database-location-test)
 
     qt_add_executable(core-secret-settings-test tests/core_secret_settings_test.cpp)
     target_link_libraries(core-secret-settings-test PRIVATE archivist-core Qt6::Test)

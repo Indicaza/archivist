@@ -67,13 +67,7 @@ npm run diagnose:language-support
 ./scripts/qt-typography-audit --check
 npm run icons:check
 npm run icons:vendor
-npm run test:chat-agents
-npm run test:collections
-npm run test:ai-tools
-npm run test:ai-tool-loop
-npm run test:ai-edit-proposals
-npm run test:ai-edit-transactions
-npm run test:ai-runtime
+npm run test:native
 node scripts/test-chat-workspace.mjs
 npm run test:library-index
 npm run check:pre-pr
@@ -87,7 +81,7 @@ Before inventing a diagnostic or audit:
 4. Add a reusable script when the same workflow is likely to recur.
 5. Document the new helper in this file.
 
-Avoid giant terminal blocks that flood or truncate output. Context bundles belong at the repository root. Verification scripts should write bounded reports under `backend/data/runtime/logs/`.
+Avoid giant terminal blocks that flood or truncate output. Context bundles belong at the repository root. Verification scripts should write bounded reports under `runtime/logs/`.
 
 For Chat viewport bugs, use the trace harness instead of debugging by feel:
 
@@ -96,7 +90,7 @@ npm run dev:chat-trace
 npm run diagnose:chat-viewport
 ```
 
-Reproduce one bug between those commands, then upload `backend/data/runtime/logs/chat-viewport-diagnostic.txt`. Isolation modes are available only when evidence calls for them:
+Reproduce one bug between those commands, then upload `runtime/logs/chat-viewport-diagnostic.txt`. Isolation modes are available only when evidence calls for them:
 
 ```text
 --chat-no-history
@@ -631,7 +625,7 @@ Existing automated checks:
 npm run check:pre-pr
 ```
 
-The verifier builds the backend once, then runs AI edit proposal, AI edit transaction, AI tools, AI tool-loop, AI runtime, Chat Agent, Collection, and Chat workspace tests before IDE, language-tool, typography, diff-hygiene, and native frontend verification. It stops at the first failure and writes the complete output to `backend/data/runtime/logs/pre-pr.log`.
+The verifier runs the IDE, typography, script, Observatory, Chat workspace, gravity-well and migration checks, then the native build, the native tests and the desktop smoke, and diff hygiene. It no longer builds the old backend: its AI, Chat Agent and Collection tests now live in the native tests (see `docs/legacy-test-map.md`). It stops at the first failure and writes the complete output to `runtime/logs/pre-pr.log`.
 
 The Library-index check builds its own Library in a temporary folder and never reads your database or needs a running backend. It runs the native scan, index and search fixtures (see `docs/legacy-test-map.md`):
 

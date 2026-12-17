@@ -5,17 +5,13 @@ import path from "node:path";
 import process from "node:process";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { legacyRuntimeDirectory, logsDirectory } from "./runtime-paths.mjs";
 
 const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = path.resolve(scriptDirectory, "..");
-const backendLog = path.join(
-  repositoryRoot,
-  "backend/data/runtime/logs/backend.log",
-);
-const frontendLog = path.join(
-  repositoryRoot,
-  "backend/data/runtime/logs/frontend.log",
-);
+// The old server's log, if an older checkout left one.
+const backendLog = path.join(legacyRuntimeDirectory(repositoryRoot), "logs", "backend.log");
+const frontendLog = path.join(logsDirectory(repositoryRoot), "frontend.log");
 
 function parsedArguments() {
   const args = process.argv.slice(2);
@@ -127,7 +123,8 @@ function listFiles(rootPath, maximumDepth = 4) {
 }
 
 async function fetchJson(pathValue) {
-  const port = Number(process.env.PORT || 3333);
+  // The native IDE server (IdeServer::defaultPort) serves these routes.
+  const port = Number(process.env.ARCHIVIST_IDE_PORT || 3334);
   const url = `http://127.0.0.1:${port}${pathValue}`;
 
   try {
