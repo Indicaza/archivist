@@ -7,6 +7,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkAccessManager>
@@ -22,6 +23,18 @@ namespace
 {
 constexpr int maximumRetries = 2;
 constexpr int requestTimeoutMs = 10 * 60 * 1000;
+// Listing models is one small request. A server on this machine answers in
+// milliseconds; when nothing does, Settings should say so quickly instead of
+// waiting out the chat timeout (some systems drop, rather than refuse,
+// connections to a closed local port).
+constexpr int localModelListTimeoutMs = 5 * 1000;
+constexpr int remoteModelListTimeoutMs = 30 * 1000;
+
+bool isLoopbackHost(const QString &host)
+{
+    const QHostAddress address(host);
+    return host.compare(QStringLiteral("localhost"), Qt::CaseInsensitive) == 0 || (!address.isNull() && address.isLoopback());
+}
 
 QString dotEnvValue(const QString &path, const QString &key)
 {
@@ -730,7 +743,8 @@ OpenAIModelList::OpenAIModelList(QNetworkAccessManager *network, AIProvider::Ope
 
 void OpenAIModelList::start()
 {
-    m_reply = m_network->get(requestFor(m_config, QStringLiteral("models")));
+    const int timeoutMs = isLoopbackHost(m_config.baseUrl.host()) ? localModelListTimeoutMs : remoteModelListTimeoutMs;
+    m_reply = m_network->get(AIProvider::jsonRequest(m_config, QStringLiteral("models"), timeoutMs));
     connect(m_reply, &QNetworkReply::finished, this, [this]() {
         QNetworkReply *reply = m_reply;
 
