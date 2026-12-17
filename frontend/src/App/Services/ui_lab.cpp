@@ -14,10 +14,13 @@
 #include <QJsonObject>
 #include <QMouseEvent>
 #include <QMutexLocker>
+#include <QQmlContext>
+#include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QSet>
 #include <QSettings>
 #include <QTimer>
 #include <QtEnvironmentVariables>
@@ -480,6 +483,72 @@ bool UiLab::seedChats(const QVariantMap &spec)
         },
         "ui-lab.seed-chats");
     return true;
+}
+
+namespace
+{
+bool isAnimation(const QObject *object)
+{
+    for (const QMetaObject *type = object->metaObject(); type; type = type->superClass()) {
+        if (qstrcmp(type->className(), "QQuickAbstractAnimation") == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+QQuickItem *owningItem(QObject *object)
+{
+    for (QObject *parent = object->parent(); parent; parent = parent->parent()) {
+        if (auto *item = qobject_cast<QQuickItem *>(parent)) {
+            return item;
+        }
+    }
+    return nullptr;
+}
+
+void collectAnimations(QObject *object, QSet<QObject *> &seen, QVariantList &found)
+{
+    if (!object || seen.contains(object)) {
+        return;
+    }
+    seen.insert(object);
+
+    // An animation inside a running group is driven by the group: report
+    // only the outermost one.
+    if (isAnimation(object)) {
+        if (object->property("running").toBool()) {
+            const QQmlContext *context = QQmlEngine::contextForObject(object);
+            const QQuickItem *item = owningItem(object);
+            found.append(QVariantMap{
+                {QStringLiteral("type"), QString::fromLatin1(object->metaObject()->className()).section(QLatin1Char('_'), 0, 0)},
+                {QStringLiteral("file"), context ? context->baseUrl().fileName() : QString()},
+                {QStringLiteral("property"), object->property("property").toString()},
+                {QStringLiteral("itemVisible"), item ? item->isVisible() : false},
+            });
+        }
+        return;
+    }
+
+    for (QObject *child : object->children()) {
+        collectAnimations(child, seen, found);
+    }
+    if (auto *item = qobject_cast<QQuickItem *>(object)) {
+        for (QQuickItem *child : item->childItems()) {
+            collectAnimations(child, seen, found);
+        }
+    }
+}
+} // namespace
+
+QVariantList UiLab::runningAnimations() const
+{
+    QVariantList found;
+    if (m_window) {
+        QSet<QObject *> seen;
+        collectAnimations(m_window->contentItem(), seen, found);
+    }
+    return found;
 }
 
 QObject *UiLab::findItem(const QString &objectName) const

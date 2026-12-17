@@ -13,6 +13,8 @@ import Archivist.Services 1.0
 //               quiet (settleQuietMs without a frame); null if no frame
 // plus the frames swapped in between (count, longest interval). The step's
 // method is recorded so input-driven steps are never confused with calls.
+// When rendering never goes quiet, the step also lists the QML animations
+// still running (runningAnimations), which is what keeps the window drawing.
 //
 // While a step runs, UiLab tags every operation the app reports (LiveEvents
 // spans and markers) and every event-loop stall with the step's index; the
@@ -460,6 +462,10 @@ Item {
             settledMs: settledAt !== null ? Math.max(settledAt, current.stateAt) - current.t0 : null,
             settleTimedOut: settleTimedOut,
             frames: UiLab.frames(current.t0, end)
+        }
+        // What kept the window drawing.
+        if (settleTimedOut) {
+            record.runningAnimations = UiLab.runningAnimations()
         }
         var list = actions
         list.push(record)

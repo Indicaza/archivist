@@ -25,6 +25,14 @@ const windows = process.platform === "win32";
 export const PROFILE_PREFIX = "archivist-smoke-";
 export const PROBES_DONE = "smoke-probes-done";
 
+// What the UI Lab saw running when the window would not go quiet.
+export function describeAnimations(animations) {
+  if (!Array.isArray(animations) || animations.length === 0) return "something keeps animating";
+  const named = animations.map((entry) => `${entry.file || "?"}${entry.property ? ` ${entry.property}` : ""}${entry.itemVisible ? "" : " (hidden)"}`);
+  const unique = [...new Set(named)];
+  return `running animations: ${unique.slice(0, 6).join(", ")}${unique.length > 6 ? ` (+${unique.length - 6} more)` : ""}`;
+}
+
 // The UI Lab scenario: wait for the workspace, seed a tiny Library (three
 // notes and one short conversation) into the profile's database, idle.
 export function smokeScenario({ readyTimeoutMs = 60000, timeoutMs = 90000 } = {}) {
@@ -610,6 +618,7 @@ export async function runSmoke({
   }
   const exitText = exit.signal ? `killed by ${exit.signal}` : `exit code ${exit.code}`;
   const seed = events?.actions?.find((action) => action.op === "seedChats");
+  const idle = events?.actions?.find((action) => action.label === "idle after ready");
 
   check("App started", !result.spawnError, result.spawnError ?? `${path.basename(command)} (${exitText})`);
   check("Finished in time", !timedOut && !ideTimedOut, timedOut ? `stopped after ${timeoutMs} ms` : ideTimedOut ? `no IDE host after ${readyTimeoutMs} ms` : `${Math.round((Date.now() - started) / 100) / 10} s`);
@@ -623,6 +632,20 @@ export async function runSmoke({
   const database = await inspectDatabase(databasePath(profileDir), profileDir).catch((error) => ({ ok: false, detail: error.message }));
   result.database = database;
   check("Profile database", database.ok, database.detail);
+  // An idle window draws nothing. A window that keeps drawing (an animation
+  // running somewhere, even out of sight) costs CPU and battery and stops
+  // every UI Lab action from settling.
+  check(
+    "Window goes idle",
+    idle?.settleTimedOut === false,
+    !idle
+      ? "the idle step did not run"
+      : idle.settleTimedOut
+        ? `still drawing ${scenario.settleTimeoutMs} ms after ready (${idle.frames?.count ?? "?"} frames): ${describeAnimations(idle.runningAnimations)}`
+        : idle.settledMs == null
+          ? "nothing drawn after ready"
+          : `quiet ${Math.round(idle.settledMs)} ms after ready`,
+  );
   check("Scenario passed", events?.status === "passed" && exit.code === 0, events ? `driver ${events.status}${events.error ? `: ${events.error}` : ""}, ${exitText}` : exitText);
   check("No leftover processes", !leftovers, leftovers ? `still running ${leftoverGraceMs / 1000} s after the app quit, now killed: ${leftoverNames.join(", ") || "unknown"}` : "none");
   const changes = compareFingerprints(before, fingerprint(watched));

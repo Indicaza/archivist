@@ -173,6 +173,16 @@ test("a shell that cannot run a command fails the terminal check", async (t) => 
   assert.equal(checks["IDE host answered"].ok, true);
 });
 
+test("a window that never stops drawing fails the idle check", async (t) => {
+  const box = sandbox(t);
+  const result = await runSmoke({ ...box.options, env: environment({ FAKE_SMOKE_MODE: "busy-idle" }) });
+  const checks = byName(result);
+  assert.equal(result.ok, false);
+  assert.equal(checks["Window goes idle"].ok, false);
+  assert.match(checks["Window goes idle"].detail, /still drawing 3000 ms after ready \(190 frames\): running animations: Spinner\.qml opacity \(hidden\)/);
+  assert.equal(checks["Scenario passed"].ok, true);
+});
+
 test("a write to the developer profile fails the run", async (t) => {
   const box = sandbox(t);
   const target = path.join(box.developer, "Archivist.ini");
