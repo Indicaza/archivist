@@ -11,7 +11,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildArguments, configure, resolveConfiguration } from "./native-config.mjs";
+import { buildArguments, configure, resolveConfiguration, toolEnvironment } from "./native-config.mjs";
 
 const scriptPath = fileURLToPath(import.meta.url);
 
@@ -35,7 +35,7 @@ function parseArguments(argv) {
 }
 
 function run(command, args, options = {}) {
-  const result = spawnSync(command, args, { stdio: "inherit", ...options });
+  const result = spawnSync(command, args, { stdio: "inherit", env: toolEnvironment(), ...options });
   if (result.error) {
     throw new Error(result.error.code === "ENOENT"
       ? `${command} was not found on PATH. Run npm run doctor for setup help.`

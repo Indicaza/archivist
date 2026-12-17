@@ -2142,10 +2142,10 @@ Rectangle {
             Rectangle {
                 id: emptyGlyph
 
-                property real float: 0
+                property real floatOffset: 0
 
                 anchors.horizontalCenter: parent.horizontalCenter
-                y: 2 - 3 * float
+                y: 2 - 3 * floatOffset
                 width: 60
                 height: 60
                 radius: 19
@@ -2153,7 +2153,7 @@ Rectangle {
                 border.width: 1
                 border.color: root.theme.withAlpha(root.chatHue, 0.36)
 
-                SequentialAnimation on float {
+                SequentialAnimation on floatOffset {
                     loops: Animation.Infinite
                     running: root.emptyConversation && !root.theme.reducedMotion
 

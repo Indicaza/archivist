@@ -14,6 +14,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { resolveConfiguration } from "./native-config.mjs";
 
 const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 const rootDirectory = path.resolve(scriptDirectory, "..");
@@ -145,31 +146,24 @@ function checkTool(name, command, args, minimum, fixKey, { required = true } = {
   return version;
 }
 
-function defaultPrefixes(options) {
-  const prefixes = [];
-  if (options.qtPrefix) {
-    prefixes.push(options.qtPrefix);
-  }
-  if (process.env.CMAKE_PREFIX_PATH) {
-    prefixes.push(...process.env.CMAKE_PREFIX_PATH.split(path.delimiter).filter(Boolean));
-  }
-  if (platform === "darwin") {
-    // Same discovery as scripts/qt-configure.
-    const brew = run("brew", ["--prefix"]);
-    if (brew.ok && brew.stdout.trim()) {
-      prefixes.push(brew.stdout.trim());
-    }
-  }
-  return [...new Set(prefixes)];
+// The same search prefixes and toolchain the build uses
+// (scripts/native-config.mjs): --qt-prefix or ARCHIVIST_QT_PREFIX,
+// CMAKE_PREFIX_PATH, Homebrew unless ARCHIVIST_NO_HOMEBREW=1.
+function probeConfiguration(options) {
+  const config = resolveConfiguration("debug", { qtPrefix: options.qtPrefix || undefined });
+  return { prefixes: config.prefixes, toolchain: config.toolchain };
 }
 
 function nativeProbe(options) {
   const buildDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "archivist-doctor-"));
   try {
-    const prefixes = defaultPrefixes(options);
+    const { prefixes, toolchain } = probeConfiguration(options);
     const args = ["-S", probeSource, "-B", buildDirectory, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Debug"];
     if (prefixes.length > 0) {
       args.push(`-DCMAKE_PREFIX_PATH=${prefixes.join(";")}`);
+    }
+    if (toolchain) {
+      args.push(`-DCMAKE_TOOLCHAIN_FILE=${toolchain}`);
     }
     const result = run("cmake", args, { cwd: buildDirectory });
     const values = {};
@@ -218,8 +212,17 @@ function checkNative(options, haveCMake, haveNinja) {
     const linked = `${runtime} at ${v.sqlite_library}`;
     if (!truthy(v.sqlite_fts5_compiles)) {
       record("SQLite", "missing", `${linked}: a test program could not link against it`, hint("sqlite"));
-    } else if (v.sqlite_fts5_exit !== "0") {
+    } else if (v.sqlite_fts5_exit === "1") {
       record("SQLite FTS5", "missing", `${linked} was built without FTS5`, hint("sqlite"));
+    } else if (v.sqlite_fts5_exit !== "0") {
+      // It linked but did not run: usually a shared library the loader
+      // cannot find (on Windows, sqlite3.dll not on PATH).
+      record(
+        "SQLite FTS5",
+        "missing",
+        `a test program linked against ${linked} but could not run (exit ${v.sqlite_fts5_exit || "unknown"}); the SQLite shared library is probably not on the loader path`,
+        hint("sqlite"),
+      );
     } else {
       record("SQLite FTS5", "ok", linked);
     }

@@ -81,6 +81,19 @@ The app serves two folders of web files from its local IDE host: the IDE bundle 
 
 `<app>` is the folder holding the executable, so the working directory never matters. Dev builds don't stage anything and keep reading the Vite output in the checkout. A build with repository paths off, such as the `release` configuration, copies both folders next to the app after each build. If `frontend/dist/ide` is missing, that build stops and says to run `npm run build:ide`. `cmake --install` uses the same layout. When no folder has the bundle, the app logs `[IDE] Web bundle not found` with every folder it checked, and the editor panel's page says the same.
 
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on pull requests to `main` and `m1/**` and on pushes to `main`:
+
+| Job | Runner | What it runs |
+| --- | --- | --- |
+| Portable checks | Ubuntu 24.04 | `npm ci`, then `check:fast`, including whitespace on the PR's commits |
+| Native, macOS | macOS 15 (Apple silicon) | Qt 6.8.3, doctor, `npm run build`, native tests |
+| Native, Ubuntu | Ubuntu 24.04 | Same, with tests on the offscreen platform |
+| Native, Windows (diagnostic) | Windows Server 2025, MSVC | Same, with SQLite from vcpkg. It reports failures without blocking the PR until M1 section 4 lands |
+
+CI pins Qt 6.8.3, the oldest version Archivist supports. Each job uploads its logs when it fails. No secrets or AI provider keys are used.
+
 ## Recorded runs
 
 Add a row when you verify a platform. Include the doctor output summary.
