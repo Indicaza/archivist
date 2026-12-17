@@ -891,6 +891,10 @@ if(ARCHIVIST_BUILD_TESTS)
         get_target_property(archivist_target_type ${archivist_target} TYPE)
         if(archivist_target_type STREQUAL "EXECUTABLE" AND NOT archivist_target STREQUAL "archivist-qt")
             add_dependencies(archivist-tests ${archivist_target})
+            # qt_add_executable makes a Windows GUI program by default, and a
+            # GUI program's QtTest report never reaches CTest's pipe: a failed
+            # test would show no reason. Tests are console programs.
+            set_target_properties(${archivist_target} PROPERTIES WIN32_EXECUTABLE FALSE)
         endif()
     endforeach()
 endif()
