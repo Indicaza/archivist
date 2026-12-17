@@ -2,6 +2,7 @@
 
 #include "Core/Database/core_database.h"
 #include "Core/Domains/Observatory/observatory_records.h"
+#include "Core/Support/app_assets.h"
 
 #include <QObject>
 #include <QString>
@@ -75,6 +76,8 @@ public:
     [[nodiscard]] QThreadPool &observatoryPoolForTesting() { return m_observatoryPool; }
     [[nodiscard]] int observatoryRequestsInFlight() const { return m_observatoryRequests.load(); }
 
+    // The IDE web bundle: see AppAssets for the search order.
+    [[nodiscard]] static AppAssets::Location distributionLocation();
     [[nodiscard]] static QString defaultDistributionPath();
     [[nodiscard]] static quint16 defaultPort();
 
@@ -89,6 +92,8 @@ private:
     CoreDatabase m_database;
     QString m_databasePath;
     QString m_distributionPath;
+    // "Looked in: …", for the missing-bundle message.
+    QString m_distributionSearch;
     QByteArray m_observatoryControlToken;
     QByteArray m_agentToken;
     LiveHandler m_liveHandler;

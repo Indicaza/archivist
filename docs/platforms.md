@@ -67,6 +67,20 @@ A build folder is reused only if it was configured for this checkout's path, wit
 
 No real AI provider key and no editor installation are needed to build or test. Optional language servers for the embedded editor are checked separately by `npm run lsp:doctor`.
 
+## Where the app finds its web files
+
+The app serves two folders of web files from its local IDE host: the IDE bundle (Monaco, its workers and xterm, built into `frontend/dist/ide` by `npm run build:ide`) and the Observatory page. On every platform it looks in this order and uses the first folder that has an `index.html`:
+
+| Order | Folder | Used by |
+| --- | --- | --- |
+| 1 | `ARCHIVIST_IDE_DIST` / `ARCHIVIST_OBSERVATORY_PAGE` | an explicit override, used even if it is empty |
+| 2 | `<app>/../Resources/ide` | the macOS bundle (`Contents/Resources`) |
+| 3 | `<app>/resources/ide` | a staged build (Linux, Windows) and a Windows install |
+| 4 | `<app>/../share/archivist/ide` | a Linux install (`bin/` and `share/archivist/`) |
+| 5 | `frontend/dist/ide` in this checkout | dev builds only (`ARCHIVIST_USE_REPOSITORY_PATHS=ON`) |
+
+`<app>` is the folder holding the executable, so the working directory never matters. Dev builds don't stage anything and keep reading the Vite output in the checkout. A build with repository paths off, such as the `release` configuration, copies both folders next to the app after each build. If `frontend/dist/ide` is missing, that build stops and says to run `npm run build:ide`. `cmake --install` uses the same layout. When no folder has the bundle, the app logs `[IDE] Web bundle not found` with every folder it checked, and the editor panel's page says the same.
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs on pull requests to `main` and `m1/**` and on pushes to `main`:

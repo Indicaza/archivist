@@ -84,6 +84,7 @@ test("a healthy start passes every check and cleans up", async (t) => {
   const result = await runSmoke({ ...box.options, env: environment() });
   assert.equal(result.ok, true, formatResult(result));
   for (const entry of result.checks) assert.equal(entry.ok, true, `${entry.name}: ${entry.detail}`);
+  assert.match(byName(result)["IDE host answered"].detail, /Monaco, editor worker, xterm served/);
   assert.equal(fs.existsSync(result.profileDir), false, "the profile is removed");
   const log = fs.readFileSync(result.logFile, "utf8");
   assert.match(log, /credentials=none/);
@@ -123,6 +124,14 @@ test("a broken startup fails with a useful diagnosis", async (t) => {
   assert.equal(fs.existsSync(result.profileDir), false);
 });
 
+test("an install without Qt on the loader path says so", async (t) => {
+  const box = sandbox(t);
+  const result = await runSmoke({ ...box.options, env: environment({ FAKE_SMOKE_MODE: "missing-library" }) });
+  assert.equal(result.ok, false);
+  assert.match(formatResult(result), /Hint: A shared library the app needs was not found/);
+  assert.match(formatResult(result), /libQt6WebEngineQuick\.so\.6/);
+});
+
 test("a start that hangs is stopped within the ready timeout", async (t) => {
   const box = sandbox(t);
   const started = Date.now();
@@ -142,6 +151,16 @@ test("a missing IDE bundle points at the build", async (t) => {
   assert.equal(checks["IDE host answered"].ok, false);
   assert.match(checks["IDE host answered"].detail, /bundle HTTP 404/);
   assert.match(formatResult(result), /npm run build:ide/);
+});
+
+test("a bundle whose xterm chunk is missing fails the IDE check", async (t) => {
+  const box = sandbox(t);
+  const result = await runSmoke({ ...box.options, env: environment({ FAKE_SMOKE_MODE: "no-xterm" }) });
+  const checks = byName(result);
+  assert.equal(checks["IDE host answered"].ok, false);
+  assert.match(checks["IDE host answered"].detail, /missing xterm/);
+  assert.match(checks["IDE host answered"].detail, /failed terminal-Qq77Rr88\.js \(HTTP 404\)/);
+  assert.match(formatResult(result), /some of its chunks do not/);
 });
 
 test("a write to the developer profile fails the run", async (t) => {

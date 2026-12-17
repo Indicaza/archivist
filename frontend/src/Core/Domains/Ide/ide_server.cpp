@@ -657,8 +657,8 @@ private:
     {
         const QString root = QFileInfo(m_server->m_distributionPath).canonicalFilePath();
 
-        if (root.isEmpty()) {
-            respondText(404, "The IDE bundle has not been built. Run npm run build:ide.");
+        if (root.isEmpty() || !QFileInfo(QDir(root).filePath(QStringLiteral("index.html"))).isFile()) {
+            respondText(404, QStringLiteral("The IDE bundle was not found. Run npm run build:ide. %1").arg(m_server->m_distributionSearch).toUtf8());
             return;
         }
 
@@ -1003,25 +1003,19 @@ bool IdeServer::setObservatoryAgentAccess(bool enabled)
     return true;
 }
 
+AppAssets::Location IdeServer::distributionLocation()
+{
+    return AppAssets::locate(
+        QStringLiteral("ide"),
+        QStringLiteral("index.html"),
+        QStringLiteral("ARCHIVIST_IDE_DIST"),
+        QStringLiteral("frontend/dist/ide")
+    );
+}
+
 QString IdeServer::defaultDistributionPath()
 {
-    const QString configured = qEnvironmentVariable("ARCHIVIST_IDE_DIST").trimmed();
-
-    if (!configured.isEmpty()) {
-        return configured;
-    }
-
-    const QString bundled = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("../Resources/ide"));
-
-    if (QFileInfo::exists(QDir(bundled).filePath(QStringLiteral("index.html")))) {
-        return QDir::cleanPath(bundled);
-    }
-
-#ifdef ARCHIVIST_REPOSITORY_ROOT
-    return QDir(QStringLiteral(ARCHIVIST_REPOSITORY_ROOT)).filePath(QStringLiteral("frontend/dist/ide"));
-#else
-    return bundled;
-#endif
+    return distributionLocation().path;
 }
 
 quint16 IdeServer::defaultPort()
@@ -1043,7 +1037,21 @@ bool IdeServer::start(const QString &databasePath, const QString &distributionPa
     }
 
     m_databasePath = m_database.path();
-    m_distributionPath = distributionPath.isEmpty() ? defaultDistributionPath() : distributionPath;
+    if (distributionPath.isEmpty()) {
+        const AppAssets::Location location = distributionLocation();
+        m_distributionPath = location.path;
+        m_distributionSearch = AppAssets::describeSearch(location);
+    } else {
+        m_distributionPath = distributionPath;
+        m_distributionSearch = AppAssets::describeSearch({distributionPath, QStringLiteral("argument"), {distributionPath}});
+    }
+
+    if (QFileInfo(QDir(m_distributionPath).filePath(QStringLiteral("index.html"))).isFile()) {
+        qInfo().noquote() << "[IDE] Web bundle:" << m_distributionPath;
+    } else {
+        qWarning().noquote() << "[IDE] Web bundle not found; the editor and terminal panels will be empty. Run npm run build:ide."
+                             << m_distributionSearch;
+    }
     // Node kept terminal state in backend/data/terminals, beside the database.
     m_terminals = new TerminalSessionManager(QDir(QFileInfo(m_databasePath).absolutePath()).filePath(QStringLiteral("terminals")), this);
     m_languageSupport = new LanguageSupportService(this);

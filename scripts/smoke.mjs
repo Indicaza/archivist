@@ -192,13 +192,13 @@ export function freePort() {
   });
 }
 
-function httpGet(url, timeoutMs) {
+function httpGet(url, timeoutMs, maxChars = 65536) {
   return new Promise((resolve) => {
     const request = http.get(url, { timeout: timeoutMs }, (response) => {
       let body = "";
       response.setEncoding("utf8");
       response.on("data", (chunk) => {
-        if (body.length < 65536) body += chunk;
+        if (body.length < maxChars) body += chunk;
       });
       response.on("end", () => resolve({ status: response.statusCode, type: String(response.headers["content-type"] || ""), body }));
     });
@@ -218,12 +218,60 @@ export async function probeIde(baseUrl, { timeoutMs = 5000 } = {}) {
   }
   const page = await httpGet(new URL("/ide/", baseUrl), timeoutMs);
   const bundleOk = page.status === 200 && /html/i.test(page.type) && /<html/i.test(page.body);
+  const assets = bundleOk ? await crawlIdeAssets(baseUrl, page.body, { timeoutMs }) : null;
   return {
-    ok: healthOk && bundleOk,
+    ok: healthOk && bundleOk && assets?.ok === true,
     health: health.error ? `no answer (${health.error})` : `HTTP ${health.status}`,
     bundle: page.error ? `no answer (${page.error})` : `HTTP ${page.status} ${page.type}`.trim(),
+    assets: assets?.detail ?? "not checked",
     healthOk,
     bundleOk,
+    assetsOk: assets?.ok === true,
+  };
+}
+
+// The chunks the editor and terminal panels need, by the name Vite gives
+// them: Monaco, its editor worker and xterm.
+export const REQUIRED_IDE_CHUNKS = [
+  ["Monaco", /^monaco-/],
+  ["editor worker", /^editor\.worker-/],
+  ["xterm", /^terminal-/],
+];
+
+// Follows the bundle's script references from index.html, fetching each
+// chunk once, until the required ones are found or nothing is left.
+export async function crawlIdeAssets(baseUrl, html, { timeoutMs = 5000, limit = 40 } = {}) {
+  const chunkPattern = /([A-Za-z0-9_.-]+-[A-Za-z0-9_-]{6,}\.js)\b/g;
+  const queue = [...new Set([...html.matchAll(chunkPattern)].map((match) => match[1]))];
+  const fetched = new Map();
+  const failures = [];
+  const allFound = () => REQUIRED_IDE_CHUNKS.every(([, pattern]) => [...fetched].some(([entry, ok]) => ok && pattern.test(entry)));
+  while (queue.length > 0 && fetched.size < limit && !allFound()) {
+    const name = queue.shift();
+    if (fetched.has(name)) continue;
+    // Whole chunks: Monaco names its workers several megabytes in.
+    const response = await httpGet(new URL(`/ide/assets/${name}`, baseUrl), timeoutMs, 64 * 1024 * 1024);
+    const ok = response.status === 200 && /javascript/i.test(response.type);
+    fetched.set(name, ok);
+    if (!ok) {
+      failures.push(`${name} (${response.error ?? `HTTP ${response.status}`})`);
+      continue;
+    }
+    for (const match of response.body.matchAll(chunkPattern)) {
+      if (!fetched.has(match[1]) && !queue.includes(match[1])) queue.push(match[1]);
+    }
+  }
+  const found = REQUIRED_IDE_CHUNKS.map(([label, pattern]) => {
+    const name = [...fetched.keys()].find((entry) => pattern.test(entry) && fetched.get(entry));
+    return { label, name };
+  });
+  const missing = found.filter((entry) => !entry.name).map((entry) => entry.label);
+  const ok = missing.length === 0 && failures.length === 0;
+  return {
+    ok,
+    detail: ok
+      ? `${found.map((entry) => entry.label).join(", ")} served (${fetched.size} chunks)`
+      : [missing.length ? `missing ${missing.join(", ")}` : "", failures.length ? `failed ${failures.join(", ")}` : ""].filter(Boolean).join("; "),
   };
 }
 
@@ -308,6 +356,7 @@ const HINTS = [
   [/\[IDE\] (Native IDE host unavailable|Could not listen)/i, "The IDE host did not start. Look at the [IDE] lines above."],
   [/QtWebEngineProcess|WebEngine.*(not found|missing)|Could not find QtWebEngineProcess/i, "Qt WebEngine's helper or resources were not found next to the app."],
   [/Running as root without --no-sandbox/i, "WebEngine refuses to run as root with its sandbox on (containers). In a throwaway container, set QTWEBENGINE_DISABLE_SANDBOX=1."],
+  [/error while loading shared libraries|Library not loaded|was not found\. Reinstalling the program/i, "A shared library the app needs was not found. A build installed with cmake --install does not include Qt: put Qt's lib folder on the loader path (LD_LIBRARY_PATH, DYLD_FRAMEWORK_PATH or PATH) or deploy Qt next to the app."],
   [/QQmlApplicationEngine failed to load|module ".*" is not installed/i, "QML failed to load. A Qt module is missing or the QML import path is wrong."],
 ];
 
@@ -319,6 +368,9 @@ export function diagnose(logText, result) {
   if (result.spawnError) hints.push(`The app did not start: ${result.spawnError}`);
   if (!result.ideUrl && !result.spawnError) hints.push("The IDE host never logged its address ([IDE] Host listening at …).");
   if (result.ide && !result.ide.bundleOk && result.ide.healthOk) hints.push("The IDE host answered but has no web bundle. Run npm run build:ide (or npm run build).");
+  if (result.ide?.bundleOk && !result.ide.assetsOk) hints.push("The IDE page loads but some of its chunks do not. Rebuild the bundle with npm run build:ide; in a staged build, rebuild the app so it copies the new bundle.");
+  const bundleLine = /\[IDE\] Web bundle not found[^\n]*/.exec(logText);
+  if (bundleLine) hints.push(bundleLine[0]);
   return hints;
 }
 
@@ -453,7 +505,7 @@ export async function runSmoke({
   check("Window ready", events?.readyMs != null, events?.readyMs != null ? `after ${Math.round(events.readyMs)} ms` : events ? `driver status ${events.status}: ${events.error ?? "never ready"}` : "no UI Lab report (ui-events.json)");
   check("Storage isolated", events?.isolation?.ok === true, events?.isolation ? (events.isolation.checks ?? []).map((entry) => `${entry.name ?? entry.label ?? "path"}: ${entry.insideProfile ? "inside" : "OUTSIDE"}`).join(", ") || "ok" : "no isolation report");
   check("Fixture Library seeded", seed?.ok === true, seed ? (seed.ok ? "3 notes, 1 conversation" : seed.error ?? "seeding failed") : "the seed step did not run");
-  check("IDE host answered", result.ide?.ok === true, result.ide ? `${result.ideUrl}: health ${result.ide.health}, bundle ${result.ide.bundle}` : result.ideUrl ? "the app quit before the probe finished" : "no [IDE] Host listening line");
+  check("IDE host answered", result.ide?.ok === true, result.ide ? `${result.ideUrl}: health ${result.ide.health}, bundle ${result.ide.bundle}, assets ${result.ide.assets}` : result.ideUrl ? "the app quit before the probe finished" : "no [IDE] Host listening line");
   const database = await inspectDatabase(databasePath(profileDir), profileDir).catch((error) => ({ ok: false, detail: error.message }));
   result.database = database;
   check("Profile database", database.ok, database.detail);

@@ -76,7 +76,10 @@ mkdir -p "$DIST_DIR"
 APP="$DIST_DIR/Archivist.app"
 rm -rf "$APP"
 cp -R "$APP_SOURCE" "$APP"
+# The release build already staged the bundle in Contents/Resources/ide
+# (frontend/CMakeLists.txt); copy it fresh so a re-run never nests it.
 mkdir -p "$APP/Contents/Resources"
+rm -rf "$APP/Contents/Resources/ide"
 cp -R "$IDE_DIST" "$APP/Contents/Resources/ide"
 
 echo "==> Bundling Qt and signing with hardened runtime"
