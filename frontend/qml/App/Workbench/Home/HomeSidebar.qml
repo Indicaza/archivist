@@ -237,7 +237,7 @@ Rectangle {
                         placeholderText: "Search conversations"
                         placeholderTextColor: root.theme.mutedText
                         color: root.theme.appText
-                        font.pixelSize: root.theme.typeSize(9)
+                        font.pixelSize: root.theme.textCaptionSize
                         leftPadding: 4
                         rightPadding: 4
                         topPadding: 0

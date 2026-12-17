@@ -262,7 +262,7 @@ Rectangle {
                 text: root.modelLabel
                 color: root.theme.mutedText
                 font.family: root.theme.chatFontFamily
-                font.pixelSize: root.theme.typeSize(8)
+                font.pixelSize: root.theme.textMetadataSize
                 horizontalAlignment: Text.AlignRight
                 elide: Text.ElideMiddle
                 opacity: 0.68
@@ -307,7 +307,7 @@ Rectangle {
                     text: root.phaseLabel
                     color: root.theme.accentBright
                     font.family: root.theme.chatFontFamily
-                    font.pixelSize: root.theme.typeSize(9)
+                    font.pixelSize: root.theme.textCaptionSize
                     font.weight: Font.DemiBold
                     elide: Text.ElideRight
                 }

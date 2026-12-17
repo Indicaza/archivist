@@ -154,7 +154,7 @@ Rectangle {
                     text: "Recording " + Math.floor(elapsed / 60) + ":" + String(elapsed % 60).padStart(2, "0")
                         + " / " + Math.floor(total / 60) + ":" + String(total % 60).padStart(2, "0")
                     color: "#ffd9dc"
-                    font.pixelSize: 12
+                    font.pixelSize: root.theme.typeCaption
                 }
             }
 

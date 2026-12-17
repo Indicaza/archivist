@@ -138,7 +138,7 @@ Item {
                 ? root.theme.danger
                 : root.theme.appText
             font.family: root.theme.chatFontFamily
-            font.pixelSize: root.theme.typeSize(9)
+            font.pixelSize: root.theme.textCaptionSize
             font.weight: root.active ? Font.DemiBold : Font.Normal
             elide: Text.ElideMiddle
             opacity: root.rowState === "quiet" ? 0.62 : 0.9
@@ -157,7 +157,7 @@ Item {
                     ? root.theme.accentBright
                     : root.theme.mutedText
             font.family: root.theme.chatFontFamily
-            font.pixelSize: root.theme.typeSize(8)
+            font.pixelSize: root.theme.textMetadataSize
             horizontalAlignment: Text.AlignRight
             elide: Text.ElideRight
             opacity: root.active ? 0.82 : 0.58

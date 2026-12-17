@@ -2162,7 +2162,7 @@ Rectangle {
                     Layout.fillWidth: true
                     text: root.panelTitle
                     color: root.theme.mutedText
-                    font.pixelSize: root.theme.typeSize(10)
+                    font.pixelSize: root.theme.textCaptionSize
                     font.weight: Font.Bold
                     font.capitalization: Font.AllUppercase
                     font.letterSpacing: 1.0
@@ -2196,7 +2196,7 @@ Rectangle {
                     contentItem: Text {
                         text: parent.text
                         color: parent.hovered ? root.theme.appText : root.theme.mutedText
-                        font.pixelSize: root.theme.typeSize(18)
+                        font.pixelSize: root.theme.typeTitle
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
                     }
@@ -2386,7 +2386,7 @@ Rectangle {
                             Layout.fillWidth: true
                             text: workspaceDragSession.sourceLabel
                             color: root.theme.appText
-                            font.pixelSize: root.theme.typeSize(10)
+                            font.pixelSize: root.theme.textCaptionSize
                             font.weight: Font.DemiBold
                             elide: Text.ElideMiddle
                         }
@@ -2506,7 +2506,7 @@ Rectangle {
                                         ? "Loading Libraries…"
                                         : "No Libraries"
                                 color: root.theme.appText
-                                font.pixelSize: root.theme.typeSize(10)
+                                font.pixelSize: root.theme.textCaptionSize
                                 font.weight: Font.DemiBold
                                 verticalAlignment: Text.AlignVCenter
                                 elide: Text.ElideRight
@@ -2619,7 +2619,7 @@ Rectangle {
                                         Layout.fillWidth: true
                                         text: String(modelData.name || "Library")
                                         color: root.theme.appText
-                                        font.pixelSize: root.theme.typeSize(10)
+                                        font.pixelSize: root.theme.textCaptionSize
                                         font.weight: Font.DemiBold
                                         verticalAlignment: Text.AlignVCenter
                                         elide: Text.ElideRight
@@ -2632,7 +2632,7 @@ Rectangle {
                                         )
                                         text: String(modelData.rootPath || "")
                                         color: root.theme.mutedText
-                                        font.pixelSize: root.theme.typeSize(8)
+                                        font.pixelSize: root.theme.textMetadataSize
                                         horizontalAlignment: Text.AlignRight
                                         verticalAlignment: Text.AlignVCenter
                                         elide: Text.ElideMiddle
@@ -2825,7 +2825,7 @@ Rectangle {
                             Layout.fillWidth: true
                             text: root.gitBranchLabel()
                             color: root.theme.mutedText
-                            font.pixelSize: root.theme.typeSize(9)
+                            font.pixelSize: root.theme.textCaptionSize
                             font.weight: Font.DemiBold
                             elide: Text.ElideMiddle
                             verticalAlignment: Text.AlignVCenter
@@ -2837,7 +2837,7 @@ Rectangle {
                             color: (LibraryStore.gitStatus || ({})).dirty
                                 ? "#d7a84f"
                                 : root.theme.mutedText
-                            font.pixelSize: root.theme.typeSize(8)
+                            font.pixelSize: root.theme.textMetadataSize
                             verticalAlignment: Text.AlignVCenter
                         }
 
@@ -2887,7 +2887,7 @@ Rectangle {
                         placeholderText: "Filter files"
                         placeholderTextColor: root.theme.mutedText
                         color: root.theme.appText
-                        font.pixelSize: root.theme.typeSize(11)
+                        font.pixelSize: root.theme.typeLabel
                         leftPadding: 30
                         rightPadding: 8
                         selectByMouse: true
@@ -3053,7 +3053,7 @@ Rectangle {
                             color: root.libraryFlowError.length > 0
                                 ? root.theme.danger
                                 : root.theme.mutedText
-                            font.pixelSize: root.theme.typeSize(10)
+                            font.pixelSize: root.theme.textCaptionSize
                             lineHeight: root.theme.typeLineHeightCompact
                             horizontalAlignment: Text.AlignHCenter
                             wrapMode: Text.Wrap
@@ -3080,7 +3080,7 @@ Rectangle {
                                 color: parent.enabled
                                     ? root.theme.appText
                                     : root.theme.mutedText
-                                font.pixelSize: root.theme.typeSize(10)
+                                font.pixelSize: root.theme.textCaptionSize
                                 font.weight: Font.DemiBold
                                 horizontalAlignment: Text.AlignHCenter
                                 verticalAlignment: Text.AlignVCenter

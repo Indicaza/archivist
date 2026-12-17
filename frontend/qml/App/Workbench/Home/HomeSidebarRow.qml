@@ -133,7 +133,7 @@ Button {
             Layout.alignment: Qt.AlignVCenter
             text: root.label
             color: root.current || root.lit || root.strong ? root.theme.appText : root.theme.mutedText
-            font.pixelSize: root.theme.typeSize(9)
+            font.pixelSize: root.theme.textCaptionSize
             font.weight: root.current || root.strong ? Font.DemiBold : Font.Normal
             elide: Text.ElideRight
         }
@@ -144,7 +144,7 @@ Button {
             text: root.trailing
             color: root.trailingBadge ? root.theme.accentBright : root.theme.mutedText
             opacity: root.trailingBadge ? 1 : 0.62
-            font.pixelSize: root.theme.typeSize(root.trailingBadge ? 7 : 8)
+            font.pixelSize: root.theme.textMetadataSize
             font.weight: root.trailingBadge ? Font.Bold : Font.Normal
             font.letterSpacing: root.trailingBadge ? 0.45 : 0
         }

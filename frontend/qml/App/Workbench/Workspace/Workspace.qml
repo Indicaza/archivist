@@ -1350,13 +1350,13 @@ Rectangle {
             Text {
                 text: "Archivist"
                 color: root.theme.mutedText
-                font.pixelSize: root.theme.typeSize(10)
+                font.pixelSize: root.theme.textCaptionSize
             }
 
             Text {
                 text: "/"
                 color: root.theme.mutedText
-                font.pixelSize: root.theme.typeSize(10)
+                font.pixelSize: root.theme.textCaptionSize
                 opacity: 0.55
             }
 
@@ -1366,7 +1366,7 @@ Rectangle {
                     ? root.selectedLibraryName + "  /  " + root.previewPath
                     : root.selectedChatTitle
                 color: root.theme.appText
-                font.pixelSize: root.theme.typeSize(11)
+                font.pixelSize: root.theme.typeLabel
                 font.weight: Font.DemiBold
                 elide: Text.ElideMiddle
             }
@@ -1423,7 +1423,7 @@ Rectangle {
                     : ChatStore.responding && !root.previewActive
                         ? root.theme.appText
                         : root.theme.mutedText
-                font.pixelSize: root.theme.typeSize(9)
+                font.pixelSize: root.theme.textCaptionSize
                 opacity: ChatStore.responding && !root.previewActive ? 0.9 : 0.72
                 elide: Text.ElideRight
             }
@@ -1461,7 +1461,7 @@ Rectangle {
                     color: parent.hovered
                         ? root.theme.appText
                         : root.theme.mutedText
-                    font.pixelSize: root.theme.typeSize(15)
+                    font.pixelSize: root.theme.typeBody
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
                 }
@@ -1675,7 +1675,7 @@ Rectangle {
                     + root.editorSafetyTitle
                     + "”?"
                 color: root.theme.appText
-                font.pixelSize: root.theme.typeSize(14)
+                font.pixelSize: root.theme.typeBody
                 font.weight: Font.DemiBold
                 wrapMode: Text.Wrap
             }
@@ -1686,7 +1686,7 @@ Rectangle {
                 Layout.rightMargin: 20
                 text: "Your changes will be lost if you don’t save them."
                 color: root.theme.mutedText
-                font.pixelSize: root.theme.typeSize(11)
+                font.pixelSize: root.theme.typeLabel
                 wrapMode: Text.Wrap
             }
 
@@ -2071,7 +2071,7 @@ Rectangle {
             anchors.centerIn: parent
             text: "Loading earlier messages…"
             color: root.theme.mutedText
-            font.pixelSize: root.theme.typeSize(9)
+            font.pixelSize: root.theme.textCaptionSize
         }
     }
 
@@ -2165,7 +2165,7 @@ Rectangle {
                     anchors.centerIn: parent
                     text: "✣"
                     color: root.theme.agentHueBright(root.chatHue)
-                    font.pixelSize: 28
+                    font.pixelSize: root.theme.px(28)
                     font.weight: Font.Bold
                 }
             }
@@ -2186,7 +2186,7 @@ Rectangle {
             font.family: root.emptyConversation
                 ? root.theme.titleFontFamily
                 : root.theme.bodyFontFamily
-            font.pixelSize: root.theme.typeSize(root.emptyConversation ? 20 : 16)
+            font.pixelSize: root.emptyConversation ? root.theme.typeTitle : root.theme.typeBody
             font.weight: Font.DemiBold
             horizontalAlignment: Text.AlignHCenter
         }
@@ -2199,7 +2199,7 @@ Rectangle {
                     ? "Open Chats from the command dock to choose a conversation."
                     : "Ask anything below, or start with one of these."
             color: root.theme.mutedText
-            font.pixelSize: root.theme.typeSize(12)
+            font.pixelSize: root.theme.typeLabel
             lineHeight: root.theme.typeLineHeightBody
             wrapMode: Text.Wrap
             horizontalAlignment: Text.AlignHCenter
@@ -2258,7 +2258,7 @@ Rectangle {
                     text: suggestion.modelData
                     color: root.theme.appText
                     font.family: root.theme.chatFontFamily
-                    font.pixelSize: root.theme.typeSize(12)
+                    font.pixelSize: root.theme.typeLabel
                     elide: Text.ElideRight
                 }
 
@@ -2272,7 +2272,7 @@ Rectangle {
                     color: suggestion.hovered
                         ? root.theme.agentHueBright(root.chatHue)
                         : root.theme.mutedText
-                    font.pixelSize: root.theme.typeSize(12)
+                    font.pixelSize: root.theme.typeLabel
                 }
 
                 MouseArea {

@@ -365,7 +365,7 @@ Item {
                 text: root.languageLabel
                 color: root.theme.codeBlockMutedText
                 font.family: root.theme.chatFontFamily
-                font.pixelSize: root.theme.typeSize(9)
+                font.pixelSize: root.theme.textCaptionSize
                 font.weight: Font.DemiBold
                 font.letterSpacing: 0.7
             }
@@ -376,7 +376,7 @@ Item {
                 text: root.fileName
                 color: root.theme.codeBlockText
                 font.family: root.theme.monospaceFontFamily
-                font.pixelSize: root.theme.typeSize(10)
+                font.pixelSize: root.theme.textCaptionSize
                 elide: Text.ElideMiddle
                 width: Math.min(implicitWidth, 320)
             }
@@ -388,7 +388,7 @@ Item {
                 color: root.theme.codeBlockMutedText
                 opacity: 0.75
                 font.family: root.theme.chatFontFamily
-                font.pixelSize: root.theme.typeSize(9)
+                font.pixelSize: root.theme.textCaptionSize
             }
         }
 
@@ -432,7 +432,7 @@ Item {
                         ? root.theme.codeBlockText
                         : root.theme.codeBlockMutedText
                 font.family: root.theme.chatFontFamily
-                font.pixelSize: root.theme.typeSize(9)
+                font.pixelSize: root.theme.textCaptionSize
                 font.weight: Font.DemiBold
 
                 Behavior on color {
@@ -633,7 +633,7 @@ Item {
                 ? root.theme.agentHueBright(root.hue)
                 : root.theme.codeBlockMutedText
             font.family: root.theme.chatFontFamily
-            font.pixelSize: root.theme.typeSize(9)
+            font.pixelSize: root.theme.textCaptionSize
             font.weight: Font.DemiBold
 
             Behavior on color {
