@@ -238,6 +238,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Support/app_assets.h
     src/Core/Support/app_profile.cpp
     src/Core/Support/app_profile.h
+    src/Core/Support/database_location.cpp
+    src/Core/Support/database_location.h
 )
 
 file(GLOB ARCHIVIST_CORE_MIGRATIONS
@@ -658,6 +660,11 @@ if(ARCHIVIST_BUILD_TESTS)
     endif()
     add_test(NAME core-app-profile-test COMMAND core-app-profile-test)
 
+    qt_add_executable(core-database-location-test tests/core_database_location_test.cpp)
+    target_link_libraries(core-database-location-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-database-location-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-database-location-test COMMAND core-database-location-test)
+
     qt_add_executable(core-secret-settings-test tests/core_secret_settings_test.cpp)
     target_link_libraries(core-secret-settings-test PRIVATE archivist-core Qt6::Test)
     set_target_properties(core-secret-settings-test PROPERTIES MACOSX_BUNDLE FALSE)
@@ -765,6 +772,11 @@ if(ARCHIVIST_BUILD_TESTS)
     target_link_libraries(core-ai-test PRIVATE archivist-core Qt6::Test)
     set_target_properties(core-ai-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-ai-test COMMAND core-ai-test)
+
+    qt_add_executable(core-ai-edit-transactions-test tests/core_ai_edit_transactions_test.cpp)
+    target_link_libraries(core-ai-edit-transactions-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-ai-edit-transactions-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-ai-edit-transactions-test COMMAND core-ai-edit-transactions-test)
 
     qt_add_executable(core-context-assembly-test tests/core_context_assembly_test.cpp)
     target_link_libraries(core-context-assembly-test PRIVATE archivist-core Qt6::Test)

@@ -1,6 +1,7 @@
 #include "ai_provider.h"
 
 #include "Core/Domains/Observatory/live_events.h"
+#include "Core/Support/database_location.h"
 #include "Core/Support/secret_store.h"
 
 #include <QDateTime>
@@ -160,8 +161,7 @@ namespace
 {
 QString dotEnvPath(const QString &databasePath)
 {
-    // backend/data/archivist.db -> backend/.env
-    return QFileInfo(databasePath).dir().absoluteFilePath(QStringLiteral("../.env"));
+    return DatabaseLocations::envFileFor(databasePath);
 }
 }
 

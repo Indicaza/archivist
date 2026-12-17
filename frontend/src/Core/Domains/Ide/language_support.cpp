@@ -628,8 +628,9 @@ QString resolveExecutable(const Definition &definition, const QString &workspace
     }
 
 #ifdef ARCHIVIST_REPOSITORY_ROOT
-    // The Node backend ran from backend/, so it looked in backend/ and the repository root.
-    add(QDir(QStringLiteral(ARCHIVIST_REPOSITORY_ROOT)).filePath(QStringLiteral("backend/node_modules/.bin")));
+    // The repository's own npm tools. backend/node_modules is no longer
+    // installed (M1 7c); an old checkout may still have one with outdated
+    // servers, so it is not searched.
     add(QDir(QStringLiteral(ARCHIVIST_REPOSITORY_ROOT)).filePath(QStringLiteral("node_modules/.bin")));
 #endif
 

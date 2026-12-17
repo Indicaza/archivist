@@ -198,7 +198,6 @@ core_paths=(
 )
 
 all_paths=(
-  "backend/src"
   "frontend/qml/App"
   "frontend/src"
   "language-test-lab"
