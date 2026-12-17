@@ -1,6 +1,7 @@
 #include "Core/Support/app_profile.h"
 
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QSettings>
 #include <QStandardPaths>
@@ -24,6 +25,12 @@ QString dataLocation()
     return active() ? directory() : QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
 }
 
+QString cacheLocation()
+{
+    return active() ? QDir(directory()).filePath(QStringLiteral("cache"))
+                    : QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+}
+
 bool isolateSettings()
 {
     if (!active()) {
@@ -32,6 +39,15 @@ bool isolateSettings()
     const QString settingsDir = QDir(directory()).filePath(QStringLiteral("settings"));
     if (!QDir().mkpath(settingsDir)) {
         return false;
+    }
+    // Compiled QML would otherwise land in the person's own cache folder.
+    // Read when the first QML engine is made, so this runs before that.
+    if (qEnvironmentVariableIsEmpty("QML_DISK_CACHE_PATH")) {
+        const QString qmlCache = QDir(cacheLocation()).filePath(QStringLiteral("qml"));
+        if (!QDir().mkpath(qmlCache)) {
+            return false;
+        }
+        qputenv("QML_DISK_CACHE_PATH", QFile::encodeName(qmlCache));
     }
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDir);

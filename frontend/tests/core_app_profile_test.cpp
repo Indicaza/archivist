@@ -3,6 +3,7 @@
 #include "Core/core_runtime.h"
 
 #include <QDir>
+#include <QFileInfo>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -17,6 +18,7 @@ private slots:
     {
         qunsetenv("ARCHIVIST_PROFILE_DIR");
         qunsetenv("ARCHIVIST_DB_PATH");
+        qunsetenv("QML_DISK_CACHE_PATH");
     }
 
     void inactiveWithoutTheVariable()
@@ -41,7 +43,12 @@ private slots:
         QVERIFY(!AppProfile::contains(QDir(dir.path()).filePath(QStringLiteral("../elsewhere.db"))));
         QVERIFY(!AppProfile::contains(dir.path() + QStringLiteral("-sibling/archivist.db")));
 
+        qunsetenv("QML_DISK_CACHE_PATH");
         QVERIFY(AppProfile::isolateSettings());
+        // Caches, the QML disk cache included, stay in the profile too.
+        QVERIFY(AppProfile::contains(AppProfile::cacheLocation()));
+        QVERIFY2(AppProfile::contains(qEnvironmentVariable("QML_DISK_CACHE_PATH")), qPrintable(qEnvironmentVariable("QML_DISK_CACHE_PATH")));
+        QVERIFY(QFileInfo(qEnvironmentVariable("QML_DISK_CACHE_PATH")).isDir());
         QSettings settings;
         settings.setValue(QStringLiteral("lab/check"), 1);
         settings.sync();

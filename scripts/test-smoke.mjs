@@ -43,6 +43,7 @@ function sandbox(t) {
       readyTimeoutMs: 10000,
       timeoutMs: 20000,
       killGraceMs: 1000,
+      leftoverGraceMs: 1000,
     },
   };
 }
