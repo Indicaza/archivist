@@ -155,6 +155,33 @@ private slots:
         QCOMPARE(chat.value(QStringLiteral("agentId")).toString(), agentId);
     }
 
+    // M1 7b (G1): deleting a Chat's active Agent hands the Chat to the
+    // default Agent and keeps the rest of its roster.
+    void deletingTheActiveAgentKeepsTheRoster()
+    {
+        const QString chatId = newChat();
+        const auto create = [&](const QString &name) {
+            return AgentRepository::createAgent(m_database, {{QStringLiteral("name"), name}}).value(QStringLiteral("id")).toString();
+        };
+        const QString kept = create(QStringLiteral("Kept"));
+        const QString deleted = create(QStringLiteral("Deleted"));
+        ChatRepository::attachAgent(m_database, chatId, kept);
+        ChatRepository::attachAgent(m_database, chatId, deleted);
+        ChatRepository::updateChat(m_database, chatId, {{QStringLiteral("agentId"), deleted}});
+
+        QCOMPARE(AgentRepository::deleteAgent(m_database, deleted), 1);
+
+        const QVariantMap chat = ChatRepository::requireActiveChat(m_database, chatId);
+        QCOMPARE(chat.value(QStringLiteral("agentId")).toString(), AgentDefaults::defaultAgentId);
+        QCOMPARE(chat.value(QStringLiteral("agentIds")).toList(), (QVariantList{AgentDefaults::defaultAgentId, kept}));
+
+        // The Agent still in the roster stays attached, so it can't be archived.
+        QCOMPARE(
+            errorFrom([&]() { AgentRepository::archiveAgent(m_database, kept); }),
+            QStringLiteral("This Agent is attached to one or more Chats. Detach it before archiving.")
+        );
+    }
+
     void pagesMessages()
     {
         const QString chatId = newChat();

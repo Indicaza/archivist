@@ -2,7 +2,8 @@
 
 The Express backend is being removed (M1 section 7). Before it goes, this map
 gives every behaviour its old root scripts checked an owner in the native
-tests, or a numbered gap (G1, G2, …) for M1 7b to close. A behaviour the
+tests, or a numbered gap (G1, G2, …) for M1 7b to close. A closed gap keeps
+its number and names the test that closed it. A behaviour the
 native app no longer has is listed as "not retained" (N1, N2, …), with the
 reason.
 
@@ -46,7 +47,7 @@ JavaScript in a VM, needs no server, runs in `npm run check`, and stays.
 | A non-active Agent detaches without changing the active one; detaching the active Agent is refused | `core_chats_test.cpp::updatesTitleAndAgents` |
 | An Agent attached to a Chat cannot be archived | `core_agents_test.cpp::duplicatesArchivesRestoresAndDeletes` |
 | Deleting the active Agent moves the Chat to the default Agent | `core_agents_test.cpp::duplicatesArchivesRestoresAndDeletes` |
-| Deleting the active Agent keeps the Chat's other attached Agents, removes the deleted one from the roster, and reports how many Chats were moved | **G1** |
+| Deleting the active Agent keeps the Chat's other attached Agents, removes the deleted one from the roster, and reports how many Chats were moved | **G1**, closed by `core_chats_test.cpp::deletingTheActiveAgentKeepsTheRoster` |
 
 ## Collections (`test-collections.mjs`)
 
@@ -58,10 +59,10 @@ JavaScript in a VM, needs no server, runs in `npm run check`, and stays.
 | A Collection cannot move beneath its own descendant; missing references are refused | `core_collections_test.cpp::createsUpdatesAndScopesCollections` |
 | Selection persists and reconciles the selected Library and Chat | `core_collections_test.cpp::selectsArchivesAndRestores` |
 | Archiving the selected Collection returns to All Work | `core_collections_test.cpp::selectsArchivesAndRestores` |
-| Scope includes Chats owned by its Libraries as well as direct Chat references, and keeps the two lists distinct | **G2** |
-| Adding a Chat to a Collection does not change which Library owns the Chat | **G3** |
-| A refused update (for example a missing reference) leaves the name and the references unchanged | **G4** |
-| Archiving a Collection archives its whole subtree, and restoring brings it back | **G5** |
+| Scope includes Chats owned by its Libraries as well as direct Chat references, and keeps the two lists distinct | **G2**, closed by `core_collections_test.cpp::scopeKeepsDirectAndLibraryChatsApart` |
+| Adding a Chat to a Collection does not change which Library owns the Chat | **G3**, closed by `core_collections_test.cpp::scopeKeepsDirectAndLibraryChatsApart` |
+| A refused update (for example a missing reference) leaves the name and the references unchanged | **G4**, closed by `core_collections_test.cpp::aRefusedUpdateChangesNothing` |
+| Archiving a Collection archives its whole subtree; restoring goes parent first, one Collection at a time | **G5**, closed by `core_collections_test.cpp::archivingTakesTheSubtree` |
 
 ## AI Runs (`test-ai-runtime.mjs`)
 
@@ -142,12 +143,12 @@ temporary folder. `npm run test:library-index` now runs them:
 
 ## Gaps for 7b
 
-| Gap | Domain | Native test that should own it |
-| --- | --- | --- |
-| G1 | Rosters | `core_agents_test` |
-| G2–G5 | Collections | `core_collections_test` |
-| G6 | AI Runs | `core_ai_runtime_test` |
-| G7 | AI tools | `core_ai_test` |
-| G8–G11 | AI tool loop | `core_ai_runtime_test` (fake provider) |
-| G12–G13 | Edit proposals | `core_ai_test` |
-| G14–G18 | Edit transactions | a new `core_ai_edit_transactions_test`, kept apart from chat, collection and indexing cases |
+| Gap | Domain | Native test that should own it | Status |
+| --- | --- | --- | --- |
+| G1 | Rosters | `core_chats_test` | Closed |
+| G2–G5 | Collections | `core_collections_test` | Closed |
+| G6 | AI Runs | `core_ai_runtime_test` | Open |
+| G7 | AI tools | `core_ai_test` | Open |
+| G8–G11 | AI tool loop | `core_ai_runtime_test` (fake provider) | Open |
+| G12–G13 | Edit proposals | `core_ai_test` | Open |
+| G14–G18 | Edit transactions | a new `core_ai_edit_transactions_test`, kept apart from chat, collection and indexing cases | Open |
