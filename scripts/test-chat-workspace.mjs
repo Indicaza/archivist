@@ -15,6 +15,11 @@ const workspacePath = path.join(
   root,
   "frontend/qml/App/Workbench/Workspace/Workspace.qml",
 );
+// The transcript and its scrolling rules live in ChatSurface; Workspace hosts it.
+const chatSurfacePath = path.join(
+  root,
+  "frontend/qml/App/Workbench/Workspace/ChatSurface/ChatSurface.qml",
+);
 const messagePath = path.join(
   root,
   "frontend/qml/App/Workbench/Workspace/ChatMessage/ChatMessage.qml",
@@ -316,7 +321,8 @@ assert.equal(
   "Dragging, wheel movement, or flicking must not start a history prepend.",
 );
 
-const workspace = read(workspacePath);
+const workspaceHost = read(workspacePath);
+const workspace = read(chatSurfacePath);
 const message = read(messagePath);
 const activityRow = read(activityRowPath);
 const cmake = read(cmakePath);
@@ -325,7 +331,18 @@ const runtimeTraceHeader = read(runtimeTraceHeaderPath);
 const runtimeTraceSource = read(runtimeTraceSourcePath);
 const diagnoseChatViewport = read(diagnoseChatViewportPath);
 
-assert.match(workspace, /import "ChatViewportPolicy\.js" as ChatViewportPolicy/);
+assert.match(workspace, /import "\.\.\/ChatViewportPolicy\.js" as ChatViewportPolicy/);
+assert.match(
+  workspaceHost,
+  /ChatSurface \{[\s\S]*topInset:\s*workspaceHeader\.height[\s\S]*covered:\s*root\.fileSurfaceActive/,
+  "Workspace must host the chat through ChatSurface, below its header and hidden behind files.",
+);
+assert.doesNotMatch(
+  workspaceHost,
+  /ListView \{|id:\s*transcript|ChatViewportPolicy/,
+  "The transcript and its viewport rules belong to ChatSurface, not Workspace.",
+);
+assert.match(cmake, /qml\/App\/Workbench\/Workspace\/ChatSurface\/ChatSurface\.qml/);
 assert.doesNotMatch(
   workspace,
   /Diagnostics\/RuntimeTrace\.js/,
