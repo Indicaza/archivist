@@ -24,9 +24,6 @@ Rectangle {
         string relativePath
     )
     property real leftObstruction: 0
-    // Hosted by the docking workspace as the live chat view: no header, tab
-    // strip or file surfaces, just the conversation filling this item.
-    property bool dockedMode: false
     // Height of something floating over the bottom of this view (the
     // compact chat composer). The transcript runs underneath it and pads its
     // end so the last message can scroll clear.
@@ -214,9 +211,9 @@ Rectangle {
 
     readonly property string selectedChatTitle: ChatStore.selectedChat.title || "No Chat Selected"
     readonly property bool hasSelectedChat: ChatStore.selectedChatId.length > 0
-    readonly property bool previewActive: !root.dockedMode
-        && LibraryStore.selectedFileId.length > 0
-    readonly property bool fileTransitionActive: !root.dockedMode && (
+    readonly property bool previewActive:
+        LibraryStore.selectedFileId.length > 0
+    readonly property bool fileTransitionActive: (
         editorTabStrip.pendingFileId.length > 0
         || (
             editorTabStrip.activeTabKind === "file"
@@ -290,12 +287,9 @@ Rectangle {
         anchors.top: parent.top
         x: root.previewViewportX
         width: Math.max(0, parent.width - root.previewViewportX)
-        height: root.dockedMode
-            ? 0
-            : editorTabStrip.hasTabs
-                ? root.theme.editorTabHeight
-                : root.theme.workspaceHeaderHeight
-        visible: !root.dockedMode
+        height: editorTabStrip.hasTabs
+            ? root.theme.editorTabHeight
+            : root.theme.workspaceHeaderHeight
         color: theme.controlSurfaceBg
         z: 50
 
@@ -464,7 +458,6 @@ Rectangle {
 
             anchors.fill: parent
             theme: root.theme
-            suspended: root.dockedMode
 
             onDirtyCloseRequested: function(
                 tabKey,
@@ -495,7 +488,6 @@ Rectangle {
     FilePreview {
         id: filePreview
 
-        zoomShortcutsEnabled: !root.dockedMode
         anchors.top: workspaceHeader.bottom
         anchors.bottom: parent.bottom
         x: root.previewLeftObstruction
