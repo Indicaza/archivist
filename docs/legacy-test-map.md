@@ -75,7 +75,7 @@ JavaScript in a VM, needs no server, runs in `npm run check`, and stays.
 | Cancelling mid-stream keeps the partial response, never completes, and the message matches the Run | `core_ai_runtime_test.cpp::contextAssemblyStreamsAndCancels` |
 | An interrupted Run is recovered once, keeps its streamed text, explains the failure and updates the message | `core_ai_test.cpp::recoversInterruptedRuns` |
 | Run activity reports retrieved Library sources and source and token counts | `core_ai_runtime_test.cpp::contextAssemblySendsEvidenceAsQuotedData` |
-| Run activity records the names of files the person attached and which of them entered the context | **G6** |
+| Run activity records the names of files the person attached and which of them entered the context | **G6**, closed by `core_ai_runtime_test.cpp::runActivityNamesAttachedFiles` |
 
 ## AI tools (`test-ai-tools.mjs`)
 
@@ -96,10 +96,11 @@ JavaScript in a VM, needs no server, runs in `npm run check`, and stays.
 | A tool call streams through a second provider round into the answer | `core_ai_runtime_test.cpp::streamsAToolLoopIntoTheAssistantMessage` |
 | Tool results stay inside their budget | `core_ai_runtime_test.cpp::contextAssemblyKeepsToolResultsInBudget` |
 | Evidence reaches the model as quoted data before the question | `core_ai_runtime_test.cpp::contextAssemblySendsEvidenceAsQuotedData` |
-| The tool plan: enough automatic retrieval hides discovery and full-file reads and leaves only bounded, batched range verification with one tool round; empty retrieval offers the full read set; an explicit request to test tools offers read and proposal tools; a file-change request offers the proposal tools; the Run reports the plan and its call and round counts | **G8** |
-| Retrieval reserves evidence for each subject the question names, and a standalone question uses a focused window of recent history | **G9** |
-| A directly grounded answer uses one provider round, no tool rounds, and stores no tool executions or events | **G10** |
-| On a file-change turn the model's own claim to have written files is replaced by the truthful proposal-only reply | **G11** |
+| The tool plan: enough automatic retrieval hides discovery and full-file reads and leaves only bounded, batched range verification with one tool round; empty retrieval offers the full read set; an explicit request to test tools offers read and proposal tools; a file-change request offers the proposal tools; the Run reports the plan and its call and round counts | **G8**, closed by `core_ai_runtime_test.cpp::toolPlanFollowsTheRequest` and `core_ai_runtime_test.cpp::verificationAfterRetrievalIsCapped` |
+| Retrieval reserves evidence for each subject the question names, and a standalone question uses a focused window of recent history | **G9**, closed by `core_ai_runtime_test.cpp::retrievalCoversEveryNamedSubject` |
+| A second tool round after retrieval fails the whole turn | **N3**: the native runtime deliberately runs the calls made at the limit and then makes the model answer without tools, instead of failing the turn (`ai_runtime.cpp`, "At the limit, these calls still run"). Pinned by `core_ai_runtime_test.cpp::verificationAfterRetrievalIsCapped` |
+| A directly grounded answer uses one provider round, no tool rounds, and stores no tool executions or events | **G10**, closed by `core_ai_runtime_test.cpp::aGroundedAnswerUsesNoTools` |
+| On a file-change turn the model's own claim to have written files is replaced by the truthful proposal-only reply | **G11**, closed by `core_ai_runtime_test.cpp::fileChangeTurnsNeverClaimWrites` |
 | The loop's create and patch proposals do not write, and a patch records the file's hash for the stale check | `core_ai_test.cpp::approvesAndUndoesProposedEdits`, `core_ai_test.cpp::staleProposalsDoNotWrite` |
 
 ## AI edit proposals (`test-ai-edit-proposals.mjs`)
@@ -111,7 +112,7 @@ JavaScript in a VM, needs no server, runs in `npm run check`, and stays.
 | All five proposal tools run and report a proposal | `core_ai_tool_contracts_test.cpp::toolContractsMatchSnapshot` |
 | Inspection refuses: a target that already exists, a path outside the Library, an unsupported extension (`.exe`), a package folder (`.app`), an existing directory, a rename that changes folder, a move that changes name, two operations on one path, and a proposal from a Run that is not active | **G12**, closed by `core_ai_test.cpp::proposalToolsRefuseUnsafeTargets` |
 | All five primitives in one Run join one proposal in a fixed order, keep the Run's provenance, reload from the database, and the Run's trace reports one proposal with cumulative counts | **G13**, closed by `core_ai_test.cpp::allPrimitivesJoinOneProposal` |
-| "Expected schema version 22" | **N3**: superseded by the frozen migration baseline, `core_database_test.cpp::shippedMigrationsMatchTheFrozenBaseline` |
+| "Expected schema version 22" | **N4**: superseded by the frozen migration baseline, `core_database_test.cpp::shippedMigrationsMatchTheFrozenBaseline` |
 
 ## AI edit transactions (`test-ai-edit-transactions.mjs`)
 
@@ -128,7 +129,7 @@ JavaScript in a VM, needs no server, runs in `npm run check`, and stays.
 | Undoing a partly approved transaction reverses only what ran and keeps the rejected operations | `core_ai_edit_transactions_test.cpp::selectedApprovalRunsOnlyWhatWasChosen` |
 | Undo refuses to remove a created folder that now holds the person's files, and fails closed over later edits while staying retryable once the recorded state is restored | **G17**, closed by `core_ai_edit_transactions_test.cpp::undoFailsClosedOverLaterWork` |
 | A failed refresh of derived state is reported as a warning and does not roll back the completed file change | **G18**, closed by `core_ai_edit_transactions_test.cpp::aRefreshProblemIsOnlyAWarning` |
-| "Expected schema version 22" | **N3** (above) |
+| "Expected schema version 22" | **N4** (above) |
 
 ## Library index (`test-library-index.mjs`)
 
@@ -148,8 +149,8 @@ temporary folder. `npm run test:library-index` now runs them:
 | --- | --- | --- | --- |
 | G1 | Rosters | `core_chats_test` | Closed |
 | G2–G5 | Collections | `core_collections_test` | Closed |
-| G6 | AI Runs | `core_ai_runtime_test` | Open |
+| G6 | AI Runs | `core_ai_runtime_test` | Closed |
 | G7 | AI tools | `core_ai_test` | Closed |
-| G8–G11 | AI tool loop | `core_ai_runtime_test` (fake provider) | Open |
+| G8–G11 | AI tool loop | `core_ai_runtime_test` (fake provider) | Closed |
 | G12–G13 | Edit proposals | `core_ai_test` | Closed |
 | G14–G18 | Edit transactions | `core_ai_edit_transactions_test` (new), kept apart from chat, collection and indexing cases | Closed |
