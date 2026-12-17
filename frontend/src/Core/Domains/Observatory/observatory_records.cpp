@@ -118,6 +118,9 @@ QString defaultRoot()
     const QString home = QDir::homePath();
 #ifdef Q_OS_MACOS
     return QDir(home).filePath(QStringLiteral("Library/Application Support/Archivist/Observatory"));
+#elif defined(Q_OS_WIN)
+    // %LOCALAPPDATA%\Archivist\Observatory, beside other per-user app data.
+    return QDir(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)).filePath(QStringLiteral("Archivist/Observatory"));
 #else
     const QString xdg = qEnvironmentVariable("XDG_DATA_HOME");
     const QString dataHome = xdg.isEmpty() ? QDir(home).filePath(QStringLiteral(".local/share")) : xdg;

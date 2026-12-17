@@ -9,6 +9,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QProcess>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QtTest>
@@ -326,7 +327,7 @@ private slots:
     void processMetricsReadThisProcess()
     {
         const ProcessMetrics::Reading reading = ProcessMetrics::read();
-#if defined(Q_OS_LINUX) || defined(Q_OS_MACOS)
+#if defined(Q_OS_LINUX) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
         QVERIFY(reading.cpuTimeNs >= 0);
         QVERIFY(reading.rssBytes > 1024 * 1024);
         QVERIFY(reading.threads >= 1);
@@ -486,11 +487,23 @@ private slots:
 
     void processAliveSeesThisProcess()
     {
-#if defined(Q_OS_UNIX)
+        QCOMPARE(Live::processState(QCoreApplication::applicationPid()), Live::ProcessState::Running);
         QVERIFY(Live::processAlive(QCoreApplication::applicationPid()));
-#endif
         QVERIFY(!Live::processAlive(0));
         QVERIFY(!Live::processAlive(-5));
+    }
+
+    // M1 4g: an ended app reconciles on every platform (Windows used to
+    // report every process, this one included, as dead).
+    void anExitedProcessIsReportedExited()
+    {
+        QProcess child;
+        child.start(QCoreApplication::applicationFilePath(), {QStringLiteral("-functions")});
+        QVERIFY(child.waitForStarted(10000));
+        const qint64 pid = child.processId();
+        QVERIFY(pid > 0);
+        QVERIFY(child.waitForFinished(30000));
+        QCOMPARE(Live::processState(pid), Live::ProcessState::Exited);
     }
 };
 
