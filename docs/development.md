@@ -24,8 +24,9 @@ Run `npm run doctor` to check these, with a fix for anything missing. [Platforms
 | Stop the app this checkout launched | `npm run dev:stop` |
 | Check installed language tools | `npm run lsp:doctor` |
 | Install optional language tools | `npm run lsp:install` |
+| Diagnose editor language features in the running app | `npm run diagnose:language-support` (add `-- --port N` for an app this checkout didn't start) |
 
-Save your work before using the QML watcher. It restarts the app and can reset focus and scroll position. Restart with `npm run dev` after changing C++, CMake, or the web editor. The [language test lab](../language-test-lab/README.md) contains intentional errors for checking editor diagnostics.
+Save your work before using the QML watcher. It restarts the app and can reset focus and scroll position. Restart with `npm run dev` after changing C++, CMake, or the web editor. The [language test lab](../language-test-lab/README.md) contains intentional errors for checking editor diagnostics. The diagnostic finds this checkout's app from the address it logged in `runtime/logs/frontend.log` (the IDE host uses port 3334, `ARCHIVIST_IDE_PORT`, or a free port when 3334 is taken), and says so when the app isn't running or another checkout owns the port.
 
 ## Where to make a change
 
