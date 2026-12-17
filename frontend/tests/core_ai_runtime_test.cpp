@@ -24,6 +24,8 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <functional>
+#include <memory>
 #include <mutex>
 
 using namespace CoreValues;
@@ -150,25 +152,37 @@ private:
                 socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: " + QByteArray::number(reply.size())
                               + "\r\nConnection: close\r\n\r\n");
                 const QList<QByteArray> blocks = reply.split('\n');
+                auto pieces = std::make_shared<QList<QByteArray>>();
                 QByteArray pending;
-                int delay = 0;
                 for (const QByteArray &line : blocks) {
                     pending += line + '\n';
                     if (line.isEmpty() && !pending.trimmed().isEmpty()) {
-                        delay += gapMs;
-                        const QByteArray piece = pending;
-                        QTimer::singleShot(delay, socket, [socket, piece]() { socket->write(piece); });
+                        pieces->append(pending);
                         pending.clear();
                     }
                 }
                 // The split leaves one trailing newline too many; keep the
                 // byte count exact.
-                QTimer::singleShot(delay + 1, socket, [socket, pending]() {
-                    if (pending.size() > 1) {
-                        socket->write(pending.left(pending.size() - 1));
+                const QByteArray tail = pending.size() > 1 ? pending.left(pending.size() - 1) : QByteArray();
+                // Each piece goes gapMs after the previous one was written,
+                // not at a fixed offset from the start: when a busy runner
+                // stalls this thread, overdue timers would otherwise fire
+                // back to back and the client would see no gap at all.
+                auto sendNext = std::make_shared<std::function<void()>>();
+                *sendNext = [socket, pieces, tail, sendNext, gap = gapMs]() {
+                    if (pieces->isEmpty()) {
+                        if (!tail.isEmpty()) {
+                            socket->write(tail);
+                        }
+                        socket->disconnectFromHost();
+                        *sendNext = nullptr;
+                        return;
                     }
-                    socket->disconnectFromHost();
-                });
+                    socket->write(pieces->takeFirst());
+                    socket->flush();
+                    QTimer::singleShot(pieces->isEmpty() ? 1 : gap, socket, *sendNext);
+                };
+                QTimer::singleShot(gapMs, socket, *sendNext);
                 return;
             }
         }
