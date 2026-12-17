@@ -1,0 +1,26 @@
+Archivist typography audit
+Scope: scripts/test-fixtures/typography/qml
+QML files: 3
+Font-size declarations: 4
+Semantic size-token references: 1
+Primitive scale references: 1
+Legacy typeSize(number) calls: 3
+Literal pixel/point sizes: 1
+Weight declarations: 1
+Tracking declarations: 1
+Line-height declarations: 1
+Font-family declarations: 1
+
+Legacy size calls by requested value:
+  9: 1
+  10.0: 1
+  10: 1
+
+Literal font sizes:
+  scripts/test-fixtures/typography/qml/a.qml:1  9.5
+
+Typography check failed.
+New or increased legacy typeSize(number) calls:
+  scripts/test-fixtures/typography/qml/a.qml  typeSize(10.0)  0 -> 1
+  scripts/test-fixtures/typography/qml/a.qml  typeSize(9)  0 -> 1
+  scripts/test-fixtures/typography/qml/b/c.qml  typeSize(10)  0 -> 1

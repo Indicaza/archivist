@@ -41,7 +41,30 @@ The old server still supplies the migration generator. Preserve existing `backen
 
 ## Check your work
 
-Choose the checks that cover your change. The native suite builds registered tests and runs CTest. The IDE check runs TypeScript without producing a bundle.
+Two commands cover the repository's checks. They work the same from PowerShell, cmd, and macOS or Linux shells:
+
+```sh
+npm run check:fast     # everything except the desktop build: about 2 minutes
+npm run check:pre-pr   # check:fast, then the native build and native tests
+```
+
+`check:fast` runs these in order:
+1. Node version
+2. IDE typecheck
+3. Language tools. Missing pinned npm tools fail. Missing native language servers are only reported
+4. Vendored icons. Fetches the pinned Seti theme the first time
+5. Typography
+6. Script tests
+7. Observatory tests
+8. Chat workspace
+9. Gravity wells
+10. Migration parity
+11. The cached IDE build
+12. Whitespace checks on your working tree and on the commits since your branch left `origin/main` (use `--base <ref>` for another base)
+
+The command stops at the first failure and shows its last output lines. Any step that changes a tracked file fails. The summary names each skipped step and skipped test with the reason. The full output goes to `backend/data/runtime/logs/check-fast.log` (or `check-pre-pr.log`). Add `-- --follow` to stream it, or `-- --only <name>` to run some steps.
+
+To run individual checks while you work:
 
 ```sh
 npm run test:native
@@ -51,7 +74,7 @@ node scripts/test-chat-workspace.mjs
 node scripts/test-gravity-wells.mjs
 ```
 
-For schema changes, build the migration source and compare it with the bundled SQL.
+For schema changes, build the migration source and compare it with the bundled SQL:
 
 ```sh
 npm run build -w backend
@@ -70,7 +93,7 @@ Building and running the app uses the committed icons and needs no editor. Check
 
 Use the Theme's size tokens (`textCaptionSize`, `textMetadataSize`, `typeLabel`, `typeBody` and so on) for font sizes. Don't use `typeSize(number)` or literal pixel sizes. `npm run check:typography` fails on a new `typeSize(number)` call beyond `scripts/typography-legacy-baseline.txt`, or on any literal `font.pixelSize`/`font.pointSize`. Don't regenerate the baseline to make it pass. Only lower an entry after removing calls, or move one with its code. `npm run test:typography` checks that the audit still catches violations.
 
-**Known issues.** Avoid `npm run clean` for routine rebuilds because it deletes the lockfile.
+`npm run clean` removes dependencies and build output but keeps `package-lock.json`, so `npm ci` afterwards reproduces the same tree.
 
 ## Investigate a slow build or UI interaction
 

@@ -1,5 +1,7 @@
-// The typography check (scripts/qt-typography-audit --check) passes on this
-// checkout and catches deliberate violations in a fixture.
+// The typography check (scripts/typography-audit.mjs --check) passes on
+// this checkout, catches deliberate violations in a fixture, and produces
+// exactly the output of the former Bash/Python audit (golden files in
+// scripts/test-fixtures/typography).
 //
 //   node --test scripts/test-typography-audit.mjs
 import assert from "node:assert/strict";
@@ -11,7 +13,8 @@ import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const auditScript = path.join(repoRoot, "scripts/qt-typography-audit");
+const auditScript = path.join(repoRoot, "scripts/typography-audit.mjs");
+const fixtures = "scripts/test-fixtures/typography";
 
 const temporaryRoots = [];
 after(() => {
@@ -29,8 +32,7 @@ function write(root, relativePath, content) {
 function makeFixture(baseline) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "archivist-typography-"));
   temporaryRoots.push(root);
-  write(root, "scripts/qt-typography-audit", fs.readFileSync(auditScript));
-  fs.chmodSync(path.join(root, "scripts/qt-typography-audit"), 0o755);
+  write(root, "scripts/typography-audit.mjs", fs.readFileSync(auditScript));
   write(root, "scripts/typography-legacy-baseline.txt", baseline);
   write(root, "frontend/qml/App/Clean.qml", "Text {\n    font.pixelSize: root.theme.textCaptionSize\n}\n");
   write(
@@ -42,7 +44,7 @@ function makeFixture(baseline) {
 }
 
 function check(root) {
-  return spawnSync("bash", [path.join(root, "scripts/qt-typography-audit"), "--check"], {
+  return spawnSync(process.execPath, [path.join(root, "scripts/typography-audit.mjs"), "--check"], {
     cwd: root,
     encoding: "utf8",
   });
@@ -50,7 +52,7 @@ function check(root) {
 
 describe("typography check", () => {
   test("passes on this checkout", () => {
-    const result = spawnSync("bash", [auditScript, "--check"], { cwd: repoRoot, encoding: "utf8" });
+    const result = spawnSync(process.execPath, [auditScript, "--check"], { cwd: repoRoot, encoding: "utf8" });
     assert.equal(result.status, 0, result.stdout + result.stderr);
   });
 
@@ -84,5 +86,28 @@ describe("typography check", () => {
       assert.equal(result.status, 1, literal);
       assert.match(result.stdout, /Literal\.qml:2/);
     }
+  });
+
+  test("output matches the golden copy from the former Bash/Python audit", () => {
+    for (const [name, args, status] of [["audit", [], 0], ["check", ["--check"], 1]]) {
+      const result = spawnSync(process.execPath, [auditScript, ...args, `${fixtures}/qml`], {
+        cwd: repoRoot,
+        encoding: "utf8",
+      });
+      assert.equal(result.status, status, name);
+      assert.equal(result.stdout, fs.readFileSync(path.join(repoRoot, fixtures, `expected-${name}.txt`), "utf8"), name);
+    }
+  });
+
+  test("the Mac/Linux wrapper runs the same audit", { skip: process.platform === "win32" ? "Bash wrapper" : false }, () => {
+    const result = spawnSync("bash", [path.join(repoRoot, "scripts/qt-typography-audit"), "--check"], { cwd: repoRoot, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(result.stdout, /Typography check passed/);
+  });
+
+  test("a missing path fails", () => {
+    const result = spawnSync(process.execPath, [auditScript, "no/such/dir"], { cwd: repoRoot, encoding: "utf8" });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Typography audit path not found: no\/such\/dir/);
   });
 });
