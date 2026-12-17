@@ -53,6 +53,7 @@ void check(int result, const QString &syscall, const QString &path, const QStrin
 
 void writeExclusive(const QString &path, const QString &content, Mode mode)
 {
+    beforeChange(QStringLiteral("open"), path);
     const int descriptor = ::open(native(path).constData(), O_WRONLY | O_CREAT | O_EXCL, static_cast<mode_t>(mode));
 
     if (descriptor < 0) {
@@ -62,43 +63,66 @@ void writeExclusive(const QString &path, const QString &content, Mode mode)
     const QByteArray bytes = content.toUtf8();
     qsizetype written = 0;
 
+    // A file this call created and could not fill is removed again, so a
+    // failed call leaves nothing behind.
+    const auto abandon = [&](int number) {
+        ::close(descriptor);
+        ::unlink(native(path).constData());
+        fail(number, QStringLiteral("write"), path);
+    };
+
+    try {
+        beforeChange(QStringLiteral("write"), path);
+    } catch (...) {
+        ::close(descriptor);
+        ::unlink(native(path).constData());
+        throw;
+    }
+
     while (written < bytes.size()) {
         const ssize_t result = ::write(descriptor, bytes.constData() + written, static_cast<size_t>(bytes.size() - written));
 
         if (result < 0) {
-            const int number = errno;
-            ::close(descriptor);
-            fail(number, QStringLiteral("write"), path);
+            abandon(errno);
         }
 
         written += result;
     }
 
-    ::close(descriptor);
+    if (::close(descriptor) != 0) {
+        const int number = errno;
+        ::unlink(native(path).constData());
+        fail(number, QStringLiteral("write"), path);
+    }
 }
 
 void link(const QString &from, const QString &to)
 {
+    beforeChange(QStringLiteral("link"), from);
     check(::link(native(from).constData(), native(to).constData()), QStringLiteral("link"), from, to);
 }
 
 void unlink(const QString &path)
 {
+    beforeChange(QStringLiteral("unlink"), path);
     check(::unlink(native(path).constData()), QStringLiteral("unlink"), path);
 }
 
 void rename(const QString &from, const QString &to)
 {
+    beforeChange(QStringLiteral("rename"), from);
     check(::rename(native(from).constData(), native(to).constData()), QStringLiteral("rename"), from, to);
 }
 
 void mkdir(const QString &path, Mode mode)
 {
+    beforeChange(QStringLiteral("mkdir"), path);
     check(::mkdir(native(path).constData(), static_cast<mode_t>(mode)), QStringLiteral("mkdir"), path);
 }
 
 void rmdir(const QString &path)
 {
+    beforeChange(QStringLiteral("rmdir"), path);
     check(::rmdir(native(path).constData()), QStringLiteral("rmdir"), path);
 }
 

@@ -2,6 +2,7 @@
 #include "Core/Domains/AI/ai_run_repository.h"
 #include "Core/Domains/AI/ai_tools.h"
 #include "Core/Domains/AI/context_compilers.h"
+#include "Core/Domains/AI/edit_file_system.h"
 #include "Core/Domains/AI/edit_proposals.h"
 #include "Core/Domains/AI/edit_transactions.h"
 #include "Core/Domains/AI/library_retrieval.h"
@@ -17,6 +18,7 @@
 #include <QFile>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <memory>
 
 using namespace CoreValues;
 using ContextCompilers::SourceMessage;
@@ -141,6 +143,44 @@ private:
         return {{QStringLiteral("totalTokens"), total}, {QStringLiteral("responseTokenReserve"), reserve}};
     }
 
+    // Fails the `count`-th call named `syscall` (counting from 1).
+    static void failAt(const QString &syscall, int count = 1)
+    {
+        auto seen = std::make_shared<int>(0);
+        EditFileSystem::setFaultHookForTesting([syscall, count, seen](const QString &name, const QString &path) {
+            if (name == syscall && ++*seen == count) {
+                throw EditFileSystem::Error(EditFileSystem::Code::Io, name, path);
+            }
+        });
+    }
+
+    QStringList libraryEntries() const
+    {
+        return QDir(m_root).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot, QDir::Name);
+    }
+
+    // One proposal touching three files: create beta.txt, patch alpha.txt,
+    // rename gamma.txt to delta.txt.
+    QString threeStepProposal()
+    {
+        writeFile(QStringLiteral("alpha.txt"), "original\n");
+        writeFile(QStringLiteral("gamma.txt"), "gamma\n");
+        LibraryFiles::scan(m_database, m_libraryId);
+        const QString runId = newRun().value(QStringLiteral("id")).toString();
+        const QVariantMap created = tool(runId, QStringLiteral("create_file"), {{QStringLiteral("path"), QStringLiteral("beta.txt")}, {QStringLiteral("content"), QStringLiteral("new\n")}});
+        tool(runId, QStringLiteral("patch_file"), {{QStringLiteral("path"), QStringLiteral("alpha.txt")}, {QStringLiteral("content"), QStringLiteral("changed\n")}});
+        tool(runId, QStringLiteral("rename_file"), {{QStringLiteral("sourcePath"), QStringLiteral("gamma.txt")}, {QStringLiteral("destinationPath"), QStringLiteral("delta.txt")}});
+        AIRunRepository::completeRun(m_database, runId, QStringLiteral("Done"), {});
+        return created.value(QStringLiteral("output")).toMap().value(QStringLiteral("proposalId")).toString();
+    }
+
+    void verifyUntouched()
+    {
+        QCOMPARE(libraryEntries(), (QStringList{QStringLiteral("alpha.txt"), QStringLiteral("gamma.txt")}));
+        QCOMPARE(readFile(QStringLiteral("alpha.txt")), QByteArray("original\n"));
+        QCOMPARE(readFile(QStringLiteral("gamma.txt")), QByteArray("gamma\n"));
+    }
+
 private slots:
     void init()
     {
@@ -159,8 +199,10 @@ private slots:
 
     void cleanup()
     {
+        EditFileSystem::setFaultHookForTesting({});
         m_database.close();
     }
+
 
     void runsTrackEventsAndPhases()
     {
@@ -622,6 +664,62 @@ private slots:
         QVERIFY(!QFileInfo::exists(QDir(m_root).filePath(QStringLiteral("Brief\u00fc \u65e5\u672c"))));
         QCOMPARE(readFile(QStringLiteral("notes.txt")), QByteArray("kept\n"));
         QCOMPARE(readFile(QStringLiteral("not\u00e9s.txt")), QByteArray("<missing>"));
+    }
+
+    // M1 4c: a failure at any step leaves the Library exactly as it was,
+    // with no half-written or temporary files, and nothing reports success.
+    void aFailedStepRollsBackEveryEarlierStep_data()
+    {
+        QTest::addColumn<QString>("syscall");
+        QTest::addColumn<int>("count");
+        QTest::newRow("creating beta") << QStringLiteral("open") << 1;
+        QTest::newRow("writing beta") << QStringLiteral("write") << 1;
+        QTest::newRow("writing alpha's replacement") << QStringLiteral("write") << 2;
+        QTest::newRow("moving the replacement onto alpha") << QStringLiteral("rename") << 1;
+        QTest::newRow("linking delta") << QStringLiteral("link") << 1;
+        QTest::newRow("removing gamma") << QStringLiteral("unlink") << 1;
+    }
+
+    void aFailedStepRollsBackEveryEarlierStep()
+    {
+        QFETCH(QString, syscall);
+        QFETCH(int, count);
+        const QString proposalId = threeStepProposal();
+
+        failAt(syscall, count);
+        QCOMPARE(
+            errorFrom([&]() { AIEditTransactions::approve(m_database, proposalId, std::nullopt, sink()); }),
+            QStringLiteral("The AI edit transaction failed and was rolled back.")
+        );
+        EditFileSystem::setFaultHookForTesting({});
+
+        verifyUntouched();
+        const QVariantMap proposal = AIEditProposals::requireProposal(m_database, proposalId);
+        QCOMPARE(proposal.value(QStringLiteral("status")).toString(), QStringLiteral("failed"));
+        QVERIFY(m_events.contains(QStringLiteral("edit.failed")));
+        QVERIFY(!m_events.contains(QStringLiteral("edit.completed")));
+    }
+
+    void aFailedUndoKeepsTheCompletedEdit()
+    {
+        const QString proposalId = threeStepProposal();
+        AIEditTransactions::approve(m_database, proposalId, std::nullopt, sink());
+        const QStringList after = libraryEntries();
+        QCOMPARE(after, (QStringList{QStringLiteral("alpha.txt"), QStringLiteral("beta.txt"), QStringLiteral("delta.txt")}));
+
+        // Undo runs in reverse: delta back to gamma first, then alpha; fail
+        // while restoring alpha so the gamma rename must be reversed again.
+        failAt(QStringLiteral("rename"));
+        QVERIFY(errorFrom([&]() { AIEditTransactions::undo(m_database, proposalId, sink()); }).startsWith(QStringLiteral("The AI edit undo failed")));
+        EditFileSystem::setFaultHookForTesting({});
+
+        QCOMPARE(libraryEntries(), after);
+        QCOMPARE(readFile(QStringLiteral("alpha.txt")), QByteArray("changed\n"));
+        QCOMPARE(readFile(QStringLiteral("delta.txt")), QByteArray("gamma\n"));
+        QCOMPARE(AIEditProposals::requireProposal(m_database, proposalId).value(QStringLiteral("status")).toString(), QStringLiteral("completed"));
+
+        AIEditTransactions::undo(m_database, proposalId, sink());
+        verifyUntouched();
     }
 
     void staleProposalsDoNotWrite()
