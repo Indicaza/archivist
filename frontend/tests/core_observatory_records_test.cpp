@@ -10,6 +10,8 @@
 #include <QtTest>
 
 #include <algorithm>
+#include <filesystem>
+#include <system_error>
 
 // The IDE host's read-only view of Observatory records for the dashboard
 // panel. These mirror the Node dashboard server's tests.
@@ -51,7 +53,18 @@ private slots:
         write(run(Build) + QStringLiteral("/build.log"), "line 1\n<script>alert(1)</script>\n");
         write(run(Broken) + QStringLiteral("/summary.json"), "{ this is not json");
         write(QDir(m_root.path()).filePath(QStringLiteral("outside.txt")), "private");
-        QVERIFY(QFile::link(QDir(m_root.path()).filePath(QStringLiteral("outside.txt")), run(Build) + QStringLiteral("/link.log")));
+        // A real symbolic link out of the run (QFile::link makes a harmless
+        // shell shortcut on Windows). Without Developer Mode or elevation
+        // Windows refuses it, and the artifact is simply missing: 404 too.
+        std::error_code linkError;
+        std::filesystem::create_symlink(
+            QDir(m_root.path()).filePath(QStringLiteral("outside.txt")).toStdWString(),
+            (run(Build) + QStringLiteral("/link.log")).toStdWString(),
+            linkError
+        );
+#ifndef Q_OS_WIN
+        QVERIFY2(!linkError, linkError.message().c_str());
+#endif
         QDir().mkpath(QDir(m_root.path()).filePath(QStringLiteral("runs/not-a-run")));
     }
 

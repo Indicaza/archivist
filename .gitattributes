@@ -1,2 +1,4 @@
 # Golden fixture: a CRLF line is part of what the typography audit must handle.
 scripts/test-fixtures/typography/qml/a.qml whitespace=cr-at-eol -text
+# Compared byte for byte by native tests: keep LF on every checkout.
+frontend/tests/fixtures/*.json text eol=lf

@@ -359,6 +359,14 @@ std::unique_ptr<TerminalProcess> TerminalProcess::start(const Start &request)
     STARTUPINFOEXW startup {};
     startup.StartupInfo.cb = sizeof(startup);
     startup.lpAttributeList = attributes;
+    // Without this the shell inherits Archivist's own standard handles when
+    // they are redirected (a launcher's or test runner's pipes) instead of
+    // the pseudo console: PowerShell then reads EOF and exits at once.
+    // Null handles make the console's own handles the shell's stdio.
+    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    startup.StartupInfo.hStdInput = nullptr;
+    startup.StartupInfo.hStdOutput = nullptr;
+    startup.StartupInfo.hStdError = nullptr;
 
     QStringList parts{quoteArgument(QDir::toNativeSeparators(request.program))};
 

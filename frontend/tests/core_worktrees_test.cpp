@@ -130,6 +130,10 @@ private slots:
         m_repo = m_base + QStringLiteral("/project");
         QDir().mkpath(m_repo);
         git(m_repo, {QStringLiteral("init"), QStringLiteral("-q"), QStringLiteral("-b"), QStringLiteral("main")});
+        // The runner's or developer's own core.autocrlf (true on Windows
+        // runners) would check worktrees out with CRLF; the tests compare
+        // bytes, so the fixture repository keeps what was committed.
+        git(m_repo, {QStringLiteral("config"), QStringLiteral("core.autocrlf"), QStringLiteral("false")});
         writeFile(m_repo + QStringLiteral("/shared.txt"), "main version\n");
         writeFile(m_repo + QStringLiteral("/docs/readme.md"), "# Docs\n");
         git(m_repo, {QStringLiteral("add"), QStringLiteral(".")});

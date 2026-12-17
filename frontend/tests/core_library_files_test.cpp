@@ -15,6 +15,9 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <filesystem>
+#include <system_error>
+
 using namespace CoreValues;
 
 class CoreLibraryFilesTest final : public QObject
@@ -81,7 +84,19 @@ private slots:
         writeFile(QStringLiteral("Tool.app/Contents/Info.plist"), "<plist/>");
         writeFile(QStringLiteral("Photos.photoslibrary/originals/a.jpg"), "jpg");
         writeFile(QStringLiteral("Photos.photoslibrary/database/db.sqlite"), "db");
-        QVERIFY(QFile::link(QDir(m_root).filePath(QStringLiteral("README.md")), QDir(m_root).filePath(QStringLiteral("link.md"))));
+        // A real symbolic link: on Windows QFile::link makes a shell
+        // shortcut instead, an ordinary file named link.md. Windows refuses
+        // symlinks without Developer Mode or elevation; then there is simply
+        // no link.md, which the scan must not list either way.
+        std::error_code linkError;
+        std::filesystem::create_symlink(
+            QDir(m_root).filePath(QStringLiteral("README.md")).toStdWString(),
+            QDir(m_root).filePath(QStringLiteral("link.md")).toStdWString(),
+            linkError
+        );
+#ifndef Q_OS_WIN
+        QVERIFY2(!linkError, linkError.message().c_str());
+#endif
 
         m_libraryId = LibraryRepository::createLibrary(m_database, {{QStringLiteral("rootPath"), m_root}})
                           .value(QStringLiteral("library")).toMap().value(QStringLiteral("id")).toString();

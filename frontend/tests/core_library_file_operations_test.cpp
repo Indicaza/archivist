@@ -104,8 +104,15 @@ private slots:
         QCOMPARE(preview.value(QStringLiteral("lineCount")).toLongLong(), 3);
         QCOMPARE(preview.value(QStringLiteral("encoding")).toString(), QStringLiteral("utf-8"));
         QCOMPARE(preview.value(QStringLiteral("file")).toMap().value(QStringLiteral("sizeBytes")).toLongLong(), 6);
+        // Saving keeps the file's permissions. Windows has no group bits
+        // (QFile reports the owner's), so there only the owner's are checked.
+#ifdef Q_OS_WIN
+        const QFileDevice::Permissions checked = QFileDevice::ReadOwner | QFileDevice::WriteOwner;
+#else
+        const QFileDevice::Permissions checked = QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ReadGroup;
+#endif
         QCOMPARE(
-            QFile::permissions(pathOf(QStringLiteral("README.md"))) & (QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ReadGroup),
+            QFile::permissions(pathOf(QStringLiteral("README.md"))) & checked,
             QFileDevice::ReadOwner | QFileDevice::WriteOwner
         );
         QCOMPARE(

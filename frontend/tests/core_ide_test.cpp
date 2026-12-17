@@ -21,6 +21,7 @@
 #include <QtEndian>
 #include <QtTest>
 #include <atomic>
+#include <cstdlib>
 #include <vector>
 #include <thread>
 
@@ -235,6 +236,17 @@ private:
     static constexpr auto exe = "";
 #endif
 
+    // qputenv takes bytes in the ANSI code page on Windows, which can't hold
+    // every path ("tool bin ü"); set the wide environment there instead.
+    static void setEnvironment(const char *name, const QString &value)
+    {
+#ifdef Q_OS_WIN
+        _wputenv_s(QString::fromLatin1(name).toStdWString().c_str(), value.toStdWString().c_str());
+#else
+        qputenv(name, QFile::encodeName(value));
+#endif
+    }
+
     // Copies the echo server to `path` as an executable.
     static bool installEcho(const QString &path)
     {
@@ -340,7 +352,7 @@ private slots:
         QDir().mkpath(m_toolBin);
         m_marksman = m_toolBin + QStringLiteral("/marksman") + QLatin1String(exe);
         QVERIFY(installEcho(m_marksman));
-        qputenv("PATH", (QDir::toNativeSeparators(m_toolBin) + QDir::listSeparator() + qEnvironmentVariable("PATH")).toUtf8());
+        setEnvironment("PATH", QDir::toNativeSeparators(m_toolBin) + QDir::listSeparator() + qEnvironmentVariable("PATH"));
 #ifndef Q_OS_WIN
         qputenv("SHELL", "/bin/bash");
 #endif
@@ -493,8 +505,13 @@ private slots:
         QVERIFY(server.observatoryAgentAccess());
         QFile accessFile(IdeServer::agentAccessFile());
         QVERIFY(accessFile.exists());
+#ifndef Q_OS_WIN
+        // Windows has no group or other bits: QFile reports them as the
+        // owner's. There the file is private through the per-user profile
+        // folder it lives in.
         QCOMPARE(accessFile.permissions() & (QFileDevice::ReadGroup | QFileDevice::ReadOther | QFileDevice::WriteGroup | QFileDevice::WriteOther),
                  QFileDevice::Permissions());
+#endif
         QVERIFY(accessFile.open(QIODevice::ReadOnly));
         const QJsonObject access = QJsonDocument::fromJson(accessFile.readAll()).object();
         accessFile.close();
