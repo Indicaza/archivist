@@ -20,6 +20,17 @@ if (mode === "no-display") {
   console.error("This application failed to start because no Qt platform plugin could be initialized.");
   process.exit(134);
 }
+// A tiny bundle shaped like Vite's output: the entry imports the panels,
+// Monaco names its workers, the Terminal panel imports xterm.
+const chunks = {
+  "index-AbCd1234.js": 'import("./MonacoEditor-Mm11Nn22.js");import("./Terminal-Tt33Uu44.js");',
+  "monaco-Zz99Yy88.js": 'new Worker(new URL("editor.worker-Ww55Xx66.js", import.meta.url));',
+  "MonacoEditor-Mm11Nn22.js": 'import "./monaco-Zz99Yy88.js";',
+  "Terminal-Tt33Uu44.js": 'import "./terminal-Qq77Rr88.js";',
+  "editor.worker-Ww55Xx66.js": "self.onmessage = () => {};",
+  "terminal-Qq77Rr88.js": "export class Terminal {}",
+};
+
 if (mode === "hang") {
   setInterval(() => {}, 1000);
 } else {
@@ -29,7 +40,10 @@ if (mode === "hang") {
       response.end(JSON.stringify({ ok: true, app: "Archivist IDE host" }));
     } else if (request.url === "/ide/" && mode !== "no-bundle") {
       response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-      response.end("<!doctype html><html><body>IDE</body></html>");
+      response.end('<!doctype html><html><head><script type="module" src="/ide/assets/index-AbCd1234.js"></script><link rel="modulepreload" href="/ide/assets/monaco-Zz99Yy88.js"></head><body>IDE</body></html>');
+    } else if (request.url.startsWith("/ide/assets/") && mode !== "no-bundle" && chunks[request.url.slice(12)] !== undefined && !(mode === "no-xterm" && request.url.includes("terminal-"))) {
+      response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
+      response.end(chunks[request.url.slice(12)]);
     } else {
       response.writeHead(404, { "content-type": "application/json" });
       response.end(JSON.stringify({ ok: false, error: "Not found." }));
