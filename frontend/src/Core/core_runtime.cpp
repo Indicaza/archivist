@@ -210,6 +210,9 @@ bool CoreRuntime::start(const QString &databasePath)
     stop();
 
     try {
+        // Before opening normally (which switches the file to WAL), so a
+        // database this build cannot use is left untouched.
+        CoreDatabase::checkCompatibility(databasePath);
         m_reader.open(databasePath);
         m_reader.runMigrations();
         m_schemaVersion = m_reader.userVersion();
