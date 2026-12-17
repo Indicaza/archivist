@@ -2031,10 +2031,15 @@ Item {
         clip: true
         interactive:
             root.freePanEnabled
-        acceptedButtons:
-            root.freePanEnabled
-                ? Qt.LeftButton | Qt.MiddleButton
-                : Qt.NoButton
+        // Flickable gained acceptedButtons in Qt 6.9. Binding it directly
+        // stops the UI from loading on 6.8, so set it only where it exists.
+        Component.onCompleted: {
+            if ("acceptedButtons" in singleViewport) {
+                singleViewport.acceptedButtons = Qt.binding(() => root.freePanEnabled
+                    ? Qt.LeftButton | Qt.MiddleButton
+                    : Qt.NoButton)
+            }
+        }
         pixelAligned: false
         maximumFlickVelocity: 5200
         flickDeceleration: 1900
@@ -2232,10 +2237,15 @@ Item {
         clip: true
         interactive:
             root.freePanEnabled
-        acceptedButtons:
-            root.freePanEnabled
-                ? Qt.LeftButton | Qt.MiddleButton
-                : Qt.NoButton
+        // Flickable gained acceptedButtons in Qt 6.9. Binding it directly
+        // stops the UI from loading on 6.8, so set it only where it exists.
+        Component.onCompleted: {
+            if ("acceptedButtons" in multiViewport) {
+                multiViewport.acceptedButtons = Qt.binding(() => root.freePanEnabled
+                    ? Qt.LeftButton | Qt.MiddleButton
+                    : Qt.NoButton)
+            }
+        }
         pixelAligned: false
         maximumFlickVelocity: 5200
         flickDeceleration: 1900

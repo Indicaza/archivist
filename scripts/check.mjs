@@ -34,6 +34,7 @@ const scriptTests = [
   "scripts/test-app-launcher.mjs",
   "scripts/test-check.mjs",
   "scripts/test-smoke.mjs",
+  "scripts/test-compile-errors.mjs",
 ];
 
 // Each step: a name, the commands to run in order, and optionally a
