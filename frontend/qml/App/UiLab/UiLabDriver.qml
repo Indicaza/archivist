@@ -336,7 +336,7 @@ Item {
             if (!shown) {
                 return { ok: false, method: "none", error: "the transcript is not shown" }
             }
-            marks[String(step.name)] = shown.distanceFromEnd
+            marks[String(step.name)] = { fromEnd: shown.distanceFromEnd, contentY: shown.contentY }
             return { ok: true, method: "none" }
         }
         case "noop":
@@ -448,11 +448,15 @@ Item {
                 break
             }
             case "chatPositionNear": {
-                // Back where a step remembered it, within `tolerance` pixels.
+                // Back where a step remembered it, within `tolerance` pixels,
+                // measured from the end (default) or, while a reply grows
+                // below, from the top ("from": "top").
                 var nearList = transcript()
                 var mark = marks[String(want.name)]
+                var fromTop = String(want.from || "end") === "top"
                 ok = nearList !== null && mark !== undefined
-                    && Math.abs(nearList.distanceFromEnd - mark) <= Number(want.tolerance || 8)
+                    && Math.abs((fromTop ? nearList.contentY : nearList.distanceFromEnd)
+                                - (fromTop ? mark.contentY : mark.fromEnd)) <= Number(want.tolerance || 8)
                 break
             }
             case "profileFile":

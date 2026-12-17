@@ -5,6 +5,8 @@ Before the chat surface is extracted from `Workspace.qml` (M1 8d and 8e), these 
 ```
 npm run observatory -- ui --scenario workspace-chat           # default docking workspace
 npm run observatory -- ui --scenario workspace-chat-legacy    # ARCHIVIST_LEGACY_WORKSPACE
+npm run observatory -- ui --scenario workspace-stream         # a reply streaming in, docked
+npm run observatory -- ui --scenario workspace-stream-legacy
 ```
 
 Add `--skip-build` to reuse the current build. Each runs in a fresh disposable profile. On Linux without a display, set `QT_QPA_PLATFORM=offscreen` (and, when running as root, `QTWEBENGINE_DISABLE_SANDBOX=1`).
@@ -20,6 +22,9 @@ Add `--skip-build` to reuse the current build. Each runs in a fresh disposable p
 | Jump to latest returns to the end | ✓ | ✓ |
 | The chat is shown again after changing layouts and back | ✓ | n/a |
 | The chat is shown again after switching to another tab and back | ✓ | n/a |
+| A streaming reply is shown from its start and the view holds there as it grows past the screen; it does not follow the end | ✓ | ✓ |
+| Jump to latest after a long reply goes to its end | ✓ | ✓ |
+| Scrolled up while a reply streams, the view stays where it was until the reply finishes, with Jump to latest shown | ✓ | ✓ |
 
 `ARCHIVIST_LEGACY_WORKSPACE` is a presence check: unset it to test the default. The UI Lab removes it unless a scenario asks for `"workspaceMode": "legacy"`.
 
@@ -35,4 +40,4 @@ Whether 2 and 3 are wanted is a product call. 1 looks like a bug.
 
 ## Not covered yet
 
-Streaming overlays, file preview, focus, drag cancellation, and the legacy tab strip are planned as a follow-up (8a.2).
+File preview, focus, drag cancellation and the legacy tab strip are planned as a follow-up (8a.3). The streaming scenarios use the local mock provider; they make no API calls.

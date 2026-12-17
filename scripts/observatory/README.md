@@ -335,6 +335,12 @@ and the UI state it must `expect`. No randomness (`seed` is null).
   the runner start the app with `ARCHIVIST_LEGACY_WORKSPACE=1` (otherwise
   every `ARCHIVIST_*` switch is removed). Known differences are listed in
   [docs/workspace-behaviour.md](../../docs/workspace-behaviour.md).
+- **workspace-stream** and **workspace-stream-legacy** (v1, M1 8a): a reply
+  from the local mock streaming into a long conversation. The view shows
+  the reply from its start and holds there as it grows; scrolled up during
+  a reply, it stays put until the reply finishes; Jump to latest returns to
+  the end. `chatPositionNear` with `"from": "top"` compares contentY, since
+  the distance from the end grows with the reply.
 
   Driver ops for these: `scrollChat` (moves the transcript `pixels` toward
   older messages; a direct contentY write, because synthetic wheel bursts
