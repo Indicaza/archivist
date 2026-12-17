@@ -8,7 +8,7 @@ Start with the [macOS setup](../README.md#run-it-on-macos). Run commands from th
 
 The build expects Node 24, npm 10+, a C++20 compiler, CMake 3.24+, Ninja, SQLite with FTS5, and Qt 6.8+ with Network, PDF, Quick, Quick Controls, Quick Dialogs, WebChannel, and WebEngine Quick. Native tests also need Qt Test. See [CMakeLists.txt](../frontend/CMakeLists.txt) for the exact module names.
 
-If you use nvm, run `nvm install` and `nvm use` in the checkout to select the version in `.nvmrc`. If CMake can't find Qt, check the missing module named in its output and point `CMAKE_PREFIX_PATH` at the matching Qt installation.
+Run `npm run doctor` to check these, with a fix for anything missing. [Platforms](platforms.md) lists the systems we test on. If you use nvm, run `nvm install` and `nvm use` in the checkout to select the version in `.nvmrc`. If CMake can't find Qt, check the missing module named in its output and point `CMAKE_PREFIX_PATH` at the matching Qt installation.
 
 ## Everyday commands
 
