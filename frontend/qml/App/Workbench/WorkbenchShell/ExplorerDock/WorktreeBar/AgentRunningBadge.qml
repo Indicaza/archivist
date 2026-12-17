@@ -43,6 +43,6 @@ Row {
         visible: !root.compact
         text: "agent"
         color: root.theme.accentBright
-        font.pixelSize: root.theme.typeSize(9)
+        font.pixelSize: root.theme.textCaptionSize
     }
 }

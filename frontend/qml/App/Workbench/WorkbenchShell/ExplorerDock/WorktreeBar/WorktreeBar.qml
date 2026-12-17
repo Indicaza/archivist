@@ -253,7 +253,7 @@ Rectangle {
             Layout.alignment: Qt.AlignVCenter
             text: root.summaryText()
             color: root.theme.appText
-            font.pixelSize: root.theme.typeSize(10)
+            font.pixelSize: root.theme.textCaptionSize
             font.weight: Font.DemiBold
             elide: Text.ElideRight
         }
@@ -267,7 +267,7 @@ Rectangle {
                 ).length > 0
             text: String((WorktreeStore.repositoryInfo || ({})).name || "")
             color: root.theme.mutedText
-            font.pixelSize: root.theme.typeSize(9)
+            font.pixelSize: root.theme.textCaptionSize
             elide: Text.ElideRight
         }
 
@@ -282,7 +282,7 @@ Rectangle {
                 || (WorktreeStore.loading && root.worktreeList.length === 0)
             text: "updating"
             color: root.theme.mutedText
-            font.pixelSize: root.theme.typeSize(9)
+            font.pixelSize: root.theme.textCaptionSize
             font.italic: true
         }
 
@@ -297,7 +297,7 @@ Rectangle {
             visible: WorktreeStore.unsavedDocumentCount > 0
             text: WorktreeStore.unsavedDocumentCount + " unsaved"
             color: root.theme.warning
-            font.pixelSize: root.theme.typeSize(9)
+            font.pixelSize: root.theme.textCaptionSize
         }
 
         // Dirty marker: filled when git reports changes, hollow while the
@@ -335,7 +335,7 @@ Rectangle {
                 anchors.centerIn: parent
                 text: String(root.worktreeList.length)
                 color: root.theme.mutedText
-                font.pixelSize: root.theme.typeSize(8)
+                font.pixelSize: root.theme.textMetadataSize
                 font.weight: Font.DemiBold
             }
         }
@@ -435,7 +435,7 @@ Rectangle {
                                         || ""
                                 )
                     color: root.theme.mutedText
-                    font.pixelSize: root.theme.typeSize(9)
+                    font.pixelSize: root.theme.textCaptionSize
                     font.weight: Font.Bold
                     font.capitalization: Font.AllUppercase
                     font.letterSpacing: 0.8
@@ -494,7 +494,7 @@ Rectangle {
                 visible: WorktreeStore.errorMessage.length > 0
                 text: WorktreeStore.errorMessage
                 color: root.theme.danger
-                font.pixelSize: root.theme.typeSize(10)
+                font.pixelSize: root.theme.textCaptionSize
                 wrapMode: Text.Wrap
             }
 
@@ -538,7 +538,7 @@ Rectangle {
                         + "another branch in its own folder, so you and your "
                         + "agents can work on it side by side."
                     color: root.theme.mutedText
-                    font.pixelSize: root.theme.typeSize(9)
+                    font.pixelSize: root.theme.textCaptionSize
                     wrapMode: Text.Wrap
                 }
 
@@ -557,7 +557,7 @@ Rectangle {
                     && String(WorktreeStore.busyAction) === "open"
                 text: "Opening worktree…"
                 color: root.theme.mutedText
-                font.pixelSize: root.theme.typeSize(9)
+                font.pixelSize: root.theme.textCaptionSize
             }
 
             // Create
@@ -592,7 +592,7 @@ Rectangle {
                                 color: root.newBranch === parent.modelData.value
                                     ? root.theme.appText
                                     : root.theme.mutedText
-                                font.pixelSize: root.theme.typeSize(10)
+                                font.pixelSize: root.theme.textCaptionSize
                                 horizontalAlignment: Text.AlignHCenter
                                 verticalAlignment: Text.AlignVCenter
                             }
@@ -648,7 +648,7 @@ Rectangle {
                             contentItem: Text {
                                 text: parent.text
                                 color: root.theme.appText
-                                font.pixelSize: root.theme.typeSize(9)
+                                font.pixelSize: root.theme.textCaptionSize
                             }
 
                             background: Rectangle {
@@ -688,7 +688,7 @@ Rectangle {
                         && branchField.text.trim().length > 0
                     text: "Goes to " + WorktreeStore.suggestedPath(branchField.text)
                     color: root.theme.mutedText
-                    font.pixelSize: root.theme.typeSize(9)
+                    font.pixelSize: root.theme.textCaptionSize
                     elide: Text.ElideMiddle
                 }
 
@@ -704,7 +704,7 @@ Rectangle {
                                 ? "Creates the branch and checks it out in its own folder."
                                 : "Checks the branch out in its own folder."
                         color: root.theme.mutedText
-                        font.pixelSize: root.theme.typeSize(9)
+                        font.pixelSize: root.theme.textCaptionSize
                         wrapMode: Text.Wrap
                     }
 
@@ -731,7 +731,7 @@ Rectangle {
                         ? String(root.removalEntry.label || "")
                         : ""
                     color: root.theme.appText
-                    font.pixelSize: root.theme.typeSize(11)
+                    font.pixelSize: root.theme.typeLabel
                     font.weight: Font.DemiBold
                     elide: Text.ElideRight
                 }
@@ -740,7 +740,7 @@ Rectangle {
                     Layout.fillWidth: true
                     text: root.removalPath
                     color: root.theme.mutedText
-                    font.pixelSize: root.theme.typeSize(9)
+                    font.pixelSize: root.theme.textCaptionSize
                     elide: Text.ElideMiddle
                 }
 
@@ -749,7 +749,7 @@ Rectangle {
                     visible: root.preview.loading === true
                     text: "Checking for uncommitted work…"
                     color: root.theme.mutedText
-                    font.pixelSize: root.theme.typeSize(10)
+                    font.pixelSize: root.theme.textCaptionSize
                 }
 
                 Text {
@@ -759,7 +759,7 @@ Rectangle {
                         && (root.preview.blockers || []).length > 0
                     text: "Can't remove it yet:"
                     color: root.theme.mutedText
-                    font.pixelSize: root.theme.typeSize(10)
+                    font.pixelSize: root.theme.textCaptionSize
                 }
 
                 Repeater {
@@ -784,7 +784,7 @@ Rectangle {
                             Layout.fillWidth: true
                             text: String(modelData.message || modelData.code || "")
                             color: root.theme.appText
-                            font.pixelSize: root.theme.typeSize(10)
+                            font.pixelSize: root.theme.textCaptionSize
                             wrapMode: Text.Wrap
                         }
                     }
@@ -803,7 +803,7 @@ Rectangle {
                             ? " Archivist switches to the main checkout first."
                             : "")
                     color: root.theme.mutedText
-                    font.pixelSize: root.theme.typeSize(10)
+                    font.pixelSize: root.theme.textCaptionSize
                     wrapMode: Text.Wrap
                 }
 

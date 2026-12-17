@@ -12,7 +12,7 @@ TextField {
     selectedTextColor: theme.appText
     placeholderTextColor: theme.mutedText
     font.family: theme.bodyFontFamily
-    font.pixelSize: theme.typeSize(10)
+    font.pixelSize: theme.textCaptionSize
     selectByMouse: true
     leftPadding: 8
     rightPadding: 8

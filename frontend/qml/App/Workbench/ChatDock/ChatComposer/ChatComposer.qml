@@ -368,7 +368,7 @@ Item {
                                     extension: chip.modelData.extension || ""
                                 })
                                 color: root.hueBright
-                                font.pixelSize: root.theme.typeSize(10)
+                                font.pixelSize: root.theme.textCaptionSize
                                 font.weight: Font.DemiBold
                             }
 
@@ -378,7 +378,7 @@ Item {
                                 text: chip.sourceName
                                 color: root.theme.appText
                                 font.family: root.theme.chatFontFamily
-                                font.pixelSize: root.theme.typeSize(10)
+                                font.pixelSize: root.theme.textCaptionSize
                                 elide: Text.ElideMiddle
                             }
 
@@ -402,7 +402,7 @@ Item {
                                     text: parent.text
                                     color: parent.hovered ? root.theme.appText : root.theme.mutedText
                                     opacity: parent.enabled ? 1 : 0.45
-                                    font.pixelSize: root.theme.typeSize(11)
+                                    font.pixelSize: root.theme.typeLabel
                                     horizontalAlignment: Text.AlignHCenter
                                     verticalAlignment: Text.AlignVCenter
                                 }
@@ -525,7 +525,7 @@ Item {
                                 text: root.dock.selectedAgentName
                                 color: root.hueBright
                                 font.family: root.theme.chatFontFamily
-                                font.pixelSize: root.theme.typeSize(10)
+                                font.pixelSize: root.theme.textCaptionSize
                                 font.weight: Font.DemiBold
                                 elide: Text.ElideRight
                             }
@@ -584,9 +584,9 @@ Item {
                                 color: parent.hovered
                                     ? root.theme.appText
                                     : root.theme.mutedText
-                                font.pixelSize: root.theme.typeSize(
-                                    modelData === "</>" ? 10 : 14
-                                )
+                                font.pixelSize: modelData === "</>"
+                                    ? root.theme.textCaptionSize
+                                    : root.theme.typeBody
                                 horizontalAlignment: Text.AlignHCenter
                                 verticalAlignment: Text.AlignVCenter
                             }
@@ -603,7 +603,7 @@ Item {
                         Layout.fillWidth: true
                         text: root.statusText()
                         color: root.statusColor()
-                        font.pixelSize: root.theme.typeSize(9)
+                        font.pixelSize: root.theme.textCaptionSize
                         opacity: 0.78
                         elide: Text.ElideRight
                     }
@@ -702,7 +702,7 @@ Item {
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: "Send"
                                     color: sendButton.ready ? root.theme.appText : root.theme.mutedText
-                                    font.pixelSize: root.theme.typeSize(10)
+                                    font.pixelSize: root.theme.textCaptionSize
                                     font.weight: Font.Bold
                                 }
                             }
@@ -787,7 +787,7 @@ Item {
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: sendButton.stopLabel
                                     color: sendButton.enabled ? root.theme.danger : root.theme.mutedText
-                                    font.pixelSize: root.theme.typeSize(10)
+                                    font.pixelSize: root.theme.textCaptionSize
                                     font.weight: Font.Bold
                                 }
                             }
