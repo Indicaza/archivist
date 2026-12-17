@@ -26,6 +26,11 @@ namespace AppProfile
 // application's name and organization are set and before any QSettings is
 // made. Returns false when the profile directory can't be created.
 bool isolateSettings();
+// Where logs, PID files and traces go (M1 7e), the same rule as
+// scripts/runtime-paths.mjs: ARCHIVIST_RUNTIME_DIR, else <profile>/runtime,
+// else the checkout's runtime/ folder in a development build, else
+// <AppDataLocation>/runtime.
+[[nodiscard]] QString runtimeLocation();
 // True when `path` is inside the profile directory.
 [[nodiscard]] bool contains(const QString &path);
 } // namespace AppProfile

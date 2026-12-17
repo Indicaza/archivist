@@ -46,7 +46,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: portable-logs
-          path: backend/data/runtime/logs/
+          path: runtime/logs/
           if-no-files-found: ignore
 
   native:
@@ -207,6 +207,6 @@ jobs:
             build/frontend-debug/CMakeFiles/CMakeConfigureLog.yaml
             build/frontend-test/Testing/Temporary/
             build/frontend-test/archivist-ctest-junit.xml
-            backend/data/runtime/logs/
+            runtime/logs/
             build/compile-keep-going.log
           if-no-files-found: ignore

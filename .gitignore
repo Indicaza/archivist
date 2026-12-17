@@ -8,6 +8,7 @@ frontend/dist
 backend/dist
 
 backend/data/
+/runtime/
 
 # Local Archivist databases
 *.db

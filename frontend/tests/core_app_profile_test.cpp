@@ -18,6 +18,7 @@ private slots:
     {
         qunsetenv("ARCHIVIST_PROFILE_DIR");
         qunsetenv("ARCHIVIST_DB_PATH");
+        qunsetenv("ARCHIVIST_RUNTIME_DIR");
         qunsetenv("QML_DISK_CACHE_PATH");
         qunsetenv("QSG_RHI_PIPELINE_CACHE_SAVE");
         qunsetenv("QSG_RHI_PIPELINE_CACHE_LOAD");
@@ -28,6 +29,27 @@ private slots:
         QVERIFY(!AppProfile::active());
         QVERIFY(AppProfile::directory().isEmpty());
         QVERIFY(!AppProfile::contains(QDir::tempPath()));
+    }
+
+    // M1 7e: logs, PID files and traces follow the rule in
+    // scripts/runtime-paths.mjs.
+    void runtimeFilesFollowOneRule()
+    {
+#ifdef ARCHIVIST_TEST_REPOSITORY_ROOT
+        // A development build: the checkout's own runtime folder.
+        const QString checkout = QDir(QStringLiteral(ARCHIVIST_TEST_REPOSITORY_ROOT)).filePath(QStringLiteral("runtime"));
+        QCOMPARE(AppProfile::runtimeLocation(), QDir::cleanPath(checkout));
+#endif
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        qputenv("ARCHIVIST_PROFILE_DIR", dir.path().toUtf8());
+        QCOMPARE(AppProfile::runtimeLocation(), QDir(QDir::cleanPath(dir.path())).filePath(QStringLiteral("runtime")));
+
+        const QString explicitDirectory = QDir(dir.path()).filePath(QStringLiteral("elsewhere"));
+        qputenv("ARCHIVIST_RUNTIME_DIR", explicitDirectory.toUtf8());
+        QCOMPARE(AppProfile::runtimeLocation(), QDir::cleanPath(explicitDirectory));
+        qunsetenv("ARCHIVIST_RUNTIME_DIR");
     }
 
     void keepsDataInsideTheProfile()

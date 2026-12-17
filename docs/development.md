@@ -4,7 +4,9 @@ Start with the [macOS setup](../README.md#run-it-on-macos). Run commands from th
 
 ## What starts when you run the app
 
-`npm run dev` builds the embedded editor and the Qt desktop app as needed, then runs the app in the foreground. Its output goes to the terminal and to `backend/data/runtime/logs/frontend.log`. Ctrl+C stops the app and anything it started. This works the same way on macOS, Linux and Windows. The native app opens SQLite and runs the AI and IDE services in process. You don't need to start an Express server.
+`npm run dev` builds the embedded editor and the Qt desktop app as needed, then runs the app in the foreground. Its output goes to the terminal and to `runtime/logs/frontend.log`. Ctrl+C stops the app and anything it started. This works the same way on macOS, Linux and Windows. The native app opens SQLite and runs the AI and IDE services in process. You don't need to start an Express server.
+
+Logs, the app's PID file and chat traces live in one runtime folder per checkout: `runtime/` at the root of the checkout. Set `ARCHIVIST_RUNTIME_DIR` to put them elsewhere. When `ARCHIVIST_PROFILE_DIR` selects a test profile, they go in that profile's `runtime/` folder instead. `node scripts/runtime-paths.mjs` prints the folder in use, and `npm run dev:logs` (or `dev:logs:follow`) shows the app log. `npm run dev:stop` only stops the app this checkout started, so a second checkout keeps running.
 
 The build expects Node 24, npm 10+, a C++20 compiler, CMake 3.24+, Ninja, SQLite with FTS5, and Qt 6.8+ with Network, PDF, Quick, Quick Controls, Quick Dialogs, WebChannel, and WebEngine Quick. Native tests also need Qt Test. See [CMakeLists.txt](../frontend/CMakeLists.txt) for the exact module names.
 
@@ -62,7 +64,7 @@ npm run check:pre-pr   # check:fast, then the native build, native tests and the
 11. The cached IDE build
 12. Whitespace checks on your working tree and on the commits since your branch left `origin/main` (use `--base <ref>` for another base)
 
-The command stops at the first failure and shows its last output lines. Any step that changes a tracked file fails. The summary names each skipped step and skipped test with the reason. The full output goes to `backend/data/runtime/logs/check-fast.log` (or `check-pre-pr.log`). Add `-- --follow` to stream it, or `-- --only <name>` to run some steps.
+The command stops at the first failure and shows its last output lines. Any step that changes a tracked file fails. The summary names each skipped step and skipped test with the reason. The full output goes to `runtime/logs/check-fast.log` (or `check-pre-pr.log`). Add `-- --follow` to stream it, or `-- --only <name>` to run some steps.
 
 ### Desktop smoke check
 
@@ -74,7 +76,7 @@ The command stops at the first failure and shows its last output lines. Any step
 4. While the app runs, the harness asks the IDE host for `/api/health` and `/ide/`.
 5. After the app quits, it reads the profile's database and checks that your own profile did not change: `backend/data`, and the app's data, settings and cache folders for your OS.
 
-Each check has a time limit. A failing run names the check that failed, gives a hint for known startup problems (no display, missing WebEngine pieces, a missing IDE bundle, a database error) and shows the end of the app log. The log is kept at `backend/data/runtime/logs/smoke.log`, and the profile is deleted. Add `-- --keep` to keep the profile, `-- --repeat 2` to prove two runs share nothing, or `-- --app <path>` to test another build. On Linux without a display, set `QT_QPA_PLATFORM=offscreen` or use `xvfb-run`.
+Each check has a time limit. A failing run names the check that failed, gives a hint for known startup problems (no display, missing WebEngine pieces, a missing IDE bundle, a database error) and shows the end of the app log. The log is kept at `runtime/logs/smoke.log`, and the profile is deleted. Add `-- --keep` to keep the profile, `-- --repeat 2` to prove two runs share nothing, or `-- --app <path>` to test another build. On Linux without a display, set `QT_QPA_PLATFORM=offscreen` or use `xvfb-run`.
 
 If another copy of Archivist is open while the smoke check runs, it may change your profile and fail the last check. Close it and run again.
 
