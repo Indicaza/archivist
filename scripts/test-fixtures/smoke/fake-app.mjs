@@ -31,6 +31,10 @@ const chunks = {
   "terminal-Qq77Rr88.js": "export class Terminal {}",
 };
 
+if (mode === "missing-library") {
+  console.error(`${process.argv[1]}: error while loading shared libraries: libQt6WebEngineQuick.so.6: cannot open shared object file: No such file or directory`);
+  process.exit(127);
+}
 if (mode === "hang") {
   setInterval(() => {}, 1000);
 } else {

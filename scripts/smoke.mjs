@@ -346,6 +346,7 @@ const HINTS = [
   [/\[Core\] Native data layer unavailable/i, "The database did not open. Check SQLite (with FTS5) and the migration error above."],
   [/\[IDE\] (Native IDE host unavailable|Could not listen)/i, "The IDE host did not start. Look at the [IDE] lines above."],
   [/QtWebEngineProcess|WebEngine.*(not found|missing)|Could not find QtWebEngineProcess/i, "Qt WebEngine's helper or resources were not found next to the app."],
+  [/error while loading shared libraries|Library not loaded|was not found\. Reinstalling the program/i, "A shared library the app needs was not found. A build installed with cmake --install does not include Qt: put Qt's lib folder on the loader path (LD_LIBRARY_PATH, DYLD_FRAMEWORK_PATH or PATH) or deploy Qt next to the app."],
   [/QQmlApplicationEngine failed to load|module ".*" is not installed/i, "QML failed to load. A Qt module is missing or the QML import path is wrong."],
 ];
 
