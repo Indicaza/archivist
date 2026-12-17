@@ -2,16 +2,45 @@
 
 #include "Core/Support/app_profile.h"
 
+#include <QFile>
+#include <QFileInfo>
 #include <QSettings>
 
 namespace
 {
+// The settings file holds the secret unencrypted, so only its owner may read
+// it. QSettings creates it with the umask (usually 0644) and keeps whatever
+// permissions it has when it rewrites it. On Windows QSettings uses the
+// registry, under the user's own key, and there is no file to restrict.
+void protectSettingsFile(const QSettings &settings)
+{
+    const QString path = settings.fileName();
+
+    if (!QFileInfo(path).isFile()) {
+        return;
+    }
+
+    const QFileDevice::Permissions ownerOnly = QFileDevice::ReadOwner | QFileDevice::WriteOwner;
+
+    if ((QFile::permissions(path) & ~(ownerOnly | QFileDevice::ReadUser | QFileDevice::WriteUser)) != 0) {
+        QFile::setPermissions(path, ownerOnly);
+    }
+}
+
 // The app's settings file: where secrets live off macOS, and in a disposable
 // test profile (ARCHIVIST_PROFILE_DIR) everywhere, so a test run never reads
 // or changes the person's own Keychain items.
 QString settingsRead(const QString &account)
 {
-    return QSettings().value(QStringLiteral("secrets/") + account).toString();
+    const QSettings settings;
+    const QString secret = settings.value(QStringLiteral("secrets/") + account).toString();
+
+    // Older builds left the file readable by everyone.
+    if (!secret.isEmpty()) {
+        protectSettingsFile(settings);
+    }
+
+    return secret;
 }
 
 bool settingsWrite(const QString &account, const QString &secret, QString *error)
@@ -19,6 +48,7 @@ bool settingsWrite(const QString &account, const QString &secret, QString *error
     QSettings settings;
     settings.setValue(QStringLiteral("secrets/") + account, secret);
     settings.sync();
+    protectSettingsFile(settings);
 
     if (settings.status() != QSettings::NoError) {
         if (error) {
@@ -187,7 +217,14 @@ void remove(const QString &account)
 
 QString locationName()
 {
-    return AppProfile::active() ? QStringLiteral("test profile settings") : QStringLiteral("app settings");
+    if (AppProfile::active()) {
+        return QStringLiteral("test profile settings");
+    }
+#if defined(Q_OS_WIN)
+    return QStringLiteral("Windows registry (unencrypted, your account only)");
+#else
+    return QStringLiteral("app settings file (unencrypted, readable only by you)");
+#endif
 }
 }
 

@@ -10,7 +10,7 @@ class QNetworkAccessManager;
 class OpenAIModelList;
 
 // Backs the Model section of the Agent editor (QML singleton "AISettings"):
-// the OpenAI key kept in the Keychain, the local model server address, and
+// the OpenAI key kept by SecretStore, the local model server address, and
 // the model lists discovered from each provider.
 class AISettings final : public QObject
 {

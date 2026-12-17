@@ -1406,7 +1406,9 @@ Popup {
                             }
                         }
 
-                        // OpenAI key. Saved keys go to the macOS Keychain.
+                        // OpenAI key. Saved keys go where AISettings.keyLocation says (the macOS
+                        // Keychain, or unencrypted app settings elsewhere). OPENAI_API_KEY in
+                        // the environment works without saving anything.
                         RowLayout {
                             Layout.fillWidth: true
                             visible: !editorRoot.isLocalProvider
@@ -1456,6 +1458,15 @@ Popup {
                                 enabled: editorRoot.formEnabled
                                 onClicked: AISettings.removeOpenAIKey()
                             }
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            visible: !editorRoot.isLocalProvider && !AISettings.openAIKeyConfigured
+                            text: "To use a key without saving it, set OPENAI_API_KEY in the environment before starting Archivist."
+                            color: editorRoot.theme.mutedText
+                            font.pixelSize: editorRoot.theme.textCaptionSize
+                            wrapMode: Text.Wrap
                         }
 
                         // Local model server (Ollama, LM Studio, llama.cpp…).

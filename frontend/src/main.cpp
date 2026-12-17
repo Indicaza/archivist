@@ -201,7 +201,7 @@ int main(int argc, char *argv[])
         }
     }
 
-    // OpenAI key (Keychain), local model server address and model lists for
+    // OpenAI key (see SecretStore), local model server address and model lists for
     // the Agent editor.
     AISettings aiSettings;
 

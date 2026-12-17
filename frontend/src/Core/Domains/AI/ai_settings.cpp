@@ -127,7 +127,7 @@ bool AISettings::saveOpenAIKey(const QString &key)
         return false;
     }
 
-    // The Keychain copy replaces the plain-text one older builds kept.
+    // This copy replaces the ai/openaiApiKey value older builds kept.
     QSettings().remove(QStringLiteral("ai/openaiApiKey"));
     reload();
     setMessages(QStringLiteral("Saved to the %1.").arg(keyLocation()), {});
