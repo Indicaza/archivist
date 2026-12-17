@@ -157,15 +157,24 @@ private:
             return;
         }
 
-        int status = 0;
-        const pid_t result = ::waitpid(m_pid, &status, WNOHANG);
+        // Reap once and keep the status: draining the last output below
+        // calls back into checkExit when it reaches EOF, and a second
+        // waitpid would only answer ECHILD and lose the exit code.
+        if (!m_reaped) {
+            int status = 0;
+            const pid_t result = ::waitpid(m_pid, &status, WNOHANG);
 
-        if (result == 0) {
-            return;
-        }
+            if (result == 0) {
+                return;
+            }
 
-        if (result < 0 && errno == EINTR) {
-            return;
+            if (result < 0 && errno == EINTR) {
+                return;
+            }
+
+            m_reaped = true;
+            m_waitResult = result;
+            m_waitStatus = status;
         }
 
         if (m_readNotifier->isEnabled()) {
@@ -180,8 +189,8 @@ private:
         m_exitTimer.stop();
         m_readNotifier->setEnabled(false);
         m_writeNotifier->setEnabled(false);
-        const int exitCode = result > 0 && WIFEXITED(status) ? WEXITSTATUS(status) : 0;
-        const int signal = result > 0 && WIFSIGNALED(status) ? WTERMSIG(status) : 0;
+        const int exitCode = m_waitResult > 0 && WIFEXITED(m_waitStatus) ? WEXITSTATUS(m_waitStatus) : 0;
+        const int signal = m_waitResult > 0 && WIFSIGNALED(m_waitStatus) ? WTERMSIG(m_waitStatus) : 0;
         emit finished(exitCode, signal);
     }
 
@@ -192,6 +201,9 @@ private:
     QTimer m_exitTimer;
     QByteArray m_pendingInput;
     bool m_finished = false;
+    bool m_reaped = false;
+    pid_t m_waitResult = 0;
+    int m_waitStatus = 0;
 };
 } // namespace
 

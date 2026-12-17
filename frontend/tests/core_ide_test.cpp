@@ -1,6 +1,7 @@
 #include "Core/Database/core_database.h"
 #include "Core/Domains/Chats/chat_repository.h"
 #include "Core/Domains/Ide/ide_server.h"
+#include "Core/Domains/Ide/terminal_process.h"
 #include "Core/Domains/Ide/language_support.h"
 #include "Core/Support/login_environment.h"
 #include "Core/Domains/Libraries/library_files.h"
@@ -662,6 +663,32 @@ private slots:
 
     // M1 4e/4f: shell interaction through the platform transport (forkpty
     // on macOS and Linux, ConPTY on Windows).
+    // The shell's exit code arrives intact even when its exit and its last
+    // output are noticed in the same turn of a busy event loop (macOS CI
+    // once reported "exit 3" as exit code 0).
+    void aShellsExitCodeSurvivesABusyEventLoop()
+    {
+        for (int attempt = 0; attempt < 8; ++attempt) {
+            TerminalProcess::Start request;
+#ifdef Q_OS_WIN
+            request.program = qEnvironmentVariable("ComSpec", QStringLiteral("cmd.exe"));
+            request.arguments = {QStringLiteral("/c"), QStringLiteral("exit 3")};
+#else
+            request.program = QStringLiteral("/bin/sh");
+            request.arguments = {QStringLiteral("-c"), QStringLiteral("echo bye; exit 3")};
+#endif
+            request.environment = QProcessEnvironment::systemEnvironment().toStringList();
+            request.workingDirectory = m_root;
+            const std::unique_ptr<TerminalProcess> process = TerminalProcess::start(request);
+            QSignalSpy finished(process.get(), &TerminalProcess::finished);
+            // The shell exits and its exit poll comes due while nothing runs.
+            QThread::msleep(400 + 60 * attempt);
+            QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 10000);
+            QCOMPARE(finished.first().at(0).toInt(), 3);
+            QCOMPARE(finished.first().at(1).toInt(), 0);
+        }
+    }
+
     void terminalResizesReconnectsInterruptsAndExits()
     {
         IdeServer server;
