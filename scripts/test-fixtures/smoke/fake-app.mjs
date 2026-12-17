@@ -120,7 +120,12 @@ if (mode === "hang") {
       readyMs: 850,
       error: null,
       isolation: { ok: true, profileDir: profile, checks: [{ name: "database", path: process.env.ARCHIVIST_DB_PATH, insideProfile: true }] },
-      actions: [{ index: 0, phase: "setup", op: "seedChats", ok: true, error: null }],
+      actions: [
+        { index: 0, phase: "setup", op: "seedChats", ok: true, error: null },
+        mode === "busy-idle"
+          ? { index: 2, phase: "measure", op: "noop", label: "idle after ready", ok: true, error: null, settleTimedOut: true, settledMs: null, frames: { count: 190 }, runningAnimations: [{ type: "QQuickSequentialAnimation", file: "Spinner.qml", property: "opacity", itemVisible: false }] }
+          : { index: 2, phase: "measure", op: "noop", label: "idle after ready", ok: true, error: null, settleTimedOut: false, settledMs: 140, frames: { count: 6 } },
+      ],
     }));
     // Stay up until the harness says its checks are done, as the real
     // driver's hold step does (bounded, like the driver's action timeout).

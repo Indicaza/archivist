@@ -2155,7 +2155,7 @@ Rectangle {
 
                 SequentialAnimation on floatOffset {
                     loops: Animation.Infinite
-                    running: root.emptyConversation && !root.theme.reducedMotion
+                    running: emptyGlyph.visible && !root.theme.reducedMotion
 
                     NumberAnimation { to: 1; duration: 1600; easing.type: Easing.InOutSine }
                     NumberAnimation { to: 0; duration: 1600; easing.type: Easing.InOutSine }

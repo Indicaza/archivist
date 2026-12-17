@@ -98,6 +98,7 @@ Item {
 
                     SequentialAnimation on y {
                         loops: Animation.Infinite
+                        running: root.visible
 
                         PropertyAction {
                             value: 12
@@ -151,6 +152,7 @@ Item {
 
                 SequentialAnimation on width {
                     loops: Animation.Infinite
+                    running: root.visible
 
                     NumberAnimation {
                         to: 76
@@ -167,6 +169,7 @@ Item {
 
                 SequentialAnimation on opacity {
                     loops: Animation.Infinite
+                    running: root.visible
 
                     NumberAnimation {
                         to: 0.46
