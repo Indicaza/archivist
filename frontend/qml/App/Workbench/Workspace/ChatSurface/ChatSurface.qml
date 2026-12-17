@@ -23,6 +23,10 @@ Item {
     property real topInset: 0
     // True while the host shows something else (a file) over this area.
     property bool covered: false
+    // Paint the workspace gradient behind the conversation. The docking
+    // workspace places this surface on its own; inside Workspace the host
+    // already paints it, and the file surfaces sit underneath.
+    property bool paintBackground: false
     readonly property string selectedLibraryName: LibraryStore.activeFileLibrary.name
         ? String(LibraryStore.activeFileLibrary.name)
         : "Library"
@@ -1042,6 +1046,22 @@ Item {
 
             if (tick >= 32) {
                 stop()
+            }
+        }
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        visible: root.paintBackground
+        gradient: Gradient {
+            GradientStop {
+                position: 0.0
+                color: root.theme.workspaceBgTop
+            }
+
+            GradientStop {
+                position: 1.0
+                color: root.theme.workspaceBgBottom
             }
         }
     }

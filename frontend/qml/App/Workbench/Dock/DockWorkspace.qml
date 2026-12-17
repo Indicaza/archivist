@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Archivist.Services 1.0
 import "../../Files/FileIdentity.js" as FileIdentity
-import "../Workspace"
+import "../Workspace/ChatSurface"
 
 // The docking workspace: Anchors (tab groups) in a split layout, filled with
 // views of documents, chats and terminals. Layout lives in Docking, text in
@@ -2485,8 +2485,11 @@ Item {
         }
 
             // The live conversation, placed over its chat view.
-            Workspace {
+            ChatSurface {
                 id: chatSurface
+
+                // Found by the UI Lab's workspace scenarios.
+                objectName: "workspace.chatSurface"
 
                 readonly property var row: root.liveChatRow
                 readonly property bool placed: row.viewId !== undefined
@@ -2510,7 +2513,7 @@ Item {
                 opacity: placed && (root.genieHidden["v:" + String(row.viewId)] === true || root.genieHidden["a:" + String(row.anchorId)] === true) ? 0 : 1
                 clip: true
                 theme: root.theme
-                dockedMode: true
+                paintBackground: true
                 leftObstruction: 0
                 // Clear of the compact composer when it floats over this
                 // pane: at the bottom of the window, or docked in its anchor.
@@ -2520,7 +2523,6 @@ Item {
                         : y + height >= surfaceArea.height - 4)
                     ? root.bottomOverlay
                     : 0
-                previewLeftObstruction: 0
 
                 onContextInspectionRequested: function(messageId) {
                     root.contextInspectionRequested(messageId)
