@@ -227,6 +227,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Documents/document_buffers.h
     src/Core/Support/core_values.h
     src/Core/Support/js_compat.h
+    src/Core/Support/file_identity.cpp
+    src/Core/Support/file_identity.h
     src/Core/Support/secret_store.cpp
     src/Core/Support/secret_store.h
     src/Core/Support/login_environment.cpp

@@ -6,6 +6,7 @@
 #include "Core/Domains/Libraries/library_files.h"
 #include "Core/Domains/Worktrees/workspace_change_journal.h"
 #include "Core/Support/core_values.h"
+#include "Core/Support/file_identity.h"
 #include "Core/Support/js_compat.h"
 #include "Core/core_error.h"
 #include "edit_file_system.h"
@@ -16,6 +17,7 @@
 #include <QFile>
 #include <QHash>
 #include <QSet>
+#include <QUuid>
 #include <QtDebug>
 #include <algorithm>
 
@@ -208,6 +210,29 @@ void staleOnFailure(Work &&work)
     }
 }
 
+// A rename that only changes letter case on a case-insensitive volume:
+// both names are the same file, so link() would fail with "exists".
+bool isCaseOnlyRename(const QString &from, const QString &to)
+{
+    return from != to && from.compare(to, Qt::CaseInsensitive) == 0 && FileIdentity::sameFile(from, to);
+}
+
+// Renames through a temporary name, since some volumes ignore a rename
+// between two spellings of one name. Puts the file back if the second step
+// fails.
+void renameCaseOnly(const QString &from, const QString &to)
+{
+    const QString temporary = QStringLiteral("%1/.archivist-case-%2").arg(parentDirectory(from), QUuid::createUuid().toString(QUuid::WithoutBraces));
+    Fs::rename(from, temporary);
+
+    try {
+        Fs::rename(temporary, to);
+    } catch (...) {
+        ignoreErrors([&]() { Fs::rename(temporary, from); });
+        throw;
+    }
+}
+
 // ---- forward execution ----
 
 void inspectOperation(CoreDatabase &database, const QVariantMap &proposal, const QVariantMap &operation)
@@ -249,7 +274,7 @@ void inspectOperation(CoreDatabase &database, const QVariantMap &proposal, const
             throw StaleError{QStringLiteral("The approved %1 source \"%2\" changed after proposal review.").arg(type, source)};
         }
 
-        (void)Inspection::createTarget(database, libraryId, destination);
+        (void)Inspection::createTarget(database, libraryId, destination, source);
         requireWritableParent(absolutePath(canonicalRoot(database, libraryId), source));
         return;
     }
@@ -321,6 +346,12 @@ Executed executeOperation(const QString &rootPath, const QString &proposalId, co
     if (type == QStringLiteral("rename_file") || type == QStringLiteral("move_file")) {
         const QString source = absolutePath(rootPath, sourcePath(operation));
         const QString destination = absolutePath(rootPath, destinationPath(operation));
+
+        if (isCaseOnlyRename(source, destination)) {
+            renameCaseOnly(source, destination);
+            return {[source, destination]() { renameCaseOnly(destination, source); }, destination};
+        }
+
         Fs::link(source, destination);
 
         try {
@@ -401,7 +432,7 @@ void inspectUndoOperation(CoreDatabase &database, const QVariantMap &proposal, c
             throw StaleError{QStringLiteral("The relocated file \"%1\" changed after Archivist wrote it.").arg(destination)};
         }
 
-        (void)Inspection::createTarget(database, libraryId, source);
+        (void)Inspection::createTarget(database, libraryId, source, destination);
         requireWritableParent(absolutePath(canonicalRoot(database, libraryId), destination));
         return;
     }
@@ -461,6 +492,12 @@ Rollback executeUndoOperation(const QString &rootPath, const QString &proposalId
     if (type == QStringLiteral("rename_file") || type == QStringLiteral("move_file")) {
         const QString restored = absolutePath(rootPath, sourcePath(operation));
         const QString current = absolutePath(rootPath, destinationPath(operation));
+
+        if (isCaseOnlyRename(current, restored)) {
+            renameCaseOnly(current, restored);
+            return [restored, current]() { renameCaseOnly(restored, current); };
+        }
+
         Fs::link(current, restored);
 
         try {

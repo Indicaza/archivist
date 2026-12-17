@@ -1,6 +1,7 @@
 #include "library_edit_inspection.h"
 
 #include "Core/Support/core_values.h"
+#include "Core/Support/file_identity.h"
 #include "Core/Support/js_compat.h"
 #include "Core/core_error.h"
 #include "library_file_policy.h"
@@ -40,6 +41,25 @@ bool pathExists(const QString &path)
 {
     const QFileInfo info(path);
     return info.exists() || info.isSymbolicLink();
+}
+
+QString canonicalParent(const QString &rootPath, const QString &relativePath);
+
+// "notes.txt" -> "Notes.txt" where the volume ignores case: the target
+// "exists" only because it is the source itself.
+bool isCaseOnlyRename(const QString &rootPath, const QString &source, const QString &relativePath, const QString &destination)
+{
+    if (source.isEmpty()) {
+        return false;
+    }
+
+    const QString sourceRelative = LibraryEditInspection::normalizeRelativePath(source, unsafePath);
+
+    if (sourceRelative == relativePath || sourceRelative.compare(relativePath, Qt::CaseInsensitive) != 0) {
+        return false;
+    }
+
+    return FileIdentity::sameFile(joined(canonicalParent(rootPath, sourceRelative), baseName(sourceRelative)), destination);
 }
 
 QString canonicalParent(const QString &rootPath, const QString &relativePath)
@@ -141,7 +161,7 @@ QString canonicalLibraryRoot(CoreDatabase &database, const QString &libraryId)
     return root;
 }
 
-CreateTarget createTarget(CoreDatabase &database, const QString &libraryId, const QString &requestedPath)
+CreateTarget createTarget(CoreDatabase &database, const QString &libraryId, const QString &requestedPath, const QString &renamedFrom)
 {
     const QString relativePath = normalizeRelativePath(requestedPath, unsafePath);
     const QString rootPath = canonicalLibraryRoot(database, libraryId);
@@ -159,7 +179,7 @@ CreateTarget createTarget(CoreDatabase &database, const QString &libraryId, cons
         throw CoreError(escapedRoot);
     }
 
-    if (pathExists(destination)) {
+    if (pathExists(destination) && !isCaseOnlyRename(rootPath, renamedFrom, relativePath, destination)) {
         throw CoreError(QStringLiteral("The proposed create target already exists."));
     }
 
