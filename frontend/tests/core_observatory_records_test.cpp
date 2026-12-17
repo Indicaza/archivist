@@ -211,7 +211,11 @@ private slots:
         QVERIFY(key.size() >= 32);
         QVERIFY(key != Observatory::newControlToken());
         QVERIFY(Observatory::sameControlToken(key, key));
-        QVERIFY(!Observatory::sameControlToken(key.left(key.size() - 1) + "x", key));
+        // Change the last character to one it is not (a random key ends in
+        // "x" now and then, which made this check fail about 1 run in 64).
+        QByteArray altered = key;
+        altered.back() = altered.back() == 'x' ? 'y' : 'x';
+        QVERIFY(!Observatory::sameControlToken(altered, key));
         QVERIFY(!Observatory::sameControlToken(QByteArray(), QByteArray()));
         QVERIFY(Observatory::isControlOperationName(QStringLiteral("observatory.tests.run")));
         QVERIFY(Observatory::isControlOperationName(QStringLiteral("observatory.capabilities")));
