@@ -6,11 +6,12 @@
 #include <QObject>
 #include <QPointer>
 #include <QSet>
-#include <QSocketNotifier>
 #include <QString>
 #include <QStringDecoder>
 #include <QTimer>
 #include <QUrlQuery>
+
+class TerminalProcess;
 
 class WebSocketConnection;
 
@@ -73,9 +74,7 @@ signals:
     void exited(TerminalSession *session);
 
 private:
-    void readOutput();
-    void flushInput();
-    void checkExit();
+    void handleOutput(const QByteArray &bytes);
     void finishExit(int exitCode, int signal);
     void appendScrollback(const QString &data);
     void broadcast(const QByteArray &message);
@@ -88,14 +87,10 @@ private:
     QString m_cwd;
     QString m_shell;
     QString m_stateRoot;
-    int m_master = -1;
-    qint64 m_pid = -1;
-    QSocketNotifier *m_readNotifier = nullptr;
-    QSocketNotifier *m_writeNotifier = nullptr;
-    QTimer m_exitTimer;
+    // Owned; the platform transport (TerminalProcess::start).
+    TerminalProcess *m_process = nullptr;
     QTimer m_snapshotTimer;
     QStringDecoder m_decoder{QStringDecoder::Utf8};
-    QByteArray m_pendingInput;
     QString m_scrollback;
     QSet<WebSocketConnection *> m_sockets;
     bool m_removeSnapshotOnExit = false;
