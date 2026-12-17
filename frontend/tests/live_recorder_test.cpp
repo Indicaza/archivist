@@ -15,6 +15,7 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QtTest>
+#include <atomic>
 
 #include <memory>
 
@@ -199,7 +200,14 @@ private slots:
         const QString runId = recorder.runId();
         QTest::qWait(200);
         Animated second = animatedWindow();
-        QTest::qWait(400); // the recorder notices new windows on its next flush
+        // The recorder notices new windows on its next flush. Wait for that,
+        // then for the window to draw a few frames while recorded, however
+        // slowly a busy runner gets there (a fixed 400 ms wait failed on the
+        // macOS and Windows runners).
+        QTRY_COMPARE_WITH_TIMEOUT(recorder.status().value(QStringLiteral("windows")).toInt(), 2, 5000);
+        std::atomic<int> swaps{0};
+        QObject::connect(second.window.get(), &QQuickWindow::frameSwapped, second.window.get(), [&swaps]() { ++swaps; }, Qt::DirectConnection);
+        QTRY_VERIFY_WITH_TIMEOUT(swaps.load() >= 8, 10000);
         second.timer.reset();
         second.window.reset(); // destroyed while recording
         QTest::qWait(200);
