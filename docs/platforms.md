@@ -112,6 +112,38 @@ The debug app is `build/frontend-debug/archivist-qt`. `npm run dev` and `npm run
 
 CI pins Qt 6.8.3, the oldest version Archivist supports. Each job uploads its logs when it fails. No secrets or AI provider keys are used.
 
+### Required checks
+
+These four job names are what a branch-protection rule would require. Each one fails the PR when any of its steps fails; nothing inside a job is allowed to fail quietly.
+
+| Check name | Tests | Smoke | Last recorded (2026-12-17, `m1/integration`) |
+| --- | --- | --- | --- |
+| `Portable checks (Ubuntu)` | `check:fast` | none | pass |
+| `Native build and tests (macOS)` | 38 of 38 CTest programs | 2 runs | 38 passed, 0 failed, 0 skipped; smoke 2/2 |
+| `Native build and tests (Ubuntu)` | 38 of 38 | 2 runs under Xvfb | 38 passed, 0 failed, 0 skipped; smoke 2/2 |
+| `Native build and tests (Windows (diagnostic))` | 38 of 38 | 2 runs (M1 4h.4) | 38 passed, 0 failed, 0 skipped; smoke in progress |
+
+`npm run test:native` prints one line per run, `Native tests: P passed, F failed, S skipped (of N registered)`, so a test that stops being registered or starts skipping shows up as a changed total. The Windows job keeps `continue-on-error` until its smoke passes; then its name loses "(diagnostic)" and it joins the list above as a required check.
+
+**Platform exceptions.** These differ on purpose; each is asserted, not skipped:
+
+| Behaviour | macOS and Linux | Windows |
+| --- | --- | --- |
+| Private files (settings, AI access file, copied files) | mode 0600 checked bit for bit | owner read/write only, since Windows has no group or other bits |
+| Symlink tests | `std::filesystem::create_symlink` | same call; needs Developer Mode or an elevated shell on a personal PC (CI runners allow it). The error is only asserted off Windows |
+| Stored API keys | Keychain (macOS), 0600 settings file (Linux) | registry, labelled unencrypted in Settings |
+| Terminal shell | `$SHELL`, then `/bin/zsh` or `/bin/bash` | `pwsh`, then `powershell`, then `%ComSpec%`, through ConPTY |
+| Test output | stdout | each test is a console program (`WIN32_EXECUTABLE FALSE`); on failure CI reruns it with `-o file,txt` because QtTest otherwise reports to the debugger |
+| App log during the smoke | stderr | stderr only because the smoke sets `QT_FORCE_STDERR_LOGGING=1` |
+
+Some test cases skip themselves by design: the language-server "missing" case when every server is installed, the Git cases without `git`, the Observatory build case without a development build and Node, and the tool-contract case while re-recording its fixture (`ARCHIVIST_UPDATE_TOOL_CONTRACTS`). A skipped case still lets its program pass, so the totals above count programs; a case-level skip shows only in that program's own output.
+
+**What a failure looks like.** A failing step turns its job red and the PR's check list shows it. For example, the first Windows smoke ([run 50078853819](https://github.com/Indicaza/archivist/actions/runs/50078853819)) failed with `FAIL IDE host answered · no [IDE] Host listening line` and the app's last log lines, which led to the `QT_FORCE_STDERR_LOGGING` fix. A failing CTest program on Windows is rerun by the "Show failing tests (Windows)" step, which prints its QtTest report and exit code.
+
+**Build times.** CI builds from a clean checkout with a cached Qt: about 2.5 minutes for `npm run build` on Ubuntu and Windows and under 2 minutes on macOS (Apple silicon). A warm `npm run build` with nothing changed took 46 s on the Linux container (most of it the IDE bundle check). Warm builds on macOS and Windows: awaiting OS verification.
+
+**Branch protection (proposal, for the owner).** Once the Windows job has passed its smoke on a few PRs in a row, require the four checks above on `main`, using their exact names. Applying the rule is a repository setting and is left to the owner.
+
 ## Recorded runs
 
 Add a row when you verify a platform. Include the doctor output summary.
