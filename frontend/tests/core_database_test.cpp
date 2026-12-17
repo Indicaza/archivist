@@ -45,7 +45,11 @@ bool copyMigrationsUpTo(int version, const QString &target)
             continue;
         }
         const QString file = entry.value(QStringLiteral("file")).toString();
-        if (!QFile::copy(source.filePath(file), QDir(target).filePath(file))) {
+        const QString copy = QDir(target).filePath(file);
+        // Copies of resources are read-only; on Windows that also stops a
+        // test from deleting one.
+        if (!QFile::copy(source.filePath(file), copy)
+            || !QFile::setPermissions(copy, QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
             return false;
         }
         kept.append(entry);
@@ -397,7 +401,7 @@ private slots:
             } else if (breakage == QLatin1String("latest")) {
                 object.insert(QStringLiteral("latestVersion"), 99);
             } else if (breakage == QLatin1String("no-sql")) {
-                QFile::remove(QDir(broken).filePath(QStringLiteral("0007.sql")));
+                QVERIFY(QFile::remove(QDir(broken).filePath(QStringLiteral("0007.sql"))));
             }
             object.insert(QStringLiteral("migrations"), list);
             manifest = QJsonDocument(object).toJson();
