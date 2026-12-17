@@ -23,7 +23,7 @@
     "test:chat-agents": "npm run check-node && npm run build -w backend && node scripts/test-chat-agent-rosters.mjs",
     "test:collections": "npm run check-node && npm run build -w backend && node scripts/test-collections.mjs",
     "test:ai-runtime": "npm run check-node && npm run build -w backend && node scripts/test-ai-runtime.mjs",
-    "test:library-index": "npm run check-node && node scripts/test-library-index.mjs",
+    "test:library-index": "node scripts/native-test.mjs -R \"^core-(library-files|retrieval)-test$\"",
     "test:gravity-wells": "npm run check-node && node scripts/test-gravity-wells.mjs",
     "dev": "node scripts/app-launcher.mjs dev",
     "smoke": "node scripts/smoke.mjs",
