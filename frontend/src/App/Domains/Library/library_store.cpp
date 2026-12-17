@@ -1463,18 +1463,12 @@ void LibraryStore::previewFilePathFromLibrary(
     const QString &relativePath
 )
 {
-    QString normalizedPath = QDir::fromNativeSeparators(
-        QDir::cleanPath(relativePath)
-    );
+    const QString normalizedPath = LibraryFileRepository::requestedPath(relativePath);
 
     if (
         libraryId.isEmpty()
         || !containsLibrary(libraryId)
         || normalizedPath.isEmpty()
-        || normalizedPath == QStringLiteral(".")
-        || normalizedPath == QStringLiteral("..")
-        || normalizedPath.startsWith(QStringLiteral("../"))
-        || QDir::isAbsolutePath(normalizedPath)
     ) {
         return;
     }
@@ -1491,12 +1485,18 @@ void LibraryStore::previewFilePathFromLibrary(
         return;
     }
 
+    // One indexed lookup instead of loading the whole catalog (M1 9c).
     core->read(
-        [libraryId](CoreDatabase &database) {
-            return QVariant(LibraryFileRepository::files(database, libraryId));
+        [libraryId, normalizedPath](CoreDatabase &database) {
+            const auto file = LibraryFileRepository::fileForRequestedPath(
+                database,
+                libraryId,
+                normalizedPath
+            );
+            return file ? QVariant(*file) : QVariant();
         },
         this,
-        [this, libraryId, normalizedPath, requestRevision](const CoreResult &result) {
+        [this, libraryId, requestRevision](const CoreResult &result) {
             if (requestRevision != m_previewPathRequestRevision) {
                 return;
             }
@@ -1507,26 +1507,13 @@ void LibraryStore::previewFilePathFromLibrary(
                 return;
             }
 
-            const QVariantList files = result.value.toList();
+            const QVariantMap file = result.value.toMap();
 
-            for (const QVariant &value : files) {
-                const QVariantMap candidate = value.toMap();
-                const QString candidatePath = QDir::fromNativeSeparators(
-                    QDir::cleanPath(
-                        candidate
-                            .value(QStringLiteral("relativePath"))
-                            .toString()
-                    )
-                );
-
-                if (candidatePath != normalizedPath) {
-                    continue;
-                }
-
+            if (!file.isEmpty()) {
                 previewFileFromLibrary(
                     libraryId,
-                    candidate.value(QStringLiteral("id")).toString(),
-                    candidate
+                    file.value(QStringLiteral("id")).toString(),
+                    file
                 );
                 return;
             }
