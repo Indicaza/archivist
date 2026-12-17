@@ -120,6 +120,21 @@ Item {
             && UiLab.lastFrameMs() >= 0
     }
 
+    // Which part of ready() is still missing, for the timeout message.
+    function notReadyReason() {
+        var ws = workspace()
+        var missing = []
+        if (!window || !window.visible)
+            missing.push("window not visible")
+        if (!ws || typeof ws.minimizeView !== "function")
+            missing.push("workspace not loaded")
+        if (String(Docking.primarySurfaceId || "").length === 0)
+            missing.push("no primary surface")
+        if (UiLab.lastFrameMs() < 0)
+            missing.push("no frame drawn")
+        return missing.join(", ")
+    }
+
     // The id of a seeded fixture chat ("big" -> its chat id), or "".
     function seededChat(key) {
         var chats = UiLab.seedStatus().chats || ({})
@@ -500,7 +515,7 @@ Item {
                 }
                 stage = "next"
             } else if (now - runStart > readyTimeoutMs) {
-                finishRun("timeout", "the app was not ready after " + readyTimeoutMs + " ms")
+                finishRun("timeout", "the app was not ready after " + readyTimeoutMs + " ms (" + notReadyReason() + ")")
             }
             break
         case "next":
