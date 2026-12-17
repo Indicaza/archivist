@@ -32,6 +32,10 @@ Item {
     property var keys: ({})
     // Chat positions a step remembered by name (rememberChatPosition).
     property var marks: ({})
+    // Where each opened view was docked (rememberLayout).
+    property var layoutMark: null
+    // Where a pressTab drag left the pointer.
+    property point pointer: Qt.point(0, 0)
     // ARCHIVIST_LEGACY_WORKSPACE: the old single workspace, no docking.
     readonly property bool legacyWorkspace: typeof ArchivistDiagnostics !== "undefined"
         && Boolean(ArchivistDiagnostics.legacyWorkspace)
@@ -247,6 +251,51 @@ Item {
             return UiLab.seedChats({ seed: Number(step.seed || 1), chats: step.chats || [], files: Number(step.files || 0), collection: String(step.collection || "") })
                 ? { ok: true, method: "fixture" }
                 : { ok: false, method: "fixture", error: String(UiLab.seedStatus().error || "seeding refused") }
+        case "refreshLibraries":
+            LibraryStore.refresh()
+            return { ok: true, method: "store-call" }
+        case "previewSeededFile": {
+            // What picking a file in the side panel does.
+            var seededLibrary = String(UiLab.seedStatus().libraryId || "")
+            if (!seededLibrary) {
+                return { ok: false, method: "store-call", error: "no seeded Library" }
+            }
+            LibraryStore.previewFilePathFromLibrary(seededLibrary, String(step.path))
+            return { ok: true, method: "store-call" }
+        }
+        case "closeFilePreview":
+            // What closing the preview does in the legacy workspace.
+            LibraryStore.clearFilePreview()
+            return { ok: true, method: "store-call" }
+        case "pressTab": {
+            // Presses a view's tab and drags it `dx`, `dy` without letting go.
+            var tab = UiLab.findShownItem("dock.tab", "viewId", viewId(step.key))
+            if (!tab) {
+                return { ok: false, method: "input", error: "no shown tab for " + step.key }
+            }
+            var start = sceneCenter(tab)
+            var steps = Math.max(1, Number(step.moves || 8))
+            UiLab.mouse("press", start.x, start.y)
+            for (var m = 1; m <= steps; m += 1) {
+                UiLab.mouse("move", start.x + Number(step.dx || 0) * m / steps, start.y + Number(step.dy || 0) * m / steps)
+            }
+            pointer = Qt.point(start.x + Number(step.dx || 0), start.y + Number(step.dy || 0))
+            return { ok: true, method: "input" }
+        }
+        case "cancelDrag":
+            // What Escape does during a drag (DockWorkspace's Escape
+            // shortcut), then the button is let go where the pointer is.
+            ws.cancelDrag()
+            UiLab.mouse("release", pointer.x, pointer.y)
+            return { ok: true, method: "ui-function" }
+        case "rememberLayout": {
+            var anchors = {}
+            for (var lk in keys) {
+                anchors[lk] = String(Docking.view(keys[lk]).anchorId || "")
+            }
+            layoutMark = { layoutId: String(Docking.currentLayoutId), anchors: anchors }
+            return { ok: true, method: "none" }
+        }
         case "refreshCollections":
             CollectionStore.refresh()
             return { ok: true, method: "store-call" }
@@ -402,6 +451,31 @@ Item {
                 ok = !ChatStore.responding && last !== null
                     && String(last.role) === "assistant"
                     && String(last.status) === String(want.status || "complete")
+                break
+            }
+            case "libraryListed": {
+                var seededLib = String(UiLab.seedStatus().libraryId || "")
+                ok = seededLib.length > 0 && LibraryStore.libraries.some(function(library) {
+                    return String(library.id) === seededLib
+                }) === (want === true)
+                break
+            }
+            case "filePreviewShown": {
+                // A shown preview of this Library-relative path, loaded.
+                var preview = UiLab.findShownItem("workspace.filePreview")
+                ok = preview !== null && !preview.loading
+                    && String((preview.file || {}).relativePath || "") === String(want.path)
+                    && String(preview.errorMessage || "").length === 0
+                break
+            }
+            case "dragActive":
+                ok = Docking.dragActive === (want === true)
+                break
+            case "layoutUnchanged": {
+                ok = layoutMark !== null && String(Docking.currentLayoutId) === layoutMark.layoutId
+                for (var ak in (layoutMark ? layoutMark.anchors : {})) {
+                    ok = ok && String(Docking.view(keys[ak]).anchorId || "") === layoutMark.anchors[ak]
+                }
                 break
             }
             case "collectionListed": {

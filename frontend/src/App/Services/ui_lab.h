@@ -103,6 +103,10 @@ public:
 
     // The first item under the window with this objectName, or null.
     Q_INVOKABLE QObject *findItem(const QString &objectName) const;
+    // The first shown item with this objectName, skipping hidden subtrees;
+    // with `property`, only one whose property equals `value`.
+    Q_INVOKABLE QObject *findShownItem(const QString &objectName, const QString &property = QString(),
+                                       const QVariant &value = QVariant()) const;
     // Sends a left-button mouse event ("press", "move", "release") to the
     // window at a scene position, as the windowing system would.
     Q_INVOKABLE bool mouse(const QString &type, double sceneX, double sceneY);

@@ -1,0 +1,221 @@
+{
+  "id": "workspace-files",
+  "version": 1,
+  "name": "Workspace file preview, focus and drag cancel (docked)",
+  "description": "M1 8a regression scenario. A file picked from the Library opens as a preview tab in the focused panel, in front of the chat, and loads; switching back to the chat tab shows it again; clicking the chat focuses its view; a tab drag cancelled with Escape leaves every view where it was. A behaviour check, not a benchmark: one iteration.",
+  "initialConditions": "Fresh disposable profile, default (docking) workspace, Research layout, one chat view, side panel closed, the seeded Collection selected. Fixture: seed 11, chat 'Lab Long' (300 messages) and 3 notes (note-0000.md to note-0002.md) in the UI Lab Library; Collection 'Lab Collection'.",
+  "workspaceMode": "dock",
+  "workload": {
+    "fixture": "UiLab::fixtureMessage",
+    "seed": 11,
+    "library": {
+      "files": 3
+    },
+    "chats": {
+      "long": 300
+    }
+  },
+  "methods": {
+    "refreshLibraries": "store-call: LibraryStore.refresh (what the app does on start)",
+    "previewSeededFile": "store-call: LibraryStore.previewFilePathFromLibrary (what picking a file in the side panel does)",
+    "click": "input: a click on the transcript",
+    "pressTab": "input: press on a tab and drag it",
+    "cancelDrag": "ui-function: DockWorkspace.cancelDrag (what Escape does during a drag), then release",
+    "activateView": "store-call: Docking.activateView (what clicking a tab does)"
+  },
+  "seed": 11,
+  "warmupIterations": 0,
+  "iterations": 1,
+  "actionTimeoutMs": 20000,
+  "settleQuietMs": 150,
+  "readyTimeoutMs": 60000,
+  "timeoutMs": 240000,
+  "setup": [
+    {
+      "op": "noop",
+      "label": "docking workspace",
+      "expect": {
+        "workspaceMode": "dock"
+      }
+    },
+    {
+      "op": "returnToWorkspace",
+      "label": "show workspace",
+      "expect": {
+        "homeActive": false
+      }
+    },
+    {
+      "op": "setPanelOpen",
+      "open": false,
+      "label": "close side panel",
+      "expect": {
+        "panelOpen": false,
+        "sidebarSettled": true
+      }
+    },
+    {
+      "op": "applyLayout",
+      "layoutId": "research",
+      "label": "layout research",
+      "expect": {
+        "currentLayoutId": "research"
+      }
+    },
+    {
+      "op": "seedChats",
+      "seed": 11,
+      "collection": "Lab Collection",
+      "chats": [
+        {
+          "key": "long",
+          "title": "Lab Long",
+          "messages": 300
+        }
+      ],
+      "label": "seed Library and conversation",
+      "expect": {
+        "seeded": true
+      },
+      "files": 3
+    },
+    {
+      "op": "refreshChats",
+      "label": "list conversations",
+      "expect": {
+        "chatsListed": [
+          "long"
+        ]
+      }
+    },
+    {
+      "op": "refreshCollections",
+      "label": "list Collections",
+      "expect": {
+        "collectionListed": true
+      }
+    },
+    {
+      "op": "selectSeededCollection",
+      "label": "select the Collection",
+      "expect": {
+        "collectionSelected": true
+      }
+    },
+    {
+      "op": "selectChat",
+      "key": "long",
+      "label": "select long",
+      "expect": {
+        "chatShown": {
+          "key": "long",
+          "minMessages": 100
+        }
+      }
+    },
+    {
+      "op": "openView",
+      "key": "chat",
+      "typeId": "archivist.chat",
+      "resource": {
+        "kind": "chat",
+        "id": "seed:long"
+      },
+      "title": "Lab Long",
+      "label": "dock the chat view",
+      "expect": {
+        "viewsOpen": [
+          "chat"
+        ],
+        "chatSurfaceShown": true
+      }
+    },
+    {
+      "op": "noop",
+      "label": "at the newest message",
+      "expect": {
+        "chatSurfaceShown": true,
+        "chatAtEnd": true
+      }
+    },
+    {
+      "op": "refreshLibraries",
+      "label": "list Libraries",
+      "expect": {
+        "libraryListed": true
+      }
+    }
+  ],
+  "steps": [
+    {
+      "op": "previewSeededFile",
+      "path": "note-0001.md",
+      "label": "preview a note",
+      "expect": {
+        "filePreviewShown": {
+          "path": "note-0001.md"
+        },
+        "chatSurfaceShown": false
+      }
+    },
+    {
+      "op": "activateView",
+      "key": "chat",
+      "label": "back to the chat tab",
+      "expect": {
+        "focusedView": "chat",
+        "chatSurfaceShown": true
+      }
+    },
+    {
+      "op": "click",
+      "objectName": "workspace.transcript",
+      "label": "click the chat",
+      "expect": {
+        "focusedView": "chat"
+      }
+    },
+    {
+      "op": "rememberLayout",
+      "label": "remember the layout",
+      "expect": {
+        "dragActive": false
+      }
+    },
+    {
+      "op": "pressTab",
+      "key": "chat",
+      "dx": 240,
+      "dy": 160,
+      "moves": 12,
+      "label": "drag the chat tab",
+      "settle": false,
+      "expect": {
+        "dragActive": true
+      }
+    },
+    {
+      "op": "cancelDrag",
+      "label": "cancel the drag",
+      "expect": {
+        "dragActive": false,
+        "layoutUnchanged": true,
+        "viewsOpen": [
+          "chat"
+        ],
+        "chatSurfaceShown": true
+      }
+    },
+    {
+      "op": "previewSeededFile",
+      "path": "note-0002.md",
+      "label": "preview another note",
+      "expect": {
+        "filePreviewShown": {
+          "path": "note-0002.md"
+        }
+      }
+    }
+  ],
+  "teardown": []
+}

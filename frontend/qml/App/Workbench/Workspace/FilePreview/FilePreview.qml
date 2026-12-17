@@ -9,6 +9,9 @@ import "../../../Files/Renderers"
 Rectangle {
     id: root
 
+    // Found by the UI Lab's workspace scenarios.
+    objectName: "workspace.filePreview"
+
     required property var theme
     required property var file
     required property var preview

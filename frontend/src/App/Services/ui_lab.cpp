@@ -45,6 +45,26 @@ QObject *findUnder(QQuickItem *item, const QString &objectName)
     return nullptr;
 }
 
+// The first shown item with this objectName (and, when `property` is set,
+// that property equal to `value`). Hidden subtrees are skipped.
+QObject *findShownUnder(QQuickItem *item, const QString &objectName, const QByteArray &property, const QVariant &value)
+{
+    if (!item || !item->isVisible()) {
+        return nullptr;
+    }
+    if (item->objectName() == objectName && item->width() > 0 && item->height() > 0
+        && (property.isEmpty() || item->property(property.constData()) == value)) {
+        return item;
+    }
+    const QList<QQuickItem *> children = item->childItems();
+    for (QQuickItem *child : children) {
+        if (QObject *found = findShownUnder(child, objectName, property, value)) {
+            return found;
+        }
+    }
+    return nullptr;
+}
+
 QVariantMap check(const QString &name, const QString &path)
 {
     return {
@@ -566,6 +586,11 @@ QVariantList UiLab::runningAnimations() const
 QObject *UiLab::findItem(const QString &objectName) const
 {
     return m_window ? findUnder(m_window->contentItem(), objectName) : nullptr;
+}
+
+QObject *UiLab::findShownItem(const QString &objectName, const QString &property, const QVariant &value) const
+{
+    return m_window ? findShownUnder(m_window->contentItem(), objectName, property.toUtf8(), value) : nullptr;
 }
 
 bool UiLab::mouse(const QString &type, double sceneX, double sceneY)
