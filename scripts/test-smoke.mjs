@@ -77,6 +77,8 @@ test("credentials and Archivist overrides never reach the app", () => {
   const profileDir = path.join(os.tmpdir(), "archivist-smoke-x");
   const { env: appEnv } = smokeEnvironment({}, { profileDir, port: 1, scenarioFile: "s", eventsFile: "e" });
   assert.equal(path.resolve(path.dirname(appEnv.ARCHIVIST_DB_PATH), ".."), profileDir);
+  // Without it a Windows build logs to the debugger and the smoke sees nothing.
+  assert.equal(appEnv.QT_FORCE_STDERR_LOGGING, "1");
 });
 
 test("a healthy start passes every check and cleans up", async (t) => {
