@@ -792,4 +792,16 @@ if(ARCHIVIST_BUILD_TESTS)
     target_link_libraries(workspace-store-test PRIVATE archivist-core Qt6::Gui Qt6::Test)
     set_target_properties(workspace-store-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME workspace-store-test COMMAND workspace-store-test)
+
+    # `archivist-tests` builds every executable registered above (everything
+    # but the app), so a test added here is always built before CTest runs
+    # it and never shows up as "Not Run". npm run test:native builds it.
+    get_property(archivist_directory_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+    add_custom_target(archivist-tests)
+    foreach(archivist_target IN LISTS archivist_directory_targets)
+        get_target_property(archivist_target_type ${archivist_target} TYPE)
+        if(archivist_target_type STREQUAL "EXECUTABLE" AND NOT archivist_target STREQUAL "archivist-qt")
+            add_dependencies(archivist-tests ${archivist_target})
+        endif()
+    endforeach()
 endif()
