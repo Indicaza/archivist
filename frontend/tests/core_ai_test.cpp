@@ -789,6 +789,175 @@ private slots:
         );
         QCOMPARE(readFile(QStringLiteral("gamma.txt")), QByteArray("<missing>"));
     }
+    // M1 7b (G7): a tool cancelled with its Run is stored as cancelled, not
+    // failed, and every lifecycle event names the execution it belongs to.
+    void cancelledToolsAndExecutionIds()
+    {
+        writeFile(QStringLiteral("alpha.txt"), "line one\n");
+        LibraryFiles::scan(m_database, m_libraryId);
+        const QString runId = newRun().value(QStringLiteral("id")).toString();
+        QList<QPair<QString, QString>> events;
+        AITools::Context context = toolContext(runId);
+        context.emitEvent = [&events](const QString &type, const QVariantMap &payload) {
+            events.append({type, payload.value(QStringLiteral("executionId")).toString()});
+        };
+
+        AITools::execute(context, QStringLiteral("read_file"), QVariantMap{{QStringLiteral("fileId"), QStringLiteral("alpha.txt")}});
+        context.cancelled = []() { return true; };
+        QString code;
+        try {
+            AITools::execute(context, QStringLiteral("read_file"), QVariantMap{{QStringLiteral("fileId"), QStringLiteral("alpha.txt")}});
+        } catch (const AITools::ToolError &error) {
+            code = error.code();
+        }
+        QCOMPARE(code, QStringLiteral("cancelled"));
+
+        const QVariantList executions = AITools::executionsByRun(m_database, runId);
+        QCOMPARE(executions.size(), 2);
+        QCOMPARE(executions.at(0).toMap().value(QStringLiteral("status")).toString(), QStringLiteral("completed"));
+        QCOMPARE(executions.at(1).toMap().value(QStringLiteral("status")).toString(), QStringLiteral("cancelled"));
+        QCOMPARE(executions.at(1).toMap().value(QStringLiteral("errorCode")).toString(), QStringLiteral("cancelled"));
+
+        QStringList ids;
+        for (const QVariant &execution : executions) {
+            ids.append(execution.toMap().value(QStringLiteral("id")).toString());
+        }
+        QStringList types;
+        for (const auto &[type, executionId] : events) {
+            types.append(type);
+            QVERIFY2(ids.contains(executionId), qPrintable(type + QStringLiteral(" names no stored execution")));
+        }
+        QCOMPARE(types.count(QStringLiteral("tool.requested")), 2);
+        QCOMPARE(types.last(), QStringLiteral("tool.cancelled"));
+    }
+
+    // M1 7b (G12): the proposal tools refuse unsafe or impossible targets
+    // before anything is recorded or written.
+    void proposalToolsRefuseUnsafeTargets()
+    {
+        writeFile(QStringLiteral("Existing.md"), "x\n");
+        writeFile(QStringLiteral("gamma.txt"), "g\n");
+        QVERIFY(QDir(m_root).mkpath(QStringLiteral("Lore")));
+        LibraryFiles::scan(m_database, m_libraryId);
+        const QStringList before = libraryEntries();
+        const QString runId = newRun().value(QStringLiteral("id")).toString();
+        const auto refusal = [&](const QString &toolId, const QVariantMap &input) {
+            try {
+                tool(runId, toolId, input);
+            } catch (const AITools::ToolError &error) {
+                return error.message();
+            }
+            return QStringLiteral("<accepted>");
+        };
+        const auto file = [](const QString &path) {
+            return QVariantMap{{QStringLiteral("path"), path}, {QStringLiteral("content"), QStringLiteral("y")}};
+        };
+        const auto pair = [](const QString &source, const QString &destination) {
+            return QVariantMap{{QStringLiteral("sourcePath"), source}, {QStringLiteral("destinationPath"), destination}};
+        };
+
+        QCOMPARE(refusal(QStringLiteral("create_file"), file(QStringLiteral("Existing.md"))), QStringLiteral("The proposed create target already exists."));
+        QCOMPARE(refusal(QStringLiteral("create_file"), file(QStringLiteral("../Outside.md"))), QStringLiteral("AI edit paths must be safe Library-relative paths."));
+        QCOMPARE(refusal(QStringLiteral("create_file"), file(QStringLiteral("Payload.exe"))), QStringLiteral("This file type is not supported for AI text creation."));
+        QCOMPARE(
+            refusal(QStringLiteral("create_directory"), {{QStringLiteral("path"), QStringLiteral("Lore")}}),
+            QStringLiteral("The proposed directory target already exists.")
+        );
+        QCOMPARE(
+            refusal(QStringLiteral("create_directory"), {{QStringLiteral("path"), QStringLiteral("Blocked.app")}}),
+            QStringLiteral("This folder name is not supported for AI directory creation.")
+        );
+        QCOMPARE(
+            refusal(QStringLiteral("rename_file"), pair(QStringLiteral("gamma.txt"), QStringLiteral("Lore/gamma2.txt"))),
+            QStringLiteral("rename_file must keep the file in its current directory.")
+        );
+        QCOMPARE(
+            refusal(QStringLiteral("move_file"), pair(QStringLiteral("gamma.txt"), QStringLiteral("Lore/other.txt"))),
+            QStringLiteral("move_file must preserve the file name.")
+        );
+        QCOMPARE(
+            m_database.prepare(QStringLiteral("SELECT COUNT(*) FROM ai_edit_proposals")).scalar().toInt(),
+            0
+        );
+
+        // Two operations on one path in one proposal.
+        QCOMPARE(refusal(QStringLiteral("create_file"), file(QStringLiteral("new.md"))), QStringLiteral("<accepted>"));
+        QCOMPARE(
+            refusal(QStringLiteral("create_file"), file(QStringLiteral("new.md"))),
+            QStringLiteral("The active edit proposal already contains an operation affecting \"new.md\".")
+        );
+
+        // Only an active Run may propose.
+        AIRunRepository::completeRun(m_database, runId, QStringLiteral("Done"), {});
+        QCOMPARE(
+            refusal(QStringLiteral("create_file"), file(QStringLiteral("late.md"))),
+            QStringLiteral("New edit proposals can only be created by an active AI Run.")
+        );
+        QCOMPARE(libraryEntries(), before);
+    }
+
+    // M1 7b (G13): every proposal primitive in one Run joins one proposal in
+    // the order it was asked for, keeps the Run's provenance, reloads from
+    // the database, writes nothing, and the trace counts up as it grows.
+    void allPrimitivesJoinOneProposal()
+    {
+        writeFile(QStringLiteral("alpha.txt"), "a\n");
+        writeFile(QStringLiteral("beta.txt"), "b\n");
+        writeFile(QStringLiteral("gamma.txt"), "g\n");
+        QVERIFY(QDir(m_root).mkpath(QStringLiteral("Lore")));
+        LibraryFiles::scan(m_database, m_libraryId);
+        const QStringList before = libraryEntries();
+        const QString runId = newRun().value(QStringLiteral("id")).toString();
+        QList<QVariantMap> proposed;
+        AITools::Context context = toolContext(runId);
+        context.emitEvent = [&proposed](const QString &type, const QVariantMap &payload) {
+            if (type == QStringLiteral("edit.proposed")) {
+                proposed.append(payload);
+            }
+        };
+
+        const QList<QPair<QString, QVariantMap>> calls{
+            {QStringLiteral("create_file"), {{QStringLiteral("path"), QStringLiteral("new.md")}, {QStringLiteral("content"), QStringLiteral("n")}}},
+            {QStringLiteral("patch_file"), {{QStringLiteral("path"), QStringLiteral("alpha.txt")}, {QStringLiteral("content"), QStringLiteral("A\n")}}},
+            {QStringLiteral("create_directory"), {{QStringLiteral("path"), QStringLiteral("Notes")}}},
+            {QStringLiteral("rename_file"), {{QStringLiteral("sourcePath"), QStringLiteral("beta.txt")}, {QStringLiteral("destinationPath"), QStringLiteral("beta2.txt")}}},
+            {QStringLiteral("move_file"), {{QStringLiteral("sourcePath"), QStringLiteral("gamma.txt")}, {QStringLiteral("destinationPath"), QStringLiteral("Lore/gamma.txt")}}},
+        };
+        QStringList proposalIds;
+        QStringList types;
+        for (const auto &[toolId, input] : calls) {
+            const QVariantMap result = AITools::execute(context, toolId, input);
+            proposalIds.append(result.value(QStringLiteral("output")).toMap().value(QStringLiteral("proposalId")).toString());
+            types.append(toolId);
+        }
+        proposalIds.removeDuplicates();
+        QCOMPARE(proposalIds.size(), 1);
+
+        const QVariantMap proposal = AIEditProposals::requireProposal(m_database, proposalIds.first());
+        QCOMPARE(proposal.value(QStringLiteral("status")).toString(), QStringLiteral("proposed"));
+        QCOMPARE(proposal.value(QStringLiteral("runId")).toString(), runId);
+        QCOMPARE(proposal.value(QStringLiteral("chatId")).toString(), m_chatId);
+        QCOMPARE(proposal.value(QStringLiteral("libraryId")).toString(), m_libraryId);
+        QCOMPARE(proposal.value(QStringLiteral("agentId")).toString(), AgentDefaults::defaultAgentId);
+        QCOMPARE(proposal.value(QStringLiteral("model")).toString(), QStringLiteral("gpt-5-mini"));
+        QStringList storedTypes;
+        int ordinal = 0;
+        for (const QVariant &operation : proposal.value(QStringLiteral("operations")).toList()) {
+            storedTypes.append(operation.toMap().value(QStringLiteral("type")).toString());
+            QCOMPARE(operation.toMap().value(QStringLiteral("ordinal")).toInt(), ++ordinal);
+        }
+        QCOMPARE(storedTypes, types);
+        QCOMPARE(AIEditProposals::requireProposal(m_database, proposalIds.first()), proposal);
+
+        QCOMPARE(proposed.size(), 5);
+        for (int index = 0; index < proposed.size(); ++index) {
+            QCOMPARE(proposed.at(index).value(QStringLiteral("proposalId")).toString(), proposalIds.first());
+            QCOMPARE(proposed.at(index).value(QStringLiteral("operationCount")).toInt(), index + 1);
+            QCOMPARE(proposed.at(index).value(QStringLiteral("writesPerformed")).toBool(), false);
+        }
+        QCOMPARE(libraryEntries(), before);
+        QCOMPARE(readFile(QStringLiteral("alpha.txt")), QByteArray("a\n"));
+    }
 };
 
 QTEST_GUILESS_MAIN(CoreAITest)
