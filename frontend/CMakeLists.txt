@@ -823,6 +823,20 @@ if(ARCHIVIST_BUILD_TESTS)
     set_target_properties(core-ai-runtime-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-ai-runtime-test COMMAND core-ai-runtime-test)
 
+    # Editor saves land in their own Library or worktree (M1 9e).
+    qt_add_executable(document-saves-test
+        tests/document_saves_test.cpp
+        src/App/Domains/Documents/document_store.cpp
+        src/App/Domains/Documents/document_store.h
+        src/App/Domains/Library/library_store.cpp
+        src/App/Domains/Library/library_store.h
+    )
+    target_include_directories(document-saves-test PRIVATE src)
+    target_link_libraries(document-saves-test PRIVATE archivist-core Qt6::Gui Qt6::Test)
+    set_target_properties(document-saves-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME document-saves-test COMMAND document-saves-test)
+    set_tests_properties(document-saves-test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+
     qt_add_executable(core-code-themes-test tests/core_code_themes_test.cpp)
     target_link_libraries(core-code-themes-test PRIVATE archivist-core Qt6::Test)
     target_compile_definitions(core-code-themes-test PRIVATE
