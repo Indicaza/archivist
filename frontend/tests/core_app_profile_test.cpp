@@ -1,4 +1,5 @@
 #include "Core/Support/app_profile.h"
+#include "Core/Support/secret_store.h"
 #include "Core/core_runtime.h"
 
 #include <QDir>
@@ -45,6 +46,33 @@ private slots:
         settings.setValue(QStringLiteral("lab/check"), 1);
         settings.sync();
         QVERIFY2(AppProfile::contains(settings.fileName()), qPrintable(settings.fileName()));
+    }
+
+    // A test run never reads or changes the person's own Keychain items:
+    // secrets go to the profile's settings file on every platform.
+    void secretsStayInTheProfile()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        // QSettings() needs the names main() sets.
+        QCoreApplication::setOrganizationName(QStringLiteral("Archivist"));
+        QCoreApplication::setApplicationName(QStringLiteral("Archivist"));
+        qputenv("ARCHIVIST_PROFILE_DIR", dir.path().toUtf8());
+        QVERIFY(AppProfile::isolateSettings());
+
+        const QString account = QStringLiteral("archivist-profile-test");
+        QVERIFY(SecretStore::read(account).isEmpty());
+        QString error;
+        QVERIFY2(SecretStore::write(account, QStringLiteral("disposable"), &error), qPrintable(error));
+        QCOMPARE(SecretStore::read(account), QStringLiteral("disposable"));
+        QCOMPARE(SecretStore::locationName(), QStringLiteral("test profile settings"));
+        {
+            QSettings settings;
+            QVERIFY2(AppProfile::contains(settings.fileName()), qPrintable(settings.fileName()));
+            QCOMPARE(settings.value(QStringLiteral("secrets/") + account).toString(), QStringLiteral("disposable"));
+        }
+        SecretStore::remove(account);
+        QVERIFY(SecretStore::read(account).isEmpty());
     }
 
     void anExplicitDatabaseStillWins()
