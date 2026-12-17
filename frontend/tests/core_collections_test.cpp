@@ -123,6 +123,110 @@ private slots:
         QCOMPARE(missing, QStringLiteral("One or more Collection Library references are unavailable."));
     }
 
+    // M1 7b (G2, G3): a Collection reaches Chats two ways, by direct
+    // reference and through the Libraries it holds, and keeps them apart.
+    // Referencing a Chat never moves it to another Library.
+    void scopeKeepsDirectAndLibraryChatsApart()
+    {
+        const QString notes = insertLibrary(QStringLiteral("notes"));
+        const QString libraryChat = newId();
+        m_database.prepare(QStringLiteral("INSERT INTO chats (id, library_id, title, type) VALUES (?, ?, 'Notes chat', 'standard')"))
+            .bind(1, libraryChat)
+            .bind(2, notes)
+            .run();
+
+        QVariantMap input;
+        input.insert(QStringLiteral("name"), QStringLiteral("Mixed"));
+        input.insert(QStringLiteral("libraryIds"), QVariantList{notes});
+        input.insert(QStringLiteral("chatIds"), QVariantList{m_chatId});
+        const QString collectionId =
+            CollectionRepository::createCollection(m_database, input).value(QStringLiteral("id")).toString();
+
+        const QVariantMap scope = CollectionRepository::scope(m_database, collectionId);
+        QCOMPARE(scope.value(QStringLiteral("libraryIds")).toList(), QVariantList{notes});
+        QCOMPARE(scope.value(QStringLiteral("directChatIds")).toList(), QVariantList{m_chatId});
+        QStringList chatIds;
+        for (const QVariant &id : scope.value(QStringLiteral("chatIds")).toList()) {
+            chatIds.append(id.toString());
+        }
+        chatIds.sort();
+        QStringList expected{m_chatId, libraryChat};
+        expected.sort();
+        QCOMPARE(chatIds, expected);
+
+        QCOMPARE(
+            m_database.prepare(QStringLiteral("SELECT library_id FROM chats WHERE id = ?")).bind(1, m_chatId).scalar().toString(),
+            m_libraryId
+        );
+    }
+
+    // M1 7b (G4): a refused update changes nothing, not even the name. Every
+    // change runs inside one write transaction (CoreRuntime::write), so the
+    // test does the same.
+    void aRefusedUpdateChangesNothing()
+    {
+        QVariantMap input;
+        input.insert(QStringLiteral("name"), QStringLiteral("Before"));
+        input.insert(QStringLiteral("libraryIds"), QVariantList{m_libraryId});
+        input.insert(QStringLiteral("chatIds"), QVariantList{m_chatId});
+        const QString collectionId =
+            CollectionRepository::createCollection(m_database, input).value(QStringLiteral("id")).toString();
+
+        QCOMPARE(
+            errorFrom([&]() {
+                m_database.transaction([&]() {
+                    return CollectionRepository::updateCollection(
+                        m_database,
+                        collectionId,
+                        {{QStringLiteral("name"), QStringLiteral("After")}, {QStringLiteral("libraryIds"), QVariantList{newId()}}}
+                    );
+                });
+            }),
+            QStringLiteral("One or more Collection Library references are unavailable.")
+        );
+
+        const QVariantMap after = *CollectionRepository::collectionById(m_database, collectionId);
+        QCOMPARE(after.value(QStringLiteral("name")).toString(), QStringLiteral("Before"));
+        QCOMPARE(after.value(QStringLiteral("libraryIds")).toList(), QVariantList{m_libraryId});
+        QCOMPARE(after.value(QStringLiteral("chatIds")).toList(), QVariantList{m_chatId});
+    }
+
+    // M1 7b (G5): archiving a Collection takes its whole subtree with it and
+    // keeps the tree's shape. Restoring goes one Collection at a time, parent
+    // first, as it did in the legacy backend.
+    void archivingTakesTheSubtree()
+    {
+        const QString parentId = CollectionRepository::createCollection(m_database, {{QStringLiteral("name"), QStringLiteral("Parent")}})
+                                     .value(QStringLiteral("id"))
+                                     .toString();
+        const QString childId = CollectionRepository::createCollection(
+                                    m_database,
+                                    {{QStringLiteral("name"), QStringLiteral("Child")}, {QStringLiteral("parentCollectionId"), parentId}}
+        )
+                                    .value(QStringLiteral("id"))
+                                    .toString();
+
+        CollectionRepository::archiveCollection(m_database, parentId);
+        QCOMPARE(CollectionRepository::activeCollections(m_database).size(), 0);
+        QCOMPARE(CollectionRepository::archivedCollections(m_database).size(), 2);
+        const QVariantMap child = *CollectionRepository::collectionById(m_database, childId);
+        QVERIFY(!isNullish(child.value(QStringLiteral("archivedAt"))));
+        QCOMPARE(child.value(QStringLiteral("parentCollectionId")).toString(), parentId);
+
+        QCOMPARE(
+            errorFrom([&]() { CollectionRepository::restoreCollection(m_database, childId); }),
+            QStringLiteral("Restore the parent Collection before restoring this Collection.")
+        );
+        CollectionRepository::restoreCollection(m_database, parentId);
+        QCOMPARE(CollectionRepository::activeCollections(m_database).size(), 1);
+        CollectionRepository::restoreCollection(m_database, childId);
+        QCOMPARE(CollectionRepository::activeCollections(m_database).size(), 2);
+        QCOMPARE(
+            CollectionRepository::collectionById(m_database, childId)->value(QStringLiteral("path")).toString(),
+            QStringLiteral("Parent / Child")
+        );
+    }
+
     void selectsArchivesAndRestores()
     {
         QVariantMap input;
