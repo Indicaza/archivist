@@ -1,4 +1,5 @@
 #include "Core/Domains/AI/edit_file_system.h"
+#include "Core/Support/file_identity.h"
 
 #include <QDir>
 #include <QFile>
@@ -246,6 +247,17 @@ private slots:
         QVERIFY2(error.message().startsWith(QStringLiteral("ENOENT: no such file or directory, rmdir '")), qPrintable(error.message()));
     }
 #endif
+
+    void fileIdentityFollowsTheFileNotTheName()
+    {
+        write(path(QStringLiteral("one.txt")), "1");
+        write(path(QStringLiteral("two.txt")), "1");
+        EditFileSystem::link(path(QStringLiteral("one.txt")), path(QStringLiteral("alias.txt")));
+        QVERIFY(FileIdentity::sameFile(path(QStringLiteral("one.txt")), path(QStringLiteral("alias.txt"))));
+        QVERIFY(!FileIdentity::sameFile(path(QStringLiteral("one.txt")), path(QStringLiteral("two.txt"))));
+        QVERIFY(!FileIdentity::sameFile(path(QStringLiteral("one.txt")), path(QStringLiteral("missing.txt"))));
+        QVERIFY(FileIdentity::sameFile(m_directory.path(), m_directory.path() + QStringLiteral("/.")));
+    }
 
     void unknownErrorsKeepThePlatformCode()
     {

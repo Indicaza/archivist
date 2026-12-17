@@ -722,6 +722,41 @@ private slots:
         verifyUntouched();
     }
 
+    // M1 4c.1: on macOS and Windows "Notes.txt" already "exists" as
+    // "notes.txt"; the rename must still happen, and undo must restore it.
+    void renamesThatOnlyChangeLetterCase()
+    {
+        writeFile(QStringLiteral("notes.txt"), "kept\n");
+        LibraryFiles::scan(m_database, m_libraryId);
+        const QString runId = newRun().value(QStringLiteral("id")).toString();
+        const QVariantMap renamed = tool(runId, QStringLiteral("rename_file"), {{QStringLiteral("sourcePath"), QStringLiteral("notes.txt")}, {QStringLiteral("destinationPath"), QStringLiteral("Notes.txt")}});
+        QCOMPARE(m_events.last(), QStringLiteral("tool.completed"));
+        const QString proposalId = renamed.value(QStringLiteral("output")).toMap().value(QStringLiteral("proposalId")).toString();
+        AIRunRepository::completeRun(m_database, runId, QStringLiteral("Done"), {});
+
+        AIEditTransactions::approve(m_database, proposalId, std::nullopt, sink());
+        QCOMPARE(libraryEntries(), QStringList{QStringLiteral("Notes.txt")});
+        QCOMPARE(readFile(QStringLiteral("Notes.txt")), QByteArray("kept\n"));
+
+        AIEditTransactions::undo(m_database, proposalId, sink());
+        QCOMPARE(libraryEntries(), QStringList{QStringLiteral("notes.txt")});
+        QCOMPARE(readFile(QStringLiteral("notes.txt")), QByteArray("kept\n"));
+    }
+
+    // A different file whose name differs only in case is never replaced.
+    void aCaseVariantOfAnotherFileIsNotARename()
+    {
+        writeFile(QStringLiteral("a.txt"), "a\n");
+        writeFile(QStringLiteral("other.txt"), "other\n");
+        LibraryFiles::scan(m_database, m_libraryId);
+        const QString runId = newRun().value(QStringLiteral("id")).toString();
+        QCOMPARE(
+            toolErrorCode(runId, QStringLiteral("rename_file"), {{QStringLiteral("sourcePath"), QStringLiteral("other.txt")}, {QStringLiteral("destinationPath"), QStringLiteral("A.TXT")}}).isEmpty(),
+            !QFileInfo::exists(QDir(m_root).filePath(QStringLiteral("A.TXT")))
+        );
+        QCOMPARE(readFile(QStringLiteral("a.txt")), QByteArray("a\n"));
+    }
+
     void staleProposalsDoNotWrite()
     {
         writeFile(QStringLiteral("alpha.txt"), "original\n");

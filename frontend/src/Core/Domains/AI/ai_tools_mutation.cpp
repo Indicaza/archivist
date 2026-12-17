@@ -177,7 +177,7 @@ QVariantMap relocateTool(const QVariantMap &input, Context &context, const QStri
     const QString libraryId = requireLibraryId(context);
     const auto source = LibraryEditInspection::textFile(*context.database, libraryId, input.value(QStringLiteral("sourcePath")).toString());
     const auto destination =
-        LibraryEditInspection::createTarget(*context.database, libraryId, input.value(QStringLiteral("destinationPath")).toString());
+        LibraryEditInspection::createTarget(*context.database, libraryId, input.value(QStringLiteral("destinationPath")).toString(), source.relativePath);
     throwIfCancelled(context);
     const bool rename = type == QStringLiteral("rename_file");
     const QVariantMap proposed = proposeAndAnnounce(

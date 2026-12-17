@@ -39,7 +39,9 @@ struct EmptyDirectory
 [[nodiscard]] bool isInsideRoot(const QString &rootPath, const QString &candidatePath);
 [[nodiscard]] QString canonicalLibraryRoot(CoreDatabase &database, const QString &libraryId);
 
-[[nodiscard]] CreateTarget createTarget(CoreDatabase &database, const QString &libraryId, const QString &relativePath);
+// `renamedFrom`, for a rename: a target that only differs from it in letter
+// case and is the very same file (a case-insensitive volume) is allowed.
+[[nodiscard]] CreateTarget createTarget(CoreDatabase &database, const QString &libraryId, const QString &relativePath, const QString &renamedFrom = {});
 [[nodiscard]] CreateTarget directoryCreateTarget(CoreDatabase &database, const QString &libraryId, const QString &relativePath);
 [[nodiscard]] EmptyDirectory emptyDirectory(CoreDatabase &database, const QString &libraryId, const QString &relativePath);
 [[nodiscard]] TextFile textFile(CoreDatabase &database, const QString &libraryId, const QString &relativePath);
