@@ -82,6 +82,34 @@ describe("doctor", { skip: posix ? false : "stub tools are POSIX shell scripts" 
     assert.equal(status, 0, JSON.stringify(report, null, 2));
   });
 
+  test("the native probe searches ARCHIVIST_QT_PREFIX like the build does", {
+    skip: spawnSync("cmake", ["--version"]).status === 0 && spawnSync("ninja", ["--version"]).status === 0
+      ? false
+      : "needs CMake and Ninja",
+  }, () => {
+    // A stand-in Qt kit: a config file that reports every module found.
+    const prefix = fs.mkdtempSync(path.join(os.tmpdir(), "archivist-fake-qt-"));
+    temporaryRoots.push(prefix);
+    const configDir = path.join(prefix, "lib", "cmake", "Qt6");
+    fs.mkdirSync(configDir, { recursive: true });
+    fs.writeFileSync(path.join(configDir, "Qt6Config.cmake"), [
+      "set(Qt6_FOUND TRUE)",
+      "set(Qt6_VERSION 6.99.0)",
+      "foreach(component IN LISTS Qt6_FIND_COMPONENTS)",
+      "  set(Qt6${component}_FOUND TRUE)",
+      "endforeach()",
+      "",
+    ].join("\n"));
+    const result = spawnSync(process.execPath, [doctor, "--json"], {
+      encoding: "utf8",
+      env: { ...process.env, CMAKE_PREFIX_PATH: "", ARCHIVIST_QT_PREFIX: prefix, ARCHIVIST_NO_HOMEBREW: "1" },
+    });
+    const report = JSON.parse(result.stdout);
+    const qt = byName(report, "Qt 6.8+");
+    assert.equal(qt?.status, "ok", JSON.stringify(qt));
+    assert.match(qt.detail, /6\.99\.0 at .*archivist-fake-qt-/);
+  });
+
   test("the native probe reports Qt by name and leaves the checkout unchanged", {
     skip: spawnSync("cmake", ["--version"]).status === 0 && spawnSync("ninja", ["--version"]).status === 0
       ? false
