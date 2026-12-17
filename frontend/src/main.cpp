@@ -37,6 +37,7 @@
 #include "App/Domains/Documents/unsaved_recovery.h"
 #include "App/Domains/Workspace/workspace_agent_bridge.h"
 #include "App/Domains/Workspace/workspace_store.h"
+#include "App/Services/qml_services.h"
 #include "App/Services/runtime_trace_store.h"
 #include "App/Services/workspace_state_store.h"
 #include "App/Services/interface_scale.h"
@@ -115,6 +116,18 @@ static void setApplicationIdentity()
     QCoreApplication::setOrganizationDomain("archivist.local");
 }
 
+// `archivist-qt --qml-types` prints the tooling metadata for every type in
+// Archivist.Services (frontend/qml-tooling/.../plugins.qmltypes) and exits.
+static bool argumentPresent(int argc, char *argv[], const char *name)
+{
+    for (int index = 1; index < argc; ++index) {
+        if (qstrcmp(argv[index], name) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // `archivist-qt --database-location` prints which database this build would
 // open, and why, as JSON, then exits without opening it or showing a window.
 static bool databaseLocationRequested(int argc, char *argv[])
@@ -129,6 +142,12 @@ static bool databaseLocationRequested(int argc, char *argv[])
 
 int main(int argc, char *argv[])
 {
+    if (argumentPresent(argc, argv, "--qml-types")) {
+        const QByteArray text = QmlServices::qmlTypesDocument().toUtf8();
+        fwrite(text.constData(), 1, static_cast<size_t>(text.size()), stdout);
+        return 0;
+    }
+
     if (databaseLocationRequested(argc, argv)) {
         QCoreApplication app(argc, argv);
         setApplicationIdentity();
@@ -360,61 +379,32 @@ int main(int argc, char *argv[])
         }
     );
     worktreeStore.setLibraryId(libraryStore.selectedLibraryId());
-    qmlRegisterType<DocumentPreviewService>(
-        "Archivist.Services",
-        1,
-        0,
-        "DocumentPreviewService"
-    );
-    qmlRegisterSingletonInstance("Archivist.Services", 1, 0, "Core", &coreRuntime);
-    qmlRegisterSingletonInstance("Archivist.Services", 1, 0, "IdeServer", &ideServer);
-    qmlRegisterSingletonInstance("Archivist.Services", 1, 0, "LiveRecorder", &liveRecorder);
-    qmlRegisterSingletonInstance("Archivist.Services", 1, 0, "AISettings", &aiSettings);
-    qmlRegisterSingletonInstance("Archivist.Services", 1, 0, "SemanticIndex", &semanticIndex);
-    qmlRegisterSingletonInstance("Archivist.Services", 1, 0, "Wiki", &wiki);
-    qmlRegisterSingletonInstance("Archivist.Services", 1, 0, "AgentStore", &agentStore);
-    qmlRegisterSingletonInstance(
-        "Archivist.Services",
-        1,
-        0,
-        "CollectionStore",
-        &collectionStore
-    );
-    qmlRegisterSingletonInstance("Archivist.Services", 1, 0, "LibraryStore", &libraryStore);
-    qmlRegisterSingletonInstance(
-        "Archivist.Services",
-        1,
-        0,
-        "MarkdownDocumentBridge",
-        &markdownDocumentBridge
-    );
-    qmlRegisterSingletonInstance("Archivist.Services", 1, 0, "ChatStore", &chatStore);
-    qmlRegisterSingletonInstance("Archivist.Services", 1, 0, "ChatDrafts", &chatDrafts);
-    qmlRegisterSingletonInstance("Archivist.Services", 1, 0, "MessageBlocks", &messageBlocks);
-    qmlRegisterType<ChatTextItem>("Archivist.Services", 1, 0, "ChatText");
-    qmlRegisterSingletonInstance("Archivist.Services", 1, 0, "ChatUi", &chatUi);
-    qmlRegisterSingletonInstance(
-        "Archivist.Services",
-        1,
-        0,
-        "RuntimeTrace",
-        &runtimeTraceStore
-    );
-    qmlRegisterSingletonInstance(
-        "Archivist.Services",
-        1,
-        0,
-        "WorkspaceState",
-        &workspaceState
-    );
-
-    qmlRegisterSingletonInstance("Archivist.Services", 1, 0, "CodeThemes", &codeThemes);
-    qmlRegisterSingletonInstance("Archivist.Services", 1, 0, "WorktreeStore", &worktreeStore);
-    qmlRegisterSingletonInstance("Archivist.Services", 1, 0, "Documents", &documentStore);
-    qmlRegisterSingletonInstance("Archivist.Services", 1, 0, "InterfaceScale", &interfaceScale);
-    qmlRegisterSingletonInstance("Archivist.Services", 1, 0, "Docking", &dockingStore);
-    qmlRegisterSingletonInstance("Archivist.Services", 1, 0, "Shell", &shellStore);
-    qmlRegisterSingletonInstance("Archivist.Services", 1, 0, "HomeStore", &homeStore);
+    // QML names come from App/Services/qml_services.cpp (M1 9b).
+    registerQmlType<DocumentPreviewService>();
+    registerQmlService(&coreRuntime);
+    registerQmlService(&ideServer);
+    registerQmlService(&liveRecorder);
+    registerQmlService(&aiSettings);
+    registerQmlService(&semanticIndex);
+    registerQmlService(&wiki);
+    registerQmlService(&agentStore);
+    registerQmlService(&collectionStore);
+    registerQmlService(&libraryStore);
+    registerQmlService(&markdownDocumentBridge);
+    registerQmlService(&chatStore);
+    registerQmlService(&chatDrafts);
+    registerQmlService(&messageBlocks);
+    registerQmlType<ChatTextItem>();
+    registerQmlService(&chatUi);
+    registerQmlService(&runtimeTraceStore);
+    registerQmlService(&workspaceState);
+    registerQmlService(&codeThemes);
+    registerQmlService(&worktreeStore);
+    registerQmlService(&documentStore);
+    registerQmlService(&interfaceScale);
+    registerQmlService(&dockingStore);
+    registerQmlService(&shellStore);
+    registerQmlService(&homeStore);
 
     const QString qmlSourceDir = qEnvironmentVariable("ARCHIVIST_QML_SOURCE_DIR");
     std::unique_ptr<SourceQmlInterceptor> sourceInterceptor;

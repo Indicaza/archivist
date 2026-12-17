@@ -35,6 +35,7 @@ const scriptTests = [
   "scripts/test-native-test.mjs",
   "scripts/test-app-launcher.mjs",
   "scripts/test-runtime-paths.mjs",
+  "scripts/test-qml-services.mjs",
   "scripts/test-ide-instance.mjs",
   "scripts/test-workspace-assets.mjs",
   "scripts/test-check.mjs",
@@ -95,6 +96,7 @@ function steps(mode, options) {
   ];
   const native = [
     { name: "Native build", commands: [[node, "scripts/native-build.mjs", "debug"]] },
+    { name: "QML service metadata", commands: [[node, "scripts/qml-types.mjs", "--check"]] },
     { name: "Native tests", commands: [[node, "scripts/native-test.mjs"]] },
     { name: "Desktop smoke", commands: [[node, "scripts/smoke.mjs"]] },
   ];
