@@ -298,6 +298,11 @@ if(UNIX AND NOT APPLE)
     target_link_libraries(archivist-core PUBLIC util)
 endif()
 
+# Process memory figures for the Observatory (GetProcessMemoryInfo).
+if(WIN32)
+    target_link_libraries(archivist-core PUBLIC psapi)
+endif()
+
 # SecretStore keeps the API key in the macOS Keychain.
 if(APPLE)
     target_link_libraries(archivist-core PUBLIC "-framework Security" "-framework CoreFoundation")
