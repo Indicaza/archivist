@@ -11,6 +11,7 @@ import Archivist.Services 1.0
 //   stateMs     the step's expected UI state was first seen (polled ~1 ms)
 //   settledMs   the last frame the window swapped before rendering went
 //               quiet (settleQuietMs without a frame); null if no frame
+//               or if the step says "settle": false
 // plus the frames swapped in between (count, longest interval). The step's
 // method is recorded so input-driven steps are never confused with calls.
 // When rendering never goes quiet, the step also lists the QML animations
@@ -419,7 +420,13 @@ Item {
         var now = UiLab.nowMs()
         if (missing === "") {
             current.stateAt = now
-            stage = "settle"
+            // "settle": false ends the step at its state: a reply that is
+            // still streaming never lets the window go quiet, and the next
+            // step (Stop) has to land while it streams.
+            if (plan[cursor].step.settle === false)
+                completeAction(null, false)
+            else
+                stage = "settle"
         } else if (now - current.t0 > actionTimeoutMs) {
             current.ok = false
             current.timedOut = true

@@ -1,6 +1,6 @@
 {
   "id": "ai-turn",
-  "version": 1,
+  "version": 2,
   "name": "Full AI turn (mocked)",
   "description": "Whole AI turns against a local mock provider scripted to be slow to answer, refuse once and be retried, call a tool, stream with a long pause, and be cancelled part way. Measures every stage of a turn, from the call to the reply on screen, including the network and stream behaviour Archivist sees.",
   "initialConditions": "Fresh disposable profile, 1280x840 window, Research layout, one chat view. Fixture: seed 13, a Library of 30 synthetic notes (indexed), conversation 'Lab Turn' (4 messages). Provider: the local mock with the script below, the same every run. No API calls.",
@@ -43,9 +43,9 @@
       },
       {
         "firstByteDelayMs": 50,
-        "text": "A long reply that the scenario stops part way through, word by word, so cancelling is measured too.",
+        "text": "A long reply that the scenario stops part way through, word by word, so cancelling is measured too. It keeps going about render panels, docked views, split layouts, the harbour of words and every other corner of the Library, one small piece at a time, long enough that Stop always lands while text is still arriving and never after the reply has already finished on its own.",
         "chunks": 40,
-        "gapMs": 100
+        "gapMs": 250
       }
     ],
     "expected": {
@@ -165,6 +165,7 @@
       "op": "sendChatMessage",
       "text": "Write a long answer about render panels.",
       "label": "start a reply to cancel",
+      "settle": false,
       "expect": {
         "runStreaming": {
           "minChars": 10
