@@ -9,12 +9,14 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMouseEvent>
 #include <QMutexLocker>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QSettings>
 #include <QTimer>
@@ -288,6 +290,15 @@ double UiLab::lastFrameMs() const
 {
     QMutexLocker lock(&m_framesMutex);
     return m_frames.isEmpty() ? -1 : m_frames.last();
+}
+
+bool UiLab::profileFileExists(const QString &name) const
+{
+    static const QRegularExpression plain(QStringLiteral("^[A-Za-z0-9._-]+$"));
+    if (!AppProfile::active() || !plain.match(name).hasMatch() || name.startsWith(QLatin1Char('.'))) {
+        return false;
+    }
+    return QFileInfo::exists(QDir(AppProfile::directory()).filePath(name));
 }
 
 QVariantMap UiLab::isolation() const

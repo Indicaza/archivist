@@ -124,6 +124,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/AI/ai_tools_read.cpp
     src/Core/Domains/AI/ai_tools_read.h
     src/Core/Domains/AI/ai_tools_workspace.cpp
+    src/Core/Domains/AI/edit_file_system.cpp
+    src/Core/Domains/AI/edit_file_system.h
     src/Core/Domains/AI/edit_transactions.cpp
     src/Core/Domains/AI/edit_transactions.h
     src/Core/Domains/AI/ai_provider.cpp
@@ -284,6 +286,11 @@ if(ARCHIVIST_DEBUG_PCH AND CMAKE_BUILD_TYPE STREQUAL "Debug")
     target_precompile_headers(archivist-core PRIVATE
         "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/src/Core/Support/stable_pch.h>"
     )
+endif()
+
+# The filesystem calls behind AI edit transactions, per platform.
+if(NOT WIN32)
+    target_sources(archivist-core PRIVATE src/Core/Domains/AI/edit_file_system_posix.cpp)
 endif()
 
 # forkpty() for the IDE terminal lives in libutil outside macOS.
@@ -630,6 +637,11 @@ if(ARCHIVIST_BUILD_TESTS)
     target_link_libraries(core-app-profile-test PRIVATE archivist-core Qt6::Test)
     set_target_properties(core-app-profile-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-app-profile-test COMMAND core-app-profile-test)
+
+    qt_add_executable(core-edit-file-system-test tests/core_edit_file_system_test.cpp)
+    target_link_libraries(core-edit-file-system-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-edit-file-system-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-edit-file-system-test COMMAND core-edit-file-system-test)
 
     qt_add_executable(core-app-assets-test tests/core_app_assets_test.cpp)
     target_link_libraries(core-app-assets-test PRIVATE archivist-core Qt6::Test)
