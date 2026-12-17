@@ -47,6 +47,21 @@ struct TextChunk
     const QString &libraryId,
     const QString &relativePath
 );
+// A preview request's path, compared the way LibraryStore always has:
+// QDir::cleanPath, then '/' separators (so "\\" is a separator only where it
+// is native, on Windows), case and Unicode form kept exactly. Empty when the
+// path cannot name a file inside a Library: "", ".", "..", "../x" or absolute.
+[[nodiscard]] QString requestedPath(const QString &relativePath);
+// The cataloged file whose cleaned path equals requestedPath(...) (M1 9c).
+// Uses the (library_id, relative_path) index. Only on a miss does it look
+// further, at rows stored with a path that cleaning would change (none are
+// written today), so a missing file costs one indexed probe and one
+// filtered pass in SQLite instead of loading the whole catalog.
+[[nodiscard]] std::optional<QVariantMap> fileForRequestedPath(
+    CoreDatabase &database,
+    const QString &libraryId,
+    const QString &cleanedPath
+);
 QVariantMap updateFileLocation(
     CoreDatabase &database,
     const QString &libraryId,
