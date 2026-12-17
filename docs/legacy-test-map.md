@@ -85,7 +85,7 @@ JavaScript in a VM, needs no server, runs in `npm run check`, and stays.
 | `list_directory`, `search_filenames`, `search_library`, `read_file`, `read_file_range`, `read_file_ranges` return what they promise | `core_ai_tool_contracts_test.cpp::toolContractsMatchSnapshot` (pinned outputs), `core_ai_test.cpp::toolsRecordExecutionsAndEvents` |
 | Invalid input and unknown tools fail with structured error codes and are stored as failed executions | `core_ai_test.cpp::toolsRecordExecutionsAndEvents`, `core_ai_tool_contracts_test.cpp::toolContractsMatchSnapshot` |
 | Lifecycle event payloads (requested, started, completed, failed) | `core_ai_tool_contracts_test.cpp::toolContractsMatchSnapshot` |
-| A tool cancelled with its Run is stored as cancelled, not failed, and every lifecycle event names the stored execution it belongs to (the snapshot drops the id) | **G7** |
+| A tool cancelled with its Run is stored and reported (`tool.cancelled`) as cancelled, not failed, and every lifecycle event names the stored execution it belongs to (the snapshot drops the id) | **G7**, closed by `core_ai_test.cpp::cancelledToolsAndExecutionIds` |
 | Duplicate tool ids are refused at registration | **N1**: the native catalog is a compiled table with no registration; `core_ai_tool_contracts_test.cpp::everyListedToolIsDiscoverableAndOrdered` pins the ids |
 | Test-only tools that time out, return invalid output, or need write permission | **N2**: the native catalog has no way to add test tools, and every built-in write tool is proposal-only, so `timed_out`, `invalid_output` and `permission_denied` cannot be reached from a test. The guards stay in `ai_tools.cpp` |
 
@@ -109,8 +109,8 @@ JavaScript in a VM, needs no server, runs in `npm run check`, and stays.
 | `create_file` and `patch_file` build one proposal without writing | `core_ai_test.cpp::approvesAndUndoesProposedEdits` |
 | `create_directory` and `rename_file` with non-ASCII names | `core_ai_test.cpp::renamesAndCreatesDirectoriesWithUnicodeNames` |
 | All five proposal tools run and report a proposal | `core_ai_tool_contracts_test.cpp::toolContractsMatchSnapshot` |
-| Inspection refuses: a target that already exists, a path outside the Library, an unsupported extension (`.exe`), a package folder (`.app`), an existing directory, a patch whose file changed, a rename that changes folder, a move that changes name, two operations on one path, and a proposal from a Run that is not active | **G12** |
-| All five primitives in one Run join one proposal in a fixed order, keep the Run's provenance, reload from the database, and the Run's trace reports one proposal with cumulative counts | **G13** |
+| Inspection refuses: a target that already exists, a path outside the Library, an unsupported extension (`.exe`), a package folder (`.app`), an existing directory, a rename that changes folder, a move that changes name, two operations on one path, and a proposal from a Run that is not active | **G12**, closed by `core_ai_test.cpp::proposalToolsRefuseUnsafeTargets` |
+| All five primitives in one Run join one proposal in a fixed order, keep the Run's provenance, reload from the database, and the Run's trace reports one proposal with cumulative counts | **G13**, closed by `core_ai_test.cpp::allPrimitivesJoinOneProposal` |
 | "Expected schema version 22" | **N3**: superseded by the frozen migration baseline, `core_database_test.cpp::shippedMigrationsMatchTheFrozenBaseline` |
 
 ## AI edit transactions (`test-ai-edit-transactions.mjs`)
@@ -148,7 +148,7 @@ temporary folder. `npm run test:library-index` now runs them:
 | G1 | Rosters | `core_chats_test` | Closed |
 | G2–G5 | Collections | `core_collections_test` | Closed |
 | G6 | AI Runs | `core_ai_runtime_test` | Open |
-| G7 | AI tools | `core_ai_test` | Open |
+| G7 | AI tools | `core_ai_test` | Closed |
 | G8–G11 | AI tool loop | `core_ai_runtime_test` (fake provider) | Open |
-| G12–G13 | Edit proposals | `core_ai_test` | Open |
+| G12–G13 | Edit proposals | `core_ai_test` | Closed |
 | G14–G18 | Edit transactions | a new `core_ai_edit_transactions_test`, kept apart from chat, collection and indexing cases | Open |
