@@ -1,6 +1,7 @@
 #include "App/Services/ui_lab.h"
 
 #include "Core/Domains/Chats/chat_repository.h"
+#include "Core/Domains/Collections/collection_repository.h"
 #include "Core/Domains/Libraries/library_files.h"
 #include "Core/Domains/Libraries/library_repository.h"
 #include "Core/Support/app_profile.h"
@@ -402,6 +403,9 @@ bool UiLab::seedChats(const QVariantMap &spec)
     QDir().mkpath(libraryRoot);
     const quint32 seed = spec.value(QStringLiteral("seed"), 1).toUInt();
     const QVariantList chats = spec.value(QStringLiteral("chats")).toList();
+    // Optional: a Collection holding the UI Lab Library, as most people
+    // have one selected (chat scroll positions are kept per Collection).
+    const QString collectionName = spec.value(QStringLiteral("collection")).toString().trimmed();
     // A synthetic Library for retrieval: small deterministic notes, written
     // here and indexed (scan) once the conversations exist.
     const int files = qBound(0, spec.value(QStringLiteral("files")).toInt(), 2000);
@@ -416,7 +420,7 @@ bool UiLab::seedChats(const QVariantMap &spec)
         }
     }
     core->write(
-        [libraryRoot, seed, chats](CoreDatabase &database) {
+        [libraryRoot, seed, chats, collectionName](CoreDatabase &database) {
             LiveEvents::Scope live(QStringLiteral("ui-lab"), QStringLiteral("seed-chats"));
             const QVariantMap library = LibraryRepository::createLibrary(database, {
                 {QStringLiteral("rootPath"), libraryRoot},
@@ -442,7 +446,15 @@ bool UiLab::seedChats(const QVariantMap &spec)
             }
             // Nothing selected, so the scenario chooses what opens first.
             ChatRepository::selectChat(database, QString());
-            return QVariant(QVariantMap{{QStringLiteral("chats"), ids}, {QStringLiteral("messages"), total}, {QStringLiteral("libraryId"), libraryId}});
+            QVariantMap seeded{{QStringLiteral("chats"), ids}, {QStringLiteral("messages"), total}, {QStringLiteral("libraryId"), libraryId}};
+            if (!collectionName.isEmpty()) {
+                const QVariantMap collection = CollectionRepository::createCollection(database, {
+                    {QStringLiteral("name"), collectionName},
+                    {QStringLiteral("libraryIds"), QStringList{libraryId}},
+                });
+                seeded.insert(QStringLiteral("collectionId"), collection.value(QStringLiteral("id")).toString());
+            }
+            return QVariant(seeded);
         },
         this,
         [this, files](const CoreResult &result) {

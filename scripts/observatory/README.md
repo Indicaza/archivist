@@ -324,6 +324,25 @@ and the UI state it must `expect`. No randomness (`seed` is null).
   (`readyMs`), with the stages main() reports on the operations timeline.
   The operating system's file cache is not flushed, so this is a fresh
   profile, not a first-launch-after-boot cold start.
+- **workspace-chat** and **workspace-chat-legacy** (v1, M1 8a): behaviour
+  checks rather than benchmarks (one iteration). The seed adds a Collection
+  holding the UI Lab Library and selects it, because chat scroll positions
+  are kept per Collection. A long conversation opens at its newest message;
+  scrolling up shows Jump to latest; switching to another conversation and
+  back restores the position; Jump to latest returns to the end. The docked
+  scenario also changes layouts and switches tabs and checks the chat is
+  shown again. The legacy one sets `"workspaceMode": "legacy"`, which makes
+  the runner start the app with `ARCHIVIST_LEGACY_WORKSPACE=1` (otherwise
+  every `ARCHIVIST_*` switch is removed). Known differences are listed in
+  [docs/workspace-behaviour.md](../../docs/workspace-behaviour.md).
+
+  Driver ops for these: `scrollChat` (moves the transcript `pixels` toward
+  older messages; a direct contentY write, because synthetic wheel bursts
+  become timing-dependent flicks), `rememberChatPosition`,
+  `refreshCollections` and `selectSeededCollection`. Expectations:
+  `workspaceMode`, `chatSurfaceShown`, `shown` (`{objectName: bool}`),
+  `chatAtEnd`, `chatAwayFromEnd`, `chatPositionNear`, `collectionListed`,
+  `collectionSelected`. `seedChats` takes an optional `collection` name.
 
 ### Operations inside each action
 

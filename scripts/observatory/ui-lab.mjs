@@ -75,8 +75,10 @@ export async function removeProfile(dir) {
 }
 
 // The app's environment: the caller's, minus Archivist switches that would
-// change behaviour, plus the test profile and the scenario.
-export function labEnvironment(base, { profileDir, scenarioFile, eventsFile }) {
+// change behaviour, plus the test profile and the scenario. A scenario whose
+// workspaceMode is "legacy" runs the old single workspace
+// (ARCHIVIST_LEGACY_WORKSPACE), so both modes can be checked on purpose.
+export function labEnvironment(base, { profileDir, scenarioFile, eventsFile, workspaceMode = "dock" }) {
   const env = {};
   for (const [name, value] of Object.entries(base)) {
     if (!name.startsWith("ARCHIVIST_") && name !== "QT_LOGGING_RULES") {
@@ -91,6 +93,7 @@ export function labEnvironment(base, { profileDir, scenarioFile, eventsFile }) {
     ARCHIVIST_UI_LAB_OUTPUT: eventsFile,
     // The existing Workspace timings, ingested afterwards.
     QT_LOGGING_RULES: "archivist.wells.timing=true",
+    ...(workspaceMode === "legacy" ? { ARCHIVIST_LEGACY_WORKSPACE: "1" } : {}),
   };
 }
 
