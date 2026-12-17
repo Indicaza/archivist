@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { buildArguments, configureArguments, resolveConfiguration } from "./native-config.mjs";
+import { buildArguments, configureArguments, resolveConfiguration, toolEnvironment } from "./native-config.mjs";
 
 const script = path.join(path.dirname(fileURLToPath(import.meta.url)), "native-config.mjs");
 const has = (command) => spawnSync(command, ["--version"], { stdio: "ignore" }).status === 0;
@@ -188,4 +188,11 @@ describe("configure arguments", () => {
     assert.equal(configureArguments(config).some((arg) => arg.startsWith("-DCMAKE_PREFIX_PATH")), false);
     assert.ok(configureArguments(config).includes("-DARCHIVIST_BUILD_TESTS=ON"));
   });
+});
+
+test("native tools on Windows never see npm's node_modules/.bin shims", () => {
+  const env = { Path: "D:\\a\\repo\\node_modules\\.bin;C:\\Windows\\system32;D:\\a\\repo\\frontend\\node_modules\\.bin\\;C:\\Tools", OTHER: "x" };
+  assert.deepEqual(toolEnvironment(env, "win32"), { Path: "C:\\Windows\\system32;C:\\Tools", OTHER: "x" });
+  const posix = { PATH: "/repo/node_modules/.bin:/usr/bin" };
+  assert.equal(toolEnvironment(posix, "darwin"), posix);
 });

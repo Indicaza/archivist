@@ -230,8 +230,21 @@ function removeBuildDirectory(config) {
   fs.rmSync(config.buildDirectory, { recursive: true, force: true });
 }
 
+// npm puts node_modules/.bin first on PATH for scripts. On Windows a
+// package's `rc` shim there shadows the Windows resource compiler, and
+// CMake's compiler check then fails. Native tools never need those shims.
+export function toolEnvironment(env = process.env, platform = process.platform) {
+  if (platform !== "win32") {
+    return env;
+  }
+  const key = Object.keys(env).find((name) => name.toUpperCase() === "PATH") ?? "Path";
+  const entries = String(env[key] ?? "").split(";");
+  const kept = entries.filter((entry) => !/node_modules[\\/]\.bin[\\/]?$/i.test(entry.trim()));
+  return { ...env, [key]: kept.join(";") };
+}
+
 function cmake(args, options = {}) {
-  const result = spawnSync("cmake", args, { stdio: "inherit", ...options });
+  const result = spawnSync("cmake", args, { stdio: "inherit", env: toolEnvironment(), ...options });
   if (result.error) {
     throw new Error(result.error.code === "ENOENT"
       ? "CMake was not found on PATH. Run npm run doctor for setup help."
