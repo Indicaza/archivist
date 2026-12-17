@@ -141,6 +141,37 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: node scripts/native-test.mjs
+      # CTest showed no output at all for the Windows failures (M1 4h.2), so
+      # run each failed test once more on its own and print its report and
+      # exit code (a Windows status such as 0xC0000135 names a missing DLL).
+      - name: Show failing tests (Windows)
+        if: failure() && runner.os == 'Windows'
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $junit = 'build/frontend-test/archivist-ctest-junit.xml'
+          if (-not (Test-Path $junit)) { Write-Host 'No CTest report.'; exit 0 }
+          [xml]$report = Get-Content $junit
+          foreach ($case in $report.SelectNodes('//testcase')) {
+            if ($case.status -ne 'fail' -and -not $case.failure) { continue }
+            $exe = Join-Path 'build/frontend-test' "$($case.name).exe"
+            Write-Host "::group::$($case.name)"
+            if (Test-Path $exe) {
+              # Without a console window (as on this runner) QtTest sends its
+              # report to the debugger, not stdout, so write it to a file.
+              $log = Join-Path $env:RUNNER_TEMP "$($case.name).txt"
+              & $exe -o "$log,txt" 2>&1 | Select-Object -Last 40 | ForEach-Object { Write-Host $_ }
+              $code = $LASTEXITCODE
+              if (Test-Path $log) {
+                Get-Content $log | Where-Object { $_ -notmatch '^(PASS|QDEBUG|QINFO) ' } | Select-Object -Last 150 | ForEach-Object { Write-Host $_ }
+              }
+              Write-Host ('exit code {0} (0x{0:X8})' -f $code)
+            } else {
+              Write-Host "Not found: $exe"
+            }
+            Write-Host '::endgroup::'
+          }
       # The built app in two throwaway profiles, on the runner's own display.
       - name: Desktop smoke (macOS)
         if: runner.os == 'macOS'
