@@ -6,7 +6,8 @@
 //
 // When ARCHIVIST_PROFILE_DIR names a directory, everything Archivist keeps
 // for the person lives under it instead: the database, QSettings (as an INI
-// file), unsaved-edit recovery and imported themes. Without it nothing
+// file), unsaved-edit recovery, imported themes and caches (document
+// previews, the QML disk cache). Without it nothing
 // changes. Isolation never falls back to the real profile: an unusable
 // directory is reported, and the UI Lab refuses to run.
 namespace AppProfile
@@ -17,7 +18,11 @@ namespace AppProfile
 // Where per-user app data goes: the profile, else the platform's
 // AppDataLocation.
 [[nodiscard]] QString dataLocation();
-// Points QSettings() at <profile>/settings. Call once, right after the
+// Where per-user caches go: <profile>/cache, else the platform's
+// CacheLocation.
+[[nodiscard]] QString cacheLocation();
+// Points QSettings() at <profile>/settings and the QML disk cache at
+// <profile>/cache/qml (unless QML_DISK_CACHE_PATH is already set). Call once, right after the
 // application's name and organization are set and before any QSettings is
 // made. Returns false when the profile directory can't be created.
 bool isolateSettings();
