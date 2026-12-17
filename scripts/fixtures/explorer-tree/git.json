@@ -1,0 +1,43 @@
+{
+  "description": "Git decorations on files and parent folders, ignored paths and missing files.",
+  "source": {
+    "directories": ["build", "vendor"],
+    "files": [
+      { "id": 1, "name": "changed.cpp", "relativePath": "src/changed.cpp", "extension": ".cpp", "status": "available" },
+      { "id": 2, "name": "new.cpp", "relativePath": "src/new.cpp", "extension": ".cpp", "status": "available" },
+      { "id": 3, "name": "fresh.txt", "relativePath": "notes/fresh.txt", "extension": ".txt", "status": "available" },
+      { "id": 4, "name": "fresh2.txt", "relativePath": "notes/fresh2.txt", "extension": ".txt", "status": "available" },
+      { "id": 5, "name": "added.py", "relativePath": "tools/added.py", "extension": ".py", "status": "available" },
+      { "id": 6, "name": "both.rs", "relativePath": "lib/core/both.rs", "extension": ".rs", "status": "available" },
+      { "id": 7, "name": "out.o", "relativePath": "build/out.o", "extension": ".o", "status": "available" },
+      { "id": 8, "name": "deep.o", "relativePath": "build/obj/deep.o", "extension": ".o", "status": "available" },
+      { "id": 9, "name": "secret.env", "relativePath": "config/secret.env", "extension": ".env", "status": "available" },
+      { "id": 10, "name": "gone.md", "relativePath": "docs/gone.md", "extension": ".md", "status": "missing" },
+      { "id": 11, "name": "moved.md", "relativePath": "docs/moved.md", "extension": ".md", "status": "available" },
+      { "id": 12, "name": "plain.md", "relativePath": "docs/plain.md", "extension": ".md", "status": "available" },
+      { "id": 13, "name": "dep.js", "relativePath": "vendor/pkg/dep.js", "extension": ".js", "status": "available" }
+    ],
+    "gitEntries": [
+      { "path": "src/changed.cpp", "status": "modified" },
+      { "path": "src/new.cpp", "status": "untracked" },
+      { "path": "notes/fresh.txt", "status": "untracked" },
+      { "path": "notes/fresh2.txt", "status": "untracked" },
+      { "path": "tools/added.py", "status": "added" },
+      { "path": "lib/core/both.rs", "status": "modified" },
+      { "path": "lib/core/both.rs", "status": "conflicted" },
+      { "path": "lib/core/both.rs", "status": "added" },
+      { "path": "build", "status": "ignored", "directory": true },
+      { "path": "config/secret.env", "status": "ignored" },
+      { "path": "docs/removed.md", "status": "deleted" },
+      { "path": "docs/moved.md", "status": "renamed" },
+      { "path": "vendor/pkg", "status": "untracked", "directory": true },
+      { "path": "", "status": "modified" },
+      { "path": "src/blank-status.cpp", "status": "" }
+    ]
+  },
+  "views": [
+    { "name": "collapsed" },
+    { "name": "everything expanded", "expandAll": true },
+    { "name": "filter inside an ignored folder", "query": "deep" }
+  ]
+}
