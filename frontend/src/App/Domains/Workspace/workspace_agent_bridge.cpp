@@ -11,6 +11,21 @@
 #include <future>
 #include <memory>
 
+namespace
+{
+// One request handed to the UI thread. Its state goes from waiting to
+// running (the UI thread took it) or abandoned (the caller timed out).
+// File scope rather than inside call(): MSVC rejects a local class whose
+// member initializer names an enumerator of the enclosing function (C2065).
+enum PendingState : int { Waiting, Running, Abandoned };
+
+struct Pending
+{
+    std::promise<QVariantMap> promise;
+    std::atomic_int state{Waiting};
+};
+} // namespace
+
 WorkspaceAgentBridge::WorkspaceAgentBridge(WorkspaceStore *store, QObject *parent)
     : QObject(parent)
     , m_store(store)
@@ -43,13 +58,6 @@ QVariantMap WorkspaceAgentBridge::call(const QVariantMap &request)
         return handle(request);
     }
 
-    // waiting -> running (the UI thread took it) or abandoned (timed out).
-    enum State : int { Waiting, Running, Abandoned };
-    struct Pending
-    {
-        std::promise<QVariantMap> promise;
-        std::atomic_int state{Waiting};
-    };
     auto pending = std::make_shared<Pending>();
     std::future<QVariantMap> answer = pending->promise.get_future();
 
