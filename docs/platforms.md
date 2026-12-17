@@ -90,7 +90,7 @@ The app serves two folders of web files from its local IDE host: the IDE bundle 
 | Portable checks | Ubuntu 24.04 | `npm ci`, then `check:fast`, including whitespace on the PR's commits |
 | Native, macOS | macOS 15 (Apple silicon) | Qt 6.8.3, doctor, `npm run build`, native tests |
 | Native, Ubuntu | Ubuntu 24.04 | Same, with tests on the offscreen platform |
-| Native, Windows (diagnostic) | Windows Server 2025, MSVC | Same, with SQLite from vcpkg. It reports failures without blocking the PR until M1 section 4 lands |
+| Native, Windows (diagnostic) | Windows Server 2025, MSVC | Same, with SQLite from vcpkg. It reports failures without blocking the PR until M1 section 4 lands. When the build fails, it compiles everything it can and lists the remaining compiler errors by file in the job summary (`scripts/compile-errors.mjs`) |
 
 CI pins Qt 6.8.3, the oldest version Archivist supports. Each job uploads its logs when it fails. No secrets or AI provider keys are used.
 
