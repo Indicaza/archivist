@@ -1,0 +1,143 @@
+# Archivist CI: a portable check job plus native build-and-test jobs on
+# macOS, Ubuntu and Windows. Each job runs independently; a failure in
+# one never hides another. Windows is a visible diagnostic job until M1
+# section 4 lands (see docs/platforms.md). No secrets or AI provider keys
+# are used.
+name: CI
+
+on:
+  pull_request:
+    branches: [main, "m1/**"]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The oldest Qt Archivist supports, so CI catches use of newer APIs.
+  # Developers on Homebrew usually run a newer Qt.
+  QT_VERSION: "6.8.3"
+  QT_MODULES: "qtwebengine qtwebchannel qtpositioning qtpdf"
+  ARCHIVIST_NO_HOMEBREW: "1"
+
+jobs:
+  portable:
+    name: Portable checks (Ubuntu)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: npm run check:fast
+        run: node scripts/check.mjs fast --base "origin/${{ github.base_ref || 'main' }}"
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: portable-logs
+          path: backend/data/runtime/logs/
+          if-no-files-found: ignore
+
+  native:
+    name: Native build and tests (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    # Windows is diagnostic until M1 section 4: its result stays visible
+    # in the checks list but does not block the PR.
+    continue-on-error: ${{ matrix.diagnostic }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS
+            os: macos-15
+            qt-arch: clang_64
+            qt-host: mac
+            diagnostic: false
+          - name: Ubuntu
+            os: ubuntu-24.04
+            qt-arch: linux_gcc_64
+            qt-host: linux
+            diagnostic: false
+          - name: Windows (diagnostic)
+            os: windows-2025
+            qt-arch: win64_msvc2022_64
+            qt-host: windows
+            diagnostic: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build libsqlite3-dev \
+            libgl1-mesa-dev libegl1 libxkbcommon-dev libxkbcommon-x11-0 libfontconfig1 \
+            libdbus-1-3 libnss3 libxcomposite1 libxdamage1 libxrandr2 libxtst6 libxshmfence1 \
+            libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libasound2t64
+      - name: Install macOS build dependencies
+        if: runner.os == 'macOS'
+        run: brew install ninja
+      - name: Install Windows build dependencies
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install ninja --no-progress -y
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install "sqlite3[fts5]:x64-windows"
+          "CMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT\scripts\buildsystems\vcpkg.cmake" >> $env:GITHUB_ENV
+      - name: Set up MSVC
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+
+      - name: Install Qt ${{ env.QT_VERSION }}
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: ${{ matrix.qt-host }}
+          target: desktop
+          arch: ${{ matrix.qt-arch }}
+          modules: ${{ env.QT_MODULES }}
+          cache: true
+
+      - name: Point the build at Qt
+        shell: bash
+        run: echo "ARCHIVIST_QT_PREFIX=$QT_ROOT_DIR" >> "$GITHUB_ENV"
+
+      - run: npm ci
+      - name: npm run doctor
+        run: node scripts/doctor.mjs
+      - name: Build (IDE bundle and desktop app)
+        run: npm run build
+      - name: Native tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: node scripts/native-test.mjs
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-logs-${{ matrix.qt-host }}
+          path: |
+            build/frontend-debug/CMakeFiles/CMakeOutput.log
+            build/frontend-debug/CMakeFiles/CMakeError.log
+            build/frontend-debug/CMakeFiles/CMakeConfigureLog.yaml
+            build/frontend-test/Testing/Temporary/
+            build/frontend-test/archivist-ctest-junit.xml
+            backend/data/runtime/logs/
+          if-no-files-found: ignore

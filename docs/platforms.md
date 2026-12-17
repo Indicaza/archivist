@@ -67,6 +67,19 @@ A build folder is reused only if it was configured for this checkout's path, wit
 
 No real AI provider key and no editor installation are needed to build or test. Optional language servers for the embedded editor are checked separately by `npm run lsp:doctor`.
 
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on pull requests to `main` and `m1/**` and on pushes to `main`:
+
+| Job | Runner | What it runs |
+| --- | --- | --- |
+| Portable checks | Ubuntu 24.04 | `npm ci`, then `check:fast`, including whitespace on the PR's commits |
+| Native, macOS | macOS 15 (Apple silicon) | Qt 6.8.3, doctor, `npm run build`, native tests |
+| Native, Ubuntu | Ubuntu 24.04 | Same, with tests on the offscreen platform |
+| Native, Windows (diagnostic) | Windows Server 2025, MSVC | Same, with SQLite from vcpkg. It reports failures without blocking the PR until M1 section 4 lands |
+
+CI pins Qt 6.8.3, the oldest version Archivist supports. Each job uploads its logs when it fails. No secrets or AI provider keys are used.
+
 ## Recorded runs
 
 Add a row when you verify a platform. Include the doctor output summary.
