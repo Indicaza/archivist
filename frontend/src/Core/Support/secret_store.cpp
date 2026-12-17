@@ -1,6 +1,42 @@
 #include "secret_store.h"
 
+#include "Core/Support/app_profile.h"
+
 #include <QSettings>
+
+namespace
+{
+// The app's settings file: where secrets live off macOS, and in a disposable
+// test profile (ARCHIVIST_PROFILE_DIR) everywhere, so a test run never reads
+// or changes the person's own Keychain items.
+QString settingsRead(const QString &account)
+{
+    return QSettings().value(QStringLiteral("secrets/") + account).toString();
+}
+
+bool settingsWrite(const QString &account, const QString &secret, QString *error)
+{
+    QSettings settings;
+    settings.setValue(QStringLiteral("secrets/") + account, secret);
+    settings.sync();
+
+    if (settings.status() != QSettings::NoError) {
+        if (error) {
+            *error = QStringLiteral("The app settings file could not be written.");
+        }
+
+        return false;
+    }
+
+    return true;
+}
+
+void settingsRemove(const QString &account)
+{
+    QSettings settings;
+    settings.remove(QStringLiteral("secrets/") + account);
+}
+} // namespace
 
 #if defined(Q_OS_MACOS)
 #include <CoreFoundation/CoreFoundation.h>
@@ -65,6 +101,10 @@ namespace SecretStore
 {
 QString read(const QString &account)
 {
+    if (AppProfile::active()) {
+        return settingsRead(account);
+    }
+
     CFHandle<CFMutableDictionaryRef> query(createQuery(account));
     CFDictionarySetValue(query.value, kSecReturnData, kCFBooleanTrue);
     CFDictionarySetValue(query.value, kSecMatchLimit, kSecMatchLimitOne);
@@ -80,6 +120,10 @@ QString read(const QString &account)
 
 bool write(const QString &account, const QString &secret, QString *error)
 {
+    if (AppProfile::active()) {
+        return settingsWrite(account, secret, error);
+    }
+
     const QByteArray bytes = secret.toUtf8();
     CFHandle<CFDataRef> data(CFDataCreate(kCFAllocatorDefault, reinterpret_cast<const UInt8 *>(bytes.constData()), bytes.size()));
     CFHandle<CFMutableDictionaryRef> query(createQuery(account));
@@ -107,13 +151,18 @@ bool write(const QString &account, const QString &secret, QString *error)
 
 void remove(const QString &account)
 {
+    if (AppProfile::active()) {
+        settingsRemove(account);
+        return;
+    }
+
     CFHandle<CFMutableDictionaryRef> query(createQuery(account));
     SecItemDelete(query.value);
 }
 
 QString locationName()
 {
-    return QStringLiteral("macOS Keychain");
+    return AppProfile::active() ? QStringLiteral("test profile settings") : QStringLiteral("macOS Keychain");
 }
 }
 
@@ -123,35 +172,22 @@ namespace SecretStore
 {
 QString read(const QString &account)
 {
-    return QSettings().value(QStringLiteral("secrets/") + account).toString();
+    return settingsRead(account);
 }
 
 bool write(const QString &account, const QString &secret, QString *error)
 {
-    QSettings settings;
-    settings.setValue(QStringLiteral("secrets/") + account, secret);
-    settings.sync();
-
-    if (settings.status() != QSettings::NoError) {
-        if (error) {
-            *error = QStringLiteral("The app settings file could not be written.");
-        }
-
-        return false;
-    }
-
-    return true;
+    return settingsWrite(account, secret, error);
 }
 
 void remove(const QString &account)
 {
-    QSettings settings;
-    settings.remove(QStringLiteral("secrets/") + account);
+    settingsRemove(account);
 }
 
 QString locationName()
 {
-    return QStringLiteral("app settings");
+    return AppProfile::active() ? QStringLiteral("test profile settings") : QStringLiteral("app settings");
 }
 }
 

@@ -1,7 +1,7 @@
 // Repository checks that run the same from PowerShell, cmd and POSIX shells.
 //
 //   node scripts/check.mjs fast      npm run check:fast    (no desktop build)
-//   node scripts/check.mjs pre-pr    npm run check:pre-pr  (fast + native build and tests)
+//   node scripts/check.mjs pre-pr    npm run check:pre-pr  (fast + native build, tests and desktop smoke)
 //
 // Options:
 //   --follow        stream each step's output as well as writing the report
@@ -33,6 +33,7 @@ const scriptTests = [
   "scripts/test-native-test.mjs",
   "scripts/test-app-launcher.mjs",
   "scripts/test-check.mjs",
+  "scripts/test-smoke.mjs",
 ];
 
 // Each step: a name, the commands to run in order, and optionally a
@@ -94,6 +95,7 @@ function steps(mode, options) {
   const native = [
     { name: "Native build", commands: [[node, "scripts/native-build.mjs", "debug"]] },
     { name: "Native tests", commands: [[node, "scripts/native-test.mjs"]] },
+    { name: "Desktop smoke", commands: [[node, "scripts/smoke.mjs"]] },
   ];
   return mode === "pre-pr" ? [...fast, ...native] : fast;
 }

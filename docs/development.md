@@ -45,7 +45,7 @@ Two commands cover the repository's checks. They work the same from PowerShell, 
 
 ```sh
 npm run check:fast     # everything except the desktop build: about 2 minutes
-npm run check:pre-pr   # check:fast, then the native build and native tests
+npm run check:pre-pr   # check:fast, then the native build, native tests and the desktop smoke check
 ```
 
 `check:fast` runs these in order:
@@ -63,6 +63,22 @@ npm run check:pre-pr   # check:fast, then the native build and native tests
 12. Whitespace checks on your working tree and on the commits since your branch left `origin/main` (use `--base <ref>` for another base)
 
 The command stops at the first failure and shows its last output lines. Any step that changes a tracked file fails. The summary names each skipped step and skipped test with the reason. The full output goes to `backend/data/runtime/logs/check-fast.log` (or `check-pre-pr.log`). Add `-- --follow` to stream it, or `-- --only <name>` to run some steps.
+
+### Desktop smoke check
+
+`npm run smoke` starts the built app the way a person would, but in a throwaway profile, and checks that it comes up:
+
+1. It creates a fresh profile in the system temp folder (`archivist-smoke-*`) for settings, the database, logs, the Observatory and secrets. On macOS, a test profile never reads or writes your Keychain.
+2. It starts the app with no `ARCHIVIST_*` overrides and no provider credentials (`OPENAI_*`, `ANTHROPIC_*` and any `*_API_KEY`). It prints the names it cleared, never the values. The database sits one folder down in the profile, so the app's `backend/.env` lookup finds nothing either. The IDE host gets a free port.
+3. The UI Lab driver waits for the workspace window, then seeds a tiny Library (three notes and one short conversation) in the profile.
+4. While the app runs, the harness asks the IDE host for `/api/health` and `/ide/`.
+5. After the app quits, it reads the profile's database and checks that your own profile did not change: `backend/data`, and the app's data, settings and cache folders for your OS.
+
+Each check has a time limit. A failing run names the check that failed, gives a hint for known startup problems (no display, missing WebEngine pieces, a missing IDE bundle, a database error) and shows the end of the app log. The log is kept at `backend/data/runtime/logs/smoke.log`, and the profile is deleted. Add `-- --keep` to keep the profile, `-- --repeat 2` to prove two runs share nothing, or `-- --app <path>` to test another build. On Linux without a display, set `QT_QPA_PLATFORM=offscreen` or use `xvfb-run`.
+
+If another copy of Archivist is open while the smoke check runs, it may change your profile and fail the last check. Close it and run again.
+
+The smoke check never clicks through the app. Opening a file in the editor and using the terminal are still manual checks.
 
 To run individual checks while you work:
 
