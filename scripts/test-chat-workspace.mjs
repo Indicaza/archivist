@@ -343,6 +343,24 @@ assert.doesNotMatch(
   "The transcript and its viewport rules belong to ChatSurface, not Workspace.",
 );
 assert.match(cmake, /qml\/App\/Workbench\/Workspace\/ChatSurface\/ChatSurface\.qml/);
+const dockWorkspace = read(
+  path.join(root, "frontend/qml/App/Workbench/Dock/DockWorkspace.qml"),
+);
+assert.match(
+  dockWorkspace,
+  /ChatSurface \{\s*id:\s*chatSurface[\s\S]*objectName:\s*"workspace\.chatSurface"[\s\S]*paintBackground:\s*true/,
+  "The docking workspace must place ChatSurface itself as the live chat view.",
+);
+assert.doesNotMatch(
+  dockWorkspace,
+  /^\s*Workspace \{/m,
+  "The docking workspace must not host the full-window Workspace for chat.",
+);
+assert.doesNotMatch(
+  workspaceHost,
+  /dockedMode/,
+  "Workspace is only the full-window workspace; the docked chat path is ChatSurface.",
+);
 assert.doesNotMatch(
   workspace,
   /Diagnostics\/RuntimeTrace\.js/,

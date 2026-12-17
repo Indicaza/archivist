@@ -137,6 +137,11 @@ jobs:
         run: |
           cmake --build build/frontend-debug -- -k 0 > build/compile-keep-going.log 2>&1 || true
           node scripts/compile-errors.mjs build/compile-keep-going.log --markdown | tee -a "$GITHUB_STEP_SUMMARY"
+      # The committed QML tooling metadata matches the app's C++ types (M1 9b).
+      - name: QML service metadata
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: node scripts/qml-types.mjs --check
       - name: Native tests
         env:
           QT_QPA_PLATFORM: offscreen

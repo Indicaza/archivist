@@ -3,10 +3,11 @@
 // types listed in frontend/src/App/Services/qml_services.cpp.
 //
 //   npm run qml:types                 write it, using the dev build
+//   node scripts/qml-types.mjs --check        fail if the committed file is stale
 //   node scripts/qml-types.mjs --build-dir build/frontend-test
 //
-// Build first: it runs `archivist-qt --qml-types`. The native test
-// qml-service-types fails while the committed file is out of date.
+// Build first: it runs `archivist-qt --qml-types`. CI and check:pre-pr run
+// --check after building the app (the test build does not build the app).
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -30,7 +31,15 @@ function main(argv) {
     return 1;
   }
   const text = result.stdout.replace(/\r\n/g, "\n");
-  const before = fs.existsSync(qmlTypesFile) ? fs.readFileSync(qmlTypesFile, "utf8") : "";
+  const before = fs.existsSync(qmlTypesFile) ? fs.readFileSync(qmlTypesFile, "utf8").replace(/\r\n/g, "\n") : "";
+  if (argv.includes("--check")) {
+    if (before !== text) {
+      console.error(`${path.relative(root, qmlTypesFile)} no longer matches the registered C++ types. Run npm run qml:types and commit the result.`);
+      return 1;
+    }
+    console.log(`${path.relative(root, qmlTypesFile)} matches the registered C++ types (${path.relative(root, app)})`);
+    return 0;
+  }
   fs.writeFileSync(qmlTypesFile, text);
   console.log(`${path.relative(root, qmlTypesFile)} ${before === text ? "unchanged" : "updated"} (from ${path.relative(root, app)})`);
   return 0;

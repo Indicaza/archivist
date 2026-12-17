@@ -11,7 +11,9 @@ npm run observatory -- ui --scenario workspace-files          # file preview, fo
 npm run observatory -- ui --scenario workspace-files-legacy
 ```
 
-Add `--skip-build` to reuse the current build. Each runs in a fresh disposable profile. On Linux without a display, set `QT_QPA_PLATFORM=offscreen` (and, when running as root, `QTWEBENGINE_DISABLE_SANDBOX=1`).
+Add `--skip-build` to reuse the current build. Each runs in a fresh disposable profile. On Linux without a display, run under `xvfb-run -a -s "-screen 0 1600x1000x24"` with `QT_QPA_PLATFORM` unset (and, when running as root, `QTWEBENGINE_DISABLE_SANDBOX=1`). `QT_QPA_PLATFORM=offscreen` works for most scenarios, but the `workspace` scenario crashes there in Qt's software renderer for QtQuick Shapes.
+
+M1 8d moved the transcript into `ChatSurface`, and 8e has the dock place it directly; these scenarios passed unchanged across both. Which Workspace files the default app still uses is in [legacy-workspace.md](legacy-workspace.md).
 
 ## What both scenarios check
 
