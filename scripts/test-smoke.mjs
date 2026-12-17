@@ -85,6 +85,7 @@ test("a healthy start passes every check and cleans up", async (t) => {
   assert.equal(result.ok, true, formatResult(result));
   for (const entry of result.checks) assert.equal(entry.ok, true, `${entry.name}: ${entry.detail}`);
   assert.match(byName(result)["IDE host answered"].detail, /Monaco, editor worker, xterm served/);
+  assert.match(byName(result)["Terminal ran a shell"].detail, /fake-sh in .*ui-lab-library ran a command \(ready, echo, resize, exit\)/);
   assert.equal(fs.existsSync(result.profileDir), false, "the profile is removed");
   const log = fs.readFileSync(result.logFile, "utf8");
   assert.match(log, /credentials=none/);
@@ -161,6 +162,15 @@ test("a bundle whose xterm chunk is missing fails the IDE check", async (t) => {
   assert.match(checks["IDE host answered"].detail, /missing xterm/);
   assert.match(checks["IDE host answered"].detail, /failed terminal-Qq77Rr88\.js \(HTTP 404\)/);
   assert.match(formatResult(result), /some of its chunks do not/);
+});
+
+test("a shell that cannot run a command fails the terminal check", async (t) => {
+  const box = sandbox(t);
+  const result = await runSmoke({ ...box.options, env: environment({ FAKE_SMOKE_MODE: "no-shell" }) });
+  const checks = byName(result);
+  assert.equal(checks["Terminal ran a shell"].ok, false);
+  assert.match(checks["Terminal ran a shell"].detail, /the shell exited early/);
+  assert.equal(checks["IDE host answered"].ok, true);
 });
 
 test("a write to the developer profile fails the run", async (t) => {

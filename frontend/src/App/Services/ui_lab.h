@@ -91,6 +91,10 @@ public:
 
     // Where this instance keeps its data, and whether each is in the profile.
     Q_INVOKABLE QVariantMap isolation() const;
+    // True when <profile>/<name> exists: a test harness outside the app
+    // creates it to say its own checks of the running app are done. Only
+    // plain names inside the profile are accepted.
+    Q_INVOKABLE bool profileFileExists(const QString &name) const;
 
     // The first item under the window with this objectName, or null.
     Q_INVOKABLE QObject *findItem(const QString &objectName) const;

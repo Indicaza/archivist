@@ -338,6 +338,10 @@ Item {
                     && String(last.status) === String(want.status || "complete")
                 break
             }
+            case "profileFile":
+                // A file a harness outside the app creates in the profile.
+                ok = UiLab.profileFileExists(String(want))
+                break
             case "seeded":
                 var seed = UiLab.seedStatus()
                 if (seed.state === "failed") {
