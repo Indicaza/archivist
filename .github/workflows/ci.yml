@@ -158,8 +158,15 @@ jobs:
             $exe = Join-Path 'build/frontend-test' "$($case.name).exe"
             Write-Host "::group::$($case.name)"
             if (Test-Path $exe) {
-              & $exe -o '-,txt' 2>&1 | Select-Object -Last 120 | ForEach-Object { Write-Host $_ }
-              Write-Host ('exit code {0} (0x{0:X8})' -f $LASTEXITCODE)
+              # Without a console window (as on this runner) QtTest sends its
+              # report to the debugger, not stdout, so write it to a file.
+              $log = Join-Path $env:RUNNER_TEMP "$($case.name).txt"
+              & $exe -o "$log,txt" 2>&1 | Select-Object -Last 40 | ForEach-Object { Write-Host $_ }
+              $code = $LASTEXITCODE
+              if (Test-Path $log) {
+                Get-Content $log | Where-Object { $_ -notmatch '^(PASS|QDEBUG|QINFO) ' } | Select-Object -Last 150 | ForEach-Object { Write-Host $_ }
+              }
+              Write-Host ('exit code {0} (0x{0:X8})' -f $code)
             } else {
               Write-Host "Not found: $exe"
             }
