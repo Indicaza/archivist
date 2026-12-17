@@ -54,6 +54,7 @@
     "build:ide:cached": "node scripts/build-ide.mjs",
     "icons:vendor": "node scripts/vendor-icons.mjs --write",
     "icons:check": "node scripts/vendor-icons.mjs --check",
+    "icons:fetch-seti": "node scripts/fetch-seti-theme.mjs",
     "test:icons": "node --test scripts/test-vendor-icons.mjs",
     "check:pre-pr": "./scripts/pre-pr",
     "test:native": "./scripts/qt-test",

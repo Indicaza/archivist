@@ -62,9 +62,11 @@ node scripts/core-migrations.mjs --check
 
 `npm run icons:check` confirms that the vendored icons and Seti registry match the generator. It is read-only and fails without changing files when an input is missing or the output differs. `npm run check:pre-pr` runs the same check.
 
-Run `npm run icons:vendor` to regenerate after changing the icon manifest or `scripts/vendor-icons.mjs`. It replaces only generated files and leaves hand-drawn icons alone. It also refuses to overwrite uncommitted edits unless you pass `-- --force`. Both commands need VS Code's Seti theme. If VS Code isn't installed in a standard location, set `ARCHIVIST_SETI_THEME_DIR` to the folder containing `seti.woff` and `vs-seti-icon-theme.json`. `npm run test:icons` covers these rules with fixtures. Keep [THIRD_PARTY_ICONS.md](../frontend/qml/App/Icons/THIRD_PARTY_ICONS.md) in sync with every vendored source.
+Run `npm run icons:vendor` to regenerate after changing the icon manifest or `scripts/vendor-icons.mjs`. It replaces only generated files and leaves hand-drawn icons alone. It also refuses to overwrite uncommitted edits unless you pass `-- --force`. `npm run test:icons` covers these rules with fixtures. Keep [THIRD_PARTY_ICONS.md](../frontend/qml/App/Icons/THIRD_PARTY_ICONS.md) in sync with every vendored source.
 
-**Known issues.** The standalone typography check, `./scripts/qt-typography-audit --check`, also has existing failures. Avoid `npm run clean` for routine rebuilds because it deletes the lockfile.
+Building and running the app uses the committed icons and needs no editor. Checking or regenerating them needs the Seti theme pinned in `scripts/icon-inputs.json` (VS Code 1.151.0). The scripts look in `ARCHIVIST_SETI_THEME_DIR` if it's set, then in the copy that `npm run icons:fetch-seti` downloads into `build/icon-inputs/`, then in standard VS Code, Cursor and VSCodium installs. A copy whose checksums differ from the pin fails with both checksums. On CI or any machine without VS Code, run `npm run icons:fetch-seti` first. Behind a proxy, prefix it with `NODE_USE_ENV_PROXY=1`. To adopt a newer Seti theme, run `npm run icons:vendor -- --allow-unpinned-seti` with `ARCHIVIST_SETI_THEME_DIR` pointing at it, then update the version and checksums in `scripts/icon-inputs.json` and THIRD_PARTY_ICONS.md.
+
+**Known issues.** The standalone typography check, `./scripts/qt-typography-audit --check`, has existing failures. Avoid `npm run clean` for routine rebuilds because it deletes the lockfile.
 
 ## Investigate a slow build or UI interaction
 

@@ -3,12 +3,14 @@
 //
 // Runs against a disposable copy of frontend/qml/App/Icons in a temporary git
 // repository with a synthetic Seti theme, so it never touches this checkout
-// and needs no editor installed. Set ARCHIVIST_SETI_THEME_DIR to also verify
-// this checkout's tracked icons (read-only).
+// and needs no editor installed. The synthetic theme is not the pinned Seti
+// version, so those runs pass --allow-unpinned-seti. When the pinned theme is
+// available (npm run icons:fetch-seti, or ARCHIVIST_SETI_THEME_DIR), this
+// checkout's tracked icons are verified too (read-only).
 //
 //   node --test scripts/test-vendor-icons.mjs
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -18,6 +20,9 @@ import { fileURLToPath } from "node:url";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const vendorScript = path.join(repoRoot, "scripts/vendor-icons.mjs");
+const fetchScript = path.join(repoRoot, "scripts/fetch-seti-theme.mjs");
+const setiPin = JSON.parse(fs.readFileSync(path.join(repoRoot, "scripts/icon-inputs.json"), "utf8")).seti;
+const fetchedSeti = path.join(repoRoot, "build/icon-inputs", `seti-${setiPin.tag}`);
 const verifyScript = path.join(repoRoot, "scripts/verify-vendored-icons");
 const iconsRelative = "frontend/qml/App/Icons";
 const assets = `${iconsRelative}/Assets`;
@@ -106,8 +111,9 @@ function makeSetiTheme({ font, theme } = {}) {
   return directory;
 }
 
-function runVendor(root, setiDirectory, args, extraEnv = {}) {
-  return spawnSync(process.execPath, [vendorScript, "--root", root, ...args], {
+function runVendor(root, setiDirectory, args, extraEnv = {}, { pinned = false } = {}) {
+  const pinArgs = pinned ? [] : ["--allow-unpinned-seti"];
+  return spawnSync(process.execPath, [vendorScript, "--root", root, ...pinArgs, ...args], {
     encoding: "utf8",
     env: { ...process.env, ARCHIVIST_SETI_THEME_DIR: setiDirectory, ...extraEnv },
   });
@@ -220,6 +226,16 @@ describe("vendor-icons --check", () => {
     assert.match(result.stderr, /not registered as hand-drawn[\s\S]*my-new-drawing\.svg/);
   });
 
+  test("a Seti theme that differs from the pin fails without changes", () => {
+    const root = makeFixture();
+    const expected = snapshot(root);
+    for (const mode of ["--check", "--write"]) {
+      const result = runVendor(root, goodSeti, [mode], {}, { pinned: true });
+      assertFailedWithoutChanges(result, root, expected, /not the pinned version[\s\S]*seti\.woff: SHA-256/);
+      assert.match(result.stderr, /npm run icons:fetch-seti/);
+    }
+  });
+
   test("missing hand-drawn icons fail without changes", () => {
     const root = makeFixture();
     fs.rmSync(path.join(root, handDrawnSvg));
@@ -325,16 +341,57 @@ describe("verify-vendored-icons", () => {
   });
 });
 
+describe("fetch-seti-theme", () => {
+  test("a checksum mismatch or missing file writes nothing", async () => {
+    // spawnSync blocks this process, so the server runs in another process.
+    const directory = path.join(makeTemporaryDirectory("seti-fetch"), "seti");
+    const serverScript = path.join(makeTemporaryDirectory("seti-server"), "server.mjs");
+    fs.writeFileSync(serverScript, `
+      import http from "node:http";
+      const server = http.createServer((request, response) => {
+        if (request.url.endsWith("/seti.woff")) { response.end("tampered font"); return; }
+        response.writeHead(404); response.end();
+      });
+      server.listen(0, "127.0.0.1", () => process.stdout.write(String(server.address().port) + "\\n"));
+    `);
+    const server = spawn(process.execPath, [serverScript], { stdio: ["ignore", "pipe", "inherit"] });
+    try {
+      const port = await new Promise((resolve, reject) => {
+        server.stdout.once("data", (data) => resolve(String(data).trim()));
+        server.once("exit", (code) => reject(new Error(`test server exited with ${code}`)));
+      });
+      const result = spawnSync(process.execPath, [fetchScript, "--dir", directory], {
+        encoding: "utf8",
+        env: { ...process.env, ARCHIVIST_SETI_BASE_URL: `http://127.0.0.1:${port}/icons` },
+      });
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /seti\.woff .* has SHA-256 [0-9a-f]{64}, expected/);
+      assert.equal(fs.existsSync(directory), false, "nothing written");
+    } finally {
+      server.kill();
+    }
+  });
+});
+
 describe("this checkout", () => {
   const configured = process.env.ARCHIVIST_SETI_THEME_DIR ?? "";
-  test(
-    "tracked icons match the configured Seti theme",
-    { skip: configured ? false : "ARCHIVIST_SETI_THEME_DIR is not set" },
-    () => {
-      const expected = snapshot(repoRoot);
-      const result = spawnSync(process.execPath, [vendorScript, "--check"], { encoding: "utf8" });
-      assert.equal(result.status, 0, result.stdout + result.stderr);
-      assert.deepEqual(snapshot(repoRoot), expected);
-    },
-  );
+  const available = configured.length > 0 || fs.existsSync(path.join(fetchedSeti, "seti.woff"));
+  const skip = available ? false : "pinned Seti theme not available (run npm run icons:fetch-seti)";
+
+  test("tracked icons match the pinned Seti theme without changes", { skip }, () => {
+    const expected = snapshot(repoRoot);
+    const result = spawnSync(process.execPath, [vendorScript, "--check"], { encoding: "utf8" });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.deepEqual(snapshot(repoRoot), expected);
+  });
+
+  test("a modified tracked asset fails the check and is not overwritten", { skip }, () => {
+    // Same check against a copy, so this checkout is never modified.
+    const root = makeTemporaryDirectory("checkout-copy");
+    fs.cpSync(path.join(repoRoot, iconsRelative), path.join(root, iconsRelative), { recursive: true });
+    fs.appendFileSync(path.join(root, generatedSvg), "<!-- modified -->\n");
+    const expected = snapshot(root);
+    const result = spawnSync(process.execPath, [vendorScript, "--root", root, "--check"], { encoding: "utf8" });
+    assertFailedWithoutChanges(result, root, expected, /ui\/normal\/search\.svg/);
+  });
 });

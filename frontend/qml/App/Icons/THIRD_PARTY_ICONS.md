@@ -21,7 +21,8 @@ Archivist vendors a selected subset of icons during development with
 
 - Project: Seti UI
 - Source: https://github.com/jesseweed/seti-ui
-- Distribution: copied from the locally installed VS Code/Cursor theme during asset generation
+- Distribution: `seti.woff` and `vs-seti-icon-theme.json` from VS Code's built-in `theme-seti` extension, converted to `Assets/fonts/seti.ttf` and `GeneratedSetiRegistry.js` during asset generation
+- Pinned version: VS Code 1.151.0 (`microsoft/vscode` commit `b0a88f1ae0e77a6c2f8c67a67ff4f514ab307a97`, `extensions/theme-seti/icons`). VS Code 1.120.0 through 1.151.0 ship identical files. VS Code records the upstream as `jesseweed/seti-ui` commit `2d6c5e68b4ded73c92dac291845ee44e1182d511`. The SHA-256 checksums are in `scripts/icon-inputs.json`, and `npm run icons:fetch-seti` downloads and verifies them.
 - License: MIT
 - Usage: the official Seti icon font and mappings used by VS Code's Explorer
 

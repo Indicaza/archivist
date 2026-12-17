@@ -1,0 +1,16 @@
+{
+  "seti": {
+    "description": "VS Code's built-in Seti icon theme (seti.woff and vs-seti-icon-theme.json).",
+    "repository": "https://github.com/microsoft/vscode",
+    "tag": "1.151.0",
+    "commit": "b0a88f1ae0e77a6c2f8c67a67ff4f514ab307a97",
+    "path": "extensions/theme-seti/icons",
+    "upstream": "https://github.com/jesseweed/seti-ui at 2d6c5e68b4ded73c92dac291845ee44e1182d511 (from extensions/theme-seti/cgmanifest.json)",
+    "license": "MIT",
+    "verifiedReleases": "Identical files ship in VS Code 1.120.0 through 1.151.0 and main on 2026-12-16.",
+    "files": {
+      "seti.woff": "b127762058f89b37b08d76185e3b0558f5c28859e39a3840a27cb28b9739d6e2",
+      "vs-seti-icon-theme.json": "2088843e6f00a81870ed2890132fb658cf33406177a5dd58c9c7001e5184ca2a"
+    }
+  }
+}
