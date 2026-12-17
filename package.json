@@ -77,7 +77,7 @@
     "observatory:dashboard": "npm run check-node && node scripts/observatory/cli.mjs dashboard",
     "observatory:check": "npm run check-node && node scripts/observatory/cli.mjs check",
     "test:observatory": "node --test \"scripts/observatory/test/*.test.mjs\"",
-    "core:migrations": "npm run build -w backend && node scripts/core-migrations.mjs",
+    "check:migrations": "node scripts/check-migrations.mjs",
     "test:ai-tools": "npm run check-node && npm run build -w backend && node scripts/test-ai-tools.mjs",
     "test:ai-tool-loop": "npm run check-node && npm run build -w backend && node scripts/test-ai-tool-loop.mjs",
     "test:ai-edit-proposals": "npm run check-node && npm run build -w backend && node scripts/test-ai-edit-proposals.mjs",

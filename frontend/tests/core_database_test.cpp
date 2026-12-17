@@ -223,17 +223,19 @@ private slots:
 
     // M1 6a: a shipped migration never changes. The bytes, versions and
     // foreign-key flags are frozen in tests/fixtures/migrations-baseline.json;
-    // newer versions may follow them, none may be edited or dropped.
+    // a new version is added there in the same change, and none may be
+    // edited or dropped.
     void shippedMigrationsMatchTheFrozenBaseline()
     {
         const QJsonObject baseline = readJson(QStringLiteral(ARCHIVIST_TEST_FIXTURES "/migrations-baseline.json"));
         const QJsonArray frozen = baseline.value(QStringLiteral("migrations")).toArray();
-        QCOMPARE(frozen.size(), 24);
+        QVERIFY(frozen.size() >= 24);
 
         const QDir source(migrationResources());
         const QJsonObject manifest = readJson(source.filePath(QStringLiteral("migrations.json")));
         const QJsonArray bundled = manifest.value(QStringLiteral("migrations")).toArray();
-        QVERIFY(bundled.size() >= frozen.size());
+        // A new migration joins the baseline in the same change.
+        QCOMPARE(bundled.size(), frozen.size());
         QCOMPARE(manifest.value(QStringLiteral("latestVersion")).toInt(), CoreDatabase::latestBundledVersion());
 
         for (qsizetype index = 0; index < frozen.size(); ++index) {
@@ -528,6 +530,76 @@ private slots:
         QVERIFY(!database.inTransaction());
         QCOMPARE(database.prepare(QStringLiteral("PRAGMA foreign_keys")).scalar().toInt(), 1);
         QCOMPARE(database.prepare(QStringLiteral("PRAGMA integrity_check")).scalar().toString(), QStringLiteral("ok"));
+    }
+
+    // M1 6c: the next schema version is just one more SQL file and manifest
+    // entry. A temporary v(latest+1) that adds a column applies on top of the
+    // shipped ones to the populated v23 fixture, and old rows get its default.
+    void aNextVersionMigrationAppliesOnTopOfTheShippedOnes()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const int latest = CoreDatabase::latestBundledVersion();
+        const int next = latest + 1;
+        const QString nextFile = QStringLiteral("%1.sql").arg(next, 4, 10, QLatin1Char('0'));
+
+        const QString v23 = directory.filePath(QStringLiteral("migrations-v23"));
+        QVERIFY(QDir().mkpath(v23));
+        QVERIFY(copyMigrationsUpTo(23, v23));
+        const QString withNext = directory.filePath(QStringLiteral("migrations-next"));
+        QVERIFY(brokenMigrations(withNext, [&](QByteArray &manifest) {
+            QJsonObject object = manifestObject(manifest);
+            QJsonArray list = object.value(QStringLiteral("migrations")).toArray();
+            list.append(QJsonObject{
+                {QStringLiteral("version"), next},
+                {QStringLiteral("file"), nextFile},
+                {QStringLiteral("foreignKeysDisabled"), false},
+                {QStringLiteral("checkForeignKeys"), false},
+            });
+            object.insert(QStringLiteral("migrations"), list);
+            object.insert(QStringLiteral("latestVersion"), next);
+            manifest = QJsonDocument(object).toJson();
+        }));
+        {
+            QFile sql(QDir(withNext).filePath(nextFile));
+            QVERIFY(sql.open(QIODevice::WriteOnly));
+            sql.write(QStringLiteral(
+                "-- Schema version %1 (test only).\n"
+                "ALTER TABLE libraries ADD COLUMN colour TEXT NOT NULL DEFAULT 'harbour';\n"
+                "CREATE INDEX libraries_colour_index ON libraries(colour);\n"
+            ).arg(next).toUtf8());
+        }
+
+        const QString databasePath = directory.filePath(QStringLiteral("archivist.db"));
+        {
+            CoreDatabase database;
+            database.open(databasePath);
+            QCOMPARE(database.runMigrations(v23), 23);
+            QFile fixture(QStringLiteral(ARCHIVIST_TEST_FIXTURES "/database-v23.sql"));
+            QVERIFY(fixture.open(QIODevice::ReadOnly));
+            database.exec(QString::fromUtf8(fixture.readAll()));
+        }
+
+        CoreDatabase::checkCompatibility(databasePath, withNext);
+        CoreDatabase database;
+        database.open(databasePath);
+        QCOMPARE(database.runMigrations(withNext), next - 23);
+        QCOMPARE(database.userVersion(), next);
+        QCOMPARE(countOf(database, QStringLiteral("SELECT count(*) FROM libraries WHERE colour = 'harbour'")), 2);
+        QCOMPARE(countOf(database, QStringLiteral("SELECT count(*) FROM messages")), 2);
+        QCOMPARE(database.prepare(QStringLiteral("PRAGMA integrity_check")).scalar().toString(), QStringLiteral("ok"));
+        QVERIFY(database.prepare(QStringLiteral("PRAGMA foreign_key_check")).all().isEmpty());
+        QCOMPARE(database.runMigrations(withNext), 0);
+
+        // To the shipped build this database is now from the future.
+        database.close();
+        bool refused = false;
+        try {
+            CoreDatabase::checkCompatibility(databasePath);
+        } catch (const CoreError &error) {
+            refused = error.message().contains(QStringLiteral("schema version %1").arg(next));
+        }
+        QVERIFY(refused);
     }
 
     void bindsReadsAndRollsBack()

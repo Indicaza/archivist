@@ -36,6 +36,7 @@ const scriptTests = [
   "scripts/test-check.mjs",
   "scripts/test-smoke.mjs",
   "scripts/test-compile-errors.mjs",
+  "scripts/test-check-migrations.mjs",
 ];
 
 // Each step: a name, the commands to run in order, and optionally a
@@ -79,13 +80,7 @@ function steps(mode, options) {
     { name: "Observatory tests", commands: [[node, "--test", "--test-reporter=tap", ...globTests("scripts/observatory/test")]] },
     { name: "Chat workspace", commands: [[node, "scripts/test-chat-workspace.mjs"]] },
     { name: "Gravity wells", commands: [[node, "scripts/test-gravity-wells.mjs"]] },
-    {
-      name: "Migration parity",
-      commands: [
-        [npm, "run", "build", "-w", "backend"],
-        [node, "scripts/core-migrations.mjs", "--check"],
-      ],
-    },
+    { name: "Migrations", commands: [[node, "scripts/check-migrations.mjs"]] },
     { name: "IDE production build", commands: [[node, "scripts/build-ide.mjs"]] },
     { name: "Diff hygiene (working tree)", run: () => diffHygiene([]) },
     {

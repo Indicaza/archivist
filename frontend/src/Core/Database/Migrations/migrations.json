@@ -1,5 +1,5 @@
 {
-  "generatedBy": "scripts/core-migrations.mjs",
+  "owner": "Archivist core. Add a version here and in tests/fixtures/migrations-baseline.json; see README.md.",
   "latestVersion": 24,
   "migrations": [
     {

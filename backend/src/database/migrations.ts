@@ -1,3 +1,5 @@
+// Frozen at schema version 24 (M1 6c). The native core owns the schema now:
+// add migrations in frontend/src/Core/Database/Migrations, not here.
 import type Database from "better-sqlite3";
 
 type Migration = {

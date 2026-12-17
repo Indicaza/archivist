@@ -35,9 +35,9 @@ Save your work before using the QML watcher. It restarts the app and can reset f
 | AI requests and evidence selection | [Context assembly](../frontend/src/Core/Domains/Context/CONTEXT_ASSEMBLY.md), [retrieval](../frontend/src/Core/Domains/Retrieval/RETRIEVAL.md), and [AI tools](../frontend/src/Core/Domains/AI/AI_TOOLS.md) |
 | Wiki claims and background maintenance | [Knowledge](../frontend/src/Core/Domains/Knowledge/KNOWLEDGE.md) and [Librarians](../frontend/src/Core/Domains/Knowledge/LIBRARIAN.md) |
 | Editor and terminal | [Web UI](../frontend/qml/App/Workbench/IdeHost/Web) and [native IDE host](../frontend/src/Core/Domains/Ide) |
-| Database and migrations | [Native database](../frontend/src/Core/Database) and [migration source](../backend/src/database/migrations.ts) |
+| Database and migrations | [Native database](../frontend/src/Core/Database) and its [migrations](../frontend/src/Core/Database/Migrations/README.md) |
 
-The old server still supplies the migration generator. Preserve existing `backend/data` and `backend/.env` files. The app can use a pre-existing development database there. A fresh checkout normally uses the operating system's app data directory.
+The native core owns the schema; the old server's migrations are frozen at version 24. Preserve existing `backend/data` and `backend/.env` files. The app can use a pre-existing development database there. A fresh checkout normally uses the operating system's app data directory.
 
 ## Check your work
 
@@ -58,7 +58,7 @@ npm run check:pre-pr   # check:fast, then the native build, native tests and the
 7. Observatory tests
 8. Chat workspace
 9. Gravity wells
-10. Migration parity
+10. Migrations: the manifest is valid and no shipped migration changed (`npm run check:migrations`)
 11. The cached IDE build
 12. Whitespace checks on your working tree and on the commits since your branch left `origin/main` (use `--base <ref>` for another base)
 
@@ -90,14 +90,7 @@ node scripts/test-chat-workspace.mjs
 node scripts/test-gravity-wells.mjs
 ```
 
-For schema changes, build the migration source and compare it with the bundled SQL:
-
-```sh
-npm run build -w backend
-node scripts/core-migrations.mjs --check
-```
-
-Shipped migrations are frozen: `core-database-test` compares their bytes with `frontend/tests/fixtures/migrations-baseline.json`, so add a new version rather than editing an old one, then add it to the baseline.
+To change the schema, add a migration as described in the [migrations README](../frontend/src/Core/Database/Migrations/README.md), then run `npm run check:migrations` and the native tests. Shipped migrations are frozen: `core-database-test` and `check:migrations` compare their bytes with `frontend/tests/fixtures/migrations-baseline.json`.
 
 **What happens at startup.** Before the app opens the database for writing, it checks the bundled manifest (valid JSON, versions 1 to N with no gaps or repeats, `latestVersion` matching, every SQL file present) and reads the database's schema version read-only. A database newer than the build is refused and left exactly as it was; the error says which versions are involved. Each migration then runs in its own transaction. If one fails, that migration is rolled back, the ones before it in the same start stay applied, and the error names the version the database is left at. Fix the cause and start again: the next start continues from that version.
 
