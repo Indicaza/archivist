@@ -463,7 +463,7 @@ qt_add_qml_module(archivist-qt
         qml/App/Workbench/Workspace/Workspace.qml
         qml/App/Workbench/Workspace/ChatViewportPolicy.js
         qml/App/Workbench/Workspace/EditorTabs/EditorTabStrip.qml
-        qml/App/Workbench/Workspace/FilePreview/FilePreview.qml
+        qml/App/Files/FilePreview/FilePreview.qml
         qml/App/Workbench/Workspace/CodeEditor/CodeEditor.qml
         qml/App/Workbench/Workspace/ChatMessage/ChatMessage.qml
         qml/App/Workbench/Workspace/ChatMessage/AIEditProposalCard.qml

@@ -6,7 +6,7 @@ import "../../Files/FileIdentity.js" as FileIdentity
 import "../../Files/Renderers"
 import "ChatMessage"
 import "JumpToLatestButton"
-import "FilePreview"
+import "../../Files/FilePreview"
 import "CodeEditor"
 import "EditorTabs"
 import "ChatViewportPolicy.js" as ChatViewportPolicy

@@ -73,5 +73,5 @@ frontend/qml/App/Workbench/Workspace/EditorTabs/EditorTabStrip.qml|10|2
 frontend/qml/App/Workbench/Workspace/EditorTabs/EditorTabStrip.qml|12|2
 frontend/qml/App/Workbench/Workspace/EditorTabs/EditorTabStrip.qml|8|4
 frontend/qml/App/Workbench/Workspace/EditorTabs/EditorTabStrip.qml|9|2
-frontend/qml/App/Workbench/Workspace/FilePreview/FilePreview.qml|11|1
-frontend/qml/App/Workbench/Workspace/FilePreview/FilePreview.qml|16|1
+frontend/qml/App/Files/FilePreview/FilePreview.qml|11|1
+frontend/qml/App/Files/FilePreview/FilePreview.qml|16|1

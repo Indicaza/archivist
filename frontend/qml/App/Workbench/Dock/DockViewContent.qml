@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import Archivist.Services 1.0
 import "../../Files/FileIdentity.js" as FileIdentity
-import "../Workspace/FilePreview"
+import "../../Files/FilePreview"
 import "../IdeHost"
 import "../Observatory"
 

@@ -2,9 +2,9 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Archivist.Services 1.0
-import "../../../Files/FileIdentity.js" as FileIdentity
-import "../../../Files/RendererRegistry.js" as RendererRegistry
-import "../../../Files/Renderers"
+import "../FileIdentity.js" as FileIdentity
+import "../RendererRegistry.js" as RendererRegistry
+import "../Renderers"
 
 Rectangle {
     id: root
