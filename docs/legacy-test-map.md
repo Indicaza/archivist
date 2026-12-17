@@ -122,11 +122,12 @@ JavaScript in a VM, needs no server, runs in `npm run check`, and stays.
 | A stale proposal fails closed before the first write | `core_ai_test.cpp::staleProposalsDoNotWrite` |
 | Rejecting stores the decision and writes nothing | `core_ai_test.cpp::rejectsProposals` |
 | Case-only renames, and case variants of other files | `core_ai_test.cpp::renamesThatOnlyChangeLetterCase`, `core_ai_test.cpp::aCaseVariantOfAnotherFileIsNotARename` |
-| After approval and after undo, the catalog keeps file identity across patch, rename and move, the text index and Git status refresh, final hashes are stored, and the trace gets approval, verification, completion and synchronization events | **G14** |
-| Approving selected operations runs only those and rejects the rest; an invalid selection rolls back and leaves the proposal open | **G15** |
-| Only the latest completed transaction can be undone; undoing a partly approved one reverses only what ran | **G16** |
-| Undo refuses to remove a created folder that now holds the person's files, and fails closed over later edits while staying retryable once the recorded state is restored | **G17** |
-| A failed refresh of derived state is reported as a warning and does not roll back the completed file change | **G18** |
+| After approval and after undo, the catalog keeps file identity across patch, rename and move, the text index and Git status refresh, final hashes are stored, and the trace gets approval, verification, completion and synchronization events | **G14**, closed by `core_ai_edit_transactions_test.cpp::approvalAndUndoKeepDerivedStateInStep` |
+| Approving selected operations runs only those and rejects the rest; an invalid selection rolls back and leaves the proposal open | **G15**, closed by `core_ai_edit_transactions_test.cpp::selectedApprovalRunsOnlyWhatWasChosen` |
+| Only the latest completed transaction can be undone | **G16**, closed by `core_ai_edit_transactions_test.cpp::undoGoesNewestFirst` |
+| Undoing a partly approved transaction reverses only what ran and keeps the rejected operations | `core_ai_edit_transactions_test.cpp::selectedApprovalRunsOnlyWhatWasChosen` |
+| Undo refuses to remove a created folder that now holds the person's files, and fails closed over later edits while staying retryable once the recorded state is restored | **G17**, closed by `core_ai_edit_transactions_test.cpp::undoFailsClosedOverLaterWork` |
+| A failed refresh of derived state is reported as a warning and does not roll back the completed file change | **G18**, closed by `core_ai_edit_transactions_test.cpp::aRefreshProblemIsOnlyAWarning` |
 | "Expected schema version 22" | **N3** (above) |
 
 ## Library index (`test-library-index.mjs`)
@@ -151,4 +152,4 @@ temporary folder. `npm run test:library-index` now runs them:
 | G7 | AI tools | `core_ai_test` | Closed |
 | G8–G11 | AI tool loop | `core_ai_runtime_test` (fake provider) | Open |
 | G12–G13 | Edit proposals | `core_ai_test` | Closed |
-| G14–G18 | Edit transactions | a new `core_ai_edit_transactions_test`, kept apart from chat, collection and indexing cases | Open |
+| G14–G18 | Edit transactions | `core_ai_edit_transactions_test` (new), kept apart from chat, collection and indexing cases | Closed |
