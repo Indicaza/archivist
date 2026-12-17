@@ -108,6 +108,9 @@ export function smokeEnvironment(base, { profileDir, port, scenarioFile, eventsF
       ARCHIVIST_SKIP_LOGIN_PATH: "1",
       ARCHIVIST_UI_LAB_SCENARIO: scenarioFile,
       ARCHIVIST_UI_LAB_OUTPUT: eventsFile,
+      // A Windows GUI app with no console sends Qt's log to the debugger,
+      // not stderr, and the smoke reads "[IDE] Host listening" from it.
+      QT_FORCE_STDERR_LOGGING: "1",
     },
   };
 }
