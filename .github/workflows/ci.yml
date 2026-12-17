@@ -188,6 +188,10 @@ jobs:
       # The built app on the runner's desktop session, twice (M1 4h.4).
       - name: Desktop smoke (Windows)
         if: runner.os == 'Windows'
+        env:
+          # The window never reported a frame here (M1 4h.4): log which
+          # graphics backend and adapter Qt Quick picked.
+          QSG_INFO: "1"
         run: node scripts/smoke.mjs --repeat 2
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
