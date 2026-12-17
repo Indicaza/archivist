@@ -1,5 +1,7 @@
 #include "observatory_records.h"
 
+#include "Core/Support/app_assets.h"
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QSet>
@@ -125,29 +127,15 @@ QString defaultRoot()
 
 QString defaultPagePath()
 {
-    const auto hasPage = [](const QString &path) {
-        return QFileInfo::exists(QDir(path).filePath(QStringLiteral("index.html")));
-    };
-    const QString configured = qEnvironmentVariable("ARCHIVIST_OBSERVATORY_PAGE").trimmed();
-
-    if (!configured.isEmpty()) {
-        return hasPage(configured) ? QDir::cleanPath(configured) : QString();
-    }
-
-    const QString bundled = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("../Resources/observatory"));
-
-    if (hasPage(bundled)) {
-        return QDir::cleanPath(bundled);
-    }
-
-#ifdef ARCHIVIST_REPOSITORY_ROOT
-    const QString repository = QDir(QStringLiteral(ARCHIVIST_REPOSITORY_ROOT)).filePath(QStringLiteral("scripts/observatory/dashboard/public"));
-
-    if (hasPage(repository)) {
-        return repository;
-    }
-#endif
-    return {};
+    // Same search order as the IDE bundle (see AppAssets). An override
+    // without a page is reported as no page.
+    const AppAssets::Location location = AppAssets::locate(
+        QStringLiteral("observatory"),
+        QStringLiteral("index.html"),
+        QStringLiteral("ARCHIVIST_OBSERVATORY_PAGE"),
+        QStringLiteral("scripts/observatory/dashboard/public")
+    );
+    return QFileInfo::exists(QDir(location.path).filePath(QStringLiteral("index.html"))) ? location.path : QString();
 }
 
 const QStringList &pageFiles()

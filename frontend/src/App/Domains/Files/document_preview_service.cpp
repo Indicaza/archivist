@@ -1,5 +1,7 @@
 #include "document_preview_service.h"
 
+#include "Core/Support/app_profile.h"
+
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
@@ -168,9 +170,8 @@ void DocumentPreviewService::openDocument(
         ).toHex()
     );
 
-    const QString cacheRoot = QDir(
-        QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
-    ).absoluteFilePath(QStringLiteral("document-previews"));
+    const QString cacheRoot = QDir(AppProfile::cacheLocation())
+        .absoluteFilePath(QStringLiteral("document-previews"));
     QDir().mkpath(cacheRoot);
 
     m_cachePath =

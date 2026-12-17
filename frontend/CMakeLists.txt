@@ -229,6 +229,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Support/secret_store.h
     src/Core/Support/login_environment.cpp
     src/Core/Support/login_environment.h
+    src/Core/Support/app_assets.cpp
+    src/Core/Support/app_assets.h
     src/Core/Support/app_profile.cpp
     src/Core/Support/app_profile.h
 )
@@ -536,6 +538,50 @@ set_target_properties(archivist-qt PROPERTIES
     WIN32_EXECUTABLE TRUE
 )
 
+# Web folders the app serves: the IDE bundle (built by npm run build:ide)
+# and the Observatory page. Dev builds read them from this repository. A
+# build without repository paths gets a staged copy where AppAssets looks:
+# Contents/Resources/ in the macOS bundle, resources/ beside the executable
+# elsewhere. `cmake --install` lays them out the same way (Linux: share/archivist).
+set(ARCHIVIST_IDE_DIST_DIR "${ARCHIVIST_REPOSITORY_ROOT}/frontend/dist/ide")
+set(ARCHIVIST_OBSERVATORY_PAGE_DIR "${ARCHIVIST_REPOSITORY_ROOT}/scripts/observatory/dashboard/public")
+
+if(NOT ARCHIVIST_USE_REPOSITORY_PATHS)
+    if(APPLE)
+        set(archivist_asset_dir "$<TARGET_BUNDLE_CONTENT_DIR:archivist-qt>/Resources")
+    else()
+        set(archivist_asset_dir "$<TARGET_FILE_DIR:archivist-qt>/resources")
+    endif()
+    add_custom_command(TARGET archivist-qt POST_BUILD
+        COMMAND ${CMAKE_COMMAND}
+            -DSOURCE=${ARCHIVIST_IDE_DIST_DIR}
+            -DDESTINATION=${archivist_asset_dir}/ide
+            "-DHINT=Run npm run build:ide first."
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/StageWebAssets.cmake
+        COMMAND ${CMAKE_COMMAND}
+            -DSOURCE=${ARCHIVIST_OBSERVATORY_PAGE_DIR}
+            -DDESTINATION=${archivist_asset_dir}/observatory
+            "-DHINT=The Observatory page lives in scripts/observatory/dashboard/public."
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/StageWebAssets.cmake
+        COMMENT "Staging the IDE bundle and Observatory page beside the app"
+        VERBATIM
+    )
+endif()
+
+include(GNUInstallDirs)
+if(APPLE)
+    install(TARGETS archivist-qt BUNDLE DESTINATION .)
+    set(archivist_install_assets "archivist-qt.app/Contents/Resources")
+elseif(WIN32)
+    install(TARGETS archivist-qt RUNTIME DESTINATION .)
+    set(archivist_install_assets "resources")
+else()
+    install(TARGETS archivist-qt RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    set(archivist_install_assets "${CMAKE_INSTALL_DATADIR}/archivist")
+endif()
+install(DIRECTORY "${ARCHIVIST_IDE_DIST_DIR}/" DESTINATION "${archivist_install_assets}/ide" OPTIONAL)
+install(DIRECTORY "${ARCHIVIST_OBSERVATORY_PAGE_DIR}/" DESTINATION "${archivist_install_assets}/observatory" OPTIONAL)
+
 option(ARCHIVIST_BUILD_TESTS "Build native unit tests" OFF)
 
 if(ARCHIVIST_BUILD_TESTS)
@@ -584,6 +630,11 @@ if(ARCHIVIST_BUILD_TESTS)
     target_link_libraries(core-app-profile-test PRIVATE archivist-core Qt6::Test)
     set_target_properties(core-app-profile-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-app-profile-test COMMAND core-app-profile-test)
+
+    qt_add_executable(core-app-assets-test tests/core_app_assets_test.cpp)
+    target_link_libraries(core-app-assets-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-app-assets-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-app-assets-test COMMAND core-app-assets-test)
 
     qt_add_executable(core-observatory-records-test tests/core_observatory_records_test.cpp)
     target_link_libraries(core-observatory-records-test PRIVATE archivist-core Qt6::Test)
