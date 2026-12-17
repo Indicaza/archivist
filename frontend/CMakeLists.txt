@@ -823,6 +823,21 @@ if(ARCHIVIST_BUILD_TESTS)
     set_target_properties(core-ai-runtime-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-ai-runtime-test COMMAND core-ai-runtime-test)
 
+    # ChatStore over the real core and AI runtime with a fake provider (M1 9d).
+    qt_add_executable(chat-store-runs-test
+        tests/chat_store_runs_test.cpp
+        tests/support/fake_openai.h
+        src/App/Domains/Chat/chat_store.cpp
+        src/App/Domains/Chat/chat_store.h
+        src/App/Domains/Chat/chat_message_model.cpp
+        src/App/Domains/Chat/chat_message_model.h
+    )
+    target_include_directories(chat-store-runs-test PRIVATE src)
+    target_link_libraries(chat-store-runs-test PRIVATE archivist-core Qt6::Network Qt6::Test)
+    set_target_properties(chat-store-runs-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME chat-store-runs-test COMMAND chat-store-runs-test)
+    set_tests_properties(chat-store-runs-test PROPERTIES TIMEOUT 120)
+
     qt_add_executable(core-code-themes-test tests/core_code_themes_test.cpp)
     target_link_libraries(core-code-themes-test PRIVATE archivist-core Qt6::Test)
     target_compile_definitions(core-code-themes-test PRIVATE
