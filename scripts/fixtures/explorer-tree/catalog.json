@@ -1,0 +1,28 @@
+{
+  "description": "Folders from file paths and catalog folders, odd path spellings, sort order and filtering.",
+  "source": {
+    "directories": ["docs", "docs/empty", "assets/images", "src/"],
+    "files": [
+      { "id": 1, "name": "README.md", "relativePath": "README.md", "extension": ".md", "status": "available" },
+      { "id": 2, "name": "main.cpp", "relativePath": "src/main.cpp", "extension": ".cpp", "status": "available" },
+      { "id": 3, "name": "app.h", "relativePath": "src\\app.h", "extension": "h", "status": "available" },
+      { "id": 4, "name": "Guide.md", "relativePath": "./docs//Guide.md", "extension": "", "status": "available" },
+      { "id": 5, "name": "logo.svg", "relativePath": "assets/images/logo.svg", "extension": ".svg", "status": "available" },
+      { "id": 6, "name": "Makefile", "relativePath": "Makefile", "extension": "", "status": "available" },
+      { "id": 7, "name": "deep.ts", "relativePath": "src/ui/widgets/deep.ts", "extension": ".ts", "status": "available" },
+      { "id": 8, "name": "notes.unknownext", "relativePath": "docs/notes.unknownext", "extension": ".unknownext", "status": "available" },
+      { "id": 9, "name": "a.md", "relativePath": "a.md", "extension": ".md", "status": "available" },
+      { "id": 10, "name": "Zed.md", "relativePath": "Zed.md", "extension": ".md", "status": "available" }
+    ],
+    "gitEntries": []
+  },
+  "views": [
+    { "name": "collapsed" },
+    { "name": "src and docs open, main.cpp selected and active", "expanded": ["folder:src", "folder:docs", "folder:src/ui"], "selectedNodeId": "file:2", "activeFileId": "2" },
+    { "name": "stale expanded folder id", "expanded": ["folder:gone", "folder:assets"] },
+    { "name": "filter by file name", "query": "deep" },
+    { "name": "filter is case-insensitive and trimmed", "query": "  GUIDE " },
+    { "name": "filter matches a folder name", "query": "images" },
+    { "name": "filter with no match", "query": "nothing-matches-this" }
+  ]
+}
