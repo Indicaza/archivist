@@ -2,22 +2,9 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SOURCE_DIR="$ROOT/frontend"
 BUILD_DIR="$ROOT/build/frontend-test"
 
-if command -v brew >/dev/null 2>&1; then
-  QT_PREFIX="$(brew --prefix)"
-else
-  QT_PREFIX=""
-fi
-
-cmake \
-  -S "$SOURCE_DIR" \
-  -B "$BUILD_DIR" \
-  -G Ninja \
-  -DCMAKE_BUILD_TYPE=Debug \
-  -DARCHIVIST_BUILD_TESTS=ON \
-  ${QT_PREFIX:+-DCMAKE_PREFIX_PATH="$QT_PREFIX"}
+node "$ROOT/scripts/native-config.mjs" configure test
 
 # Build every test CTest knows about (each test is named after its target),
 # so a test added to CMakeLists.txt is never left unbuilt ("Not Run").

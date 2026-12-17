@@ -62,11 +62,9 @@ fi
 
 echo "==> Building Release"
 # Repository paths off: the shipped app must not read this checkout's
-# database, IDE build or node_modules.
-cmake -S "$SOURCE_DIR" -B "$BUILD_DIR" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DARCHIVIST_USE_REPOSITORY_PATHS=OFF \
-  ${QT_PREFIX:+-DCMAKE_PREFIX_PATH="$QT_PREFIX"}
-cmake --build "$BUILD_DIR" --target archivist-qt
+# database, IDE build or node_modules;
+# scripts/native-config.mjs's release configuration turns them off.
+node "$ROOT/scripts/native-config.mjs" build release archivist-qt
 
 APP_SOURCE="$(find "$BUILD_DIR" -maxdepth 2 -name '*.app' -type d | head -n 1)"
 if [[ -z "$APP_SOURCE" ]]; then
