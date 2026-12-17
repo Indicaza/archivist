@@ -121,9 +121,9 @@ These four job names are what a branch-protection rule would require. Each one f
 | `Portable checks (Ubuntu)` | `check:fast` | none | pass |
 | `Native build and tests (macOS)` | 38 of 38 CTest programs | 2 runs | 38 passed, 0 failed, 0 skipped; smoke 2/2 |
 | `Native build and tests (Ubuntu)` | 38 of 38 | 2 runs under Xvfb | 38 passed, 0 failed, 0 skipped; smoke 2/2 |
-| `Native build and tests (Windows (diagnostic))` | 38 of 38 | 2 runs (M1 4h.4) | 38 passed, 0 failed, 0 skipped; smoke in progress |
+| `Native build and tests (Windows (diagnostic))` | 38 of 38 | 2 runs, reported only (M1 4h.4) | 38 passed, 0 failed, 0 skipped; smoke fails: the window draws no frame on the runner (D3D11 on WARP) |
 
-`npm run test:native` prints one line per run, `Native tests: P passed, F failed, S skipped (of N registered)`, so a test that stops being registered or starts skipping shows up as a changed total. The Windows job keeps `continue-on-error` until its smoke passes; then its name loses "(diagnostic)" and it joins the list above as a required check.
+`npm run test:native` prints one line per run, `Native tests: P passed, F failed, S skipped (of N registered)`, so a test that stops being registered or starts skipping shows up as a changed total. The Windows job keeps `continue-on-error`, and its smoke step has its own `continue-on-error`, until the smoke passes; then both go, its name loses "(diagnostic)" and it joins the list above as a required check. Until then only the first three are proposed as required.
 
 **Platform exceptions.** These differ on purpose; each is asserted, not skipped:
 
@@ -142,7 +142,7 @@ Some test cases skip themselves by design: the language-server "missing" case wh
 
 **Build times.** CI builds from a clean checkout with a cached Qt: about 2.5 minutes for `npm run build` on Ubuntu and Windows and under 2 minutes on macOS (Apple silicon). A warm `npm run build` with nothing changed took 46 s on the Linux container (most of it the IDE bundle check). Warm builds on macOS and Windows: awaiting OS verification.
 
-**Branch protection (proposal, for the owner).** Once the Windows job has passed its smoke on a few PRs in a row, require the four checks above on `main`, using their exact names. Applying the rule is a repository setting and is left to the owner.
+**Branch protection (proposal, for the owner).** Require the Portable, macOS and Ubuntu checks on `main` now, using their exact names; add the Windows check once its smoke has passed on a few PRs in a row. Applying the rule is a repository setting and is left to the owner.
 
 ## Recorded runs
 
