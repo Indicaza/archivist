@@ -772,8 +772,12 @@ if(ARCHIVIST_BUILD_TESTS)
     set_target_properties(core-worktrees-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-worktrees-test COMMAND core-worktrees-test)
 
+    # Copies stdin to stdout: the language server core-ide-test launches.
+    add_executable(echo-language-server tests/fixtures/echo_language_server.cpp)
     qt_add_executable(core-ide-test tests/core_ide_test.cpp)
     target_link_libraries(core-ide-test PRIVATE archivist-core Qt6::Network Qt6::Test)
+    add_dependencies(core-ide-test echo-language-server)
+    target_compile_definitions(core-ide-test PRIVATE ECHO_LANGUAGE_SERVER="$<TARGET_FILE:echo-language-server>")
     set_target_properties(core-ide-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-ide-test COMMAND core-ide-test)
 
