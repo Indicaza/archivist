@@ -101,18 +101,27 @@ private slots:
     void noticesEventLoopStalls()
     {
         m_lab->setAction(7);
-        QTimer::singleShot(10, this, []() { QThread::msleep(180); });
-        QTest::qWait(400);
-        m_lab->setAction(-1);
-        const QVariantList stalls = m_lab->operations().value(QStringLiteral("stalls")).toList();
-        bool found = false;
-        for (const QVariant &stall : stalls) {
-            const QVariantMap entry = stall.toMap();
-            if (entry.value(QStringLiteral("action")).toInt() == 7 && entry.value(QStringLiteral("lateMs")).toDouble() >= 100) {
-                found = true;
+        bool blocked = false;
+        QTimer::singleShot(10, this, [&blocked]() {
+            QThread::msleep(180);
+            blocked = true;
+        });
+        const auto found = [this]() {
+            for (const QVariant &stall : m_lab->operations().value(QStringLiteral("stalls")).toList()) {
+                const QVariantMap entry = stall.toMap();
+                if (entry.value(QStringLiteral("action")).toInt() == 7 && entry.value(QStringLiteral("lateMs")).toDouble() >= 100) {
+                    return true;
+                }
             }
-        }
-        QVERIFY2(found, "a 180 ms block during action 7 is reported as a stall");
+            return false;
+        };
+        // Wait for the block and then for the probe that notices it, however
+        // late a busy runner fires either one. A fixed wait failed on macOS
+        // CI when the block ran past the end of the wait, so the probe never
+        // got its turn before the check.
+        QTRY_VERIFY_WITH_TIMEOUT(blocked, 5000);
+        QTRY_VERIFY2_WITH_TIMEOUT(found(), "a 180 ms block during action 7 is reported as a stall", 5000);
+        m_lab->setAction(-1);
     }
 
     void theRecorderCannotTakeTheStream()
