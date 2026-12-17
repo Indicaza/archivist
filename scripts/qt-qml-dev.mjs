@@ -7,6 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isQmlRuntimeFile, qtBinaryCandidates, sourceQmlDirectory } from "./qml-dev-utils.mjs";
 import { refreshDevQmlTree } from "./qml-dev-stage.mjs";
+import { stopOwned } from "./app-launcher.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const source = sourceQmlDirectory(root);
@@ -38,11 +39,8 @@ if (!binary) {
   process.exit(1);
 }
 
-const stopped = await run(path.join(root, "scripts", "qt-stop"), []);
-if (stopped !== 0) {
-  console.error("Unable to stop the previous managed Archivist instance.");
-  process.exit(stopped);
-}
+// Stop only an instance this checkout launched (see app-launcher.mjs).
+await stopOwned(root, { executable: binary, log: () => {} });
 
 const stageDirectory = await mkdtemp(path.join(os.tmpdir(), "archivist-qml-dev-"));
 const stagedSource = path.join(stageDirectory, "qml");

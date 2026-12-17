@@ -4,7 +4,7 @@ Start with the [macOS setup](../README.md#run-it-on-macos). Run commands from th
 
 ## What starts when you run the app
 
-`npm run dev` builds the embedded editor, compiles the Qt desktop app, launches it, and follows its log. The native app opens SQLite and runs the AI and IDE services in process. You don't need to start an Express server.
+`npm run dev` builds the embedded editor and the Qt desktop app as needed, then runs the app in the foreground. Its output goes to the terminal and to `backend/data/runtime/logs/frontend.log`. Ctrl+C stops the app and anything it started. This works the same way on macOS, Linux and Windows. The native app opens SQLite and runs the AI and IDE services in process. You don't need to start an Express server.
 
 The build expects Node 24, npm 10+, a C++20 compiler, CMake 3.24+, Ninja, SQLite with FTS5, and Qt 6.8+ with Network, PDF, Quick, Quick Controls, Quick Dialogs, WebChannel, and WebEngine Quick. Native tests also need Qt Test. See [CMakeLists.txt](../frontend/CMakeLists.txt) for the exact module names.
 
@@ -16,10 +16,10 @@ Run `npm run doctor` to check these, with a fix for anything missing. [Platforms
 | --- | --- |
 | Build without launching | `npm run build` |
 | Reuse an unchanged editor bundle | `npm run build:fast` |
-| Run in the foreground | `npm run dev:foreground` |
+| Run in the background (macOS/Linux) | `npm run dev:detached`, or `npm run dev:follow` to stream the log |
 | Restart on QML changes | `npm run dev:qml` |
 | Follow the desktop log | `npm run dev:logs:follow` |
-| Stop the managed session | `npm run dev:stop` |
+| Stop the app this checkout launched | `npm run dev:stop` |
 | Check installed language tools | `npm run lsp:doctor` |
 | Install optional language tools | `npm run lsp:install` |
 

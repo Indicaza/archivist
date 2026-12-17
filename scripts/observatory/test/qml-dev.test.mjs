@@ -21,7 +21,8 @@ test("QML developer watcher restarts for runtime assets, not C++ or build produc
 test("QML developer path is the source tree; native binary comes from existing debug build", () => {
   assert.equal(sourceQmlDirectory(root), path.join(root, "frontend", "qml"));
   const bins = qtBinaryCandidates(root);
-  assert.equal(bins.length, 2);
+  assert.ok(bins.some((file) => file.endsWith(path.join("archivist-qt.app", "Contents", "MacOS", "archivist-qt"))));
+  assert.ok(bins.some((file) => file.endsWith("archivist-qt.exe")));
   assert.ok(bins.every((file) => file.startsWith(path.join(root, "build", "frontend-debug"))));
 });
 
