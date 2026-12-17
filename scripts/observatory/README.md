@@ -273,7 +273,7 @@ Per action, all in ms from dispatch:
 | ----- | ------- |
 | `dispatchMs` | The input or call returned. |
 | `stateMs` | The step's expected UI state was first seen (checked about every millisecond). A state, not a frame. |
-| `settledMs` | The last frame swapped before rendering went quiet for `settleQuietMs` (120 ms). `null` if nothing was drawn. `settleTimedOut` when something never stopped animating. |
+| `settledMs` | The last frame swapped before rendering went quiet for `settleQuietMs` (120 ms). `null` if nothing was drawn. `settleTimedOut` when something never stopped animating. A step with `"settle": false` ends at its state, with `settledMs` null (used where the next step must land mid-stream, such as Stop). |
 | `frames` | Frames swapped during the action: `count`, `firstMs`, `lastMs`, `maxIntervalMs` (longest gap between two frames). Measured from `QQuickWindow::frameSwapped`, timed on the render thread. |
 
 Summary stats (`stats.measured`, `stats.steps[]`) cover measured iterations

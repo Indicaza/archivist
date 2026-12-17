@@ -574,11 +574,15 @@ Item {
             }
 
             // Only the message waiting for its first output shows activity.
+            // A pooled row keeps its last message, and the list only culls
+            // it (visible stays true), so drop the card there or its pulse
+            // keeps the window redrawing after the reply lands.
             Loader {
                 id: activityCard
 
                 y: messageColumn.below(headerRow, headerRow.y)
                 active: root.waitingForFirstOutput
+                    && !root.recycling
                     && !root.userMessage
                     && !root.systemMessage
                 visible: active
