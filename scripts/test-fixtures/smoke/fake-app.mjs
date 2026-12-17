@@ -4,6 +4,7 @@
 // the IDE address, serves /api/health and /ide/, creates the profile's
 // database with the fixture Library, and writes the UI Lab report.
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -53,6 +54,51 @@ if (mode === "hang") {
       response.end(JSON.stringify({ ok: false, error: "Not found." }));
     }
   });
+  // The terminal socket: a minimal RFC 6455 server, enough for one text
+  // conversation. FAKE_SMOKE_MODE=no-shell answers ready, then exits early.
+  server.on("upgrade", (request, socket) => {
+    const url = new URL(request.url, "http://127.0.0.1");
+    if (url.pathname !== "/api/terminals/socket" || request.headers.origin !== `http://127.0.0.1:${port}` || !url.searchParams.get("libraryId")) {
+      socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+      return;
+    }
+    const accept = createHash("sha1").update(`${request.headers["sec-websocket-key"]}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+    const sendText = (value) => {
+      const payload = Buffer.from(JSON.stringify(value));
+      const header = payload.length < 126 ? Buffer.from([0x81, payload.length]) : Buffer.from([0x81, 126, payload.length >> 8, payload.length & 255]);
+      socket.write(Buffer.concat([header, payload]));
+    };
+    let buffered = Buffer.alloc(0);
+    socket.on("data", (chunk) => {
+      buffered = Buffer.concat([buffered, chunk]);
+      while (buffered.length >= 6) {
+        const opcode = buffered[0] & 15;
+        let length = buffered[1] & 127;
+        let offset = 2;
+        if (length === 126) {
+          length = buffered.readUInt16BE(2);
+          offset = 4;
+        }
+        if (buffered.length < offset + 4 + length) return;
+        const mask = buffered.subarray(offset, offset + 4);
+        const data = Buffer.from(buffered.subarray(offset + 4, offset + 4 + length).map((byte, index) => byte ^ mask[index % 4]));
+        buffered = buffered.subarray(offset + 4 + length);
+        if (opcode === 8) {
+          socket.end();
+          return;
+        }
+        const message = JSON.parse(data.toString());
+        if (message.type === "input" && message.data.startsWith("echo ")) {
+          sendText({ type: "output", data: message.data.replace("$((6*7))", mode === "no-shell" ? "" : "42") });
+          if (mode === "no-shell") sendText({ type: "exit", exitCode: 127 });
+        } else if (message.type === "input" && message.data.startsWith("exit")) {
+          sendText({ type: "exit", exitCode: 0 });
+        }
+      }
+    });
+    sendText({ type: "ready", sessionId: url.searchParams.get("sessionId"), shell: "/bin/fake-sh", cwd: path.join(profile, "ui-lab-library") });
+  });
   server.listen(port, "127.0.0.1", () => {
     console.log(`[IDE] Host listening at http://127.0.0.1:${port}`);
     const database = new DatabaseSync(process.env.ARCHIVIST_DB_PATH);
@@ -76,7 +122,16 @@ if (mode === "hang") {
       isolation: { ok: true, profileDir: profile, checks: [{ name: "database", path: process.env.ARCHIVIST_DB_PATH, insideProfile: true }] },
       actions: [{ index: 0, phase: "setup", op: "seedChats", ok: true, error: null }],
     }));
-    // Stay up a moment, as the real driver idles after ready.
-    setTimeout(() => server.close(() => process.exit(0)), 300);
+    // Stay up until the harness says its checks are done, as the real
+    // driver's hold step does (bounded, like the driver's action timeout).
+    const doneFile = path.join(profile, "smoke-probes-done");
+    const started = Date.now();
+    const wait = setInterval(() => {
+      if (fs.existsSync(doneFile) || Date.now() - started > 10000) {
+        clearInterval(wait);
+        server.close();
+        process.exit(0);
+      }
+    }, 50);
   });
 }

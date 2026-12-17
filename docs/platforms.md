@@ -81,6 +81,24 @@ The app serves two folders of web files from its local IDE host: the IDE bundle 
 
 `<app>` is the folder holding the executable, so the working directory never matters. Dev builds don't stage anything and keep reading the Vite output in the checkout. A build with repository paths off, such as the `release` configuration, copies both folders next to the app after each build. If `frontend/dist/ide` is missing, that build stops and says to run `npm run build:ide`. `cmake --install` uses the same layout. When no folder has the bundle, the app logs `[IDE] Web bundle not found` with every folder it checked, and the editor panel's page says the same.
 
+## Linux desktop
+
+Tested on Ubuntu 24.04 x64. Besides Node, CMake, Ninja and a C++20 compiler, the app needs:
+
+| Need | Ubuntu package or source | Notes |
+| --- | --- | --- |
+| Qt 6.8+ with WebEngine, WebChannel, Pdf, Positioning | Qt Online Installer or `aqt` (`linux_gcc_64`, modules `qtwebengine qtwebchannel qtpositioning qtpdf`) | Ubuntu's own Qt is 6.4. conda-forge's `qt6-main` with `qt6-webengine` (6.10.2) also works: point `ARCHIVIST_QT_PREFIX` at the environment |
+| SQLite with FTS5 | `libsqlite3-dev` | `npm run doctor` checks FTS5 by running it |
+| Terminal (PTY) | glibc's `libutil` | linked automatically. `forkpty` lives there |
+| X11 and xcb | `libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0` | without `libxcb-cursor0` the xcb plugin does not load (Qt 6.5+) |
+| OpenGL and fonts | `libgl1-mesa-dev libegl1 libfontconfig1` | |
+| WebEngine runtime | `libnss3 libxcomposite1 libxdamage1 libxrandr2 libxtst6 libxshmfence1 libasound2t64 libdbus-1-3` | |
+| A display for headless machines | `xvfb xauth` | `xvfb-run -a -s "-screen 0 1440x900x24" npm run smoke` |
+
+The debug app is `build/frontend-debug/archivist-qt`. `npm run dev` and `npm run smoke` find it there. WebEngine refuses to start as root with its sandbox on. That only happens in containers, where `QTWEBENGINE_DISABLE_SANDBOX=1` turns the sandbox off. `QT_QPA_PLATFORM=offscreen` runs without any display, but only a real or virtual X display exercises the xcb and GL paths the desktop uses.
+
+`npm run smoke` covers startup end to end: a ready window, the IDE bundle (Monaco, its worker and xterm), and a real shell through the terminal socket (`echo`, resize, `exit`). It also checks storage isolation. Typing in the editor is still a manual check.
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs on pull requests to `main` and `m1/**` and on pushes to `main`:
@@ -88,8 +106,8 @@ The app serves two folders of web files from its local IDE host: the IDE bundle 
 | Job | Runner | What it runs |
 | --- | --- | --- |
 | Portable checks | Ubuntu 24.04 | `npm ci`, then `check:fast`, including whitespace on the PR's commits |
-| Native, macOS | macOS 15 (Apple silicon) | Qt 6.8.3, doctor, `npm run build`, native tests |
-| Native, Ubuntu | Ubuntu 24.04 | Same, with tests on the offscreen platform |
+| Native, macOS | macOS 15 (Apple silicon) | Qt 6.8.3, doctor, `npm run build`, native tests, `npm run smoke -- --repeat 2` |
+| Native, Ubuntu | Ubuntu 24.04 | Same, with tests on the offscreen platform, then `npm run smoke -- --repeat 2` under Xvfb |
 | Native, Windows (diagnostic) | Windows Server 2025, MSVC | Same, with SQLite from vcpkg. It reports failures without blocking the PR until M1 section 4 lands. When the build fails, it compiles everything it can and lists the remaining compiler errors by file in the job summary (`scripts/compile-errors.mjs`) |
 
 CI pins Qt 6.8.3, the oldest version Archivist supports. Each job uploads its logs when it fails. No secrets or AI provider keys are used.
@@ -101,4 +119,5 @@ Add a row when you verify a platform. Include the doctor output summary.
 | Date | System | Compiler | Qt | SQLite | Result |
 | --- | --- | --- | --- | --- | --- |
 | 2026-12-17 | Ubuntu 24.04 x64 (container) | GCC 13.3.0 | Ubuntu 6.4.2: too old, and Pdf, WebChannel, WebEngineQuick missing | 3.45.1, FTS5 | Doctor names the Qt problems. No desktop build |
+| 2026-12-17 | Ubuntu 24.04 x64 (container, root) | GCC 13.3.0 | conda-forge 6.10.2 with WebEngine | 3.54.1, FTS5 | Doctor all ok. 36/36 native tests (offscreen). `npm run smoke -- --repeat 2` passes under Xvfb 1440x900x24 (xcb, Mesa GL) with `QTWEBENGINE_DISABLE_SANDBOX=1`: window ready in ~600 ms, Monaco/worker/xterm served, bash ran a command through the terminal socket |
 | 2026-12-17 | macOS (Zach's Mac) | Apple Clang | Homebrew | Homebrew/system | Build and 35/35 native tests pass. Run `npm run doctor` to fill in versions |

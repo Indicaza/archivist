@@ -10,6 +10,7 @@
 //   npm run smoke -- --app <path>     a specific build
 //   npm run smoke -- --keep           keep the profile for inspection
 import { spawn, spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -22,6 +23,7 @@ const scriptPath = fileURLToPath(import.meta.url);
 const defaultRoot = path.resolve(path.dirname(scriptPath), "..");
 const windows = process.platform === "win32";
 export const PROFILE_PREFIX = "archivist-smoke-";
+export const PROBES_DONE = "smoke-probes-done";
 
 // The UI Lab scenario: wait for the workspace, seed a tiny Library (three
 // notes and one short conversation) into the profile's database, idle.
@@ -37,7 +39,7 @@ export function smokeScenario({ readyTimeoutMs = 60000, timeoutMs = 90000 } = {}
     seed: 1,
     warmupIterations: 0,
     iterations: 1,
-    actionTimeoutMs: 10000,
+    actionTimeoutMs: 45000,
     settleQuietMs: 300,
     settleTimeoutMs: 3000,
     readyTimeoutMs,
@@ -48,7 +50,9 @@ export function smokeScenario({ readyTimeoutMs = 60000, timeoutMs = 90000 } = {}
     ],
     steps: [
       { op: "noop", label: "idle after ready", expect: {} },
-      { op: "noop", label: "idle again", expect: {} },
+      // The app stays up until the harness has checked the IDE host and a
+      // terminal from outside (it then creates this file in the profile).
+      { op: "noop", label: "hold for the harness's checks", expect: { profileFile: PROBES_DONE } },
     ],
     teardown: [],
   };
@@ -275,6 +279,102 @@ export async function crawlIdeAssets(baseUrl, html, { timeoutMs = 5000, limit = 
   };
 }
 
+// The seeded Library's id, once the app has written it. Read-only.
+export async function waitForLibrary(file, { timeoutMs = 20000 } = {}) {
+  const { DatabaseSync } = await import("node:sqlite");
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (fs.existsSync(file)) {
+      try {
+        const database = new DatabaseSync(file, { readOnly: true });
+        try {
+          const row = database.prepare("SELECT id FROM libraries LIMIT 1").get();
+          if (row?.id) return row.id;
+        } finally {
+          database.close();
+        }
+      } catch {
+        // not migrated yet, or busy: try again
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  return null;
+}
+
+// A real shell through the IDE host's terminal socket, the way the
+// terminal panel opens one: it must echo a computed value, resize and exit.
+export function probeTerminal(baseUrl, libraryId, { timeoutMs = 20000 } = {}) {
+  return new Promise((resolve) => {
+    const origin = new URL(baseUrl).origin;
+    const url = new URL("/api/terminals/socket", baseUrl);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    url.search = new URLSearchParams({
+      sessionId: "smoke",
+      libraryId,
+      collectionId: crypto.randomUUID(),
+      cols: "100",
+      rows: "30",
+    }).toString();
+    const steps = [];
+    let output = "";
+    let settled = false;
+    let socket;
+    const done = (ok, detail) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        socket?.close();
+      } catch {
+        // already closed
+      }
+      resolve({ ok, detail: `${detail}${steps.length ? ` (${steps.join(", ")})` : ""}` });
+    };
+    const timer = setTimeout(() => done(false, `no answer within ${timeoutMs} ms; last output: ${JSON.stringify(output.slice(-160))}`), timeoutMs);
+    try {
+      socket = new WebSocket(url, { headers: { Origin: origin } });
+    } catch (error) {
+      done(false, `could not connect: ${error.message}`);
+      return;
+    }
+    const send = (message) => socket.send(JSON.stringify(message));
+    let echoed = false;
+    let shell = "a shell";
+    socket.addEventListener("error", () => done(false, "the terminal socket failed"));
+    socket.addEventListener("close", (event) => {
+      if (!echoed) done(false, `the terminal socket closed (${event.code}${event.reason ? ` ${event.reason}` : ""})`);
+    });
+    socket.addEventListener("message", (event) => {
+      let message;
+      try {
+        message = JSON.parse(String(event.data));
+      } catch {
+        return;
+      }
+      if (message.type === "ready" && !steps.includes("ready")) {
+        steps.push("ready");
+        shell = `${path.basename(String(message.shell ?? "shell"))} in ${message.cwd ?? "?"}`;
+        send({ type: "input", data: "echo archivist-smoke-$((6*7))\r" });
+      } else if (message.type === "output") {
+        output += String(message.data ?? "");
+        if (!echoed && output.includes("archivist-smoke-42")) {
+          echoed = true;
+          steps.push("echo");
+          send({ type: "resize", cols: 120, rows: 40 });
+          steps.push("resize");
+          send({ type: "input", data: "exit\r" });
+        }
+      } else if (message.type === "exit") {
+        steps.push("exit");
+        done(echoed, echoed ? `${shell} ran a command` : `the shell exited early; output: ${JSON.stringify(output.slice(-160))}`);
+      } else if (message.type === "error") {
+        done(false, `the IDE host refused: ${message.message ?? JSON.stringify(message)}`);
+      }
+    });
+  });
+}
+
 // What the profile's database holds after the run. Read-only.
 export async function inspectDatabase(file, profileDir) {
   if (!fs.existsSync(file)) {
@@ -398,6 +498,7 @@ export async function runSmoke({
   watched = developerProfilePaths({ root }),
   logDir = path.join(root, "backend", "data", "runtime", "logs"),
   label = "smoke",
+  terminal = true,
 } = {}) {
   const checks = [];
   const check = (name, ok, detail = "") => checks.push({ name, ok: Boolean(ok), detail });
@@ -433,10 +534,20 @@ export async function runSmoke({
       const match = /\[IDE\] Host listening at (\S+)/.exec(line);
       if (match && !probe) {
         result.ideUrl = match[1];
-        probe = probeIde(match[1]).then((ide) => {
-          result.ide = ide;
-          return ide;
-        });
+        probe = (async () => {
+          try {
+            result.ide = await probeIde(match[1]);
+            if (terminal) {
+              const libraryId = await waitForLibrary(databasePath(profileDir));
+              result.terminal = libraryId
+                ? await probeTerminal(match[1], libraryId)
+                : { ok: false, detail: "the fixture Library never appeared in the database" };
+            }
+          } finally {
+            // Lets the app's scenario finish.
+            fs.writeFileSync(path.join(profileDir, PROBES_DONE), "done\n");
+          }
+        })();
       }
     }
   };
@@ -506,6 +617,9 @@ export async function runSmoke({
   check("Storage isolated", events?.isolation?.ok === true, events?.isolation ? (events.isolation.checks ?? []).map((entry) => `${entry.name ?? entry.label ?? "path"}: ${entry.insideProfile ? "inside" : "OUTSIDE"}`).join(", ") || "ok" : "no isolation report");
   check("Fixture Library seeded", seed?.ok === true, seed ? (seed.ok ? "3 notes, 1 conversation" : seed.error ?? "seeding failed") : "the seed step did not run");
   check("IDE host answered", result.ide?.ok === true, result.ide ? `${result.ideUrl}: health ${result.ide.health}, bundle ${result.ide.bundle}, assets ${result.ide.assets}` : result.ideUrl ? "the app quit before the probe finished" : "no [IDE] Host listening line");
+  if (terminal) {
+    check("Terminal ran a shell", result.terminal?.ok === true, result.terminal?.detail ?? (result.ideUrl ? "the app quit before the terminal check" : "no IDE host"));
+  }
   const database = await inspectDatabase(databasePath(profileDir), profileDir).catch((error) => ({ ok: false, detail: error.message }));
   result.database = database;
   check("Profile database", database.ok, database.detail);
