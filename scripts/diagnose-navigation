@@ -22,7 +22,6 @@ rm -f "$legacy_output"
     'registerEditorOpener|registerDefinitionProvider|requestOpenLocation|revealLocation|IDE Navigation|archivist\.goToDefinition' \
     frontend/qml/App/Workbench/IdeHost \
     frontend/qml/App/Workbench/Workspace \
-    backend/src/api/languageSupport \
     2>/dev/null || true
 
   printf '\n===== BUILT IDE MATCHES =====\n'
