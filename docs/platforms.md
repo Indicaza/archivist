@@ -31,20 +31,39 @@ These are initial test targets, not a list of supported systems. Other versions 
 
 The doctor finds SQLite and Qt with a small CMake project that uses the same `find_package` calls as `frontend/CMakeLists.txt`. That means it reports the library and Qt a real configure would use. For SQLite, it runs a test program that creates an FTS5 table, so it checks the library the build actually links, not just the headers.
 
-## Pointing the build at Qt
+## Configuring native builds
 
-On macOS, `scripts/qt-configure` adds `brew --prefix` to the search path, so Homebrew Qt is found automatically. For a Qt Online Installer build, or on Linux and Windows, set `CMAKE_PREFIX_PATH` to the Qt kit folder before building. The doctor accepts `--qt-prefix` to try a folder without changing anything.
+Every native build goes through `scripts/native-config.mjs`. That covers `npm run build`, `npm run test:native`, `scripts/qt-configure` and `scripts/package-mac`. It has three configurations, and each gets its own folder under `build/`, outside the source tree:
+
+| Configuration | Folder | Build type |
+| --- | --- | --- |
+| `debug` | `build/frontend-debug` | Debug, the app you run during development |
+| `test` | `build/frontend-test` | Debug with `ARCHIVIST_BUILD_TESTS=ON` |
+| `release` | `build/frontend-release` | Release, with repository paths off |
+
+It reads these optional settings from the environment. Nothing machine-specific is committed.
+
+| Setting | Effect |
+| --- | --- |
+| `ARCHIVIST_QT_PREFIX` | Qt kit folder, searched first. Example: `~/Qt/6.8.3/gcc_64` |
+| `CMAKE_PREFIX_PATH` | Additional search prefixes |
+| `ARCHIVIST_NO_HOMEBREW=1` | On macOS, stop adding `brew --prefix` (added by default) |
+| `CMAKE_TOOLCHAIN_FILE` | A toolchain file, such as vcpkg's |
+| `CXX` | The C++ compiler for a fresh configure |
+| `ARCHIVIST_CMAKE_GENERATOR` | Generator, Ninja by default. Multi-config generators such as Visual Studio build in `Debug/` or `Release/` subfolders and get `--config` automatically |
 
 ```sh
-export CMAKE_PREFIX_PATH="$HOME/Qt/6.8.3/gcc_64"   # Linux
-export CMAKE_PREFIX_PATH="$HOME/Qt/6.8.3/macos"    # macOS without Homebrew
-npm run doctor
+export ARCHIVIST_QT_PREFIX="$HOME/Qt/6.8.3/gcc_64"   # Linux
+export ARCHIVIST_QT_PREFIX="$HOME/Qt/6.8.3/macos"    # macOS without Homebrew
+npm run doctor && npm run build
 ```
 
 ```powershell
-$env:CMAKE_PREFIX_PATH = "C:\Qt\6.8.3\msvc2022_64"
+$env:ARCHIVIST_QT_PREFIX = "C:\Qt\6.8.3\msvc2022_64"
 npm run doctor
 ```
+
+A build folder is reused only if it was configured for this checkout's path, with the same generator, build type, compiler and toolchain. If any of those differ, the folder is deleted and configured fresh, with a message saying why. Moving the checkout or switching compilers is safe. A change to the search prefixes reconfigures in place, without a full rebuild. To start over by hand, run `node scripts/native-config.mjs configure debug --fresh` (or `test`/`release`). `describe debug` prints the exact CMake arguments.
 
 No real AI provider key and no editor installation are needed to build or test. Optional language servers for the embedded editor are checked separately by `npm run lsp:doctor`.
 
