@@ -127,7 +127,8 @@ function listFiles(rootPath, maximumDepth = 4) {
 }
 
 async function fetchJson(pathValue) {
-  const port = Number(process.env.PORT || 3333);
+  // The native IDE server (IdeServer::defaultPort) serves these routes.
+  const port = Number(process.env.ARCHIVIST_IDE_PORT || 3334);
   const url = `http://127.0.0.1:${port}${pathValue}`;
 
   try {

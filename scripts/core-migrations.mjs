@@ -5,10 +5,11 @@
 // This script replays backend/dist/database/migrations.js, frozen at v24,
 // against a recording stand-in for better-sqlite3 and checks that the SQL it
 // produces still matches the core's files for those versions. It no longer
-// writes anything, and it is not part of check:fast. It goes away with the
-// backend (M1 7c and 7d).
+// writes anything, and it is not part of check:fast. The backend is no
+// longer an npm workspace (M1 7c), so build it on its own first. It goes
+// away with the backend source (M1 7d).
 //
-//   npm run build -w backend && node scripts/core-migrations.mjs --check
+//   (cd backend && npm install && npm run build) && node scripts/core-migrations.mjs --check
 
 import fs from "node:fs";
 import path from "node:path";

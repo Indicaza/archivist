@@ -5,8 +5,7 @@
   "description": "Local-first AI librarian desktop app.",
   "type": "module",
   "workspaces": [
-    "frontend",
-    "backend"
+    "frontend"
   ],
   "engines": {
     "node": ">=24 <25",
@@ -20,9 +19,6 @@
     "test:smoke": "node --test scripts/test-smoke.mjs",
     "test:native-config": "node --test scripts/test-native-config.mjs scripts/test-native-test.mjs",
     "configure": "node scripts/native-config.mjs configure debug",
-    "test:chat-agents": "npm run check-node && npm run build -w backend && node scripts/test-chat-agent-rosters.mjs",
-    "test:collections": "npm run check-node && npm run build -w backend && node scripts/test-collections.mjs",
-    "test:ai-runtime": "npm run check-node && npm run build -w backend && node scripts/test-ai-runtime.mjs",
     "test:library-index": "node scripts/native-test.mjs -R \"^core-(library-files|retrieval)-test$\"",
     "test:gravity-wells": "npm run check-node && node scripts/test-gravity-wells.mjs",
     "dev": "node scripts/app-launcher.mjs dev",
@@ -40,9 +36,8 @@
     "diagnose:navigation": "./scripts/diagnose-navigation",
     "diagnose:chat-viewport": "./scripts/diagnose-chat-viewport",
     "diagnose:language-support": "node scripts/diagnose-language-support.mjs",
-    "check:language-support": "npm run check-node && npm run check:ide -w frontend && npm run build -w backend && npm run lsp:doctor",
+    "check:language-support": "npm run check-node && npm run check:ide -w frontend && npm run lsp:doctor",
     "clean:language-test-lab": "rimraf language-test-lab/rust/target language-test-lab/rust/Cargo.lock language-test-lab/cpp/build language-test-lab/cpp/compile_commands.json language-test-lab/python/__pycache__ language-test-lab/intentional-errors/__pycache__",
-    "dev:backend": "npm run dev -w backend",
     "build": "npm run check-node && npm run build:ide && npm run build:frontend",
     "build:frontend": "node scripts/native-build.mjs",
     "build:fast": "npm run build:ide:cached && node scripts/native-build.mjs",
@@ -78,10 +73,6 @@
     "observatory:check": "npm run check-node && node scripts/observatory/cli.mjs check",
     "test:observatory": "node --test \"scripts/observatory/test/*.test.mjs\"",
     "check:migrations": "node scripts/check-migrations.mjs",
-    "test:ai-tools": "npm run check-node && npm run build -w backend && node scripts/test-ai-tools.mjs",
-    "test:ai-tool-loop": "npm run check-node && npm run build -w backend && node scripts/test-ai-tool-loop.mjs",
-    "test:ai-edit-proposals": "npm run check-node && npm run build -w backend && node scripts/test-ai-edit-proposals.mjs",
-    "test:ai-edit-transactions": "npm run check-node && npm run build -w backend && node scripts/test-ai-edit-transactions.mjs",
     "package:mac": "./scripts/package-mac"
   },
   "devDependencies": {
