@@ -376,6 +376,8 @@ qt_add_executable(archivist-qt
     src/App/Services/runtime_trace_store.h
     src/App/Services/workspace_state_store.cpp
     src/App/Services/workspace_state_store.h
+    src/App/Services/qml_services.cpp
+    src/App/Services/qml_services.h
     src/App/Services/interface_scale.cpp
     src/App/Services/interface_scale.h
     src/App/Services/live_recorder.cpp
@@ -418,6 +420,7 @@ qt_add_qml_module(archivist-qt
         qml/App/Workbench/WorkbenchShell/ActivityRail/RailButton/RailButton.qml
         qml/App/Workbench/WorkbenchShell/SidePanelResizeHandle/SidePanelResizeHandle.qml
         qml/App/Workbench/WorkbenchShell/ExplorerDock/ExplorerDock.qml
+        qml/App/Workbench/WorkbenchShell/ExplorerDock/ExplorerTree/ExplorerTree.js
         qml/App/Workbench/WorkbenchShell/ExplorerDock/WorkspaceDragSession.qml
         qml/App/Workbench/WorkbenchShell/ExplorerDock/ExplorerItem/ExplorerItem.qml
         qml/App/Workbench/WorkbenchShell/ExplorerDock/SemanticIndexStrip/SemanticIndexStrip.qml
