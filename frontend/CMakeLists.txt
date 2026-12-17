@@ -655,6 +655,11 @@ if(ARCHIVIST_BUILD_TESTS)
     set_target_properties(core-app-profile-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-app-profile-test COMMAND core-app-profile-test)
 
+    qt_add_executable(core-secret-settings-test tests/core_secret_settings_test.cpp)
+    target_link_libraries(core-secret-settings-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-secret-settings-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-secret-settings-test COMMAND core-secret-settings-test)
+
     qt_add_executable(core-edit-file-system-test tests/core_edit_file_system_test.cpp)
     target_link_libraries(core-edit-file-system-test PRIVATE archivist-core Qt6::Test)
     set_target_properties(core-edit-file-system-test PROPERTIES MACOSX_BUNDLE FALSE)
