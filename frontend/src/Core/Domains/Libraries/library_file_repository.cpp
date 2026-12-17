@@ -1,5 +1,7 @@
 #include "library_file_repository.h"
 
+#include <QDir>
+
 #include "Core/Support/core_values.h"
 #include "Core/core_error.h"
 
@@ -154,6 +156,65 @@ std::optional<QVariantMap> fileByRelativePath(CoreDatabase &database, const QStr
             .bind(2, relativePath)
             .one();
     return row ? std::optional<QVariantMap>(mapFile(*row)) : std::nullopt;
+}
+
+QString requestedPath(const QString &relativePath)
+{
+    const QString cleaned = QDir::fromNativeSeparators(QDir::cleanPath(relativePath));
+
+    if (
+        cleaned.isEmpty()
+        || cleaned == QStringLiteral(".")
+        || cleaned == QStringLiteral("..")
+        || cleaned.startsWith(QStringLiteral("../"))
+        || QDir::isAbsolutePath(cleaned)
+    ) {
+        return {};
+    }
+
+    return cleaned;
+}
+
+std::optional<QVariantMap> fileForRequestedPath(CoreDatabase &database, const QString &libraryId, const QString &cleanedPath)
+{
+    if (cleanedPath.isEmpty()) {
+        return std::nullopt;
+    }
+
+    if (auto exact = fileByRelativePath(database, libraryId, cleanedPath)) {
+        return exact;
+    }
+
+    // Rows whose stored path QDir::cleanPath would rewrite. The scanner joins
+    // directory entries with '/', so this is normally empty; it keeps rows
+    // from older catalogs matching exactly as the full-catalog scan did.
+    const QList<QVariantMap> uncleaned =
+        database
+            .prepare(QStringLiteral(
+                         "SELECT %1 FROM library_files WHERE library_id = ? AND ("
+                         "instr(relative_path, '//') > 0 OR instr(relative_path, '/./') > 0 "
+                         "OR instr(relative_path, '/../') > 0 OR instr(relative_path, char(92)) > 0 "
+                         "OR substr(relative_path, 1, 2) = './' OR substr(relative_path, 1, 3) = '../' "
+                         "OR substr(relative_path, -1) = '/' OR substr(relative_path, -2) = '/.' "
+                         "OR substr(relative_path, -3) = '/..' OR relative_path IN ('.', '..')) "
+                         "ORDER BY relative_path COLLATE NOCASE ASC"
+            )
+                         .arg(fileColumns))
+            .bind(1, libraryId)
+            .all();
+
+    for (const QVariantMap &row : uncleaned) {
+        const QVariantMap file = mapFile(row);
+        const QString candidate = QDir::fromNativeSeparators(
+            QDir::cleanPath(file.value(QStringLiteral("relativePath")).toString())
+        );
+
+        if (candidate == cleanedPath) {
+            return file;
+        }
+    }
+
+    return std::nullopt;
 }
 
 QVariantMap updateFileLocation(

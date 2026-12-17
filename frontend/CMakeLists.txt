@@ -744,6 +744,20 @@ if(ARCHIVIST_BUILD_TESTS)
     )
     set_target_properties(core-library-files-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-library-files-test COMMAND core-library-files-test)
+    qt_add_executable(core-library-path-lookup-test tests/core_library_path_lookup_test.cpp)
+    target_link_libraries(core-library-path-lookup-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-library-path-lookup-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-library-path-lookup-test COMMAND core-library-path-lookup-test)
+    qt_add_executable(library-store-preview-path-test
+        tests/library_store_preview_path_test.cpp
+        src/App/Domains/Library/library_store.cpp
+        src/App/Domains/Library/library_store.h
+    )
+    target_include_directories(library-store-preview-path-test PRIVATE src)
+    target_link_libraries(library-store-preview-path-test PRIVATE archivist-core Qt6::Gui Qt6::Test)
+    set_target_properties(library-store-preview-path-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME library-store-preview-path-test COMMAND library-store-preview-path-test)
+    set_tests_properties(library-store-preview-path-test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
     qt_add_executable(core-library-file-operations-test tests/core_library_file_operations_test.cpp)
     target_link_libraries(core-library-file-operations-test PRIVATE archivist-core Qt6::Test)
     set_target_properties(core-library-file-operations-test PROPERTIES MACOSX_BUNDLE FALSE)
