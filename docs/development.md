@@ -37,7 +37,20 @@ Save your work before using the QML watcher. It restarts the app and can reset f
 | Editor and terminal | [Web UI](../frontend/qml/App/Workbench/IdeHost/Web) and [native IDE host](../frontend/src/Core/Domains/Ide) |
 | Database and migrations | [Native database](../frontend/src/Core/Database) and its [migrations](../frontend/src/Core/Database/Migrations/README.md) |
 
-The native core owns the schema; the old server's migrations are frozen at version 24. Preserve existing `backend/data` and `backend/.env` files. The app can use a pre-existing development database there. A fresh checkout normally uses the operating system's app data directory.
+The native core owns the schema; the old server's migrations are frozen at version 24. Preserve existing `backend/data` and `backend/.env` files.
+
+### Which database the app opens
+
+The first match wins ([database_location.h](../frontend/src/Core/Support/database_location.h)):
+
+1. `ARCHIVIST_DB_PATH`, when set.
+2. `archivist.db` inside the test profile, when `ARCHIVIST_PROFILE_DIR` is set. A profile never falls back to your own database.
+3. `backend/data/archivist.db` in this checkout, in a development build, and only if that file already exists. This keeps the database an older setup created there.
+4. `archivist.db` in the operating system's app data folder (`~/Library/Application Support/Archivist/Archivist` on macOS, `~/.local/share/Archivist/Archivist` on Linux, `%APPDATA%\Archivist\Archivist` on Windows). A fresh checkout uses this one.
+
+The app never moves, copies or deletes a database to follow this rule, and never copies keys. When another Archivist database exists that the rule passed over, or `ARCHIVIST_DB_PATH` points outside a test profile, the app log says so at startup. Run `archivist-qt --database-location` (for example `build/frontend-debug/archivist-qt --database-location`, or `…/archivist-qt.app/Contents/MacOS/archivist-qt --database-location` on macOS) to print the choice, the reason and any unused databases, without opening anything.
+
+Settings follow a fixed order too. The OpenAI key comes from `OPENAI_API_KEY` in the environment, then a `.env` file one folder above the database's folder, then the app's saved key. The OpenAI base URL comes from `OPENAI_BASE_URL`, then that `.env` file, then the public API. The local model URL comes from `ARCHIVIST_LOCAL_AI_URL`, then the app's saved URL, then the default. For the checkout database the `.env` file is `backend/.env`; for the other locations it is the folder above the database's folder, which normally has no `.env`. That lookup is older than this rule and is unchanged; `--database-location` shows the file it reads.
 
 ## Check your work
 

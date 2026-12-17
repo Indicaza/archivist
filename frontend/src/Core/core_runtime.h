@@ -76,8 +76,9 @@ public:
     // short transactions itself with CoreDatabase::transaction().
     void run(TaskJob job, QObject *context, WriteCallback done, const char *operation = nullptr);
 
-    // Where archivist.db lives: ARCHIVIST_DB_PATH, then the repository's
-    // backend/data/archivist.db during development, then the user's app data.
+    // Where archivist.db lives: ARCHIVIST_DB_PATH, then a test profile, then
+    // the repository's backend/data/archivist.db during development, then
+    // the user's app data. See DatabaseLocations for the full rule.
     [[nodiscard]] static QString defaultDatabasePath();
 
 signals:
