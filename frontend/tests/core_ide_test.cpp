@@ -15,6 +15,7 @@
 #include <QTcpSocket>
 #include <QSemaphore>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QUrl>
 #include <QtEndian>
 #include <QtTest>
@@ -592,6 +593,58 @@ private slots:
         QVERIFY2(transcript.contains("archivist-42"), transcript.constData());
         QVERIFY2(transcript.contains("\"exit\""), transcript.constData());
     }
+
+#ifndef Q_OS_WIN
+    // M1 4e: what the transport split must keep working on macOS and Linux.
+    void terminalResizesReconnectsInterruptsAndExits()
+    {
+        IdeServer server;
+        QVERIFY(server.start(m_databasePath, m_distribution));
+        const quint16 port = server.port();
+        const QByteArray origin = "http://127.0.0.1:" + QByteArray::number(port);
+        const QByteArray target = "/api/terminals/socket?sessionId=transport&collectionId=" + m_collectionId.toUtf8()
+            + "&libraryId=" + m_libraryId.toUtf8() + "&cols=100&rows=30";
+        QByteArray first;
+        QByteArray second;
+        std::atomic_bool done = false;
+
+        std::thread client([&]() {
+            {
+                TestWebSocket socket;
+                if (socket.open(port, target, origin)) {
+                    first += socket.until([](const QByteArray &all) { return all.contains("\"ready\""); });
+                    socket.send(R"({"type":"resize","cols":91,"rows":17})");
+                    socket.send(R"({"type":"input","data":"stty size; echo marker-$((6*7))\n"})");
+                    first += socket.until([](const QByteArray &all) { return all.contains("marker-42"); });
+                }
+            } // the page closes; the shell keeps running
+
+            TestWebSocket socket;
+            if (socket.open(port, target, origin)) {
+                // Reconnecting replays the scrollback.
+                second += socket.until([](const QByteArray &all) { return all.contains("marker-42"); });
+                // Ctrl+C stops a running command and the shell carries on.
+                socket.send(R"({"type":"input","data":"sleep 30\n"})");
+                QThread::msleep(300);
+                socket.send(R"({"type":"input","data":"\u0003"})");
+                socket.send(R"({"type":"input","data":"echo after-$((1+1))\n"})");
+                second += socket.until([](const QByteArray &all) { return all.contains("after-2"); });
+                socket.send(R"({"type":"input","data":"exit 3\n"})");
+                second += socket.until([](const QByteArray &all) { return all.contains("\"exit\""); });
+            }
+
+            done = true;
+        });
+
+        QTRY_VERIFY_WITH_TIMEOUT(done, 30000);
+        client.join();
+
+        QVERIFY2(first.contains("17 91"), first.constData());
+        QVERIFY2(second.contains("marker-42"), second.constData());
+        QVERIFY2(second.contains("after-2"), second.constData());
+        QVERIFY2(second.contains("\"exitCode\":3"), second.constData());
+    }
+#endif
 
     void bridgesALanguageServer()
     {

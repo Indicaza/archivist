@@ -140,6 +140,7 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Ide/ide_http_error.h
     src/Core/Domains/Ide/web_socket_connection.cpp
     src/Core/Domains/Ide/web_socket_connection.h
+    src/Core/Domains/Ide/terminal_process.h
     src/Core/Domains/Ide/terminal_sessions.cpp
     src/Core/Domains/Ide/terminal_sessions.h
     src/Core/Domains/Ide/language_support.cpp
@@ -291,6 +292,13 @@ endif()
 # The filesystem calls behind AI edit transactions, per platform.
 if(NOT WIN32)
     target_sources(archivist-core PRIVATE src/Core/Domains/AI/edit_file_system_posix.cpp)
+endif()
+
+# The IDE terminal's pseudo-terminal transport, per platform.
+if(WIN32)
+    target_sources(archivist-core PRIVATE src/Core/Domains/Ide/terminal_process_windows.cpp)
+else()
+    target_sources(archivist-core PRIVATE src/Core/Domains/Ide/terminal_process_unix.cpp)
 endif()
 
 # forkpty() for the IDE terminal lives in libutil outside macOS.
