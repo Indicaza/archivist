@@ -13,11 +13,12 @@
 // Steps run in order and the command stops at the first failure. Every
 // step must leave tracked files unchanged; a step that changes them fails.
 // The summary lists skipped steps and skipped tests with their reasons.
-// The full output is written to backend/data/runtime/logs/check-<mode>.log.
+// The full output is written to runtime/logs/check-<mode>.log.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { logsDirectory } from "./runtime-paths.mjs";
 
 const scriptPath = fileURLToPath(import.meta.url);
 let root = path.resolve(path.dirname(scriptPath), "..");
@@ -33,6 +34,7 @@ const scriptTests = [
   "scripts/test-native-config.mjs",
   "scripts/test-native-test.mjs",
   "scripts/test-app-launcher.mjs",
+  "scripts/test-runtime-paths.mjs",
   "scripts/test-check.mjs",
   "scripts/test-smoke.mjs",
   "scripts/test-compile-errors.mjs",
@@ -227,7 +229,7 @@ function main() {
     return options.help ? 0 : 2;
   }
 
-  const logDirectory = path.join(root, "backend", "data", "runtime", "logs");
+  const logDirectory = logsDirectory(root);
   fs.mkdirSync(logDirectory, { recursive: true });
   const reportPath = path.join(logDirectory, `check-${options.mode}.log`);
   const report = fs.openSync(reportPath, "w");

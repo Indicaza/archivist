@@ -18,6 +18,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { appExecutableCandidates, resolveAppExecutable } from "./app-launcher.mjs";
+import { logsDirectory } from "./runtime-paths.mjs";
 
 const scriptPath = fileURLToPath(import.meta.url);
 const defaultRoot = path.resolve(path.dirname(scriptPath), "..");
@@ -510,7 +511,7 @@ export async function runSmoke({
   leftoverGraceMs = 5000,
   profileBase = os.tmpdir(),
   watched = developerProfilePaths({ root }),
-  logDir = path.join(root, "backend", "data", "runtime", "logs"),
+  logDir = logsDirectory(root),
   label = "smoke",
   terminal = true,
 } = {}) {

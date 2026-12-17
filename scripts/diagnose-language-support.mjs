@@ -5,17 +5,13 @@ import path from "node:path";
 import process from "node:process";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { legacyRuntimeDirectory, logsDirectory } from "./runtime-paths.mjs";
 
 const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = path.resolve(scriptDirectory, "..");
-const backendLog = path.join(
-  repositoryRoot,
-  "backend/data/runtime/logs/backend.log",
-);
-const frontendLog = path.join(
-  repositoryRoot,
-  "backend/data/runtime/logs/frontend.log",
-);
+// The old server's log, if an older checkout left one.
+const backendLog = path.join(legacyRuntimeDirectory(repositoryRoot), "logs", "backend.log");
+const frontendLog = path.join(logsDirectory(repositoryRoot), "frontend.log");
 
 function parsedArguments() {
   const args = process.argv.slice(2);

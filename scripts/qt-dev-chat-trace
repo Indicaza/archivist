@@ -3,7 +3,9 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 FOLLOW=false
-TRACE_LOG="$ROOT/backend/data/runtime/logs/runtime-trace.jsonl"
+# shellcheck source=scripts/runtime-paths.sh
+source "$ROOT/scripts/runtime-paths.sh"
+TRACE_LOG="$LOG_DIR/runtime-trace.jsonl"
 
 mkdir -p "$(dirname "$TRACE_LOG")"
 export ARCHIVIST_CHAT_TRACE=1

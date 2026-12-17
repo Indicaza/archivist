@@ -31,6 +31,22 @@ QString cacheLocation()
                     : QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
 }
 
+QString runtimeLocation()
+{
+    const QString explicitDirectory = qEnvironmentVariable("ARCHIVIST_RUNTIME_DIR").trimmed();
+    if (!explicitDirectory.isEmpty()) {
+        return QDir::cleanPath(QDir(explicitDirectory).absolutePath());
+    }
+    if (active()) {
+        return QDir(directory()).filePath(QStringLiteral("runtime"));
+    }
+#ifdef ARCHIVIST_REPOSITORY_ROOT
+    return QDir(QStringLiteral(ARCHIVIST_REPOSITORY_ROOT)).filePath(QStringLiteral("runtime"));
+#else
+    return QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).filePath(QStringLiteral("runtime"));
+#endif
+}
+
 bool isolateSettings()
 {
     if (!active()) {

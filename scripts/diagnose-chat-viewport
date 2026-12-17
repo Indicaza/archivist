@@ -2,7 +2,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-LOG_DIR="$ROOT/backend/data/runtime/logs"
+# shellcheck source=scripts/runtime-paths.sh
+source "$ROOT/scripts/runtime-paths.sh"
 TRACE_LOG="${ARCHIVIST_CHAT_TRACE_FILE:-$LOG_DIR/runtime-trace.jsonl}"
 FRONTEND_LOG="${ARCHIVIST_FRONTEND_LOG_FILE:-$LOG_DIR/frontend.log}"
 REPORT="${ARCHIVIST_CHAT_REPORT_FILE:-$LOG_DIR/chat-viewport-diagnostic.txt}"

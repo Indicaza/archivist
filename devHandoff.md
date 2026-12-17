@@ -81,7 +81,7 @@ Before inventing a diagnostic or audit:
 4. Add a reusable script when the same workflow is likely to recur.
 5. Document the new helper in this file.
 
-Avoid giant terminal blocks that flood or truncate output. Context bundles belong at the repository root. Verification scripts should write bounded reports under `backend/data/runtime/logs/`.
+Avoid giant terminal blocks that flood or truncate output. Context bundles belong at the repository root. Verification scripts should write bounded reports under `runtime/logs/`.
 
 For Chat viewport bugs, use the trace harness instead of debugging by feel:
 
@@ -90,7 +90,7 @@ npm run dev:chat-trace
 npm run diagnose:chat-viewport
 ```
 
-Reproduce one bug between those commands, then upload `backend/data/runtime/logs/chat-viewport-diagnostic.txt`. Isolation modes are available only when evidence calls for them:
+Reproduce one bug between those commands, then upload `runtime/logs/chat-viewport-diagnostic.txt`. Isolation modes are available only when evidence calls for them:
 
 ```text
 --chat-no-history
@@ -625,7 +625,7 @@ Existing automated checks:
 npm run check:pre-pr
 ```
 
-The verifier runs the IDE, typography, script, Observatory, Chat workspace, gravity-well and migration checks, then the native build, the native tests and the desktop smoke, and diff hygiene. It no longer builds the old backend: its AI, Chat Agent and Collection tests now live in the native tests (see `docs/legacy-test-map.md`). It stops at the first failure and writes the complete output to `backend/data/runtime/logs/pre-pr.log`.
+The verifier runs the IDE, typography, script, Observatory, Chat workspace, gravity-well and migration checks, then the native build, the native tests and the desktop smoke, and diff hygiene. It no longer builds the old backend: its AI, Chat Agent and Collection tests now live in the native tests (see `docs/legacy-test-map.md`). It stops at the first failure and writes the complete output to `runtime/logs/pre-pr.log`.
 
 The Library-index check builds its own Library in a temporary folder and never reads your database or needs a running backend. It runs the native scan, index and search fixtures (see `docs/legacy-test-map.md`):
 
