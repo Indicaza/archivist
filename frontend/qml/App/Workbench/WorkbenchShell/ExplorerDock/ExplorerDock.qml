@@ -3036,7 +3036,6 @@ Rectangle {
                             width: parent.width
                             text: root.libraryFlowError.length > 0
                                 ? root.libraryFlowError
-                                    + "\n\nRun npm run dev:backend if the local API is offline."
                                 : LibraryStore.creatingLibrary
                                     ? "Adding Library…"
                                     : LibraryStore.loadingLibraries
