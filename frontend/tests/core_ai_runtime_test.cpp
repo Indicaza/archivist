@@ -979,8 +979,16 @@ private slots:
         const quint16 deadPort = closed.serverPort();
         closed.close();
         qputenv("ARCHIVIST_LOCAL_AI_URL", QStringLiteral("http://127.0.0.1:%1/v1").arg(deadPort).toUtf8());
+        QElapsedTimer refusedAfter;
+        refusedAfter.start();
         settings.refreshModels(QStringLiteral("local"));
-        QTRY_VERIFY_WITH_TIMEOUT(!settings.busy(), 10000);
+        // Waits past the limit only to say how long a refusal took when it
+        // is too slow; the limit itself is unchanged.
+        QTRY_VERIFY_WITH_TIMEOUT(!settings.busy(), 60000);
+        QVERIFY2(refusedAfter.elapsed() < 10000,
+                 qPrintable(QStringLiteral("the missing server was reported after %1 ms: %2")
+                                .arg(refusedAfter.elapsed())
+                                .arg(settings.errorMessage())));
         QVERIFY(settings.errorMessage().contains(QStringLiteral("No model server answered")));
         QCOMPARE(settings.models(QStringLiteral("local")).size(), 2);
         QCOMPARE(settings.health(QStringLiteral("local")).value(QStringLiteral("status")).toString(), QStringLiteral("unavailable"));
