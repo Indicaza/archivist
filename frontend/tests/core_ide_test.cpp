@@ -22,6 +22,7 @@
 #include <QtEndian>
 #include <QtTest>
 #include <atomic>
+#include <cstdlib>
 #include <vector>
 #include <thread>
 
@@ -236,6 +237,17 @@ private:
     static constexpr auto exe = "";
 #endif
 
+    // qputenv takes bytes in the ANSI code page on Windows, which can't hold
+    // every path ("tool bin ü"); set the wide environment there instead.
+    static void setEnvironment(const char *name, const QString &value)
+    {
+#ifdef Q_OS_WIN
+        _wputenv_s(QString::fromLatin1(name).toStdWString().c_str(), value.toStdWString().c_str());
+#else
+        qputenv(name, QFile::encodeName(value));
+#endif
+    }
+
     // Copies the echo server to `path` as an executable.
     static bool installEcho(const QString &path)
     {
@@ -285,11 +297,13 @@ private:
         "$s=$Host.UI.RawUI.WindowSize; Write-Output \"$($s.Height) $($s.Width) marker-$(6*7)\"";
     static constexpr auto longCommand = "Start-Sleep -Seconds 30";
     static constexpr auto afterInterrupt = "Write-Output \"after-$(1+1)\"";
+    static bool promptShown(const QByteArray &output) { return output.contains("> "); }
 #else
     static constexpr auto answer42 = "echo archivist-$((40+2))";
     static constexpr auto sizeAndMarker = "stty size; echo marker-$((6*7))";
     static constexpr auto longCommand = "sleep 30";
     static constexpr auto afterInterrupt = "echo after-$((1+1))";
+    static bool promptShown(const QByteArray &output) { return output.contains("$ ") || output.contains("# "); }
 #endif
 
     QString m_collectionId = QStringLiteral("11111111-2222-4333-8444-555555555555");
@@ -341,7 +355,7 @@ private slots:
         QDir().mkpath(m_toolBin);
         m_marksman = m_toolBin + QStringLiteral("/marksman") + QLatin1String(exe);
         QVERIFY(installEcho(m_marksman));
-        qputenv("PATH", (QDir::toNativeSeparators(m_toolBin) + QDir::listSeparator() + qEnvironmentVariable("PATH")).toUtf8());
+        setEnvironment("PATH", QDir::toNativeSeparators(m_toolBin) + QDir::listSeparator() + qEnvironmentVariable("PATH"));
 #ifndef Q_OS_WIN
         qputenv("SHELL", "/bin/bash");
 #endif
@@ -494,8 +508,13 @@ private slots:
         QVERIFY(server.observatoryAgentAccess());
         QFile accessFile(IdeServer::agentAccessFile());
         QVERIFY(accessFile.exists());
+#ifndef Q_OS_WIN
+        // Windows has no group or other bits: QFile reports them as the
+        // owner's. There the file is private through the per-user profile
+        // folder it lives in.
         QCOMPARE(accessFile.permissions() & (QFileDevice::ReadGroup | QFileDevice::ReadOther | QFileDevice::WriteGroup | QFileDevice::WriteOther),
                  QFileDevice::Permissions());
+#endif
         QVERIFY(accessFile.open(QIODevice::ReadOnly));
         const QJsonObject access = QJsonDocument::fromJson(accessFile.readAll()).object();
         accessFile.close();
@@ -718,8 +737,12 @@ private slots:
                 second += socket.until([](const QByteArray &all) { return all.contains("marker-42"); });
                 // Ctrl+C stops a running command and the shell carries on.
                 socket.send(typed(QString::fromLatin1(longCommand)));
+                second += socket.until([](const QByteArray &all) { return all.contains("30"); });
                 QThread::msleep(300);
                 socket.send(R"({"type":"input","data":"\u0003"})");
+                // Type the next line once the prompt is back, as a person
+                // does: Windows drops console input typed during Ctrl+C.
+                second += socket.until(promptShown);
                 socket.send(typed(QString::fromLatin1(afterInterrupt)));
                 second += socket.until([](const QByteArray &all) { return all.contains("after-2"); });
                 socket.send(typed(QStringLiteral("exit 3")));
