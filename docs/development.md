@@ -30,6 +30,8 @@ Save your work before using the QML watcher. It restarts the app and can reset f
 
 ## Where to make a change
 
+[ARCHITECTURE.md](ARCHITECTURE.md) has the layers, the main behaviour paths with their tests, storage ownership and a glossary. In short:
+
 | If you're changing… | Start here |
 | --- | --- |
 | Startup and connections between services | [main.cpp](../frontend/src/main.cpp) |
