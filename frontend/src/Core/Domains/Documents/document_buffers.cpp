@@ -173,6 +173,13 @@ bool DocumentBuffers::reloadFromDisk(const QString &documentId, const QString &t
 
     if (it->dirty()) {
         it->diskChanged = text != it->savedText;
+        // Same content, new modification time (touched, checked out again,
+        // rewritten unchanged): nothing outside would be overwritten, so the
+        // edits may save over it. Without this the save was refused as
+        // "changed on disk" with no choice offered (M1 9e).
+        if (!it->diskChanged) {
+            it->diskModifiedAt = modifiedAt;
+        }
         return false;
     }
 
