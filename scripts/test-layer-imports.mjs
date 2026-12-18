@@ -1,12 +1,12 @@
-// Layering check for the native code (M1 10a). See docs/ownership.md.
+// Layering check for the native code (M1 10a). See docs/ARCHITECTURE.md.
 //
 // 1. Core must not depend on the app layer: no file under frontend/src/Core
 //    may include App/ headers or Qt Quick / QML headers.
 // 2. Include loops between Core domains are recorded below. A new loop, or
 //    a recorded loop that grows, fails; a loop that disappears is reported
-//    so the list (and docs/ownership.md) can shrink.
+//    so the list (and docs/ARCHITECTURE.md) can shrink.
 //
-// 3. Every path docs/ownership.md names must exist.
+// 3. Every path docs/ARCHITECTURE.md names must exist.
 //
 // `--root <dir>` checks another tree; the self-test uses it.
 import assert from "node:assert/strict";
@@ -143,14 +143,14 @@ function selfTest() {
   }
 }
 
-// Every repository path docs/ownership.md names must exist.
+// Every repository path docs/ARCHITECTURE.md names must exist.
 function missingMapPaths() {
-  const doc = fs.readFileSync(path.join(repoRoot, "docs/ownership.md"), "utf8");
+  const doc = fs.readFileSync(path.join(repoRoot, "docs/ARCHITECTURE.md"), "utf8");
   const paths = [...doc.matchAll(/`((?:frontend|scripts|docs)\/[^`\s<]+)`/g)].map((match) => match[1]);
-  assert.ok(paths.length > 20, "docs/ownership.md should name its entry points");
+  assert.ok(paths.length > 20, "docs/ARCHITECTURE.md should name its entry points");
   return [...new Set(paths)]
     .filter((relative) => !fs.existsSync(path.join(repoRoot, relative)))
-    .map((relative) => `docs/ownership.md names ${relative}, which does not exist. Update the map.`);
+    .map((relative) => `docs/ARCHITECTURE.md names ${relative}, which does not exist. Update the map.`);
 }
 
 function main() {
@@ -162,14 +162,14 @@ function main() {
   const problems = [...result.violations];
   if (rootArg < 0) problems.push(...missingMapPaths());
   for (const loop of result.newLoops) {
-    problems.push(`New include loop between Core domains: ${loop.join(" ↔ ")}. Break it, or record it in knownLoops and docs/ownership.md if it is deliberate.`);
+    problems.push(`New include loop between Core domains: ${loop.join(" ↔ ")}. Break it, or record it in knownLoops and docs/ARCHITECTURE.md if it is deliberate.`);
   }
   if (problems.length > 0) {
     console.error(problems.join("\n"));
     process.exit(1);
   }
   for (const loop of result.goneLoops) {
-    console.log(`Note: the ${loop.join(" ↔ ")} loop is gone. Remove it from knownLoops and docs/ownership.md.`);
+    console.log(`Note: the ${loop.join(" ↔ ")} loop is gone. Remove it from knownLoops and docs/ARCHITECTURE.md.`);
   }
   console.log(`Layer imports OK (${result.graph.size} Core domains include other domains; ${result.loops.length} recorded loops).`);
 }
