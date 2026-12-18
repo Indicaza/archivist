@@ -10,6 +10,7 @@
 //
 // `--root <dir>` checks another tree; the self-test uses it.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -143,14 +144,23 @@ function selfTest() {
   }
 }
 
-// Every repository path docs/ARCHITECTURE.md names must exist.
+// Every repository path docs/ARCHITECTURE.md names must be in Git, or be a
+// generated output Git ignores (the editor bundle, for one). Checking the
+// working tree instead let a local build output pass here and fail on a
+// fresh CI checkout.
+function inGitOrIgnored(relative) {
+  const tracked = spawnSync("git", ["ls-files", "--", relative], { cwd: repoRoot, encoding: "utf8" });
+  if (tracked.status === 0 && tracked.stdout.trim().length > 0) return true;
+  return spawnSync("git", ["check-ignore", "-q", "--no-index", "--", relative], { cwd: repoRoot }).status === 0;
+}
+
 function missingMapPaths() {
   const doc = fs.readFileSync(path.join(repoRoot, "docs/ARCHITECTURE.md"), "utf8");
   const paths = [...doc.matchAll(/`((?:frontend|scripts|docs)\/[^`\s<*]+)`/g)].map((match) => match[1]);
   assert.ok(paths.length > 20, "docs/ARCHITECTURE.md should name its entry points");
   return [...new Set(paths)]
-    .filter((relative) => !fs.existsSync(path.join(repoRoot, relative)))
-    .map((relative) => `docs/ARCHITECTURE.md names ${relative}, which does not exist. Update the map.`);
+    .filter((relative) => !inGitOrIgnored(relative))
+    .map((relative) => `docs/ARCHITECTURE.md names ${relative}, which is not in Git. Update the map.`);
 }
 
 function main() {
