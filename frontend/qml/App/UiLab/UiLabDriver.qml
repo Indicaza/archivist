@@ -36,9 +36,6 @@ Item {
     property var layoutMark: null
     // Where a pressTab drag left the pointer.
     property point pointer: Qt.point(0, 0)
-    // ARCHIVIST_LEGACY_WORKSPACE: the old single workspace, no docking.
-    readonly property bool legacyWorkspace: typeof ArchivistDiagnostics !== "undefined"
-        && Boolean(ArchivistDiagnostics.legacyWorkspace)
     property var actions: []
     property var report: ({})
     property double runStart: 0
@@ -125,9 +122,6 @@ Item {
 
     function ready() {
         var ws = workspace()
-        if (legacyWorkspace) {
-            return window && window.visible && ws && UiLab.lastFrameMs() >= 0
-        }
         return window && window.visible && ws && typeof ws.minimizeView === "function"
             && String(Docking.primarySurfaceId || "").length > 0
             && UiLab.lastFrameMs() >= 0
@@ -139,9 +133,9 @@ Item {
         var missing = []
         if (!window || !window.visible)
             missing.push("window not visible")
-        if (!ws || (!legacyWorkspace && typeof ws.minimizeView !== "function"))
+        if (!ws || typeof ws.minimizeView !== "function")
             missing.push("workspace not loaded")
-        if (!legacyWorkspace && String(Docking.primarySurfaceId || "").length === 0)
+        if (String(Docking.primarySurfaceId || "").length === 0)
             missing.push("no primary surface")
         if (UiLab.lastFrameMs() < 0)
             missing.push("no frame drawn")
@@ -263,10 +257,6 @@ Item {
             LibraryStore.previewFilePathFromLibrary(seededLibrary, String(step.path))
             return { ok: true, method: "store-call" }
         }
-        case "closeFilePreview":
-            // What closing the preview does in the legacy workspace.
-            LibraryStore.clearFilePreview()
-            return { ok: true, method: "store-call" }
         case "pressTab": {
             // Presses a view's tab and drags it `dx`, `dy` without letting go.
             var tab = UiLab.findShownItem("dock.tab", "viewId", viewId(step.key))
@@ -493,7 +483,8 @@ Item {
                     && String(CollectionStore.selectedCollectionId) === String(UiLab.seedStatus().collectionId || "")) === (want === true)
                 break
             case "workspaceMode":
-                ok = (legacyWorkspace ? "legacy" : "dock") === String(want)
+                // Only the docking workspace remains (M1 8f retired the other).
+                ok = String(want) === "dock"
                 break
             case "chatSurfaceShown": {
                 var surface = UiLab.findItem("workspace.chatSurface")
