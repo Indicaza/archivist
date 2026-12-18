@@ -376,6 +376,8 @@ qt_add_executable(archivist-qt
     src/App/Services/runtime_trace_store.h
     src/App/Services/workspace_state_store.cpp
     src/App/Services/workspace_state_store.h
+    src/App/Services/qml_services.cpp
+    src/App/Services/qml_services.h
     src/App/Services/interface_scale.cpp
     src/App/Services/interface_scale.h
     src/App/Services/live_recorder.cpp
@@ -418,6 +420,7 @@ qt_add_qml_module(archivist-qt
         qml/App/Workbench/WorkbenchShell/ActivityRail/RailButton/RailButton.qml
         qml/App/Workbench/WorkbenchShell/SidePanelResizeHandle/SidePanelResizeHandle.qml
         qml/App/Workbench/WorkbenchShell/ExplorerDock/ExplorerDock.qml
+        qml/App/Workbench/WorkbenchShell/ExplorerDock/ExplorerTree/ExplorerTree.js
         qml/App/Workbench/WorkbenchShell/ExplorerDock/WorkspaceDragSession.qml
         qml/App/Workbench/WorkbenchShell/ExplorerDock/ExplorerItem/ExplorerItem.qml
         qml/App/Workbench/WorkbenchShell/ExplorerDock/SemanticIndexStrip/SemanticIndexStrip.qml
@@ -822,6 +825,35 @@ if(ARCHIVIST_BUILD_TESTS)
     target_link_libraries(core-ai-runtime-test PRIVATE archivist-core Qt6::Network Qt6::Test)
     set_target_properties(core-ai-runtime-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-ai-runtime-test COMMAND core-ai-runtime-test)
+
+    # Editor saves land in their own Library or worktree (M1 9e).
+    qt_add_executable(document-saves-test
+        tests/document_saves_test.cpp
+        src/App/Domains/Documents/document_store.cpp
+        src/App/Domains/Documents/document_store.h
+        src/App/Domains/Library/library_store.cpp
+        src/App/Domains/Library/library_store.h
+    )
+    target_include_directories(document-saves-test PRIVATE src)
+    target_link_libraries(document-saves-test PRIVATE archivist-core Qt6::Gui Qt6::Test)
+    set_target_properties(document-saves-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME document-saves-test COMMAND document-saves-test)
+    set_tests_properties(document-saves-test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+
+    # ChatStore over the real core and AI runtime with a fake provider (M1 9d).
+    qt_add_executable(chat-store-runs-test
+        tests/chat_store_runs_test.cpp
+        tests/support/fake_openai.h
+        src/App/Domains/Chat/chat_store.cpp
+        src/App/Domains/Chat/chat_store.h
+        src/App/Domains/Chat/chat_message_model.cpp
+        src/App/Domains/Chat/chat_message_model.h
+    )
+    target_include_directories(chat-store-runs-test PRIVATE src)
+    target_link_libraries(chat-store-runs-test PRIVATE archivist-core Qt6::Network Qt6::Test)
+    set_target_properties(chat-store-runs-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME chat-store-runs-test COMMAND chat-store-runs-test)
+    set_tests_properties(chat-store-runs-test PROPERTIES TIMEOUT 120)
 
     qt_add_executable(core-code-themes-test tests/core_code_themes_test.cpp)
     target_link_libraries(core-code-themes-test PRIVATE archivist-core Qt6::Test)
