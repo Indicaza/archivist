@@ -55,6 +55,7 @@ const scriptTests = [
   "scripts/test-ide-instance.mjs",
   "scripts/test-contributor-guides.mjs",
   "scripts/test-layer-imports.mjs",
+  "scripts/test-readme.mjs",
   "scripts/test-retrieval-boundary.mjs",
   "scripts/test-doc-commands.mjs",
   "scripts/test-explorer-tree.mjs",

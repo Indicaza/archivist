@@ -15,9 +15,19 @@ The goal is simple. You should be able to put a project down for a month and pic
 - **Build a project wiki.** Background librarians suggest updates, flag conflicting claims, and point out stale sources. You decide what goes into the wiki.
 - **Work beside the conversation.** Edit code, run a terminal, and arrange files and chats side by side.
 
-## Run it on macOS
+## Where it runs
 
-Archivist is in active development. macOS is the current desktop target. Native tests also run on Linux. Linux and Windows desktop support is planned.
+Archivist is in active development, and there is no packaged release yet: you build it from source.
+
+| | Status |
+| --- | --- |
+| macOS (Apple silicon) | Used day to day. Builds, native tests and the desktop smoke check pass in CI |
+| Ubuntu 24.04 | Builds, native tests and the smoke check pass in CI under Xvfb. Not yet tried on a physical desktop |
+| Windows 11 | Builds and native tests pass in CI. The smoke check still fails there, and nobody has run it on a Windows desktop yet |
+
+[Platforms](docs/platforms.md) has the details and what each system needs.
+
+## Run it on macOS
 
 You'll need Git, Xcode Command Line Tools, [Homebrew](https://brew.sh/), and [Node.js 24](https://nodejs.org/) with npm 10 or newer.
 
@@ -26,10 +36,20 @@ brew install qt cmake ninja
 git clone https://github.com/Indicaza/archivist.git
 cd archivist
 npm ci
+npm run doctor
 npm run dev
 ```
 
-The first launch builds the editor and desktop app. Keep the terminal open while you work. Press **Ctrl+C** there to stop Archivist.
+`npm run doctor` is read-only: it names anything missing and how to fix it. The first `npm run dev` builds the editor and desktop app. Keep the terminal open while you work, and press **Ctrl+C** there to stop Archivist. On Ubuntu or Windows, follow the [quick start](docs/development.md#quick-start) for your system.
+
+To check a change, run the fast checks and the native tests:
+
+```sh
+npm run check:fast
+npm run test:native
+```
+
+If something goes wrong, see [Troubleshooting](docs/development.md#troubleshooting).
 
 ## Try it with a project
 
@@ -47,4 +67,10 @@ Your files stay on disk. AI chat sends your request and selected context to Open
 - **SQLite and FTS5** for local project data and full-text search.
 - **Monaco and xterm.js** for the editor and terminal, bundled with TypeScript and Vite.
 
-[Development guide](docs/development.md) · [Contributing](CONTRIBUTING.md) · [How search works](frontend/src/Core/Domains/Retrieval/RETRIEVAL.md) · [Living Wiki](frontend/src/Core/Domains/Knowledge/KNOWLEDGE.md)
+## Learn more
+
+- [Development guide](docs/development.md): commands, isolated profiles and troubleshooting.
+- [Architecture](docs/ARCHITECTURE.md): the layers, the domains and where each behaviour lives.
+- [Contributing](CONTRIBUTING.md): how to make a change and what a pull request records.
+- [Agent guide](AGENTS.md): the rules coding agents follow in this repository.
+- [How search works](frontend/src/Core/Domains/Retrieval/RETRIEVAL.md) and the [Living Wiki](frontend/src/Core/Domains/Knowledge/KNOWLEDGE.md).
