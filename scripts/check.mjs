@@ -25,6 +25,22 @@ let root = path.resolve(path.dirname(scriptPath), "..");
 const node = process.execPath;
 const npm = process.platform === "win32" ? "npm.cmd" : "npm";
 
+// Each "not ok" line in TAP output, with the error message under it.
+function failureLines(output, limit = 20) {
+  const lines = output.split("\n");
+  const found = [];
+  lines.forEach((line, index) => {
+    if (!/^\s*not ok \d+ - /.test(line)) return;
+    const window = lines.slice(index + 1, index + 40);
+    const at = window.findIndex((next) => /^\s*error: /.test(next));
+    // A multi-line error is a YAML block ("error: |-") with the text below.
+    let message = at < 0 ? "" : window[at].trim().replace(/^error:\s*/, "");
+    if (/^[|>]-?$/.test(message)) message = (window.slice(at + 1).find((next) => next.trim()) ?? "").trim();
+    found.push(message ? `${line.trim()}\n    ${message}` : line.trim());
+  });
+  return found.slice(0, limit).join("\n");
+}
+
 const scriptTests = [
   "scripts/test-vendor-icons.mjs",
   "scripts/test-build-ide.mjs",
@@ -308,6 +324,10 @@ function main() {
       }
       const tail = result.output.trimEnd().split("\n").slice(-30).join("\n");
       if (tail && !options.follow) {
+        // TAP puts a failure's name and its assertion far above the summary,
+        // so a CI log with only the tail can't say which test failed.
+        const failures = failureLines(result.output);
+        if (failures) console.log(`\nFailed tests:\n${failures}`);
         console.log(`\nLast output lines:\n${tail}`);
       }
       console.log(`\nFull report: ${relativeReport}`);

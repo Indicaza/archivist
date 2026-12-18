@@ -64,6 +64,26 @@ describe("check runner", () => {
     assert.equal(fs.existsSync(marker(root)), false, "later steps did not run");
   });
 
+  test("a failing test is named even when it scrolled out of the tail", () => {
+    const root = makeRepo();
+    fs.writeFileSync(path.join(root, "early.test.mjs"), [
+      "import assert from 'node:assert/strict';",
+      "import { test } from 'node:test';",
+      "test('the early one', () => { assert.equal(1, 2, 'one is not two'); });",
+    ].join("\n"));
+    fs.writeFileSync(path.join(root, "late.test.mjs"), [
+      "import { test } from 'node:test';",
+      "for (let i = 0; i < 20; i += 1) test(`later ${i}`, () => {});",
+    ].join("\n"));
+    const result = runCheck(root, [
+      { name: "Tests", commands: [["node", "--test", "--test-concurrency=1", "--test-reporter=tap", "early.test.mjs", "late.test.mjs"]] },
+    ]);
+    assert.equal(result.status, 1, result.output);
+    const tail = result.output.slice(result.output.indexOf("Last output lines:"));
+    assert.doesNotMatch(tail, /the early one/, "the failure is outside the tail");
+    assert.match(result.output, /Failed tests:\n\s*not ok \d+ - .*\n.*one is not two/);
+  });
+
   test("a step that changes tracked files fails even if it exits 0", () => {
     const root = makeRepo();
     const result = runCheck(root, [
