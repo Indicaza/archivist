@@ -47,4 +47,4 @@ Your files stay on disk. AI chat sends your request and selected context to Open
 - **SQLite and FTS5** for local project data and full-text search.
 - **Monaco and xterm.js** for the editor and terminal, bundled with TypeScript and Vite.
 
-[Development guide](docs/development.md) · [How search works](frontend/src/Core/Domains/Retrieval/RETRIEVAL.md) · [Living Wiki](frontend/src/Core/Domains/Knowledge/KNOWLEDGE.md)
+[Development guide](docs/development.md) · [Contributing](CONTRIBUTING.md) · [How search works](frontend/src/Core/Domains/Retrieval/RETRIEVAL.md) · [Living Wiki](frontend/src/Core/Domains/Knowledge/KNOWLEDGE.md)
