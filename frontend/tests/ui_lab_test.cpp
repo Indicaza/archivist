@@ -1,6 +1,6 @@
 #include "App/Services/live_recorder.h"
 #include "App/Services/ui_lab.h"
-#include "Core/Domains/AI/library_retrieval.h"
+#include "Core/Domains/Retrieval/library_retrieval.h"
 
 #include "Core/Domains/Observatory/live_events.h"
 #include "Core/Domains/Chats/chat_repository.h"

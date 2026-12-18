@@ -23,15 +23,11 @@ Rectangle {
         color: root.theme.topbarBorder
     }
 
-    readonly property bool dockingEnabled: !(typeof ArchivistDiagnostics !== "undefined"
-        && Boolean(ArchivistDiagnostics.legacyWorkspace))
-
     // The layout switcher sits in the middle of the bar.
     Button {
         id: layoutButton
 
         anchors.centerIn: parent
-        visible: root.dockingEnabled
         height: 28
         leftPadding: 10
         rightPadding: 8
@@ -93,7 +89,6 @@ Rectangle {
     }
 
     Shortcut {
-        enabled: root.dockingEnabled
         sequence: "Ctrl+Alt+L"
         context: Qt.ApplicationShortcut
         onActivated: layoutPicker.opened ? layoutPicker.close() : layoutPicker.open()

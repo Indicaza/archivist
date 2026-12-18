@@ -33,6 +33,29 @@ ai_tools.cpp (executor) ──► ai_tools_definition.h ◄── ai_tools_catal
 Each family depends on `ai_tools_input.h` for parsing and schemas. The
 executor and the catalog depend on no family's domain.
 
+## Edit proposals and transactions
+
+The mutation tools (`create_file`, `patch_file`, `create_directory`, `rename_file`, `move_file`) only propose. `edit_proposals` and `edit_transactions` apply what a person approves. The rules:
+
+```text
+mutation tools run with executionMode=proposal and never write during the model turn
+a person approves before any file changes
+every path is Library-relative and stays inside the Library root
+symlink sources are rejected, not followed
+patch, rename and move proposals record exact SHA-256 preconditions
+partial approval permanently rejects the unselected operations in that proposal
+a stale batch fails before its first write
+a failure or stale state mid-run rolls back the operations already done
+a failed rollback is kept as a failed transaction, never hidden
+only the latest completed transaction in a Library can be undone
+undo checks Archivist's recorded post-state before reversing anything
+directories Archivist created are removed by undo only while still empty
+a warning while syncing after the write does not mark the transaction failed
+there is no delete-file or arbitrary-shell operation, on purpose
+```
+
+After an applied edit or an undo, `ChatStore` reports it and the Library's catalog, text index, directories and Git status refresh.
+
 ## Adding a tool
 
 1. Pick the family it belongs to (or add one: declare `QList<Definition>

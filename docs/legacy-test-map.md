@@ -7,7 +7,7 @@ its number and names the test that closed it. A behaviour the
 native app no longer has is listed as "not retained" (N1, N2, …), with the
 reason.
 
-`node --test scripts/test-legacy-test-map.mjs` (part of `npm run check`) keeps this file honest: every
+`node --test scripts/test-legacy-test-map.mjs` (part of `npm run check:fast`) keeps this file honest: every
 `file::function` named here must exist in `frontend/tests`, and every gap and
 "not retained" number must be unique.
 
@@ -31,11 +31,11 @@ Native test files are in `frontend/tests`, run by `npm run test:native`
 | `dev:backend` | Started the Express server | `ExplorerDock.qml` (a hint in an error message), `scripts/qt-stop` (a process-name pattern) | Remove in 7c together with both mentions |
 
 None of these scripts is called by CI (`.github/workflows`), by
-`npm run check`, or by any package outside this repository. The only callers
+`npm run check:fast`, or by any package outside this repository. The only callers
 are the documentation and the two mentions of `dev:backend` above.
 
 `scripts/test-chat-workspace.mjs` is not one of the 11: it loads the QML
-JavaScript in a VM, needs no server, runs in `npm run check`, and stays.
+JavaScript in a VM, needs no server, runs in `npm run check:fast`, and stays.
 
 ## Chat Agent rosters (`test-chat-agent-rosters.mjs`)
 

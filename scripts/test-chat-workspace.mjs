@@ -11,11 +11,7 @@ const policyPath = path.join(
   root,
   "frontend/qml/App/Workbench/Workspace/ChatViewportPolicy.js",
 );
-const workspacePath = path.join(
-  root,
-  "frontend/qml/App/Workbench/Workspace/Workspace.qml",
-);
-// The transcript and its scrolling rules live in ChatSurface; Workspace hosts it.
+// The transcript and its scrolling rules live in ChatSurface; the dock hosts it.
 const chatSurfacePath = path.join(
   root,
   "frontend/qml/App/Workbench/Workspace/ChatSurface/ChatSurface.qml",
@@ -321,7 +317,6 @@ assert.equal(
   "Dragging, wheel movement, or flicking must not start a history prepend.",
 );
 
-const workspaceHost = read(workspacePath);
 const workspace = read(chatSurfacePath);
 const message = read(messagePath);
 const activityRow = read(activityRowPath);
@@ -332,16 +327,6 @@ const runtimeTraceSource = read(runtimeTraceSourcePath);
 const diagnoseChatViewport = read(diagnoseChatViewportPath);
 
 assert.match(workspace, /import "\.\.\/ChatViewportPolicy\.js" as ChatViewportPolicy/);
-assert.match(
-  workspaceHost,
-  /ChatSurface \{[\s\S]*topInset:\s*workspaceHeader\.height[\s\S]*covered:\s*root\.fileSurfaceActive/,
-  "Workspace must host the chat through ChatSurface, below its header and hidden behind files.",
-);
-assert.doesNotMatch(
-  workspaceHost,
-  /ListView \{|id:\s*transcript|ChatViewportPolicy/,
-  "The transcript and its viewport rules belong to ChatSurface, not Workspace.",
-);
 assert.match(cmake, /qml\/App\/Workbench\/Workspace\/ChatSurface\/ChatSurface\.qml/);
 const dockWorkspace = read(
   path.join(root, "frontend/qml/App/Workbench/Dock/DockWorkspace.qml"),
@@ -356,11 +341,12 @@ assert.doesNotMatch(
   /^\s*Workspace \{/m,
   "The docking workspace must not host the full-window Workspace for chat.",
 );
-assert.doesNotMatch(
-  workspaceHost,
-  /dockedMode/,
-  "Workspace is only the full-window workspace; the docked chat path is ChatSurface.",
+assert.equal(
+  fs.existsSync(path.join(root, "frontend/qml/App/Workbench/Workspace/Workspace.qml")),
+  false,
+  "The full-window Workspace was retired in M1 8f; the docked chat path is ChatSurface.",
 );
+assert.doesNotMatch(main, /ARCHIVIST_LEGACY_WORKSPACE/, "The legacy workspace flag was retired.");
 assert.doesNotMatch(
   workspace,
   /Diagnostics\/RuntimeTrace\.js/,

@@ -41,6 +41,7 @@
 #include "App/Services/runtime_trace_store.h"
 #include "App/Services/workspace_state_store.h"
 #include "App/Services/interface_scale.h"
+#include "App/Services/library_updates.h"
 #include "App/Services/live_recorder.h"
 #include "App/Services/ui_lab.h"
 #include "Core/Support/database_location.h"
@@ -332,16 +333,6 @@ int main(int argc, char *argv[])
     QObject::connect(&chatStore, &ChatStore::chatDeleted, &dockingStore, &WorkspaceStore::forgetComposerConversation);
     InterfaceScale interfaceScale;
 
-    QObject::connect(
-        &chatStore,
-        &ChatStore::editTransactionSynchronized,
-        &libraryStore,
-        [&libraryStore](const QString &libraryId) {
-            if (libraryStore.selectedLibraryId() == libraryId) {
-                libraryStore.refreshSelectedFiles();
-            }
-        }
-    );
     // The worktree selector follows the selected Library.
     QObject::connect(
         &libraryStore,
@@ -363,46 +354,12 @@ int main(int argc, char *argv[])
         &worktreeStore,
         &WorktreeStore::handleRunEvent
     );
-    // A finished scan or a saved file may have changed indexed chunks.
-    QObject::connect(&libraryStore, &LibraryStore::scanningChanged, &semanticIndex, [&libraryStore, &semanticIndex]() {
-        if (!libraryStore.scanning()) {
-            semanticIndex.sync(libraryStore.selectedLibraryId());
-        }
-    });
-    QObject::connect(&libraryStore, &LibraryStore::fileSaved, &semanticIndex, [&semanticIndex](const QString &libraryId) {
-        semanticIndex.sync(libraryId);
-    });
-    // Librarians (Libraries that turned them on) notice changed sources and
-    // coalesce them into one maintenance pass; the scheduler also compares
-    // the index with its snapshot, so this is a hint, not the only signal.
-    QObject::connect(&libraryStore, &LibraryStore::scanningChanged, &wiki, [&libraryStore, &wiki]() {
-        if (!libraryStore.scanning()) {
-            wiki.noteLibraryChanged(libraryStore.selectedLibraryId());
-        }
-    });
-    QObject::connect(&libraryStore, &LibraryStore::fileSaved, &wiki, [&wiki](const QString &libraryId) {
-        wiki.noteLibraryChanged(libraryId);
-    });
-    QObject::connect(&libraryStore, &LibraryStore::fileMoved, &wiki, [&libraryStore, &wiki]() {
-        wiki.noteLibraryChanged(libraryStore.selectedLibraryId());
-    });
-    QObject::connect(&libraryStore, &LibraryStore::fileRenamed, &wiki, [&libraryStore, &wiki]() {
-        wiki.noteLibraryChanged(libraryStore.selectedLibraryId());
-    });
-    QObject::connect(&chatStore, &ChatStore::editTransactionSynchronized, &wiki, [&wiki](const QString &libraryId) {
-        wiki.noteLibraryChanged(libraryId);
-    });
-    // Librarian jobs wait while a chat streams, and idle mode needs to know
-    // when someone last used Archivist.
-    QObject::connect(&chatStore, &ChatStore::activeRunChanged, &wiki, [&chatStore, &wiki]() {
-        wiki.setInteractiveBusy(!chatStore.activeRunId().isEmpty());
-    });
+    // Scans, saves, moves, renames and AI edits keep the file list, the
+    // semantic index and the Living Wiki in step (see library_updates.h).
+    LibraryUpdates libraryUpdates(libraryStore, chatStore, LibraryUpdates::targetsFor(wiki, semanticIndex));
+    libraryUpdates.watchKnowledge(wiki);
+    // Idle mode needs to know when someone last used Archivist.
     app.installEventFilter(&wiki);
-    // Approved Wiki pages and claims join the semantic index of Libraries
-    // that opted in.
-    QObject::connect(&wiki, &Knowledge::KnowledgeService::knowledgeChanged, &semanticIndex, [&semanticIndex](const QString &libraryId) {
-        semanticIndex.sync(libraryId);
-    });
     QObject::connect(
         &worktreeStore,
         &WorktreeStore::worktreeOpened,
@@ -480,12 +437,6 @@ int main(int argc, char *argv[])
     diagnostics.insert(
         "chatPlainMessages",
         qEnvironmentVariableIsSet("ARCHIVIST_CHAT_PLAIN_MESSAGES")
-    );
-    // Escape hatch while the docking workspace beds in: the old single
-    // workspace with its tab strip.
-    diagnostics.insert(
-        "legacyWorkspace",
-        qEnvironmentVariableIsSet("ARCHIVIST_LEGACY_WORKSPACE")
     );
     diagnostics.insert("uiLab", uiLab != nullptr);
     diagnostics.insert("uiLabBackground", uiLabBackground);

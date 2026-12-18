@@ -61,6 +61,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Retrieval/embedding_indexer.h
     src/Core/Domains/Retrieval/hybrid_retrieval.cpp
     src/Core/Domains/Retrieval/hybrid_retrieval.h
+    src/Core/Domains/Retrieval/library_retrieval.cpp
+    src/Core/Domains/Retrieval/library_retrieval.h
     src/Core/Domains/Retrieval/semantic_index_service.cpp
     src/Core/Domains/Retrieval/semantic_index_service.h
     src/Core/Domains/Retrieval/vector_codec.cpp
@@ -108,8 +110,6 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/AI/context_compilers.h
     src/Core/Domains/AI/agent_instructions.cpp
     src/Core/Domains/AI/agent_instructions.h
-    src/Core/Domains/AI/library_retrieval.cpp
-    src/Core/Domains/AI/library_retrieval.h
     src/Core/Domains/AI/chat_evidence.cpp
     src/Core/Domains/AI/chat_evidence.h
     src/Core/Domains/AI/edit_proposals.cpp
@@ -380,6 +380,8 @@ qt_add_executable(archivist-qt
     src/App/Services/qml_services.h
     src/App/Services/interface_scale.cpp
     src/App/Services/interface_scale.h
+    src/App/Services/library_updates.cpp
+    src/App/Services/library_updates.h
     src/App/Services/live_recorder.cpp
     src/App/Services/live_recorder.h
     src/App/Services/ui_lab.cpp
@@ -460,12 +462,9 @@ qt_add_qml_module(archivist-qt
         qml/App/Workbench/Home/PinnedModule.qml
         qml/App/Workbench/Home/ActivityModule.qml
         qml/App/Workbench/Home/LayoutsModule.qml
-        qml/App/Workbench/Workspace/Workspace.qml
         qml/App/Workbench/Workspace/ChatSurface/ChatSurface.qml
         qml/App/Workbench/Workspace/ChatViewportPolicy.js
-        qml/App/Workbench/Workspace/EditorTabs/EditorTabStrip.qml
         qml/App/Files/FilePreview/FilePreview.qml
-        qml/App/Workbench/Workspace/CodeEditor/CodeEditor.qml
         qml/App/Workbench/Workspace/ChatMessage/ChatMessage.qml
         qml/App/Workbench/Workspace/ChatMessage/AIEditProposalCard.qml
         qml/App/Workbench/Workspace/ChatMessage/RunActivityCard.qml
@@ -826,6 +825,23 @@ if(ARCHIVIST_BUILD_TESTS)
     set_target_properties(core-ai-runtime-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-ai-runtime-test COMMAND core-ai-runtime-test)
 
+    # Scans, saves, moves, renames and AI edits each update derived state once (M1 10d).
+    qt_add_executable(library-updates-test
+        tests/library_updates_test.cpp
+        src/App/Services/library_updates.cpp
+        src/App/Services/library_updates.h
+        src/App/Domains/Library/library_store.cpp
+        src/App/Domains/Library/library_store.h
+        src/App/Domains/Chat/chat_store.cpp
+        src/App/Domains/Chat/chat_store.h
+        src/App/Domains/Chat/chat_message_model.cpp
+        src/App/Domains/Chat/chat_message_model.h
+    )
+    target_include_directories(library-updates-test PRIVATE src)
+    target_link_libraries(library-updates-test PRIVATE archivist-core Qt6::Gui Qt6::Network Qt6::Test)
+    set_target_properties(library-updates-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME library-updates-test COMMAND library-updates-test)
+    set_tests_properties(library-updates-test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
     # Editor saves land in their own Library or worktree (M1 9e).
     qt_add_executable(document-saves-test
         tests/document_saves_test.cpp

@@ -5,7 +5,7 @@
 #include "Core/Domains/Libraries/library_file_repository.h"
 #include "Core/Domains/Libraries/library_files.h"
 #include "Core/Support/js_compat.h"
-#include "library_retrieval.h"
+#include "Core/Domains/Retrieval/library_retrieval.h"
 
 #include <QCollator>
 #include <QRegularExpression>
