@@ -143,7 +143,7 @@ WebSocket server in the app.
 
 Each line is "domain → domains it includes (number of include lines)", measured at M1 10c.
 
-- AI → Agents (3), Chats (2), Context (2), Libraries (14), Models (2), Observatory (5), Retrieval (4), Workspace (3), Worktrees (2)
+- AI → Agents (3), Chats (2), Context (2), Libraries (14), Models (2), Observatory (4), Retrieval (4), Workspace (3), Worktrees (2)
 - Agents → Models (1)
 - AppState → Collections (1)
 - Chats → Agents (2), Libraries (2)
@@ -151,7 +151,7 @@ Each line is "domain → domains it includes (number of include lines)", measure
 - Ide → Libraries (4), Observatory (3)
 - Knowledge → AI (2), Context (1), Libraries (1), Observatory (3), Retrieval (11)
 - Libraries → Worktrees (1)
-- Retrieval → AI (2), Observatory (2)
+- Retrieval → AI (2), Observatory (3)
 - Worktrees → Libraries (1)
 
 Two groups include each other. They are recorded in `knownLoops` in `scripts/test-layer-imports.mjs`; a new loop fails the check.

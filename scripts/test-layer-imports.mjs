@@ -146,7 +146,7 @@ function selfTest() {
 // Every repository path docs/ARCHITECTURE.md names must exist.
 function missingMapPaths() {
   const doc = fs.readFileSync(path.join(repoRoot, "docs/ARCHITECTURE.md"), "utf8");
-  const paths = [...doc.matchAll(/`((?:frontend|scripts|docs)\/[^`\s<]+)`/g)].map((match) => match[1]);
+  const paths = [...doc.matchAll(/`((?:frontend|scripts|docs)\/[^`\s<*]+)`/g)].map((match) => match[1]);
   assert.ok(paths.length > 20, "docs/ARCHITECTURE.md should name its entry points");
   return [...new Set(paths)]
     .filter((relative) => !fs.existsSync(path.join(repoRoot, relative)))
