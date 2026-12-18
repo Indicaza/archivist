@@ -61,6 +61,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Retrieval/embedding_indexer.h
     src/Core/Domains/Retrieval/hybrid_retrieval.cpp
     src/Core/Domains/Retrieval/hybrid_retrieval.h
+    src/Core/Domains/Retrieval/library_retrieval.cpp
+    src/Core/Domains/Retrieval/library_retrieval.h
     src/Core/Domains/Retrieval/semantic_index_service.cpp
     src/Core/Domains/Retrieval/semantic_index_service.h
     src/Core/Domains/Retrieval/vector_codec.cpp
@@ -108,8 +110,6 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/AI/context_compilers.h
     src/Core/Domains/AI/agent_instructions.cpp
     src/Core/Domains/AI/agent_instructions.h
-    src/Core/Domains/AI/library_retrieval.cpp
-    src/Core/Domains/AI/library_retrieval.h
     src/Core/Domains/AI/chat_evidence.cpp
     src/Core/Domains/AI/chat_evidence.h
     src/Core/Domains/AI/edit_proposals.cpp

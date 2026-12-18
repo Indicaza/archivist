@@ -1,5 +1,5 @@
 #include "Core/Database/core_database.h"
-#include "Core/Domains/AI/library_retrieval.h"
+#include "Core/Domains/Retrieval/library_retrieval.h"
 #include "Core/Domains/Context/context_assembler.h"
 #include "Core/Domains/Context/context_sources.h"
 #include "Core/Domains/Libraries/library_files.h"

@@ -5,7 +5,7 @@
 #include "Core/Domains/AI/edit_file_system.h"
 #include "Core/Domains/AI/edit_proposals.h"
 #include "Core/Domains/AI/edit_transactions.h"
-#include "Core/Domains/AI/library_retrieval.h"
+#include "Core/Domains/Retrieval/library_retrieval.h"
 #include "Core/Domains/Libraries/library_files.h"
 #include "Core/Domains/Agents/agent_defaults.h"
 #include "Core/Domains/Chats/chat_repository.h"

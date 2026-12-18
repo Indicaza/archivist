@@ -7,7 +7,7 @@
 #include "Core/Support/js_compat.h"
 #include "Core/Support/json_values.h"
 #include "Core/core_error.h"
-#include "library_retrieval.h"
+#include "Core/Domains/Retrieval/library_retrieval.h"
 
 #include <QDateTime>
 #include <QHash>

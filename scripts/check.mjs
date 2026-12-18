@@ -37,6 +37,7 @@ const scriptTests = [
   "scripts/test-runtime-paths.mjs",
   "scripts/test-qml-services.mjs",
   "scripts/test-ide-instance.mjs",
+  "scripts/test-retrieval-boundary.mjs",
   "scripts/test-doc-commands.mjs",
   "scripts/test-explorer-tree.mjs",
   "scripts/test-workspace-assets.mjs",
