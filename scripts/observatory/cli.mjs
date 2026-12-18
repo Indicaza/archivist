@@ -368,7 +368,6 @@ async function uiScenarioCommand(name, options) {
     profileDir,
     scenarioFile: scenarioPath,
     eventsFile: eventsPath,
-    workspaceMode: scenario.workspaceMode,
   });
   if (background) baseEnv.ARCHIVIST_UI_LAB_BACKGROUND = "1";
   if (!provider.keepKey) delete baseEnv.OPENAI_API_KEY;

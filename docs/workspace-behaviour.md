@@ -1,21 +1,18 @@
 # Workspace chat behaviour (M1 8a)
 
-Before the chat surface is extracted from `Workspace.qml` (M1 8d and 8e), these UI Lab scenarios pin how the chat behaves today, in both workspace modes:
+These UI Lab scenarios pin how the chat behaves in the docking workspace. They were written in M1 8a, before the chat surface was extracted from the old `Workspace.qml` (8d and 8e), with a `-legacy` twin for the full-window workspace; the twins went when that workspace was retired (see [legacy-workspace.md](legacy-workspace.md)).
 
 ```
 npm run observatory -- ui --scenario workspace-chat           # default docking workspace
-npm run observatory -- ui --scenario workspace-chat-legacy    # ARCHIVIST_LEGACY_WORKSPACE
 npm run observatory -- ui --scenario workspace-stream         # a reply streaming in, docked
-npm run observatory -- ui --scenario workspace-stream-legacy
 npm run observatory -- ui --scenario workspace-files          # file preview, focus, drag cancel, docked
-npm run observatory -- ui --scenario workspace-files-legacy
 ```
 
 Add `--skip-build` to reuse the current build. Each runs in a fresh disposable profile. On Linux without a display, run under `xvfb-run -a -s "-screen 0 1600x1000x24"` with `QT_QPA_PLATFORM` unset (and, when running as root, `QTWEBENGINE_DISABLE_SANDBOX=1`). `QT_QPA_PLATFORM=offscreen` works for most scenarios, but the `workspace` scenario crashes there in Qt's software renderer for QtQuick Shapes.
 
-M1 8d moved the transcript into `ChatSurface`, and 8e has the dock place it directly; these scenarios passed unchanged across both. Which Workspace files the default app still uses is in [legacy-workspace.md](legacy-workspace.md).
+M1 8d moved the transcript into `ChatSurface`, and 8e has the dock place it directly; these scenarios passed unchanged across both. Which files under `Workspace/` remain, and who uses them, is in [legacy-workspace.md](legacy-workspace.md).
 
-## What both scenarios check
+## What the scenarios check
 
 | Behaviour | Docked | Legacy |
 |---|---|---|
@@ -34,7 +31,7 @@ M1 8d moved the transcript into `ChatSurface`, and 8e has the dock place it dire
 | Clicking the chat focuses its view | ✓ | n/a |
 | A tab drag cancelled with Escape leaves every view where it was | ✓ | n/a |
 
-`ARCHIVIST_LEGACY_WORKSPACE` is a presence check: unset it to test the default. The UI Lab removes it unless a scenario asks for `"workspaceMode": "legacy"`.
+The Legacy column records what the retired full-window workspace did when it was last checked, for reference.
 
 ## Differences found while writing them
 
@@ -48,7 +45,6 @@ Whether 2 and 3 are wanted is a product call. 1 looks like a bug.
 
 ## Not covered yet
 
-- The legacy workspace's own editor tab strip.
 - A layout restored after quitting and reopening the app: the UI Lab runs one launch per scenario, so this needs a two-launch harness.
 - Drag cancellation uses the function Escape calls (`DockWorkspace.cancelDrag`), not a key press: the UI Lab sends mouse input but no keys.
 

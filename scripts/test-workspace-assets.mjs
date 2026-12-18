@@ -1,6 +1,7 @@
 // Every file under Workbench/Workspace/ must have a row in
 // docs/legacy-workspace.md saying who uses it (M1 8f), and every row must
-// name a file that exists.
+// name a file that exists. The full-window workspace is retired: every file
+// left is used by the default app, and nothing reads the old flag.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -41,12 +42,21 @@ assert.deepEqual(
 );
 for (const row of rows) {
   assert.ok(row.usedBy.length > 0, `${row.file} needs a consumer`);
-  assert.match(row.defaultApp, /^(yes|no, legacy only)$/, `${row.file}: say whether the default app uses it`);
+  assert.equal(row.defaultApp, "yes", `${row.file}: only files the default app uses remain`);
 }
 
-// The legacy-only rows must really be legacy-only: the dock must not import them.
+// The full-window Workspace is gone, and nothing in the app reads its flag.
 const dock = fs.readFileSync(path.join(root, "frontend/qml/App/Workbench/Dock/DockWorkspace.qml"), "utf8");
 assert.doesNotMatch(dock, /^\s*Workspace \{/m, "DockWorkspace must not host the full-window Workspace");
 assert.doesNotMatch(dock, /import "\.\.\/Workspace"\s*$/m, "DockWorkspace imports only ChatSurface from Workspace/");
 
-console.log(`Workspace assets test: PASS (${rows.length} files, ${rows.filter((r) => r.defaultApp !== "yes").length} legacy only)`);
+const retiredFlag = /ARCHIVIST_LEGACY_WORKSPACE|legacyWorkspace|workspaceMode === "legacy"/;
+for (const dir of ["frontend/src", "frontend/qml", "scripts/observatory/ui-lab.mjs", "scripts/observatory/cli.mjs"]) {
+  const full = path.join(root, dir);
+  const files = fs.statSync(full).isDirectory() ? filesUnder(full).filter((file) => /\.(qml|js|mjs|cpp|h)$/.test(file)) : [full];
+  for (const file of files) {
+    assert.doesNotMatch(fs.readFileSync(file, "utf8"), retiredFlag, `${path.relative(root, file)} still reads the retired legacy workspace flag`);
+  }
+}
+
+console.log(`Workspace assets test: PASS (${rows.length} files, all used by the default app)`);
