@@ -73,8 +73,9 @@ The two App stores are wired together in `frontend/src/main.cpp`
 | Core | `frontend/src/Core/Domains/Workspace/` (see its `frontend/src/Core/Domains/Workspace/README.md`): `workspace_model.h`, `workspace_commands.h`, `workspace_codec.h` (snapshots), `workspace_wells.h`, `workspace_magnets.h` |
 | Tests | `frontend/tests/core_workspace_test.cpp`, `frontend/tests/workspace_store_test.cpp`, `frontend/tests/core_wells_test.cpp`, `frontend/tests/core_magnets_test.cpp`, UI Lab `scripts/observatory/ui-scenarios/workspace.json` |
 
-The old single-pane workspace (`ARCHIVIST_LEGACY_WORKSPACE`) is described in
-`docs/legacy-workspace.md`.
+The docking workspace is the only one. The old full-window workspace was
+retired in M1 8f; [legacy-workspace.md](legacy-workspace.md) records what
+was removed and which files under `Workbench/Workspace/` remain.
 
 ### IDE
 
