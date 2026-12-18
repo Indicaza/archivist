@@ -460,12 +460,9 @@ qt_add_qml_module(archivist-qt
         qml/App/Workbench/Home/PinnedModule.qml
         qml/App/Workbench/Home/ActivityModule.qml
         qml/App/Workbench/Home/LayoutsModule.qml
-        qml/App/Workbench/Workspace/Workspace.qml
         qml/App/Workbench/Workspace/ChatSurface/ChatSurface.qml
         qml/App/Workbench/Workspace/ChatViewportPolicy.js
-        qml/App/Workbench/Workspace/EditorTabs/EditorTabStrip.qml
         qml/App/Files/FilePreview/FilePreview.qml
-        qml/App/Workbench/Workspace/CodeEditor/CodeEditor.qml
         qml/App/Workbench/Workspace/ChatMessage/ChatMessage.qml
         qml/App/Workbench/Workspace/ChatMessage/AIEditProposalCard.qml
         qml/App/Workbench/Workspace/ChatMessage/RunActivityCard.qml

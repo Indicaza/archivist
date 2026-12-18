@@ -324,30 +324,29 @@ and the UI state it must `expect`. No randomness (`seed` is null).
   (`readyMs`), with the stages main() reports on the operations timeline.
   The operating system's file cache is not flushed, so this is a fresh
   profile, not a first-launch-after-boot cold start.
-- **workspace-chat** and **workspace-chat-legacy** (v1, M1 8a): behaviour
+- **workspace-chat** (v1, M1 8a): behaviour
   checks rather than benchmarks (one iteration). The seed adds a Collection
   holding the UI Lab Library and selects it, because chat scroll positions
   are kept per Collection. A long conversation opens at its newest message;
   scrolling up shows Jump to latest; switching to another conversation and
-  back restores the position; Jump to latest returns to the end. The docked
-  scenario also changes layouts and switches tabs and checks the chat is
-  shown again. The legacy one sets `"workspaceMode": "legacy"`, which makes
-  the runner start the app with `ARCHIVIST_LEGACY_WORKSPACE=1` (otherwise
-  every `ARCHIVIST_*` switch is removed). Known differences are listed in
+  back restores the position; Jump to latest returns to the end. It also
+  changes layouts and switches tabs and checks the chat is shown again.
+  Every `ARCHIVIST_*` switch is removed from the app's environment. The
+  `-legacy` twins went with the full-window workspace. Known differences are listed in
   [docs/workspace-behaviour.md](../../docs/workspace-behaviour.md).
-- **workspace-stream** and **workspace-stream-legacy** (v1, M1 8a): a reply
+- **workspace-stream** (v1, M1 8a): a reply
   from the local mock streaming into a long conversation. The view shows
   the reply from its start and holds there as it grows; scrolled up during
   a reply, it stays put until the reply finishes; Jump to latest returns to
   the end. `chatPositionNear` with `"from": "top"` compares contentY, since
   the distance from the end grows with the reply.
-- **workspace-files** and **workspace-files-legacy** (v1, M1 8a): a note
+- **workspace-files** (v1, M1 8a): a note
   from the seeded Library previewed and replaced by another, then the chat
-  shown again; docked, also a click focusing the chat and a tab drag
+  shown again; also a click focusing the chat and a tab drag
   cancelled (`pressTab`, then `cancelDrag`, which calls what Escape does)
   that leaves every view where it was (`rememberLayout`,
   `layoutUnchanged`). Other new pieces: `refreshLibraries`,
-  `previewSeededFile`, `closeFilePreview`, and the expectations
+  `previewSeededFile`, and the expectations
   `libraryListed`, `filePreviewShown`, `dragActive`.
   `UiLab.findShownItem` finds the first shown item with an objectName,
   skipping hidden subtrees (the docked chat keeps a hidden preview of its
@@ -357,7 +356,7 @@ and the UI state it must `expect`. No randomness (`seed` is null).
   older messages; a direct contentY write, because synthetic wheel bursts
   become timing-dependent flicks), `rememberChatPosition`,
   `refreshCollections` and `selectSeededCollection`. Expectations:
-  `workspaceMode`, `chatSurfaceShown`, `shown` (`{objectName: bool}`),
+  `workspaceMode` (always `"dock"` now), `chatSurfaceShown`, `shown` (`{objectName: bool}`),
   `chatAtEnd`, `chatAwayFromEnd`, `chatPositionNear`, `collectionListed`,
   `collectionSelected`. `seedChats` takes an optional `collection` name.
 
