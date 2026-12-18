@@ -38,6 +38,7 @@ const scriptTests = [
   "scripts/test-qml-services.mjs",
   "scripts/test-ide-instance.mjs",
   "scripts/test-layer-imports.mjs",
+  "scripts/test-retrieval-boundary.mjs",
   "scripts/test-doc-commands.mjs",
   "scripts/test-explorer-tree.mjs",
   "scripts/test-workspace-assets.mjs",
