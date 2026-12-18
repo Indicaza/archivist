@@ -85,6 +85,8 @@ The old Express server is gone; [legacy-backend.md](legacy-backend.md) says wher
 
 ## Where to make a change
 
+[ARCHITECTURE.md](ARCHITECTURE.md) has the layers, the main behaviour paths with their tests, storage ownership and a glossary. In short:
+
 | If you're changing… | Start here |
 | --- | --- |
 | Startup and connections between services | [main.cpp](../frontend/src/main.cpp) |
