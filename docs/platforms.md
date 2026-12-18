@@ -1,6 +1,6 @@
 # Platforms
 
-Archivist is developed on macOS. Linux and Windows are being brought up as part of M1. This page lists the systems we test on and what each one needs. Run `npm run doctor` to see what your machine has and how to fix anything that's missing. It's read-only: it installs nothing and writes only to a temporary directory.
+Archivist is developed on macOS. Linux and Windows are being brought up as part of M1. [Development](development.md#quick-start) has the quick start for each. This page lists the systems we test on and what each one needs. Run `npm run doctor` to see what your machine has and how to fix anything that's missing. It's read-only: it installs nothing and writes only to a temporary directory.
 
 These are initial test targets, not a list of supported systems. Other versions may work, but nobody has checked them yet.
 
@@ -12,7 +12,7 @@ These are initial test targets, not a list of supported systems. Other versions 
 | Compiler | Apple Clang (Xcode Command Line Tools) | GCC 13 | MSVC 2022 (Visual Studio 17) |
 | Qt | Homebrew `qt`, 6.8+ | Qt Online Installer 6.8+ (`gcc_64`). Ubuntu's own packages are 6.4 | Qt Online Installer 6.8+ (`msvc2022_64`) |
 | SQLite with FTS5 | Homebrew `sqlite` or the system library | `libsqlite3-dev` | vcpkg `sqlite3[fts5]` or equivalent |
-| Status | Builds, 35/35 native tests pass, app runs | Toolchain verified. Desktop launch is item 3c | Not yet attempted. Section 4 of M1 |
+| Status | Builds, native tests and the smoke check pass in CI (macOS 15). Used day to day on Zach's Mac | Builds, native tests and the smoke check pass in CI under Xvfb and in a container. Not yet run on a physical desktop | Builds and native tests pass in CI (diagnostic job). The smoke check fails on the runner (no frame drawn). Not yet run on a desktop |
 
 ## Requirements
 
