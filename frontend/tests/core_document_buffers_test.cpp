@@ -145,6 +145,27 @@ private slots:
         QVERIFY(!buffers.isDirty(kId));
     }
 
+    // M1 9e: the file was touched (same content, new time) under unsaved
+    // edits. Nothing outside changed, so the edits keep the new time as
+    // their base and can save; a real change is still flagged.
+    void aTouchedFileUnderEditsIsNotAConflict()
+    {
+        DocumentBuffers buffers;
+        buffers.open(seed(QStringLiteral("one")), QStringLiteral("v"));
+        QVERIFY(buffers.reloadFromDisk(kId, QStringLiteral("one"), QStringLiteral("t1")));
+        QVERIFY(buffers.applyEdit(kId, buffers.find(kId)->version, {{0, 0, QStringLiteral("my ")}}).ok);
+
+        QVERIFY(!buffers.reloadFromDisk(kId, QStringLiteral("one"), QStringLiteral("t2")));
+        QVERIFY(!buffers.find(kId)->diskChanged);
+        QCOMPARE(buffers.find(kId)->diskModifiedAt, QStringLiteral("t2"));
+        QCOMPARE(buffers.find(kId)->text, QStringLiteral("my one"));
+        QVERIFY(buffers.isDirty(kId));
+
+        QVERIFY(!buffers.reloadFromDisk(kId, QStringLiteral("two"), QStringLiteral("t3")));
+        QVERIFY(buffers.find(kId)->diskChanged);
+        QCOMPARE(buffers.find(kId)->diskModifiedAt, QStringLiteral("t2"));
+    }
+
     void dirtyDocumentsHeldOnlyByAWindow()
     {
         DocumentBuffers buffers;
