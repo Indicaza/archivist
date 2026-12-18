@@ -514,6 +514,8 @@ export async function runSmoke({
   logDir = logsDirectory(root),
   label = "smoke",
   terminal = true,
+  // The IDE port to hand the app; by default one that is free right now.
+  port: requestedPort,
 } = {}) {
   const checks = [];
   const check = (name, ok, detail = "") => checks.push({ name, ok: Boolean(ok), detail });
@@ -527,7 +529,7 @@ export async function runSmoke({
   const scenario = smokeScenario({ readyTimeoutMs, timeoutMs: Math.max(1000, timeoutMs - 15000) });
   fs.writeFileSync(scenarioFile, JSON.stringify(scenario, null, 2));
   fs.mkdirSync(path.dirname(databasePath(profileDir)), { recursive: true });
-  const port = await freePort();
+  const port = requestedPort ?? (await freePort());
   const { env: appEnv, removed } = smokeEnvironment(env, { profileDir, port, scenarioFile, eventsFile });
 
   const result = { label, profileDir, port, removedVariables: removed, checks, ideUrl: null, ide: null, spawnError: null };

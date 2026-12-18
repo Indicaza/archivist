@@ -12,7 +12,10 @@ import { DatabaseSync } from "node:sqlite";
 
 const mode = process.env.FAKE_SMOKE_MODE || "pass";
 const profile = process.env.ARCHIVIST_PROFILE_DIR;
-const port = Number(process.env.ARCHIVIST_IDE_PORT);
+// The port the harness picked. It was free when picked but another process
+// can take it before this one binds; the real IdeServer then falls back to a
+// free port and logs that, so this does too (see listen below).
+let port = Number(process.env.ARCHIVIST_IDE_PORT);
 const credentials = Object.keys(process.env).filter((name) => /API_KEY|^OPENAI_|^ANTHROPIC_/.test(name));
 console.log(`fake-app profile=${profile} cwd=${process.cwd()} credentials=${credentials.length ? credentials.join(",") : "none"} archivist=${Object.keys(process.env).filter((name) => name.startsWith("ARCHIVIST_")).sort().join(",")}`);
 
@@ -103,7 +106,14 @@ if (mode === "hang") {
     });
     sendText({ type: "ready", sessionId: url.searchParams.get("sessionId"), shell: "/bin/fake-sh", cwd: path.join(profile, "ui-lab-library") });
   });
-  server.listen(port, "127.0.0.1", () => {
+  server.on("error", (error) => {
+    if (error.code !== "EADDRINUSE" || server.listening) throw error;
+    console.warn(`[IDE] Port ${port} is taken; using a free port.`);
+    server.listen(0, "127.0.0.1");
+  });
+  server.listen(port, "127.0.0.1");
+  server.once("listening", () => {
+    port = server.address().port;
     console.log(`[IDE] Host listening at http://127.0.0.1:${port}`);
     const database = new DatabaseSync(process.env.ARCHIVIST_DB_PATH);
     database.exec("CREATE TABLE IF NOT EXISTS libraries (id TEXT PRIMARY KEY, root_path TEXT NOT NULL UNIQUE); CREATE TABLE IF NOT EXISTS chats (id TEXT PRIMARY KEY); PRAGMA user_version = 42;");

@@ -1,6 +1,7 @@
 // Tests for the desktop smoke harness, with a stand-in app.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -180,6 +181,22 @@ test("a shell that cannot run a command fails the terminal check", async (t) => 
   assert.equal(checks["Terminal ran a shell"].ok, false);
   assert.match(checks["Terminal ran a shell"].detail, /the shell exited early/);
   assert.equal(checks["IDE host answered"].ok, true);
+});
+
+// The harness picks a port that is free, then starts the app; another test
+// running in parallel can take it in between. The real IdeServer then
+// listens on a free port and logs it, and the run still passes. The fake
+// app crashed instead, which showed up as "the idle step did not run".
+test("a port taken before the app binds falls back to a free one", async (t) => {
+  const box = sandbox(t);
+  const blocker = net.createServer();
+  await new Promise((resolve) => blocker.listen(0, "127.0.0.1", resolve));
+  t.after(() => blocker.close());
+  const taken = blocker.address().port;
+  const result = await runSmoke({ ...box.options, env: environment(), port: taken });
+  assert.equal(result.ok, true, formatResult(result));
+  assert.notEqual(new URL(result.ideUrl).port, String(taken));
+  assert.match(byName(result)["Window goes idle"].detail, /quiet \d+ ms after ready/);
 });
 
 test("a window that never stops drawing fails the idle check", async (t) => {
