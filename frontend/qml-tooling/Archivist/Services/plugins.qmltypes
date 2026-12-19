@@ -164,6 +164,10 @@ Module {
             name: "agentImported"
             Parameter { name: "agent"; type: "QVariantMap" }
         }
+        Signal {
+            name: "draftOpened"
+            Parameter { name: "draft"; type: "QVariantMap" }
+        }
         Method {
             name: "refresh"
         }
@@ -224,6 +228,10 @@ Module {
             name: "suggestedExportFile"
             type: "QVariantMap"
             Parameter { name: "agentName"; type: "QString" }
+        }
+        Method {
+            name: "openDraft"
+            Parameter { name: "executionId"; type: "QString" }
         }
     }
 

@@ -4,6 +4,7 @@
 #include "Core/Domains/Agents/agent_portable.h"
 #include "Core/Domains/Agents/agent_repository.h"
 #include "Core/Domains/Agents/agent_versions.h"
+#include "Core/Domains/Orchestration/agent_draft_tool.h"
 #include "Core/core_runtime.h"
 
 #include <QDir>
@@ -156,6 +157,37 @@ void AgentStore::importAgent(const QString &fileUrl)
             const QVariantMap agent = value.toMap();
             upsertActiveAgent(agent);
             emit agentImported(agent);
+        }
+    );
+}
+
+void AgentStore::openDraft(const QString &executionId)
+{
+    CoreRuntime *core = CoreRuntime::active();
+
+    if (!core) {
+        setErrorMessage(coreUnavailableMessage);
+        return;
+    }
+    if (executionId.isEmpty()) {
+        return;
+    }
+
+    core->read(
+        [executionId](CoreDatabase &database) {
+            const auto draft = AgentDraftTool::draftFromExecution(database, executionId);
+            return draft ? QVariant(*draft) : QVariant();
+        },
+        this,
+        [this](const CoreResult &result) {
+            if (!result.ok) {
+                setErrorMessage(result.errorMessage);
+                return;
+            }
+            // A link to anything but a completed draft does nothing.
+            if (result.value.typeId() == QMetaType::QVariantMap) {
+                emit draftOpened(result.value.toMap());
+            }
         }
     );
 }

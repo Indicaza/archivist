@@ -149,6 +149,16 @@ const QRegularExpression &helpQuestionPattern()
     return pattern;
 }
 
+// "Create an Agent that ...", "design a reviewer agent", "draft me an agent".
+const QRegularExpression &agentDraftPattern()
+{
+    static const QRegularExpression pattern(
+        QStringLiteral("\\b(?:create|make|build|design|draft|set\\s+up|define)\\b[^.?!\\n]{0,80}\\bagents?\\b"),
+        QRegularExpression::CaseInsensitiveOption
+    );
+    return pattern;
+}
+
 const QRegularExpression &lastingPreferencePattern()
 {
     static const QRegularExpression pattern(
@@ -1838,6 +1848,18 @@ ChatRunJob::ToolPlan ChatRunJob::planTools(int initialRetrievalSourceCount, cons
         tasksOnly.tasks = true;
         providerTools.append(AITools::providerTools(tasksOnly));
         m_maximumToolRounds = std::max(m_maximumToolRounds, 4);
+    }
+
+    // Drafting an Agent: the tool proposes, the person creates it in the
+    // editor. It saves nothing, so any Agent may offer it.
+    if (agentDraftPattern().match(userContent).hasMatch()) {
+        AITools::Availability draftsOnly;
+        draftsOnly.discovery = false;
+        draftsOnly.fullFileRead = false;
+        draftsOnly.verification = false;
+        draftsOnly.agentDrafts = true;
+        providerTools.append(AITools::providerTools(draftsOnly));
+        m_maximumToolRounds = std::max(m_maximumToolRounds, 2);
     }
 
     if (helpQuestionPattern().match(userContent).hasMatch()) {

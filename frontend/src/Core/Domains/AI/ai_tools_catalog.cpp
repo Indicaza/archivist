@@ -81,6 +81,8 @@ QVariantList providerTools(const Availability &availability)
             include = availability.help;
         } else if (tool.executionMode == tasksMode) {
             include = availability.tasks;
+        } else if (tool.executionMode == agentsMode) {
+            include = availability.agentDrafts;
         } else if (tool.permission == safeLocalMutationPermission && tool.executionMode == proposalMode) {
             include = availability.mutationProposals;
         } else if (tool.permission == readOnlyPermission) {

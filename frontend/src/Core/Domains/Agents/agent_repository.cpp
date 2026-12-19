@@ -353,6 +353,19 @@ QVariantMap createAgent(CoreDatabase &database, const QVariantMap &input, const 
     return insertAgent(database, normalized);
 }
 
+QVariantMap draftAgent(CoreDatabase &database, const QVariantMap &input, const QString &modelCachePath)
+{
+    const QVariantMap normalized = normalizedInput(input);
+
+    if (!normalized.contains(QStringLiteral("name"))) {
+        throw CoreError(QStringLiteral("An Agent needs a name."));
+    }
+
+    validateContext(normalized);
+    validateGeneration(normalized, {}, cachePath(database, modelCachePath));
+    return normalized;
+}
+
 QVariantMap updateAgent(
     CoreDatabase &database,
     const QString &agentId,

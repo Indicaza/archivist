@@ -2,6 +2,7 @@
 #include "Core/Domains/AI/ai_runtime.h"
 #include "Core/Domains/AI/ai_key_check.h"
 #include "Core/Domains/AI/ai_settings.h"
+#include "Core/Domains/AI/ai_tools.h"
 #include "Core/Support/secret_store.h"
 #include "Core/Domains/Agents/agent_defaults.h"
 #include "Core/Domains/Agents/agent_repository.h"
@@ -11,6 +12,7 @@
 #include "Core/Domains/Models/model_catalog_cache.h"
 #include "Core/Domains/Observatory/live_events.h"
 #include "Core/Domains/Observatory/live_session.h"
+#include "Core/Domains/Orchestration/agent_draft_tool.h"
 #include "Core/Domains/Orchestration/agent_tasks.h"
 #include "Core/Domains/Orchestration/task_tools.h"
 #include "Core/Domains/Retrieval/embedding_index.h"
@@ -332,6 +334,7 @@ private slots:
         QVERIFY(qEnvironmentVariableIsEmpty("OPENAI_API_KEY"));
         // As main.cpp does: offered only to an Agent holding tasks.delegate.
         TaskTools::registerTaskTools();
+        AgentDraftTool::registerAgentDraftTool();
     }
 
     void init()
@@ -447,6 +450,40 @@ private slots:
         QCOMPARE(task.value(QStringLiteral("agentId")).toString(), workerId);
         QCOMPARE(task.value(QStringLiteral("status")).toString(), QStringLiteral("queued"));
         QCOMPARE(task.value(QStringLiteral("permissions")).toStringList(), QStringList{QStringLiteral("library.read")});
+    }
+
+    // "Design an Agent ..." offers agents_draft; the draft is proposed, not
+    // created. Other messages don't offer it.
+    void agentRequestDraftsWithoutCreating()
+    {
+        int before = 0;
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            before = AgentRepository::activeAgents(database).size();
+        }
+        const ProviderTurn plain = providerTurn(QStringLiteral("Summarise my notes."), {textTurn(QStringLiteral("resp_plain"), QStringLiteral("Done."))});
+        QVERIFY(!toolNames(plain.requests.first()).contains(AgentDraftTool::toolId));
+
+        const ProviderTurn turn = providerTurn(
+            QStringLiteral("Design an agent that reviews code for security problems."),
+            {toolTurn(QStringLiteral("resp_draft"), AgentDraftTool::toolId,
+                      QStringLiteral(R"({"name":"Security Reviewer","description":"Reviews code for security problems.","jobTitle":"",)"
+                                     R"("mission":"","personality":"","voice":"","doctrine":"","responseStyle":"","systemInstructions":"",)"
+                                     R"("expertise":["Threat modelling"],"responsibilities":[],"successCriteria":[],"limitations":[],)"
+                                     R"("permissions":["library.read"],"verbosity":"balanced"})")),
+             textTurn(QStringLiteral("resp_offer"), QStringLiteral("Here's a draft."))}
+        );
+        QVERIFY(toolNames(turn.requests.first()).contains(AgentDraftTool::toolId));
+        QCOMPARE(turn.toolExecutions, 1);
+
+        CoreDatabase database;
+        database.open(m_databasePath);
+        QCOMPARE(AgentRepository::activeAgents(database).size(), before);
+        const QString executionId = AITools::executionsByRun(database, turn.runId).first().toMap().value(QStringLiteral("id")).toString();
+        const auto draft = AgentDraftTool::draftFromExecution(database, executionId);
+        QVERIFY(draft);
+        QCOMPARE(draft->value(QStringLiteral("name")).toString(), QStringLiteral("Security Reviewer"));
     }
 
     // However a how-to question is phrased, answering it never changes the

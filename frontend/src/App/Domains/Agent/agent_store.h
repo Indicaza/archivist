@@ -52,6 +52,10 @@ public:
     Q_INVOKABLE void importAgent(const QString &fileUrl);
     // {folder, file} URLs for the export dialog: Documents/<name>.archivist-agent.json.
     Q_INVOKABLE QVariantMap suggestedExportFile(const QString &agentName) const;
+    // An Agent Archivist drafted in chat (the agents_draft execution id from
+    // an archivist://agent-draft/ link). Emits draftOpened with the proposal;
+    // nothing is saved until the person creates it in the editor.
+    Q_INVOKABLE void openDraft(const QString &executionId);
 
 signals:
     void agentsChanged();
@@ -69,6 +73,7 @@ signals:
     void versionsChanged();
     void agentExported(const QString &agentId, const QString &path);
     void agentImported(const QVariantMap &agent);
+    void draftOpened(const QVariantMap &draft);
 
 private:
     using CoreJob = std::function<QVariant(CoreDatabase &)>;
