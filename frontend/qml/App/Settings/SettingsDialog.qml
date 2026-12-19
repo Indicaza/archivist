@@ -3,54 +3,45 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Archivist.Services 1.0
 import "../Topbar"
+import "../Dialogs"
 import "AIProviders"
 import "../Workbench/Dock"
 
 // Settings: opened from the top bar's gear and the platform's settings
-// shortcut (Cmd+, on macOS, Ctrl+, elsewhere). Each section is a page;
-// open("ai-providers") jumps straight to one.
-Popup {
+// shortcut (Cmd+, on macOS, Ctrl+, elsewhere). Sections are listed on the
+// left; openSection("ai-providers") jumps straight to one.
+AppDialog {
     id: root
 
-    required property var theme
     property string section: "appearance"
 
     readonly property var sections: [
-        { id: "appearance", label: "Appearance" },
-        { id: "ai-providers", label: "AI Providers" },
+        { id: "appearance", label: "Appearance", summary: "How code and the interface look." },
+        { id: "ai-providers", label: "AI Providers", summary: "Connect OpenAI or a model server on this computer." },
     ]
+    readonly property var currentSection: {
+        for (var index = 0; index < sections.length; ++index) {
+            if (sections[index].id === section) {
+                return sections[index]
+            }
+        }
+        return sections[0]
+    }
 
     function openSection(name) {
         section = name
         open()
     }
 
-    parent: Overlay.overlay
-    anchors.centerIn: parent
-    width: Math.min(parent ? parent.width - 80 : 720, 720)
-    height: Math.min(parent ? parent.height - 80 : 560, 560)
-    modal: true
-    focus: true
-    padding: 0
-    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    eyebrow: "Settings"
+    title: currentSection.label
+    subtitle: currentSection.summary
+    preferredWidth: 780
+    preferredHeight: 620
 
-    // Closing drops any key check in flight; nothing unsaved is kept.
-    onClosed: AISettings.cancelCheck()
-
-    enter: Transition {
-        NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: root.theme.motionFast; easing.type: Easing.OutCubic }
-    }
-
-    exit: Transition {
-        NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: root.theme.motionFast; easing.type: Easing.InCubic }
-    }
-
-    background: Rectangle {
-        color: root.theme.surfaceBg
-        border.width: 1
-        border.color: root.theme.panelBorder
-        radius: root.theme.radiusPanel
-    }
+    // Closing drops a typed key and any check in flight; nothing unsaved is
+    // kept. (The panel also does this itself when it is hidden.)
+    onClosed: aiPanel.resetTransient()
 
     RowLayout {
         anchors.fill: parent
@@ -58,21 +49,10 @@ Popup {
 
         // Section list.
         ColumnLayout {
-            Layout.preferredWidth: 168
+            Layout.preferredWidth: 184
             Layout.fillHeight: true
-            Layout.margins: 10
+            Layout.margins: 12
             spacing: 2
-
-            Text {
-                Layout.leftMargin: 8
-                Layout.bottomMargin: 8
-                Layout.topMargin: 4
-                text: "Settings"
-                color: root.theme.appText
-                font.family: root.theme.titleFontFamily
-                font.pixelSize: root.theme.textControlSize + 2
-                font.weight: root.theme.textWeightEmphasis
-            }
 
             Repeater {
                 model: root.sections
@@ -83,17 +63,18 @@ Popup {
                     required property var modelData
 
                     Layout.fillWidth: true
-                    implicitHeight: 30
+                    implicitHeight: 34
                     text: modelData.label
                     highlighted: root.section === modelData.id
                     Accessible.role: Accessible.PageTab
                     onClicked: root.section = modelData.id
 
                     contentItem: Text {
-                        leftPadding: 8
+                        leftPadding: 10
                         text: sectionItem.text
                         color: sectionItem.highlighted ? root.theme.appText : root.theme.mutedText
-                        font.pixelSize: root.theme.textCaptionSize + 1
+                        font.family: root.theme.bodyFontFamily
+                        font.pixelSize: root.theme.typeLabel
                         font.weight: sectionItem.highlighted ? root.theme.textWeightEmphasis : root.theme.textWeightRegular
                         verticalAlignment: Text.AlignVCenter
                     }
@@ -101,6 +82,16 @@ Popup {
                     background: Rectangle {
                         radius: root.theme.radiusSmall
                         color: sectionItem.highlighted ? root.theme.activeBg : sectionItem.hovered ? root.theme.hoverBg : "transparent"
+
+                        Rectangle {
+                            visible: sectionItem.highlighted
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 2
+                            height: parent.height - 14
+                            radius: 1
+                            color: root.theme.accentBright
+                        }
                     }
                 }
             }
@@ -124,79 +115,59 @@ Popup {
 
             ColumnLayout {
                 width: pageScroll.availableWidth
-                spacing: 14
+                spacing: 12
 
-                Item { Layout.preferredHeight: 6 }
-
-                Text {
-                    Layout.leftMargin: 22
-                    Layout.rightMargin: 22
-                    Layout.fillWidth: true
-                    text: root.section === "ai-providers" ? "AI Providers" : "Appearance"
-                    color: root.theme.appText
-                    font.pixelSize: root.theme.textControlSize
-                    font.weight: root.theme.textWeightStrong
-                }
+                Item { Layout.preferredHeight: 8 }
 
                 // Appearance.
-                ColumnLayout {
-                    Layout.leftMargin: 22
-                    Layout.rightMargin: 22
-                    Layout.fillWidth: true
+                DialogSection {
+                    Layout.leftMargin: 20
+                    Layout.rightMargin: 20
                     visible: root.section === "appearance"
-                    spacing: 8
+                    theme: root.theme
+                    title: "Code theme"
+                    description: "Colors code in chat and the editor. You can import themes from VS Code, Sublime Text or TextMate."
 
-                    Text {
+                    RowLayout {
                         Layout.fillWidth: true
-                        text: "Code theme"
-                        color: root.theme.appText
-                        font.pixelSize: root.theme.textCaptionSize + 1
-                        font.weight: root.theme.textWeightEmphasis
-                    }
+                        spacing: 10
 
-                    Text {
-                        Layout.fillWidth: true
-                        text: "Colors code in chat and the editor. Import themes from VS Code, Sublime Text or TextMate."
-                        color: root.theme.mutedText
-                        font.pixelSize: root.theme.textCaptionSize
-                        wrapMode: Text.Wrap
-                    }
+                        Text {
+                            Layout.fillWidth: true
+                            text: CodeThemes.currentTheme && CodeThemes.currentTheme.name ? CodeThemes.currentTheme.name : "Archivist"
+                            color: root.theme.appText
+                            font.family: root.theme.bodyFontFamily
+                            font.pixelSize: root.theme.typeLabel
+                            elide: Text.ElideRight
+                        }
 
-                    DockDialogButton {
-                        id: codeThemeButton
-
-                        theme: root.theme
-                        text: (CodeThemes.currentTheme && CodeThemes.currentTheme.name ? CodeThemes.currentTheme.name : "Archivist") + " · Change…"
-                        onClicked: codeThemePicker.opened ? codeThemePicker.close() : codeThemePicker.open()
-
-                        CodeThemePicker {
-                            id: codeThemePicker
+                        DockDialogButton {
+                            id: codeThemeButton
 
                             theme: root.theme
-                            x: 0
-                            y: codeThemeButton.height + 6
+                            text: "Change…"
+                            onClicked: codeThemePicker.opened ? codeThemePicker.close() : codeThemePicker.open()
+
+                            CodeThemePicker {
+                                id: codeThemePicker
+
+                                theme: root.theme
+                                x: codeThemeButton.width - width
+                                y: codeThemeButton.height + 6
+                            }
                         }
                     }
                 }
 
                 // AI Providers.
                 AIConnectionPanel {
-                    Layout.leftMargin: 22
-                    Layout.rightMargin: 22
+                    id: aiPanel
+
+                    Layout.leftMargin: 20
+                    Layout.rightMargin: 20
                     Layout.fillWidth: true
                     visible: root.section === "ai-providers"
                     theme: root.theme
-                }
-
-                Text {
-                    Layout.leftMargin: 22
-                    Layout.rightMargin: 22
-                    Layout.fillWidth: true
-                    visible: root.section === "ai-providers"
-                    text: "Each agent picks its own model in the Agent editor."
-                    color: root.theme.mutedText
-                    font.pixelSize: root.theme.textStatusSize + 1
-                    wrapMode: Text.Wrap
                 }
 
                 Item { Layout.preferredHeight: 12 }

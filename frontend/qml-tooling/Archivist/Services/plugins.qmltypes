@@ -25,10 +25,10 @@ Module {
         Property { name: "statusMessage"; type: "QString"; isReadonly: true; notify: "messageChanged" }
         Property { name: "errorMessage"; type: "QString"; isReadonly: true; notify: "messageChanged" }
         Property { name: "modelRevision"; type: "int"; isReadonly: true; notify: "modelsChanged" }
-        Property { name: "checkState"; type: "QString"; isReadonly: true; notify: "checkChanged" }
-        Property { name: "checkMessage"; type: "QString"; isReadonly: true; notify: "checkChanged" }
-        Property { name: "candidateReady"; type: "bool"; isReadonly: true; notify: "checkChanged" }
-        Property { name: "lastCheckedAt"; type: "QString"; isReadonly: true; notify: "checkChanged" }
+        Property { name: "connectionState"; type: "QString"; isReadonly: true; notify: "connectionChanged" }
+        Property { name: "connectionMessage"; type: "QString"; isReadonly: true; notify: "connectionChanged" }
+        Property { name: "lastCheckedAt"; type: "QString"; isReadonly: true; notify: "connectionChanged" }
+        Property { name: "savedKeyPresent"; type: "bool"; isReadonly: true; notify: "changed" }
         Signal {
             name: "changed"
         }
@@ -42,7 +42,7 @@ Module {
             name: "modelsChanged"
         }
         Signal {
-            name: "checkChanged"
+            name: "connectionChanged"
         }
         Method {
             name: "models"
@@ -55,32 +55,13 @@ Module {
             Parameter { name: "provider"; type: "QString" }
         }
         Method {
-            name: "testCandidateKey"
-            Parameter { name: "key"; type: "QString" }
-            Parameter { name: "destinationConfirmed"; type: "bool" }
-        }
-        Method {
-            name: "testCandidateKey"
-            isCloned: true
-            Parameter { name: "key"; type: "QString" }
-        }
-        Method {
-            name: "testActiveKey"
-            Parameter { name: "destinationConfirmed"; type: "bool" }
-        }
-        Method {
-            name: "testActiveKey"
-            isCloned: true
-        }
-        Method {
-            name: "cancelCheck"
-        }
-        Method {
-            name: "saveCandidateKey"
-            type: "bool"
+            name: "createKeyCheck"
+            type: "AIKeyCheck"; isPointer: true
+            Parameter { name: "owner"; type: "QObject"; isPointer: true }
         }
         Method {
             name: "removeOpenAIKey"
+            type: "bool"
         }
         Method {
             name: "setLocalBaseUrl"
