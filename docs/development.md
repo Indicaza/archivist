@@ -164,6 +164,8 @@ node scripts/test-chat-workspace.mjs
 node scripts/test-gravity-wells.mjs
 ```
 
+Every native test that links the core starts in a throwaway profile ([`test_profile_guard.cpp`](../frontend/tests/support/test_profile_guard.cpp)): secrets go to that profile's settings file, never your Keychain, Credential Manager or keyring, and `OPENAI_API_KEY` and `OPENAI_BASE_URL` from your shell are dropped. A test that talks to a provider starts its own fake server.
+
 To change the schema, add a migration as described in the [migrations README](../frontend/src/Core/Database/Migrations/README.md), then run `npm run check:migrations` and the native tests. Shipped migrations are frozen: `core-database-test` and `check:migrations` compare their bytes with `frontend/tests/fixtures/migrations-baseline.json`.
 
 **What happens at startup.** Before the app opens the database for writing, it checks the bundled manifest (valid JSON, versions 1 to N with no gaps or repeats, `latestVersion` matching, every SQL file present) and reads the database's schema version read-only. A database newer than the build is refused and left exactly as it was; the error says which versions are involved. Each migration then runs in its own transaction. If one fails, that migration is rolled back, the ones before it in the same start stay applied, and the error names the version the database is left at. Fix the cause and start again: the next start continues from that version.
