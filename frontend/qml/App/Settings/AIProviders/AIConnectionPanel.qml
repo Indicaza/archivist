@@ -30,8 +30,6 @@ ColumnLayout {
     readonly property bool replacing: !AISettings.openAIKeyConfigured || entryOpen
     property bool entryOpen: false
     property bool confirmingRemove: false
-    // Connect pressed (or a key pasted): save as soon as the check passes.
-    property bool saveWhenChecked: false
     property bool sourcesOpen: false
     readonly property var activeSource: {
         var sources = AISettings.openAIKeySources
@@ -72,7 +70,6 @@ ColumnLayout {
     }
 
     function closeEntry() {
-        saveWhenChecked = false
         pasteTimer.stop()
         keyCheck.cancel()
         keyField.text = ""
@@ -81,14 +78,16 @@ ColumnLayout {
     }
 
     function connectEntry() {
-        if (keyField.text.trim().length > 0) {
-            saveWhenChecked = true
+        pasteTimer.stop()
+        if (!checking && !keyCheck.candidateReady && keyField.text.trim().length > 0) {
             keyCheck.testCandidateKey(keyField.text)
         }
     }
 
     function save() {
-        saveWhenChecked = false
+        if (!keyCheck.candidateReady) {
+            return
+        }
         // Without a keyring the checked key is used for this session only,
         // never written in plain text.
         if (AISettings.persistentStorageAvailable ? keyCheck.save() : keyCheck.useForSession()) {
@@ -169,18 +168,6 @@ ColumnLayout {
     Component.onDestruction: {
         pasteTimer.stop()
         keyCheck.cancel()
-    }
-
-    Connections {
-        target: root.keyCheck
-
-        function onChanged() {
-            if (root.saveWhenChecked && root.keyCheck.candidateReady) {
-                root.save()
-            } else if (["checking", "accepted", "confirm-destination"].indexOf(root.keyCheck.state) < 0) {
-                root.saveWhenChecked = false
-            }
-        }
     }
 
     // Provider choice.
@@ -424,16 +411,15 @@ ColumnLayout {
                     enabled: !root.checking
                     inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
                     Accessible.name: "OpenAI API key"
-                    Accessible.description: "Masked. Paste a key, or type one and press Enter to connect."
+                    Accessible.description: "Masked. Paste a key, or type one and press Enter to test. Confirm separately to use it."
 
                     // Any change makes an earlier answer stale. A paste (many
-                    // characters at once) connects right away; typing waits
-                    // for Enter or Connect, so partial keys are never sent.
+                    // characters at once) starts a check. Typing waits
+                    // for Enter or Test, so partial keys are never sent.
                     onTextEdited: {
                         var grew = text.length - lastLength
                         lastLength = text.length
                         if (root.keyCheck.state.length > 0) {
-                            root.saveWhenChecked = false
                             root.keyCheck.cancel()
                         }
                         if (grew >= 20 && text.trim().length >= 20) {
@@ -470,24 +456,23 @@ ColumnLayout {
                     theme: root.theme
                     primary: true
                     visible: !root.keyCheck.candidateReady
-                    text: root.checking ? "Checking…" : "Connect"
+                    text: root.checking ? "Checking…" : "Test"
                     enabled: !root.checking && keyField.text.trim().length > 0
                     onClicked: root.connectEntry()
                 }
 
-                // Only when an automatic save didn't happen (a key typed
-                // before Connect was pressed).
                 DockDialogButton {
                     theme: root.theme
                     visible: root.keyCheck.candidateReady
                     primary: true
-                    text: AISettings.persistentStorageAvailable ? "Save key" : "Use for this session"
+                    text: !AISettings.persistentStorageAvailable ? "Use for this session"
+                        : AISettings.savedKeyPresent ? "Replace key" : "Save key"
                     onClicked: root.save()
                 }
 
                 DockDialogButton {
                     theme: root.theme
-                    visible: AISettings.openAIKeyConfigured
+                    visible: AISettings.openAIKeyConfigured || keyField.text.length > 0
                     text: "Cancel"
                     onClicked: root.closeEntry()
                 }
@@ -508,7 +493,9 @@ ColumnLayout {
 
                 Text {
                     Layout.fillWidth: true
-                    text: root.keyCheck.message
+                    text: root.keyCheck.state === "accepted" && root.keyCheck.candidateReady
+                        ? "Key accepted. Confirm to use it."
+                        : root.keyCheck.message
                     color: root.statusColor(root.keyCheck.state)
                     font.family: root.theme.bodyFontFamily
                     font.pixelSize: root.theme.textCaptionSize
@@ -544,20 +531,14 @@ ColumnLayout {
                     visible: root.keyCheck.state === "confirm-destination"
                     primary: true
                     text: "Send to " + AISettings.openAIHost
-                    onClicked: {
-                        root.saveWhenChecked = true
-                        root.keyCheck.confirmDestination()
-                    }
+                    onClicked: root.keyCheck.confirmDestination()
                 }
 
                 DockDialogButton {
                     theme: root.theme
                     visible: root.retryable
                     text: "Try again"
-                    onClicked: {
-                        root.saveWhenChecked = true
-                        root.keyCheck.retry()
-                    }
+                    onClicked: root.keyCheck.retry()
                 }
             }
 
@@ -565,9 +546,9 @@ ColumnLayout {
                 Layout.fillWidth: true
                 visible: !root.compact && root.keyCheck.message.length === 0
                 text: AISettings.persistentStorageAvailable
-                    ? "Archivist checks the key with " + AISettings.openAIHost + " before saving it to the "
+                    ? "Pasting tests the key with " + AISettings.openAIHost + ". Confirm to save it to the "
                         + AISettings.keyLocation + ". Only the key is sent, never your files."
-                    : "No system keyring is available, so a checked key is used until Archivist quits and never saved in plain text. "
+                    : "Pasting tests the key. Without a system keyring, you can use it until Archivist quits. "
                         + "Only the key is sent to " + AISettings.openAIHost + ", never your files."
                 color: root.theme.mutedText
                 font.family: root.theme.bodyFontFamily
