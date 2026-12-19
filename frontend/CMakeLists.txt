@@ -133,6 +133,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/AI/ai_runtime.cpp
     src/Core/Domains/AI/ai_runtime.h
     src/Core/Domains/AI/credential_check.cpp
+    src/Core/Domains/Onboarding/onboarding.cpp
+    src/Core/Domains/Onboarding/onboarding.h
     src/Core/Domains/AI/credential_check.h
     src/Core/Domains/AI/ai_settings.cpp
     src/Core/Domains/AI/ai_settings.h
@@ -387,6 +389,8 @@ qt_add_executable(archivist-qt
     src/App/Domains/Shell/shell_store.h
     src/App/Domains/Home/home_store.cpp
     src/App/Domains/Home/home_store.h
+    src/App/Domains/Onboarding/onboarding_store.cpp
+    src/App/Domains/Onboarding/onboarding_store.h
     src/App/Domains/Workspace/workspace_store.cpp
     src/App/Domains/Workspace/workspace_store.h
     src/App/Domains/Workspace/workspace_store_agent.cpp
@@ -483,6 +487,8 @@ qt_add_qml_module(archivist-qt
         qml/App/Workbench/Home/HomeModuleGrid.qml
         qml/App/Workbench/Home/HomeCustomizeBar.qml
         qml/App/Workbench/Home/HomeFirstRun.qml
+        qml/App/Workbench/Home/Welcome/WelcomeFlow.qml
+        qml/App/Workbench/Home/Welcome/WorkspacePreview.qml
         qml/App/Workbench/Home/ResumeModule.qml
         qml/App/Workbench/Home/PinnedModule.qml
         qml/App/Workbench/Home/ActivityModule.qml
@@ -947,6 +953,16 @@ if(ARCHIVIST_BUILD_TESTS)
     target_link_libraries(core-home-test PRIVATE archivist-core Qt6::Test)
     set_target_properties(core-home-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-home-test COMMAND core-home-test)
+
+    qt_add_executable(core-onboarding-test
+        tests/core_onboarding_test.cpp
+        src/App/Domains/Onboarding/onboarding_store.cpp
+        src/App/Domains/Onboarding/onboarding_store.h
+    )
+    target_include_directories(core-onboarding-test PRIVATE src)
+    target_link_libraries(core-onboarding-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-onboarding-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-onboarding-test COMMAND core-onboarding-test)
 
     qt_add_executable(core-workspace-test tests/core_workspace_test.cpp)
     target_link_libraries(core-workspace-test PRIVATE archivist-core Qt6::Test)

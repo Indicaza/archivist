@@ -99,6 +99,26 @@ private slots:
         QVERIFY(ChatRepository::selectChat(m_database, {}).isNull());
     }
 
+    // A first conversation needs no folder (onboarding: "Start a
+    // conversation"). An absent or null library both mean none; anything
+    // else must still be a real library.
+    void aConversationNeedsNoFolder()
+    {
+        const QVariantMap chat = ChatRepository::createChat(m_database, {{QStringLiteral("title"), QStringLiteral("Hello")}});
+        QVERIFY(chat.value(QStringLiteral("libraryId")).isNull());
+        QCOMPARE(ChatRepository::selectedChatId(m_database).toString(), chat.value(QStringLiteral("id")).toString());
+        const QVariantMap viaNull = ChatRepository::createChat(m_database, {{QStringLiteral("libraryId"), QVariant::fromValue(nullptr)}});
+        QVERIFY(viaNull.value(QStringLiteral("libraryId")).isNull());
+        const QString message = ChatRepository::createMessage(
+            m_database, chat.value(QStringLiteral("id")).toString(), {{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), QStringLiteral("Hi")}}
+        ).value(QStringLiteral("id")).toString();
+        QVERIFY(!message.isEmpty());
+        QCOMPARE(
+            errorFrom([&]() { ChatRepository::createChat(m_database, {{QStringLiteral("libraryId"), QStringLiteral("not-a-uuid")}}); }),
+            QStringLiteral("Invalid Chat data.")
+        );
+    }
+
     void archivesRestoresAndDeletes()
     {
         const QString older = newChat(QStringLiteral("Older"));

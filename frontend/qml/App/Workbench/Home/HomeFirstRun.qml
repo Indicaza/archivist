@@ -30,7 +30,7 @@ Item {
                 {
                     step: "1",
                     title: "Choose your folders",
-                    body: "A project is a set of folders Archivist reads and works in: code, notes, a manuscript.",
+                    body: "A project is a set of folders Archivist reads and works in. You can also just start a conversation above.",
                     action: "Set up a project"
                 },
                 {

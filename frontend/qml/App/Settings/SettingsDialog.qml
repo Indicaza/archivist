@@ -179,6 +179,41 @@ Popup {
                     }
                 }
 
+                // Setup again: the welcome flow on Home.
+                ColumnLayout {
+                    Layout.leftMargin: 22
+                    Layout.rightMargin: 22
+                    Layout.topMargin: 10
+                    Layout.fillWidth: true
+                    visible: root.section === "appearance"
+                    spacing: 8
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: "Welcome and starting view"
+                        color: root.theme.appText
+                        font.pixelSize: root.theme.textCaptionSize + 1
+                        font.weight: root.theme.textWeightEmphasis
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: "Run setup again to pick a different starting view or connect AI. Your projects and layouts are kept."
+                        color: root.theme.mutedText
+                        font.pixelSize: root.theme.textCaptionSize
+                        wrapMode: Text.Wrap
+                    }
+
+                    DockDialogButton {
+                        theme: root.theme
+                        text: "Run setup again"
+                        onClicked: {
+                            root.close()
+                            Onboarding.restart()
+                        }
+                    }
+                }
+
                 // AI Providers.
                 AIConnectionPanel {
                     Layout.leftMargin: 22

@@ -2486,6 +2486,52 @@ Module {
     }
 
     Component {
+        name: "OnboardingStore"
+        prototype: "QObject"
+        exports: ["Archivist.Services/Onboarding 1.0"]
+        exportMetaObjectRevisions: [256]
+        isSingleton: true
+        isCreatable: false
+        Property { name: "status"; type: "QString"; isReadonly: true; notify: "changed" }
+        Property { name: "finished"; type: "bool"; isReadonly: true; notify: "changed" }
+        Property { name: "interests"; type: "QStringList"; isReadonly: true; notify: "changed" }
+        Property { name: "startingView"; type: "QString"; isReadonly: true; notify: "changed" }
+        Property { name: "suggestedStartingView"; type: "QString"; isReadonly: true; notify: "changed" }
+        Property { name: "pendingLayoutPreset"; type: "QString"; isReadonly: true; notify: "changed" }
+        Property { name: "interestOptions"; type: "QVariantList"; isReadonly: true }
+        Property { name: "startingViews"; type: "QVariantList"; isReadonly: true }
+        Signal {
+            name: "changed"
+        }
+        Signal {
+            name: "setupRequested"
+        }
+        Method {
+            name: "setInterests"
+            Parameter { name: "interests"; type: "QStringList" }
+        }
+        Method {
+            name: "chooseStartingView"
+            type: "QString"
+            Parameter { name: "viewId"; type: "QString" }
+            Parameter { name: "applyLater"; type: "bool" }
+        }
+        Method {
+            name: "takePendingLayoutPreset"
+            type: "QString"
+        }
+        Method {
+            name: "complete"
+        }
+        Method {
+            name: "dismiss"
+        }
+        Method {
+            name: "restart"
+        }
+    }
+
+    Component {
         name: "RuntimeTraceStore"
         prototype: "QObject"
         exports: ["Archivist.Services/RuntimeTrace 1.0"]

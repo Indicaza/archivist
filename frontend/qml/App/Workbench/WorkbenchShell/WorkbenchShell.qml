@@ -659,11 +659,13 @@ Rectangle {
         })
     }
 
+    // An empty libraryId starts a conversation with no folder: a new person
+    // can talk before adding one.
     function startConversationFromHome(text, libraryId, agentId) {
-        if (root.homeSending || String(libraryId || "").length === 0) {
+        if (root.homeSending) {
             return
         }
-        if (libraryId !== String(LibraryStore.selectedLibraryId || "")) {
+        if (String(libraryId || "").length > 0 && libraryId !== String(LibraryStore.selectedLibraryId || "")) {
             LibraryStore.selectLibrary(libraryId)
         }
         root.homeSending = true
@@ -796,6 +798,25 @@ Rectangle {
     }
 
     RecentActivityTracker {}
+
+    // A starting view chosen in the welcome flow before any project existed
+    // is applied to the first project that opens, once, with the layout
+    // menu's undo available as usual.
+    Connections {
+        target: Docking
+
+        function onCollectionIdChanged() {
+            if (String(Docking.collectionId || "").length === 0 || Onboarding.pendingLayoutPreset.length === 0) {
+                return
+            }
+            Qt.callLater(function() {
+                var preset = Onboarding.takePendingLayoutPreset()
+                if (preset.length > 0) {
+                    Docking.applyPreset(preset)
+                }
+            })
+        }
+    }
 
     Connections {
         target: ChatStore
