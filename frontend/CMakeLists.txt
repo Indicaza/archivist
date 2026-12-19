@@ -136,6 +136,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/AI/credential_check.h
     src/Core/Domains/AI/ai_settings.cpp
     src/Core/Domains/AI/ai_settings.h
+    src/Core/Domains/AI/ai_key_check.cpp
+    src/Core/Domains/AI/ai_key_check.h
     src/Core/Domains/Libraries/library_edit_inspection.cpp
     src/Core/Domains/Libraries/library_edit_inspection.h
     src/Core/Support/transactions.h
@@ -232,6 +234,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Support/js_compat.h
     src/Core/Support/file_identity.cpp
     src/Core/Support/file_identity.h
+    src/Core/Support/secret_redaction.cpp
+    src/Core/Support/secret_redaction.h
     src/Core/Support/secret_store.cpp
     src/Core/Support/secret_store.h
     src/Core/Support/login_environment.cpp
@@ -439,6 +443,8 @@ qt_add_qml_module(archivist-qt
         qml/App/Files/Renderers/DocumentLoadingState.qml
         qml/App/Topbar/Topbar.qml
         qml/App/Topbar/CodeThemePicker.qml
+        qml/App/Dialogs/AppDialog.qml
+        qml/App/Dialogs/DialogSection.qml
         qml/App/Settings/SettingsDialog.qml
         qml/App/Settings/AIProviders/AIConnectionPanel.qml
         qml/App/Workbench/WorkbenchShell/WorkbenchShell.qml

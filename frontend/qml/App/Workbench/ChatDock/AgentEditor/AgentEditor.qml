@@ -375,7 +375,9 @@ Popup {
         generationModel = stringValue(value.model) || (generationProvider === "openai" ? "gpt-5-mini" : "")
         originalProvider = editing ? generationProvider : ""
         originalModel = editing ? generationModel : ""
-        AISettings.cancelCheck()
+        if (agentConnectionPanel) {
+            agentConnectionPanel.resetTransient()
+        }
         AISettings.reload()
     }
 
@@ -1411,6 +1413,8 @@ Popup {
                         // as Settings > AI Providers, so a key is checked before it
                         // is kept wherever it is entered.
                         AIConnectionPanel {
+                            id: agentConnectionPanel
+
                             Layout.fillWidth: true
                             theme: editorRoot.theme
                             provider: editorRoot.generationProvider

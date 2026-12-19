@@ -1,5 +1,6 @@
 #include "Core/Database/core_database.h"
 #include "Core/Domains/AI/ai_runtime.h"
+#include "Core/Domains/AI/ai_key_check.h"
 #include "Core/Domains/AI/ai_settings.h"
 #include "Core/Support/secret_store.h"
 #include "Core/Domains/Agents/agent_defaults.h"
@@ -24,6 +25,7 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
+#include <QScopeGuard>
 #include <QtTest>
 
 #include <functional>
@@ -983,18 +985,32 @@ private slots:
 
         AISettings settings;
         settings.setDatabasePath(m_databasePath);
+        // A failure below must not leave the key for later tests.
+        const auto cleanup = qScopeGuard([&settings]() {
+            settings.removeOpenAIKey();
+            qunsetenv("OPENAI_BASE_URL");
+            SecretStore::setBackendForTesting(nullptr);
+        });
         QVERIFY(!settings.openAIKeyConfigured());
         QVERIFY(!settings.saveOpenAIKey(QStringLiteral("  ")));
         QVERIFY(settings.saveOpenAIKey(QStringLiteral("sk-test")));
         QCOMPARE(settings.openAIKeySource(), QStringLiteral("app"));
         QTRY_VERIFY_WITH_TIMEOUT(!settings.busy(), 10000);
+        // The stand-in is a custom address nobody confirmed: no models are
+        // asked for with the key.
+        QVERIFY(openai.authorizations.isEmpty());
+
+        // Once a check there is confirmed, saving lists the models.
+        AIKeyCheck keys(&settings);
+        keys.testCandidateKey(QStringLiteral("sk-test"), QUrl(openai.baseUrl()).toString());
+        QTRY_VERIFY_WITH_TIMEOUT(keys.candidateReady(), 10000);
+        QVERIFY(keys.save());
+        QTRY_VERIFY_WITH_TIMEOUT(!settings.busy(), 10000);
         QCOMPARE(openai.authorizations.last(), QByteArray("Bearer sk-test"));
         QVERIFY(!settings.models(QStringLiteral("openai")).isEmpty());
 
-        settings.removeOpenAIKey();
+        QVERIFY(settings.removeOpenAIKey());
         QVERIFY(!settings.openAIKeyConfigured());
-        qunsetenv("OPENAI_BASE_URL");
-        SecretStore::setBackendForTesting(nullptr);
     }
 
     void failsClearlyWithoutAnApiKey()

@@ -3,15 +3,20 @@
 // for GET /v1/models, so nothing reaches a real provider, Keychain or
 // settings file.
 
+#include "Core/Domains/AI/ai_key_check.h"
 #include "Core/Domains/AI/ai_provider.h"
 #include "Core/Domains/AI/ai_settings.h"
 #include "Core/Domains/AI/credential_check.h"
+#include "Core/Domains/Models/model_catalog_cache.h"
 #include "Core/Support/app_profile.h"
+#include "Core/Support/secret_redaction.h"
 #include "Core/Support/secret_store.h"
 
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QNetworkAccessManager>
+#include <QSignalSpy>
 #include <QHash>
 #include <QSettings>
 #include <QTcpServer>
@@ -130,20 +135,23 @@ class CoreAICredentialCheckTest final : public QObject
         env.write(contents);
     }
 
-    // The stand-in is a custom destination, so each check confirms it.
-    static void check(AISettings &settings, const QString &key)
+    // The stand-in is a custom destination, so each check confirms exactly
+    // its URL.
+    QString confirmed() const { return QUrl(m_server->baseUrl()).toString(); }
+
+    void check(AIKeyCheck &keys, const QString &key) const
     {
-        settings.testCandidateKey(key, true);
+        keys.testCandidateKey(key, confirmed());
     }
 
-    static void waitForOutcome(const AISettings &settings, int timeoutMs = 3000)
+    static void waitForOutcome(const AIKeyCheck &keys, int timeoutMs = 3000)
     {
-        QTRY_VERIFY_WITH_TIMEOUT(settings.checkState() != QStringLiteral("checking"), timeoutMs);
+        QTRY_VERIFY_WITH_TIMEOUT(keys.state() != QStringLiteral("checking"), timeoutMs);
     }
 
-    static void verifyNoSecrets(const AISettings &settings)
+    static void verifyNoSecrets(const AISettings &settings, const AIKeyCheck &keys)
     {
-        for (const QString &text : {settings.checkMessage(), settings.statusMessage(), settings.errorMessage()}) {
+        for (const QString &text : {keys.message(), settings.statusMessage(), settings.errorMessage(), settings.connectionMessage()}) {
             for (const char *key : {goodKey, otherGoodKey, badKey}) {
                 QVERIFY2(!text.contains(QLatin1String(key)), qPrintable(text));
             }
@@ -202,21 +210,23 @@ private slots:
         useFreshProfile();
         AISettings settings;
         settings.setDatabasePath(m_databasePath);
-        check(settings, QLatin1String(goodKey));
-        QCOMPARE(settings.checkState(), QStringLiteral("checking"));
-        waitForOutcome(settings);
-        QCOMPARE(settings.checkState(), QStringLiteral("accepted"));
-        QVERIFY(settings.candidateReady());
+        AIKeyCheck keys(&settings);
+        check(keys, QLatin1String(goodKey));
+        QCOMPARE(keys.state(), QStringLiteral("checking"));
+        waitForOutcome(keys);
+        QCOMPARE(keys.state(), QStringLiteral("accepted"));
+        QVERIFY(keys.candidateReady());
         // Accepted is not saved.
         QVERIFY(!settings.openAIKeyConfigured());
         QVERIFY(SecretStore::read(AIProvider::openAIKeyAccount).isEmpty());
 
-        QVERIFY(settings.saveCandidateKey());
+        QVERIFY(keys.save());
         QCOMPARE(settings.openAIKeySource(), QStringLiteral("app"));
         QCOMPARE(AIProvider::openAIConfig(m_databasePath).apiKey, QLatin1String(goodKey));
-        QVERIFY(!settings.candidateReady());
+        QVERIFY(!keys.candidateReady());
         QVERIFY(!settings.lastCheckedAt().isEmpty());
-        verifyNoSecrets(settings);
+        QCOMPARE(settings.connectionState(), QStringLiteral("connected"));
+        verifyNoSecrets(settings, keys);
     }
 
     // A wrong key while a valid one is in use changes nothing.
@@ -225,15 +235,16 @@ private slots:
         useFreshProfile();
         AISettings settings;
         settings.setDatabasePath(m_databasePath);
+        AIKeyCheck keys(&settings);
         QVERIFY(settings.saveOpenAIKey(QLatin1String(goodKey)));
 
-        check(settings, QLatin1String(badKey));
-        waitForOutcome(settings);
-        QCOMPARE(settings.checkState(), QStringLiteral("invalid-key"));
-        QVERIFY(!settings.candidateReady());
-        QVERIFY(!settings.saveCandidateKey());
+        check(keys, QLatin1String(badKey));
+        waitForOutcome(keys);
+        QCOMPARE(keys.state(), QStringLiteral("invalid-key"));
+        QVERIFY(!keys.candidateReady());
+        QVERIFY(!keys.save());
         QCOMPARE(AIProvider::openAIConfig(m_databasePath).apiKey, QLatin1String(goodKey));
-        verifyNoSecrets(settings);
+        verifyNoSecrets(settings, keys);
     }
 
     // The candidate is tested on its own, even when the old key works.
@@ -242,14 +253,15 @@ private slots:
         useFreshProfile();
         AISettings settings;
         settings.setDatabasePath(m_databasePath);
+        AIKeyCheck keys(&settings);
         QVERIFY(settings.saveOpenAIKey(QLatin1String(goodKey)));
         // Saving refreshes the model list with the saved key; wait it out.
         QTRY_VERIFY(!settings.busy());
         m_server->keysSeen.clear();
-        check(settings, QLatin1String(otherGoodKey));
-        waitForOutcome(settings);
+        check(keys, QLatin1String(otherGoodKey));
+        waitForOutcome(keys);
         QCOMPARE(m_server->keysSeen, QList<QByteArray>{otherGoodKey});
-        QVERIFY(settings.saveCandidateKey());
+        QVERIFY(keys.save());
         QCOMPARE(AIProvider::openAIConfig(m_databasePath).apiKey, QLatin1String(otherGoodKey));
     }
 
@@ -260,15 +272,16 @@ private slots:
         m_server->delayMs = 300;
         AISettings settings;
         settings.setDatabasePath(m_databasePath);
-        check(settings, QLatin1String(goodKey));
-        check(settings, QLatin1String(badKey));
-        waitForOutcome(settings);
-        QCOMPARE(settings.checkState(), QStringLiteral("invalid-key"));
+        AIKeyCheck keys(&settings);
+        check(keys, QLatin1String(goodKey));
+        check(keys, QLatin1String(badKey));
+        waitForOutcome(keys);
+        QCOMPARE(keys.state(), QStringLiteral("invalid-key"));
         // Give the first (good) answer time to arrive; it must not land.
         QTest::qWait(500);
-        QCOMPARE(settings.checkState(), QStringLiteral("invalid-key"));
-        QVERIFY(!settings.candidateReady());
-        QVERIFY(!settings.saveCandidateKey());
+        QCOMPARE(keys.state(), QStringLiteral("invalid-key"));
+        QVERIFY(!keys.candidateReady());
+        QVERIFY(!keys.save());
         QVERIFY(!settings.openAIKeyConfigured());
     }
 
@@ -278,13 +291,14 @@ private slots:
         m_server->delayMs = 200;
         AISettings settings;
         settings.setDatabasePath(m_databasePath);
-        check(settings, QLatin1String(goodKey));
-        settings.cancelCheck();
-        QCOMPARE(settings.checkState(), QString());
+        AIKeyCheck keys(&settings);
+        check(keys, QLatin1String(goodKey));
+        keys.cancel();
+        QCOMPARE(keys.state(), QString());
         QTest::qWait(500);
-        QCOMPARE(settings.checkState(), QString());
-        QVERIFY(!settings.candidateReady());
-        QVERIFY(!settings.saveCandidateKey());
+        QCOMPARE(keys.state(), QString());
+        QVERIFY(!keys.candidateReady());
+        QVERIFY(!keys.save());
         QVERIFY(!settings.openAIKeyConfigured());
     }
 
@@ -294,12 +308,13 @@ private slots:
         m_server->silent = true;
         AISettings settings;
         settings.setDatabasePath(m_databasePath);
+        AIKeyCheck keys(&settings);
         QVERIFY(settings.saveOpenAIKey(QLatin1String(goodKey)));
         QElapsedTimer timer;
         timer.start();
-        check(settings, QLatin1String(otherGoodKey));
-        waitForOutcome(settings, CredentialCheck::timeoutMs + 3000);
-        QCOMPARE(settings.checkState(), QStringLiteral("offline"));
+        check(keys, QLatin1String(otherGoodKey));
+        waitForOutcome(keys, CredentialCheck::timeoutMs + 3000);
+        QCOMPARE(keys.state(), QStringLiteral("offline"));
         QVERIFY(timer.elapsed() < CredentialCheck::timeoutMs + 2000);
         QCOMPARE(AIProvider::openAIConfig(m_databasePath).apiKey, QLatin1String(goodKey));
     }
@@ -327,12 +342,13 @@ private slots:
         m_server->okBody = body;
         AISettings settings;
         settings.setDatabasePath(m_databasePath);
-        check(settings, QLatin1String(badKey));
-        waitForOutcome(settings);
-        QCOMPARE(settings.checkState(), state);
-        QVERIFY(!settings.candidateReady());
-        QVERIFY(!settings.checkMessage().isEmpty());
-        verifyNoSecrets(settings);
+        AIKeyCheck keys(&settings);
+        check(keys, QLatin1String(badKey));
+        waitForOutcome(keys);
+        QCOMPARE(keys.state(), state);
+        QVERIFY(!keys.candidateReady());
+        QVERIFY(!keys.message().isEmpty());
+        verifyNoSecrets(settings, keys);
     }
 
     // OPENAI_BASE_URL elsewhere than api.openai.com: ask before sending.
@@ -341,16 +357,17 @@ private slots:
         useFreshProfile();
         AISettings settings;
         settings.setDatabasePath(m_databasePath);
+        AIKeyCheck keys(&settings);
         QVERIFY(settings.openAIHostIsCustom());
-        settings.testCandidateKey(QLatin1String(goodKey));
-        QCOMPARE(settings.checkState(), QStringLiteral("confirm-destination"));
-        QVERIFY(settings.checkMessage().contains(QStringLiteral("127.0.0.1")));
+        keys.testCandidateKey(QLatin1String(goodKey));
+        QCOMPARE(keys.state(), QStringLiteral("confirm-destination"));
+        QVERIFY(keys.message().contains(QStringLiteral("127.0.0.1")));
         QTest::qWait(100);
         QVERIFY(m_server->keysSeen.isEmpty());
 
-        settings.testCandidateKey(QLatin1String(goodKey), true);
-        waitForOutcome(settings);
-        QCOMPARE(settings.checkState(), QStringLiteral("accepted"));
+        keys.confirmDestination();
+        waitForOutcome(keys);
+        QCOMPARE(keys.state(), QStringLiteral("accepted"));
     }
 
     void plainHttpToAnotherComputerIsRefused()
@@ -359,10 +376,11 @@ private slots:
         qputenv("OPENAI_BASE_URL", "http://203.0.113.9/v1");
         AISettings settings;
         settings.setDatabasePath(m_databasePath);
-        settings.testCandidateKey(QLatin1String(goodKey), true);
-        QCOMPARE(settings.checkState(), QStringLiteral("unavailable"));
-        QVERIFY(!settings.candidateReady());
-        verifyNoSecrets(settings);
+        AIKeyCheck keys(&settings);
+        keys.testCandidateKey(QLatin1String(goodKey), QStringLiteral("http://203.0.113.9/v1"));
+        QCOMPARE(keys.state(), QStringLiteral("unavailable"));
+        QVERIFY(!keys.candidateReady());
+        verifyNoSecrets(settings, keys);
     }
 
     void aStorageFailureKeepsTheCandidateAndSavesNothing()
@@ -370,17 +388,18 @@ private slots:
         useFreshProfile();
         AISettings settings;
         settings.setDatabasePath(m_databasePath);
-        check(settings, QLatin1String(goodKey));
-        waitForOutcome(settings);
-        QVERIFY(settings.candidateReady());
+        AIKeyCheck keys(&settings);
+        check(keys, QLatin1String(goodKey));
+        waitForOutcome(keys);
+        QVERIFY(keys.candidateReady());
         // A folder where the settings file should be: no write succeeds.
         QVERIFY(QDir().mkpath(QSettings().fileName()));
-        QVERIFY(!settings.saveCandidateKey());
-        QCOMPARE(settings.checkState(), QStringLiteral("storage-failed"));
-        QVERIFY(settings.candidateReady());
+        QVERIFY(!keys.save());
+        QCOMPARE(keys.state(), QStringLiteral("storage-failed"));
+        QVERIFY(keys.candidateReady());
         QVERIFY(!settings.openAIKeyConfigured());
         QVERIFY(AIProvider::openAIConfig(m_databasePath).apiKey.isEmpty());
-        verifyNoSecrets(settings);
+        verifyNoSecrets(settings, keys);
     }
 
     // A developer's environment and .env win over app storage, and the
@@ -390,6 +409,7 @@ private slots:
         useFreshProfile();
         AISettings settings;
         settings.setDatabasePath(m_databasePath);
+        AIKeyCheck keys(&settings);
         QVERIFY(settings.saveOpenAIKey(QLatin1String(goodKey)));
         writeEnvFile(QByteArray("OPENAI_API_KEY=") + otherGoodKey + "\n");
         qputenv("OPENAI_API_KEY", badKey);
@@ -416,9 +436,9 @@ private slots:
         QCOMPARE(active, QStringList{QStringLiteral("environment")});
 
         // Saving while the environment wins says the saved key isn't used.
-        check(settings, QLatin1String(goodKey));
-        waitForOutcome(settings);
-        QVERIFY(settings.saveCandidateKey());
+        check(keys, QLatin1String(goodKey));
+        waitForOutcome(keys);
+        QVERIFY(keys.save());
         QVERIFY2(settings.statusMessage().contains(QStringLiteral("isn't in use")), qPrintable(settings.statusMessage()));
 
         qunsetenv("OPENAI_API_KEY");
@@ -426,10 +446,10 @@ private slots:
         QCOMPARE(settings.openAIKeySource(), QStringLiteral("env-file"));
 
         // Removing the saved key names the .env that takes over, by its path.
-        settings.removeOpenAIKey();
-        QVERIFY2(settings.errorMessage().contains(settings.envFilePath()), qPrintable(settings.errorMessage()));
+        QVERIFY(settings.removeOpenAIKey());
+        QVERIFY2(settings.statusMessage().contains(settings.envFilePath()), qPrintable(settings.statusMessage()));
         QCOMPARE(settings.openAIKeySource(), QStringLiteral("env-file"));
-        verifyNoSecrets(settings);
+        verifyNoSecrets(settings, keys);
     }
 
     void checkingTheActiveKeyRecordsWhen()
@@ -437,14 +457,290 @@ private slots:
         useFreshProfile();
         AISettings settings;
         settings.setDatabasePath(m_databasePath);
-        settings.testActiveKey(true);
-        QCOMPARE(settings.checkState(), QString());
+        AIKeyCheck keys(&settings);
+        keys.testActiveKey(confirmed());
+        QCOMPARE(keys.state(), QString());
+        QCOMPARE(settings.connectionState(), QStringLiteral("none"));
         QVERIFY(settings.saveOpenAIKey(QLatin1String(goodKey)));
-        settings.testActiveKey(true);
-        waitForOutcome(settings);
-        QCOMPARE(settings.checkState(), QStringLiteral("accepted"));
+        // A key that exists is not a key that works.
+        QCOMPARE(settings.connectionState(), QStringLiteral("configured"));
+        QVERIFY(settings.lastCheckedAt().isEmpty());
+        keys.testActiveKey(confirmed());
+        QCOMPARE(settings.connectionState(), QStringLiteral("checking"));
+        waitForOutcome(keys);
+        QCOMPARE(keys.state(), QStringLiteral("accepted"));
+        QCOMPARE(settings.connectionState(), QStringLiteral("connected"));
         QVERIFY(!settings.lastCheckedAt().isEmpty());
-        QVERIFY(!settings.candidateReady());
+        QVERIFY(!keys.candidateReady());
+    }
+    // ---- Audit of PR 178 ------------------------------------------------
+
+    // P1: the confirmation is for one exact URL. If OPENAI_BASE_URL moves
+    // after the person was asked, confirming sends nothing and asks again.
+    void aDestinationChangeBeforeConfirmAsksAgain()
+    {
+        useFreshProfile();
+        FakeModels elsewhere;
+        AISettings settings;
+        settings.setDatabasePath(m_databasePath);
+        AIKeyCheck keys(&settings);
+        keys.testCandidateKey(QLatin1String(goodKey));
+        QCOMPARE(keys.state(), QStringLiteral("confirm-destination"));
+        QCOMPARE(keys.pendingDestination(), confirmed());
+
+        qputenv("OPENAI_BASE_URL", elsewhere.baseUrl().toUtf8());
+        keys.confirmDestination();
+        QCOMPARE(keys.state(), QStringLiteral("confirm-destination"));
+        QCOMPARE(keys.pendingDestination(), QUrl(elsewhere.baseUrl()).toString());
+        QVERIFY2(keys.message().contains(QStringLiteral("changed")), qPrintable(keys.message()));
+        // An old confirmation passed in directly doesn't count either.
+        keys.testCandidateKey(QLatin1String(goodKey), confirmed());
+        QCOMPARE(keys.state(), QStringLiteral("confirm-destination"));
+        QTest::qWait(100);
+        QVERIFY(m_server->keysSeen.isEmpty());
+        QVERIFY(elsewhere.keysSeen.isEmpty());
+    }
+
+    // P1: an answer from one URL doesn't let the key be saved for another.
+    void aDestinationChangeBeforeSaveVoidsTheCheck()
+    {
+        useFreshProfile();
+        FakeModels elsewhere;
+        AISettings settings;
+        settings.setDatabasePath(m_databasePath);
+        AIKeyCheck keys(&settings);
+        check(keys, QLatin1String(goodKey));
+        waitForOutcome(keys);
+        QVERIFY(keys.candidateReady());
+
+        qputenv("OPENAI_BASE_URL", elsewhere.baseUrl().toUtf8());
+        QVERIFY(!keys.save());
+        QCOMPARE(keys.state(), QStringLiteral("destination-changed"));
+        QVERIFY(!keys.candidateReady());
+        QVERIFY(!settings.openAIKeyConfigured());
+        QVERIFY(SecretStore::read(AIProvider::openAIKeyAccount).isEmpty());
+
+        // Retrying goes to the new URL only after it is confirmed.
+        keys.retry();
+        QCOMPARE(keys.state(), QStringLiteral("confirm-destination"));
+        QTest::qWait(100);
+        QVERIFY(elsewhere.keysSeen.isEmpty());
+        verifyNoSecrets(settings, keys);
+    }
+
+    void aRetryAfterTheDestinationChangesAsksAgain()
+    {
+        useFreshProfile();
+        FakeModels elsewhere;
+        AISettings settings;
+        settings.setDatabasePath(m_databasePath);
+        AIKeyCheck keys(&settings);
+        check(keys, QLatin1String(badKey));
+        waitForOutcome(keys);
+        QCOMPARE(keys.state(), QStringLiteral("invalid-key"));
+
+        // Same URL: a retry needs no second confirmation.
+        m_server->keysSeen.clear();
+        keys.retry();
+        waitForOutcome(keys);
+        QCOMPARE(m_server->keysSeen, QList<QByteArray>{badKey});
+
+        qputenv("OPENAI_BASE_URL", elsewhere.baseUrl().toUtf8());
+        keys.retry();
+        QCOMPARE(keys.state(), QStringLiteral("confirm-destination"));
+        QTest::qWait(100);
+        QVERIFY(elsewhere.keysSeen.isEmpty());
+    }
+
+    // P1: listing models sends the key too, so it obeys the same rules.
+    void modelDiscoveryOnlyGoesToConfirmedDestinations()
+    {
+        useFreshProfile();
+        AISettings settings;
+        settings.setDatabasePath(m_databasePath);
+        AIKeyCheck keys(&settings);
+        // Saved without a check: the custom URL was never confirmed.
+        QVERIFY(settings.saveOpenAIKey(QLatin1String(goodKey)));
+        settings.refreshModels(AIProvider::openAIProvider);
+        QTest::qWait(200);
+        QVERIFY(m_server->keysSeen.isEmpty());
+        QVERIFY2(settings.errorMessage().contains(QStringLiteral("127.0.0.1")), qPrintable(settings.errorMessage()));
+
+        // Checked and confirmed: discovery after saving may follow.
+        check(keys, QLatin1String(otherGoodKey));
+        waitForOutcome(keys);
+        QVERIFY(keys.save());
+        QTRY_VERIFY(!settings.busy());
+        QCOMPARE(m_server->keysSeen, (QList<QByteArray>{otherGoodKey, otherGoodKey}));
+
+        // Whoever asks, a key never goes over plain http to another computer.
+        QNetworkAccessManager network;
+        AIProvider::OpenAIConfig config;
+        config.baseUrl = QUrl(QStringLiteral("http://203.0.113.9/v1"));
+        config.apiKey = QLatin1String(goodKey);
+        OpenAIModelList list(&network, config);
+        QSignalSpy failed(&list, &OpenAIModelList::failed);
+        list.start();
+        QTRY_COMPARE(failed.size(), 1);
+        QVERIFY(failed.first().first().toString().contains(QStringLiteral("https")));
+    }
+
+    // P1: a provider that quotes the key back never gets it on screen, in a
+    // log or in the model cache.
+    void providerErrorsAreRedacted()
+    {
+        const QByteArray quoting = R"({"error":{"message":"Incorrect API key provided: sk-proj-AbCdEf0123456789xyz. Bearer sk-live-zz9988776655 api_key=hunter2secretvalue"}})";
+        const QString message = AIProvider::errorMessageFor(401, quoting);
+        QVERIFY2(!message.contains(QStringLiteral("AbCdEf0123456789")), qPrintable(message));
+        QVERIFY2(!message.contains(QStringLiteral("zz9988776655")), qPrintable(message));
+        QVERIFY2(!message.contains(QStringLiteral("hunter2secretvalue")), qPrintable(message));
+        QVERIFY(message.startsWith(QStringLiteral("401 Incorrect API key provided")));
+        QCOMPARE(SecretRedaction::redact(QStringLiteral("key is abc12345xyz"), {QStringLiteral("abc12345xyz")}), QStringLiteral("key is [redacted]"));
+        QVERIFY(SecretRedaction::redact(QString(1000, QLatin1Char('a'))).size() <= 400);
+        // Ordinary text and model names survive.
+        QCOMPARE(SecretRedaction::redact(QStringLiteral("The model gpt-5-mini-2025-08-07 does not exist")),
+                 QStringLiteral("The model gpt-5-mini-2025-08-07 does not exist"));
+
+        // Discovery right after saving: the provider echoes the key back.
+        useFreshProfile();
+        AISettings settings;
+        settings.setDatabasePath(m_databasePath);
+        AIKeyCheck keys(&settings);
+        check(keys, QLatin1String(goodKey));
+        waitForOutcome(keys);
+        m_server->statuses.insert(goodKey, 401);
+        m_server->errorBody = QByteArray("{\"error\":{\"message\":\"Incorrect API key provided: ") + goodKey + "\"}}";
+        QVERIFY(keys.save());
+        QTRY_VERIFY(!settings.busy());
+        QVERIFY(!settings.errorMessage().isEmpty());
+        verifyNoSecrets(settings, keys);
+        QFile cache(ModelCatalogCache::cachePathForDatabase(m_databasePath));
+        QVERIFY(cache.open(QIODevice::ReadOnly));
+        const QByteArray cached = cache.readAll();
+        QVERIFY(cached.contains("Incorrect API key"));
+        QVERIFY2(!cached.contains(goodKey), cached.constData());
+    }
+
+    // P2: each surface has its own check, and nothing outlives its owner.
+    void checksAreIsolatedBetweenSurfaces()
+    {
+        useFreshProfile();
+        AISettings settings;
+        settings.setDatabasePath(m_databasePath);
+        QObject settingsPanel;
+        auto *agentPanel = new QObject;
+        AIKeyCheck *inSettings = settings.createKeyCheck(&settingsPanel);
+        AIKeyCheck *inAgentEditor = settings.createKeyCheck(agentPanel);
+        QCOMPARE(inSettings->parent(), &settingsPanel);
+
+        check(*inSettings, QLatin1String(goodKey));
+        waitForOutcome(*inSettings);
+        QVERIFY(inSettings->candidateReady());
+        QCOMPARE(inAgentEditor->state(), QString());
+        QVERIFY(!inAgentEditor->candidateReady());
+        QVERIFY(!inAgentEditor->save());
+        QVERIFY(!settings.openAIKeyConfigured());
+
+        // Cancelling one leaves the other alone.
+        inAgentEditor->cancel();
+        QVERIFY(inSettings->candidateReady());
+
+        // A panel that goes away takes its check in flight with it.
+        m_server->delayMs = 300;
+        QPointer<AIKeyCheck> guard(inAgentEditor);
+        check(*inAgentEditor, QLatin1String(otherGoodKey));
+        QCOMPARE(inAgentEditor->state(), QStringLiteral("checking"));
+        delete agentPanel;
+        QVERIFY(guard.isNull());
+        QTest::qWait(500);
+        QVERIFY(!settings.openAIKeyConfigured());
+        QVERIFY(inSettings->candidateReady());
+    }
+
+    // P2: "connected" means a check passed for this exact key, source and
+    // URL; anything else is said as it is, and goes stale when they change.
+    void connectionStatusFollowsChecksAndGoesStale()
+    {
+        useFreshProfile();
+        AISettings settings;
+        settings.setDatabasePath(m_databasePath);
+        AIKeyCheck keys(&settings);
+        QCOMPARE(settings.connectionState(), QStringLiteral("none"));
+        QVERIFY(settings.saveOpenAIKey(QLatin1String(goodKey)));
+        QCOMPARE(settings.connectionState(), QStringLiteral("configured"));
+        keys.testActiveKey(confirmed());
+        waitForOutcome(keys);
+        QCOMPARE(settings.connectionState(), QStringLiteral("connected"));
+
+        // The environment now supplies a different key: stale.
+        qputenv("OPENAI_API_KEY", otherGoodKey);
+        settings.reload();
+        QCOMPARE(settings.connectionState(), QStringLiteral("configured"));
+        QVERIFY(settings.lastCheckedAt().isEmpty());
+        qunsetenv("OPENAI_API_KEY");
+        settings.reload();
+
+        // So does a different destination, even with the same key.
+        keys.testActiveKey(confirmed());
+        waitForOutcome(keys);
+        QCOMPARE(settings.connectionState(), QStringLiteral("connected"));
+        FakeModels elsewhere;
+        qputenv("OPENAI_BASE_URL", elsewhere.baseUrl().toUtf8());
+        settings.reload();
+        QCOMPARE(settings.connectionState(), QStringLiteral("configured"));
+        qputenv("OPENAI_BASE_URL", m_server->baseUrl().toUtf8());
+        settings.reload();
+
+        const QList<QPair<int, QString>> outcomes{{401, QStringLiteral("invalid")}, {403, QStringLiteral("restricted")},
+                                                  {429, QStringLiteral("restricted")}, {503, QStringLiteral("unreachable")}};
+        for (const auto &[status, state] : outcomes) {
+            m_server->statuses.insert(goodKey, status);
+            keys.testActiveKey(confirmed());
+            QCOMPARE(settings.connectionState(), QStringLiteral("checking"));
+            waitForOutcome(keys);
+            QCOMPARE(settings.connectionState(), state);
+            QVERIFY(settings.lastCheckedAt().isEmpty());
+        }
+
+        // A check abandoned halfway (the panel closed) doesn't leave
+        // "checking" behind.
+        m_server->delayMs = 300;
+        keys.testActiveKey(confirmed());
+        QCOMPARE(settings.connectionState(), QStringLiteral("checking"));
+        keys.cancel();
+        QCOMPARE(settings.connectionState(), QStringLiteral("unreachable"));
+        verifyNoSecrets(settings, keys);
+    }
+
+    // P2: the saved key can go even while the environment wins, and the
+    // result says what is in use afterwards.
+    void aSavedKeyCanBeRemovedWhileTheEnvironmentOverridesIt()
+    {
+        useFreshProfile();
+        AISettings settings;
+        settings.setDatabasePath(m_databasePath);
+        AIKeyCheck keys(&settings);
+        QVERIFY(settings.saveOpenAIKey(QLatin1String(goodKey)));
+        qputenv("OPENAI_API_KEY", otherGoodKey);
+        settings.reload();
+        QCOMPARE(settings.openAIKeySource(), QStringLiteral("environment"));
+        QVERIFY(settings.savedKeyPresent());
+
+        QVERIFY(settings.removeOpenAIKey());
+        QVERIFY(!settings.savedKeyPresent());
+        QVERIFY(SecretStore::read(AIProvider::openAIKeyAccount).isEmpty());
+        QCOMPARE(settings.openAIKeySource(), QStringLiteral("environment"));
+        QVERIFY2(settings.statusMessage().contains(QStringLiteral("OPENAI_API_KEY from the environment")), qPrintable(settings.statusMessage()));
+        QVERIFY(settings.errorMessage().isEmpty());
+
+        // With nothing left, it says so.
+        qunsetenv("OPENAI_API_KEY");
+        QVERIFY(settings.saveOpenAIKey(QLatin1String(goodKey)));
+        QVERIFY(settings.removeOpenAIKey());
+        QVERIFY(!settings.openAIKeyConfigured());
+        QCOMPARE(settings.connectionState(), QStringLiteral("none"));
+        QVERIFY2(settings.statusMessage().contains(QStringLiteral("no OpenAI key")), qPrintable(settings.statusMessage()));
+        verifyNoSecrets(settings, keys);
     }
 };
 
