@@ -114,6 +114,13 @@ private slots:
         QVERIFY(anyErrorContains(
             Tutorials::parse(lessonJson(QStringLiteral(R"({"id": "a", "title": "A"})"))).errors,
             QStringLiteral("needs a title and a body")));
+        // One short line per step, so the card stays small.
+        QVERIFY(anyErrorContains(
+            Tutorials::parse(lessonJson(QStringLiteral(R"({"id": "a", "title": "A", "body": "%1"})").arg(QString(91, u'x')))).errors,
+            QStringLiteral("keep it to one short line")));
+        QVERIFY(anyErrorContains(
+            Tutorials::parse(lessonJson(QStringLiteral(R"({"id": "a", "title": "%1", "body": "B"})").arg(QString(41, u'x')))).errors,
+            QStringLiteral("has a title over 40 characters")));
         QVERIFY(anyErrorContains(
             Tutorials::parse(lessonJson(goodStep, QStringLiteral(R"(, {"id": "one", "kind": "task", "title": "Again", "capabilities": ["cap"], "steps": [%1]})").arg(goodStep))).errors,
             QStringLiteral("listed twice")));

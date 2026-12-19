@@ -37,7 +37,14 @@ Text {
         onClicked: root.activated()
     }
 
-    ToolTip.visible: mouse.containsMouse && toolTip.length > 0
-    ToolTip.delay: 700
-    ToolTip.text: toolTip
+    // Its own tooltip, placed over the link: the attached one, on a Text
+    // rather than a Control, landed beside the card.
+    ToolTip {
+        parent: root
+        x: Math.round((root.width - width) / 2)
+        y: -height - 6
+        visible: mouse.containsMouse && root.toolTip.length > 0
+        delay: 700
+        text: root.toolTip
+    }
 }

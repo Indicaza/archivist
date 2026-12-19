@@ -76,7 +76,10 @@ approvals instead.
    `scripts/check-tutorials.mjs`.
 2. Add the lesson to `lessons.json`. Each step has an `id`, a `title`, a
    `body`, and optionally a `target`, a `doneWhen` condition and a
-   `fallback`. A step that waits on a control needs a fallback. A step may
+   `fallback`. Keep each to one short line: a title is at most 40
+   characters, and a body, fallback or narration at most 90 (the catalog
+   refuses longer ones), so the card stays small. A step that waits on a
+   control needs a fallback. A step may
    carry a `demo`, `{"action", "argument", "narration"}`, with an action
    from `demoActions()` (`home`, `workspace`, `panel <id>`, `split`,
    `terminal`, `simulate`); a lesson with any demo offers Show me and Do it

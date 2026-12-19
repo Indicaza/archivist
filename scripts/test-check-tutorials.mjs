@@ -147,6 +147,7 @@ test("Show me opens a catalog lesson and ignores unknown or empty links", () => 
 
 test("waiting for a folder does not promise a nonexistent highlight", () => {
   const source = fs.readFileSync(path.join(root, PATHS.overlay), "utf8");
-  const status = source.split('text: root.satisfied ? "Done."')[0].trimEnd().split("\n").pop();
-  assert.match(status, /root\.hasHole/);
+  // The card no longer tells people to use "the highlighted control" at all:
+  // the ring is the hint, so a step with no ring can't promise one.
+  assert.doesNotMatch(withoutComments(source), /highlighted control/);
 });
