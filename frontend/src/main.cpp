@@ -32,6 +32,7 @@
 #include "App/Domains/Library/library_store.h"
 #include "App/Domains/Home/home_store.h"
 #include "App/Domains/Onboarding/onboarding_store.h"
+#include "App/Domains/Tutorials/tutorial_store.h"
 #include "App/Domains/Shell/shell_store.h"
 #include "App/Domains/Worktree/worktree_store.h"
 #include "App/Domains/Documents/document_store.h"
@@ -306,6 +307,8 @@ int main(int argc, char *argv[])
     ShellStore shellStore;
     HomeStore homeStore;
     OnboardingStore onboardingStore;
+    // Lessons, their progress and the controls they point at.
+    TutorialStore tutorialStore;
     documentStore.setSaver([&libraryStore](const QString &libraryId, const QString &fileId, const QString &text, const QString &expectedModifiedAt) {
         libraryStore.saveDocumentContent(libraryId, fileId, text, expectedModifiedAt);
     });
@@ -408,6 +411,7 @@ int main(int argc, char *argv[])
     registerQmlService(&shellStore);
     registerQmlService(&homeStore);
     registerQmlService(&onboardingStore);
+    registerQmlService(&tutorialStore);
 
     const QString qmlSourceDir = qEnvironmentVariable("ARCHIVIST_QML_SOURCE_DIR");
     std::unique_ptr<SourceQmlInterceptor> sourceInterceptor;

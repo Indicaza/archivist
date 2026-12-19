@@ -22,8 +22,8 @@ Item {
     // A project is open, so a starting view can be applied (and undone) now.
     property bool projectOpen: false
     property bool aiReady: false
-    // Milestone 3 turns this on once the quick tour exists.
-    property bool tourAvailable: false
+    // Offers the quick tour on the last step (Help has it too).
+    property bool tourAvailable: Tutorials.tourLessonId.length > 0
 
     property string step: "start"
     // Where "connect" returns to: "conversation" (the composer) or "done".

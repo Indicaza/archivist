@@ -64,6 +64,7 @@ const scriptTests = [
   "scripts/test-smoke.mjs",
   "scripts/test-compile-errors.mjs",
   "scripts/test-check-migrations.mjs",
+  "scripts/test-check-tutorials.mjs",
 ];
 
 // Each step: a name, the commands to run in order, and optionally a
@@ -108,6 +109,7 @@ function steps(mode, options) {
     { name: "Chat workspace", commands: [[node, "scripts/test-chat-workspace.mjs"]] },
     { name: "Gravity wells", commands: [[node, "scripts/test-gravity-wells.mjs"]] },
     { name: "Migrations", commands: [[node, "scripts/check-migrations.mjs"]] },
+    { name: "Tutorials", commands: [[node, "scripts/check-tutorials.mjs"]] },
     { name: "IDE production build", commands: [[node, "scripts/build-ide.mjs"]] },
     { name: "Diff hygiene (working tree)", run: () => diffHygiene([]) },
     {

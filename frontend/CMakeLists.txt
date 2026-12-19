@@ -135,6 +135,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/AI/credential_check.cpp
     src/Core/Domains/Onboarding/onboarding.cpp
     src/Core/Domains/Onboarding/onboarding.h
+    src/Core/Domains/Tutorials/tutorial_catalog.cpp
+    src/Core/Domains/Tutorials/tutorial_catalog.h
     src/Core/Domains/AI/credential_check.h
     src/Core/Domains/AI/ai_settings.cpp
     src/Core/Domains/AI/ai_settings.h
@@ -257,6 +259,13 @@ qt_add_resources(archivist-core "archivist-core-migrations"
     PREFIX "/archivist/core/migrations"
     BASE "src/Core/Database/Migrations"
     FILES ${ARCHIVIST_CORE_MIGRATIONS}
+)
+
+# The built-in lessons (see src/Core/Domains/Tutorials/README.md).
+qt_add_resources(archivist-core "archivist-core-tutorials"
+    PREFIX "/archivist/tutorials"
+    BASE "src/Core/Domains/Tutorials"
+    FILES src/Core/Domains/Tutorials/lessons.json
 )
 
 # Archivist's own colors as a VS Code color theme, for export.
@@ -391,6 +400,8 @@ qt_add_executable(archivist-qt
     src/App/Domains/Home/home_store.h
     src/App/Domains/Onboarding/onboarding_store.cpp
     src/App/Domains/Onboarding/onboarding_store.h
+    src/App/Domains/Tutorials/tutorial_store.cpp
+    src/App/Domains/Tutorials/tutorial_store.h
     src/App/Domains/Workspace/workspace_store.cpp
     src/App/Domains/Workspace/workspace_store.h
     src/App/Domains/Workspace/workspace_store_agent.cpp
@@ -444,6 +455,9 @@ qt_add_qml_module(archivist-qt
         qml/App/Topbar/Topbar.qml
         qml/App/Topbar/CodeThemePicker.qml
         qml/App/Settings/SettingsDialog.qml
+        qml/App/Tutorials/HelpPopup.qml
+        qml/App/Tutorials/TutorialOverlay.qml
+        qml/App/Tutorials/TutorialTarget.qml
         qml/App/Settings/AIProviders/AIConnectionPanel.qml
         qml/App/Workbench/WorkbenchShell/WorkbenchShell.qml
         qml/App/Workbench/WorkbenchShell/EdgeSpring.qml
@@ -963,6 +977,16 @@ if(ARCHIVIST_BUILD_TESTS)
     target_link_libraries(core-onboarding-test PRIVATE archivist-core Qt6::Test)
     set_target_properties(core-onboarding-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-onboarding-test COMMAND core-onboarding-test)
+
+    qt_add_executable(core-tutorials-test
+        tests/core_tutorials_test.cpp
+        src/App/Domains/Tutorials/tutorial_store.cpp
+        src/App/Domains/Tutorials/tutorial_store.h
+    )
+    target_include_directories(core-tutorials-test PRIVATE src)
+    target_link_libraries(core-tutorials-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-tutorials-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-tutorials-test COMMAND core-tutorials-test)
 
     qt_add_executable(core-workspace-test tests/core_workspace_test.cpp)
     target_link_libraries(core-workspace-test PRIVATE archivist-core Qt6::Test)

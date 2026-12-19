@@ -1,0 +1,68 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { PATHS, checkTutorials, declaredTargets } from "./check-tutorials.mjs";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+// A disposable copy of one checked file that a test may break.
+function copyOf(t, key) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "archivist-tutorials-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, path.basename(PATHS[key]));
+  fs.copyFileSync(path.join(root, PATHS[key]), file);
+  return file;
+}
+
+function editLessons(t, change) {
+  const file = copyOf(t, "lessons");
+  const catalog = JSON.parse(fs.readFileSync(file, "utf8"));
+  change(catalog);
+  fs.writeFileSync(file, JSON.stringify(catalog));
+  return file;
+}
+
+test("the repository's lessons point at controls and conditions that exist", () => {
+  assert.deepEqual(checkTutorials(), []);
+});
+
+test("dynamic target families resolve to the rail's and Settings' real ids", () => {
+  const { ids, problems } = declaredTargets(Object.fromEntries(Object.entries(PATHS).map(([k, v]) => [k, path.join(root, v)])));
+  assert.deepEqual(problems, []);
+  assert.ok(ids.has("rail.navigation.navigator"));
+  assert.ok(ids.has("settings.section.ai-providers"));
+  assert.ok(ids.has("dock.split"));
+  assert.ok(!ids.has("rail.navigation.custom."));
+});
+
+test("a lesson pointing at a removed control is reported", (t) => {
+  const lessons = editLessons(t, (catalog) => {
+    catalog.lessons.find((lesson) => lesson.id === "sidebar-terminal").steps[3].target = "dock.splitButtonOld";
+  });
+  assert.match(checkTutorials({ lessons }).join("\n"), /sidebar-terminal step 4 \(split\) points at "dock\.splitButtonOld"/);
+});
+
+test("a lesson waiting for an unknown condition is reported", (t) => {
+  const lessons = editLessons(t, (catalog) => {
+    catalog.lessons[0].steps[0].doneWhen = "moon-full";
+  });
+  assert.match(checkTutorials({ lessons }).join("\n"), /waits for "moon-full", which isn't a condition/);
+});
+
+test("a condition the overlay stopped evaluating is reported", (t) => {
+  const overlay = copyOf(t, "overlay");
+  fs.writeFileSync(overlay, fs.readFileSync(overlay, "utf8").replace('case "terminal-open":', 'case "terminal-shown":'));
+  const problems = checkTutorials({ overlay }).join("\n");
+  assert.match(problems, /condition "terminal-open" is listed in conditionIds\(\) but TutorialOverlay\.qml doesn't evaluate it/);
+  assert.match(problems, /TutorialOverlay\.qml evaluates "terminal-shown"/);
+});
+
+test("a removed rail item breaks lessons that point at it", (t) => {
+  const rail = copyOf(t, "rail");
+  fs.writeFileSync(rail, fs.readFileSync(rail, "utf8").replace('QStringLiteral("navigation.navigator")', 'QStringLiteral("navigation.files")'));
+  assert.match(checkTutorials({ rail }).join("\n"), /points at "rail\.navigation\.navigator"/);
+});

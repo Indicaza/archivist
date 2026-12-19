@@ -1,0 +1,238 @@
+// Lessons and their runner (onboarding milestone 3): the built-in catalog
+// is valid, validation catches stale or broken lessons, search finds the
+// right lesson, and progress lives in a settings file in a temporary
+// folder, never the person's own.
+
+#include "App/Domains/Tutorials/tutorial_store.h"
+#include "Core/Domains/Tutorials/tutorial_catalog.h"
+
+#include <QSettings>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QtTest>
+
+#include <memory>
+
+namespace
+{
+QByteArray lessonJson(const QString &stepJson, const QString &extra = {})
+{
+    return QStringLiteral(R"({
+        "capabilities": [{"id": "cap", "title": "Capability"}],
+        "lessons": [{"id": "one", "kind": "task", "title": "One", "capabilities": ["cap"], "steps": [%1]}%2]
+    })").arg(stepJson, extra).toUtf8();
+}
+
+const QString goodStep = QStringLiteral(R"({"id": "a", "title": "A", "body": "Do A."})");
+
+bool anyErrorContains(const QStringList &errors, const QString &text)
+{
+    for (const QString &error : errors) {
+        if (error.contains(text)) {
+            return true;
+        }
+    }
+    return false;
+}
+} // namespace
+
+class CoreTutorialsTest final : public QObject
+{
+    Q_OBJECT
+
+    QTemporaryDir m_directory;
+
+    std::unique_ptr<QSettings> freshSettings(const QString &name)
+    {
+        return std::make_unique<QSettings>(m_directory.filePath(name + QStringLiteral(".ini")), QSettings::IniFormat);
+    }
+
+private slots:
+    void theBuiltInCatalogIsValid()
+    {
+        const Tutorials::Catalog &catalog = Tutorials::builtIn();
+        QVERIFY2(catalog.errors.isEmpty(), qPrintable(catalog.errors.join(QLatin1Char('\n'))));
+        QVERIFY(catalog.lesson(QStringLiteral("quick-tour")));
+        QVERIFY(catalog.lesson(QStringLiteral("sidebar-terminal")));
+        QVERIFY(catalog.lesson(QStringLiteral("connect-ai")));
+    }
+
+    // The lesson the sprint is built around: folder, sidebar, split,
+    // terminal, each waiting for the person to do it, each control with
+    // another way through.
+    void theSidebarTerminalLessonWaitsForEachAction()
+    {
+        const Tutorials::Lesson *lesson = Tutorials::builtIn().lesson(QStringLiteral("sidebar-terminal"));
+        QVERIFY(lesson);
+        QStringList waits;
+        for (const Tutorials::Step &step : lesson->steps) {
+            waits.append(step.doneWhen);
+            if (!step.target.isEmpty() && step.doneWhen != QLatin1String("always")) {
+                QVERIFY(!step.fallback.isEmpty());
+            }
+        }
+        QCOMPARE(waits, (QStringList{
+            QStringLiteral("folder-open"), QStringLiteral("workspace-active"), QStringLiteral("sidebar-open"), QStringLiteral("panels-split"),
+            QStringLiteral("terminal-open"), QStringLiteral("always"),
+        }));
+    }
+
+    void validationCatchesBrokenLessons()
+    {
+        QVERIFY(Tutorials::parse(lessonJson(goodStep)).errors.isEmpty());
+
+        QVERIFY(anyErrorContains(Tutorials::parse("not json").errors, QStringLiteral("isn't a JSON object")));
+        QVERIFY(anyErrorContains(Tutorials::parse(lessonJson({})).errors, QStringLiteral("has no steps")));
+        QVERIFY(anyErrorContains(
+            Tutorials::parse(lessonJson(QStringLiteral(R"({"id": "a", "title": "A", "body": "B", "doneWhen": "moon-full"})"))).errors,
+            QStringLiteral("unknown condition \"moon-full\"")));
+        QVERIFY(anyErrorContains(
+            Tutorials::parse(lessonJson(QStringLiteral(R"({"id": "a", "title": "A", "body": "B", "target": "x", "doneWhen": "sidebar-open"})"))).errors,
+            QStringLiteral("has no fallback")));
+        QVERIFY(anyErrorContains(
+            Tutorials::parse(lessonJson(goodStep + QStringLiteral(",") + goodStep)).errors,
+            QStringLiteral("needs an id of its own")));
+        QVERIFY(anyErrorContains(
+            Tutorials::parse(lessonJson(QStringLiteral(R"({"id": "a", "title": "A"})"))).errors,
+            QStringLiteral("needs a title and a body")));
+        QVERIFY(anyErrorContains(
+            Tutorials::parse(lessonJson(goodStep, QStringLiteral(R"(, {"id": "one", "kind": "task", "title": "Again", "capabilities": ["cap"], "steps": [%1]})").arg(goodStep))).errors,
+            QStringLiteral("listed twice")));
+        QVERIFY(anyErrorContains(
+            Tutorials::parse(lessonJson(goodStep, QStringLiteral(R"(, {"id": "two", "kind": "task", "title": "Two", "capabilities": ["nope"], "steps": [%1]})").arg(goodStep))).errors,
+            QStringLiteral("unknown capability nope")));
+    }
+
+    void searchFindsLessonsByWhatPeopleSay()
+    {
+        const Tutorials::Catalog &catalog = Tutorials::builtIn();
+        const auto ids = [&](const QString &query) {
+            QStringList out;
+            for (const Tutorials::Lesson &lesson : Tutorials::search(catalog, query)) {
+                out.append(lesson.id);
+            }
+            return out;
+        };
+        QCOMPARE(ids(QString()).size(), catalog.lessons.size());
+        QVERIFY(ids(QStringLiteral("terminal")).contains(QStringLiteral("sidebar-terminal")));
+        QVERIFY(ids(QStringLiteral("API KEY")).contains(QStringLiteral("connect-ai")));
+        QVERIFY(ids(QStringLiteral("api key")).contains(QStringLiteral("change-key")));
+        // A title match comes first.
+        QCOMPARE(ids(QStringLiteral("connect")).value(0), QStringLiteral("connect-ai"));
+        // Every word must match.
+        QVERIFY(ids(QStringLiteral("terminal openai")).isEmpty());
+    }
+
+    void aLessonRunsForwardAndBackAndIsRecorded()
+    {
+        auto settings = freshSettings(QStringLiteral("run"));
+        TutorialStore store(nullptr, settings.get());
+        QSignalSpy finished(&store, &TutorialStore::lessonFinished);
+
+        QVERIFY(!store.start(QStringLiteral("no-such-lesson")));
+        QVERIFY(!store.active());
+
+        QVERIFY(store.start(QStringLiteral("sidebar-terminal")));
+        QVERIFY(store.active());
+        QCOMPARE(store.stepIndex(), 0);
+        QCOMPARE(store.stepCount(), 6);
+        QVERIFY(store.enteredForward());
+        QCOMPARE(store.step().value(QStringLiteral("doneWhen")).toString(), QStringLiteral("folder-open"));
+
+        store.next();
+        store.next();
+        QCOMPARE(store.stepIndex(), 2);
+        store.back();
+        QCOMPARE(store.stepIndex(), 1);
+        // Back doesn't let the overlay skip the step again.
+        QVERIFY(!store.enteredForward());
+        store.back();
+        store.back();
+        QCOMPARE(store.stepIndex(), 0);
+
+        for (int i = 0; i < 6; ++i) {
+            store.next();
+        }
+        QVERIFY(!store.active());
+        QCOMPARE(finished.count(), 1);
+        QCOMPARE(store.completed(), QStringList{QStringLiteral("sidebar-terminal")});
+        QVERIFY(store.search(QStringLiteral("terminal")).value(0).toMap().value(QStringLiteral("completed")).toBool());
+
+        // Kept per profile.
+        TutorialStore again(nullptr, settings.get());
+        QCOMPARE(again.completed(), QStringList{QStringLiteral("sidebar-terminal")});
+        again.resetProgress();
+        QVERIFY(again.completed().isEmpty());
+    }
+
+    void exitRecordsNothingAndPauseResumesWhereItStopped()
+    {
+        auto settings = freshSettings(QStringLiteral("pause"));
+        TutorialStore store(nullptr, settings.get());
+
+        store.start(QStringLiteral("connect-ai"));
+        store.next();
+        store.exit();
+        QVERIFY(!store.active());
+        QVERIFY(store.completed().isEmpty());
+        QVERIFY(store.resumeLessonId().isEmpty());
+
+        store.start(QStringLiteral("connect-ai"));
+        store.next();
+        store.next();
+        store.pause();
+        QVERIFY(!store.active());
+        QCOMPARE(store.resumeLessonId(), QStringLiteral("connect-ai"));
+        QCOMPARE(store.resumeLessonTitle(), QStringLiteral("Connect AI"));
+
+        TutorialStore later(nullptr, settings.get());
+        QVERIFY(later.resume());
+        QCOMPARE(later.lessonId(), QStringLiteral("connect-ai"));
+        QCOMPARE(later.stepIndex(), 2);
+        QVERIFY(later.resumeLessonId().isEmpty());
+    }
+
+    // Targets are pointers only; a destroyed control drops out on its own.
+    void targetsComeAndGo()
+    {
+        auto settings = freshSettings(QStringLiteral("targets"));
+        TutorialStore store(nullptr, settings.get());
+        QSignalSpy changed(&store, &TutorialStore::targetsChanged);
+
+        auto first = std::make_unique<QObject>();
+        auto second = std::make_unique<QObject>();
+        store.registerTarget(QStringLiteral("dock.split"), first.get());
+        store.registerTarget(QStringLiteral("dock.split"), first.get());
+        store.registerTarget(QStringLiteral("dock.split"), second.get());
+        QCOMPARE(store.targets(QStringLiteral("dock.split")).size(), 2);
+        QCOMPARE(store.targetIds(), QStringList{QStringLiteral("dock.split")});
+
+        first.reset();
+        QCOMPARE(store.targets(QStringLiteral("dock.split")).size(), 1);
+        store.unregisterTarget(QStringLiteral("dock.split"), second.get());
+        QVERIFY(store.targets(QStringLiteral("dock.split")).isEmpty());
+        QVERIFY(store.targetIds().isEmpty());
+        QVERIFY(changed.count() >= 3);
+
+        store.registerTarget(QString(), second.get());
+        store.registerTarget(QStringLiteral("x"), nullptr);
+        QVERIFY(store.targetIds().isEmpty());
+    }
+
+    void flagsReportSurfacesWithoutTheirOwnStore()
+    {
+        auto settings = freshSettings(QStringLiteral("flags"));
+        TutorialStore store(nullptr, settings.get());
+        QSignalSpy changed(&store, &TutorialStore::flagsChanged);
+        store.setFlag(QStringLiteral("settings-open"), true);
+        store.setFlag(QStringLiteral("settings-open"), true);
+        QVERIFY(store.flag(QStringLiteral("settings-open")));
+        QCOMPARE(changed.count(), 1);
+        store.setFlag(QStringLiteral("settings-open"), false);
+        QVERIFY(!store.flag(QStringLiteral("settings-open")));
+        QVERIFY(store.flags().isEmpty());
+    }
+};
+
+QTEST_GUILESS_MAIN(CoreTutorialsTest)
+#include "core_tutorials_test.moc"

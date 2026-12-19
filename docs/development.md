@@ -132,8 +132,9 @@ npm run check:pre-pr   # check:fast, then the native build, native tests and the
 8. Chat workspace
 9. Gravity wells
 10. Migrations: the manifest is valid and no shipped migration changed (`npm run check:migrations`)
-11. The cached IDE build
-12. Whitespace checks on your working tree and on the commits since your branch left `origin/main` (use `--base <ref>` for another base)
+11. Tutorials: every control and condition a lesson names still exists (`npm run check:tutorials`; see the [Tutorials README](../frontend/src/Core/Domains/Tutorials/README.md))
+12. The cached IDE build
+13. Whitespace checks on your working tree and on the commits since your branch left `origin/main` (use `--base <ref>` for another base)
 
 The command stops at the first failure and shows its last output lines. Any step that changes a tracked file fails. The summary names each skipped step and skipped test with the reason. The full output goes to `runtime/logs/check-fast.log` (or `check-pre-pr.log`). Add `-- --follow` to stream it, or `-- --only <name>` to run some steps.
 
@@ -193,6 +194,7 @@ Use the Theme's size tokens (`textCaptionSize`, `textMetadataSize`, `typeLabel`,
 | No window on Linux, or `xcb` plugin errors | Install `libxcb-cursor0` and the packages under [Linux desktop](platforms.md#linux-desktop); headless, use `xvfb-run -a` |
 | WebEngine won't start as root (containers) | `QTWEBENGINE_DISABLE_SANDBOX=1` |
 | The app opened a different database than expected | `build/frontend-debug/archivist-qt --database-location` prints the choice and why |
+| A lesson can't find a control | The card says so and offers Continue. If a lesson points at a control that was renamed, `npm run check:tutorials` names it |
 | Chat says no API key | Open Settings > AI Providers (Cmd+, or Ctrl+,) and paste a key, or set `OPENAI_API_KEY` in the shell before `npm run dev` |
 | A new key is saved but not used | Settings > AI Providers marks it Overridden: `OPENAI_API_KEY` or a `.env` file wins. Unset the variable and restart, or remove the line from the `.env` file named there |
 | Key check says Offline | No answer within 5 seconds. Check the connection or `OPENAI_BASE_URL`, then Retry; the key in use is unchanged |
