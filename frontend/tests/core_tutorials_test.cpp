@@ -9,6 +9,7 @@
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QSet>
 #include <QtTest>
 
 #include <memory>
@@ -55,6 +56,24 @@ private slots:
         QVERIFY(catalog.lesson(QStringLiteral("quick-tour")));
         QVERIFY(catalog.lesson(QStringLiteral("sidebar-terminal")));
         QVERIFY(catalog.lesson(QStringLiteral("connect-ai")));
+    }
+
+    // Help groups lessons by chapter; a lesson without one falls into "More
+    // lessons", away from the lessons it belongs with.
+    void everyLessonButTheTourSitsInARealChapter()
+    {
+        const Tutorials::Catalog &catalog = Tutorials::builtIn();
+        QSet<QString> chapters;
+        for (const Tutorials::Lesson &lesson : catalog.lessons) {
+            if (lesson.kind == QLatin1String("chapter")) {
+                chapters.insert(lesson.chapter);
+            }
+        }
+        for (const Tutorials::Lesson &lesson : catalog.lessons) {
+            if (lesson.kind != QLatin1String("tour")) {
+                QVERIFY2(chapters.contains(lesson.chapter), qPrintable(lesson.id + QStringLiteral(": ") + lesson.chapter));
+            }
+        }
     }
 
     // The lesson the sprint is built around: folder, sidebar, split,

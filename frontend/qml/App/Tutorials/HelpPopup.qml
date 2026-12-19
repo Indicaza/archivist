@@ -67,8 +67,12 @@ AppDialog {
                 root.query = text
                 lessonList.currentIndex = root.results.length ? 0 : -1
             }
+            // Enter with nothing typed takes the tour (the primary button);
+            // with a search, it opens the best match.
             onAccepted: {
-                if (root.results.length > 0) {
+                if (root.query.trim().length === 0 && Tutorials.tourLessonId.length > 0) {
+                    root.startLesson(Tutorials.tourLessonId)
+                } else if (root.results.length > 0) {
                     root.startLesson(String(root.results[0].id))
                 }
             }

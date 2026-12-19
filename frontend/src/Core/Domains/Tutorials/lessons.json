@@ -39,7 +39,7 @@
           "id": "layouts",
           "target": "topbar.layouts",
           "title": "Layouts",
-          "body": "Switch between built-in arrangements of panels, or save your own. Ctrl+Alt+L opens the list too."
+          "body": "Switch between built-in arrangements of panels, or save your own. Ctrl+Alt+L (Option-Cmd-L on a Mac) opens the list too."
         },
         {
           "id": "settings",
@@ -209,6 +209,7 @@
     {
       "id": "change-key",
       "kind": "task",
+      "chapter": "AI connection",
       "title": "Replace or test your API key",
       "summary": "Swap in a new key. The old one stays in use until the new one passes its test.",
       "capabilities": ["ai.connection"],
