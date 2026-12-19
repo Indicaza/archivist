@@ -545,9 +545,12 @@ Rectangle {
 
                 // With modules, the whole page sits at the optical centre
                 // (a touch above the middle); alone, the conversation does.
-                readonly property real heroTop: root.compact
-                    ? Math.max(topBar.height + 8, (page.height - height) * 0.44)
-                    : Math.max(topBar.height + 8, page.height * 0.36 - hero.height * 0.35)
+                // When what's below grows (setup steps), the page rises so
+                // the whole step stays in view instead of falling below the
+                // window edge; it scrolls only when even that can't fit.
+                readonly property real heroTop: Math.max(topBar.height + 8, Math.min(
+                    root.compact ? (page.height - height) * 0.44 : page.height * 0.36 - hero.height * 0.35,
+                    page.height - height - 40))
 
                 width: Math.min(root.theme.homeContentWidth, page.width - 64)
                 x: Math.round((page.width - width) / 2)
