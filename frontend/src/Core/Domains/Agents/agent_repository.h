@@ -10,8 +10,12 @@
 // Native port of backend/src/api/agents (model + controller validation).
 // Agents come back shaped like the old JSON: id, name, description, identity,
 // profession, doctrine, outputContract, systemInstructions, generation,
-// context {compiler {id, version}, config}, isBuiltIn, archivedAt, createdAt,
-// updatedAt.
+// context {compiler {id, version}, config}, policy (agent_policy.h),
+// isBuiltIn, archivedAt, createdAt, updatedAt.
+//
+// Creating, editing or duplicating an Agent records a version
+// (agent_versions.h) when its definition changed. Archiving and deleting
+// are refused while the Agent has unfinished tasks.
 namespace AgentRepository
 {
 [[nodiscard]] QVariantList activeAgents(CoreDatabase &database);

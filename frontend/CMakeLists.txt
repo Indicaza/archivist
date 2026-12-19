@@ -37,12 +37,24 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/AppState/app_state_repository.cpp
     src/Core/Domains/AppState/app_state_repository.h
     src/Core/Domains/Agents/agent_defaults.h
+    src/Core/Domains/Agents/agent_policy.cpp
+    src/Core/Domains/Agents/agent_policy.h
+    src/Core/Domains/Agents/agent_portable.cpp
+    src/Core/Domains/Agents/agent_portable.h
     src/Core/Domains/Agents/agent_repository.cpp
     src/Core/Domains/Agents/agent_repository.h
     src/Core/Domains/Agents/agent_schemas.cpp
     src/Core/Domains/Agents/agent_schemas.h
     src/Core/Domains/Agents/context_compiler_catalog.cpp
+    src/Core/Domains/Agents/agent_versions.cpp
+    src/Core/Domains/Agents/agent_versions.h
     src/Core/Domains/Agents/context_compiler_catalog.h
+    src/Core/Domains/Orchestration/agent_tasks.cpp
+    src/Core/Domains/Orchestration/agent_tasks.h
+    src/Core/Domains/Orchestration/task_contracts.cpp
+    src/Core/Domains/Orchestration/task_contracts.h
+    src/Core/Domains/Orchestration/task_lifecycle.cpp
+    src/Core/Domains/Orchestration/task_lifecycle.h
     src/Core/Domains/Context/budget_ledger.cpp
     src/Core/Domains/Context/budget_ledger.h
     src/Core/Domains/Context/context_assembler.cpp
@@ -813,6 +825,11 @@ if(ARCHIVIST_BUILD_TESTS)
     target_link_libraries(core-agents-test PRIVATE archivist-core Qt6::Test)
     set_target_properties(core-agents-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-agents-test COMMAND core-agents-test)
+
+    qt_add_executable(core-orchestration-test tests/core_orchestration_test.cpp)
+    target_link_libraries(core-orchestration-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-orchestration-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-orchestration-test COMMAND core-orchestration-test)
 
     qt_add_executable(core-libraries-test tests/core_libraries_test.cpp)
     target_link_libraries(core-libraries-test PRIVATE archivist-core Qt6::Test)

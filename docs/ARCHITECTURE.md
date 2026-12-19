@@ -172,6 +172,7 @@ Two groups include each other. They are recorded in `knownLoops` in `scripts/tes
 | Keyword and semantic search | [Retrieval](../frontend/src/Core/Domains/Retrieval/RETRIEVAL.md) |
 | Living Wiki and Librarians | [Knowledge](../frontend/src/Core/Domains/Knowledge/KNOWLEDGE.md), [Librarian](../frontend/src/Core/Domains/Knowledge/LIBRARIAN.md) |
 | Git worktrees and the change journal | [Worktrees](../frontend/src/Core/Domains/Worktrees/WORKTREES.md) |
+| Agent policies and versions, delegated tasks, budgets, and the agent/swarm plan | [Orchestration](../frontend/src/Core/Domains/Orchestration/ORCHESTRATION.md) |
 | Database and migrations | [Migrations README](../frontend/src/Core/Database/Migrations/README.md) |
 | Build timing, UI Lab and the dashboard | [Observatory](../scripts/observatory/README.md) |
 | Platforms and CI | [platforms.md](platforms.md) |

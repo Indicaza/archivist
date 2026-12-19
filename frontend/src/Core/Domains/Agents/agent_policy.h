@@ -1,0 +1,54 @@
+#pragma once
+
+#include <QString>
+#include <QStringList>
+#include <QVariant>
+#include <QVariantMap>
+#include <optional>
+
+// What an Agent may do and spend when it works on a task (agents.policy_config).
+// Chat replies don't read it yet; delegated tasks do (Orchestration/agent_tasks).
+//
+//   permissions          ids from permissionIds(): what the Agent may be granted
+//   approvalRequired     a subset of permissions a person approves each time
+//   taskBudgetMicros     the most one task may spend (micro-USD), or null
+//   maxAttempts          tries per task before it fails (1..5)
+//   maxDelegationDepth   levels of sub-tasks it may create beneath itself (0..4)
+//   maxDelegatedTasks    direct sub-tasks one of its tasks may create (0..16)
+//
+// A delegated task never gains a permission its parent task lacks, and never
+// spends more than the parent can hand over; see ORCHESTRATION.md.
+namespace AgentPolicy
+{
+inline const QString libraryRead = QStringLiteral("library.read");
+inline const QString libraryProposeEdits = QStringLiteral("library.propose_edits");
+inline const QString workspaceArrange = QStringLiteral("workspace.arrange");
+inline const QString tasksDelegate = QStringLiteral("tasks.delegate");
+// Requests to a provider that bills (anything but provider "local").
+inline const QString modelsPaid = QStringLiteral("models.paid");
+
+inline constexpr int maximumAttempts = 5;
+inline constexpr int maximumDelegationDepth = 4;
+inline constexpr int maximumDelegatedTasks = 16;
+
+[[nodiscard]] QStringList permissionIds();
+// {id, summary} for each permission, for editors and the AI.
+[[nodiscard]] QVariantList permissionCatalog();
+
+// The policy an Agent has when it never set one: what a chat reply can do
+// today (read, propose edits, arrange, paid models) and no delegation.
+[[nodiscard]] QVariantMap defaults();
+
+// Validates a policy. `partial` accepts any subset of keys. Unknown keys are
+// dropped; an unknown permission id, or approvalRequired outside the
+// permissions, is refused with a reason in `error`.
+[[nodiscard]] std::optional<QVariantMap> normalize(const QVariant &value, bool partial, QString *error = nullptr);
+
+// `current` with the keys of a normalized partial `update` replaced, then
+// checked as a whole (approvalRequired must stay within permissions).
+[[nodiscard]] std::optional<QVariantMap> merged(const QVariantMap &current, const QVariantMap &update, QString *error = nullptr);
+
+// The stored JSON read back: normalized over the defaults, falling back to
+// the defaults when it no longer validates.
+[[nodiscard]] QVariantMap fromStored(const QVariant &value);
+}

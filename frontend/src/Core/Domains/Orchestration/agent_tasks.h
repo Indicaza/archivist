@@ -1,0 +1,112 @@
+#pragma once
+
+#include "Core/Database/core_database.h"
+
+#include <QString>
+#include <QVariantList>
+#include <QVariantMap>
+#include <optional>
+
+// Durable tasks: the unit of work Archivist and Agents assign, delegate,
+// pause, cancel, review and pay for. See ORCHESTRATION.md beside this file.
+//
+// A task belongs to no Chat, window or panel: it lives in SQLite, so closing
+// the conversation that started it doesn't stop it, and a restart recovers
+// it (recoverInterrupted). Each one pins the Agent version it was assigned
+// to, carries a validated assignment (task_contracts.h), and records every
+// change as an event.
+//
+// The guards, enforced here rather than trusted to a prompt:
+//
+//   delegation   only a running task with tasks.delegate delegates; depth,
+//                children per task and tasks per tree are capped, both by
+//                each ancestor Agent's policy and by hard limits()
+//   permissions  a sub-task gets at most its parent's permissions and its
+//                own Agent's; asking for more is refused, never dropped
+//   money        a sub-task's cap is carved out of its parent's available
+//                budget; paid models need a cap; reservations hold money for
+//                requests in flight; unused money returns to the parent
+//   retries      attempts are bounded by maxAttempts
+//   duplicates   an idempotency key returns the existing task; start() is a
+//                compare-and-set, so one task never runs twice at once
+//   orphans      a task can't finish while sub-tasks are unfinished; cancel
+//                and pause reach the whole subtree
+//
+// A task, as returned: id, rootTaskId, parentTaskId, depth, agentId,
+// agentVersionId, idempotencyKey, title, assignment, permissions, status,
+// statusReason, pausedFrom, result, checkpoint, attempt, maxAttempts,
+// dependsOn[], budget {limitMicros, reservedMicros, allocatedMicros,
+// chargedMicros, estimatedMicros, confirmedMicros, availableMicros},
+// usage {inputTokens, outputTokens}, originChatId, libraryId, createdAt,
+// updatedAt, startedAt, finishedAt. Money is integer micro-USD; a null
+// limit (and available) means no cap was set.
+//
+// Errors are CoreError with details.code: TASK_NOT_FOUND, INVALID_ASSIGNMENT,
+// INVALID_RESULT, AGENT_UNAVAILABLE, DELEGATION_REFUSED, PERMISSION_REFUSED,
+// BUDGET_REFUSED, BUDGET_EXHAUSTED, DEPENDENCY_REFUSED, INVALID_TRANSITION,
+// CHILDREN_UNFINISHED, RESERVATION_NOT_FOUND.
+namespace AgentTasks
+{
+struct Limits
+{
+    int maxDepth = 4;
+    int maxChildrenPerTask = 16;
+    int maxTasksPerTree = 64;
+};
+
+[[nodiscard]] Limits limits();
+
+// input: agentId, assignment (TaskContracts v1), and optionally
+// parentTaskId, idempotencyKey, originChatId, libraryId.
+// -> {task, created}; created is false when idempotencyKey matched a task.
+QVariantMap createTask(CoreDatabase &database, const QVariantMap &input);
+
+[[nodiscard]] std::optional<QVariantMap> taskById(CoreDatabase &database, const QString &taskId);
+QVariantMap requireTask(CoreDatabase &database, const QString &taskId);
+// The tree the task belongs to, root first, then by creation.
+[[nodiscard]] QVariantList taskTree(CoreDatabase &database, const QString &rootTaskId);
+[[nodiscard]] QVariantList childTasks(CoreDatabase &database, const QString &taskId);
+// Every unfinished task, oldest first.
+[[nodiscard]] QVariantList unfinishedTasks(CoreDatabase &database);
+// {id, taskId, sequence, eventType, payload, createdAt}
+[[nodiscard]] QVariantList events(CoreDatabase &database, const QString &taskId, int afterSequence = 0);
+// The Agent definition the task runs with (its pinned version).
+[[nodiscard]] QVariantMap pinnedAgent(CoreDatabase &database, const QString &taskId);
+
+// Lifecycle. Each returns the task as it now is and refuses a move the
+// lifecycle (task_lifecycle.h) doesn't allow.
+QVariantMap start(CoreDatabase &database, const QString &taskId);
+QVariantMap saveCheckpoint(CoreDatabase &database, const QString &taskId, const QVariantMap &checkpoint);
+QVariantMap requestInput(CoreDatabase &database, const QString &taskId, const QString &question);
+QVariantMap provideInput(CoreDatabase &database, const QString &taskId, const QString &answer);
+// running -> reviewing (reviewRequired) or completed. The result must answer
+// every acceptance criterion, and every sub-task must be finished.
+QVariantMap submitResult(CoreDatabase &database, const QString &taskId, const QVariantMap &result);
+QVariantMap acceptResult(CoreDatabase &database, const QString &taskId, const QString &note = {});
+// reviewing -> queued, with the feedback added to the checkpoint.
+QVariantMap requestChanges(CoreDatabase &database, const QString &taskId, const QString &feedback);
+QVariantMap rejectResult(CoreDatabase &database, const QString &taskId, const QString &reason);
+// running -> queued while attempts remain, else failed.
+QVariantMap failAttempt(CoreDatabase &database, const QString &taskId, const QString &code, const QString &message);
+// The task and its unfinished subtree.
+QVariantMap pause(CoreDatabase &database, const QString &taskId, const QString &reason = {});
+QVariantMap resume(CoreDatabase &database, const QString &taskId);
+QVariantMap cancel(CoreDatabase &database, const QString &taskId, const QString &reason = {});
+// After a crash: running tasks go back to the queue while attempts remain
+// (else fail), and money reserved for requests in flight is charged as an
+// unconfirmed estimate, because the provider may have billed for them.
+// Returns how many tasks it moved.
+int recoverInterrupted(CoreDatabase &database);
+
+// Money. A reservation holds an upper estimate before a provider request;
+// settle it with what the request cost. usage: estimatedMicros (required),
+// confirmedMicros (when the provider reported a cost), inputTokens,
+// outputTokens, provider, model. A running task whose spending crosses its
+// cap moves to waiting_input (budget_exhausted).
+// -> {reservationId, task}
+QVariantMap reserve(CoreDatabase &database, const QString &taskId, qint64 amountMicros);
+QVariantMap settle(CoreDatabase &database, const QString &reservationId, const QVariantMap &usage);
+QVariantMap release(CoreDatabase &database, const QString &reservationId);
+// Usage with nothing reserved (a local model, or a cost known afterwards).
+QVariantMap recordUsage(CoreDatabase &database, const QString &taskId, const QVariantMap &usage);
+}

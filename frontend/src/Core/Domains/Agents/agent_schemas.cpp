@@ -1,5 +1,7 @@
 #include "agent_schemas.h"
 
+#include "agent_policy.h"
+
 #include <QStringList>
 #include <QVariantList>
 #include <cmath>
@@ -319,6 +321,11 @@ std::optional<QVariantMap> agentInput(const QVariantMap &input)
         {QStringLiteral("context"),
          [](const QVariant &value) -> std::optional<QVariant> {
              const auto result = AgentSchemas::context(value);
+             return result ? std::optional<QVariant>(QVariant(*result)) : std::nullopt;
+         }},
+        {QStringLiteral("policy"),
+         [](const QVariant &value) -> std::optional<QVariant> {
+             const auto result = AgentPolicy::normalize(value, true);
              return result ? std::optional<QVariant>(QVariant(*result)) : std::nullopt;
          }},
     };
