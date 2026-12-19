@@ -64,6 +64,14 @@ Rectangle {
     property bool treeStateRestorePending: false
     property string pendingCreatedLibraryId: ""
     property string pendingCreatedCollectionId: ""
+    // Opening a folder with no project open starts a project named after
+    // the folder, so a first "Open a folder" always lands on its files.
+    property bool pendingProjectFromFolder: false
+    // Set by the navigator once it is built, so Home can open its editor.
+    property var workspaceNavigator: null
+    readonly property bool noProjectOpen:
+        CollectionStore.selectedCollectionId.length === 0
+        && !CollectionStore.loading
     property string pendingRevealLibraryId: ""
     property string pendingRevealFileId: ""
     property string pendingRevealRelativePath: ""
@@ -1121,20 +1129,99 @@ Rectangle {
     }
 
     function openLibraryFolderDialog() {
+        if (LibraryStore.creatingLibrary || CollectionStore.mutating) {
+            return
+        }
+
         var collectionId = String(
             CollectionStore.selectedCollectionId || ""
         )
 
+        pendingCreatedCollectionId = collectionId
+        pendingProjectFromFolder = collectionId.length === 0
+        libraryFolderDialog.open()
+    }
+
+    function projectNameForLibrary(library) {
+        var name = String(library.name || "").trim()
+
+        if (name.length > 0) {
+            return name
+        }
+
+        var parts = String(library.rootPath || "")
+            .replace(/[\\/]+$/, "")
+            .split(/[\\/]/)
+        name = String(parts[parts.length - 1] || "").trim()
+        return name.length > 0 ? name : "My project"
+    }
+
+    function handleLibraryCreated(library) {
+        var libraryId = String(library.id || "")
+
+        if (libraryId.length === 0) {
+            return
+        }
+
+        if (pendingProjectFromFolder) {
+            pendingProjectFromFolder = false
+            pendingCreatedLibraryId = libraryId
+            pendingCreatedCollectionId = ""
+            CollectionStore.createCollection(
+                projectNameForLibrary(library),
+                "",
+                [libraryId],
+                [],
+                [],
+                ""
+            )
+            return
+        }
+
+        var collectionId = String(
+            pendingCreatedCollectionId
+                || CollectionStore.selectedCollectionId
+                || ""
+        )
+
+        if (collectionId.length === 0) {
+            return
+        }
+
+        pendingCreatedLibraryId = libraryId
+        pendingCreatedCollectionId = collectionId
+        CollectionStore.addLibraryToCollection(
+            collectionId,
+            libraryId
+        )
+    }
+
+    // The project made for an opened folder: its folder opens as soon as
+    // the new project's scope includes it.
+    function handleCollectionCreated(collection) {
+        var libraryId = String(pendingCreatedLibraryId || "")
+
         if (
-            collectionId.length === 0
-            || LibraryStore.creatingLibrary
-            || CollectionStore.mutating
+            libraryId.length === 0
+            || pendingCreatedCollectionId.length > 0
         ) {
             return
         }
 
-        pendingCreatedCollectionId = collectionId
-        libraryFolderDialog.open()
+        var libraryIds = collection.libraryIds || []
+
+        for (var index = 0; index < libraryIds.length; index += 1) {
+            if (String(libraryIds[index]) === libraryId) {
+                pendingCreatedCollectionId = String(collection.id || "")
+                return
+            }
+        }
+    }
+
+    function openNewProject() {
+        if (workspaceNavigator) {
+            workspaceNavigator.createProject()
+        }
     }
 
     function activatePendingCreatedLibrary() {
@@ -1190,10 +1277,14 @@ Rectangle {
     FolderDialog {
         id: libraryFolderDialog
 
-        title: "Add Library Folder"
-        acceptLabel: "Add Library"
+        title: root.pendingProjectFromFolder
+            ? "Open a Folder"
+            : "Add a Folder to This Project"
+        acceptLabel: root.pendingProjectFromFolder ? "Open" : "Add Folder"
         onAccepted: LibraryStore.createLibrary(selectedFolder)
         onRejected: {
+            root.pendingProjectFromFolder = false
+
             if (root.pendingCreatedLibraryId.length === 0) {
                 root.pendingCreatedCollectionId = ""
             }
@@ -1217,6 +1308,10 @@ Rectangle {
 
         function onCollectionsChanged() {
             root.tryRestoreCollectionLibrary()
+        }
+
+        function onCollectionCreated(collection) {
+            root.handleCollectionCreated(collection)
         }
 
         function onLoadingChanged() {
@@ -1375,26 +1470,7 @@ Rectangle {
         }
 
         function onLibraryCreated(library) {
-            var libraryId = String(library.id || "")
-            var collectionId = String(
-                root.pendingCreatedCollectionId
-                    || CollectionStore.selectedCollectionId
-                    || ""
-            )
-
-            if (
-                libraryId.length === 0
-                || collectionId.length === 0
-            ) {
-                return
-            }
-
-            root.pendingCreatedLibraryId = libraryId
-            root.pendingCreatedCollectionId = collectionId
-            CollectionStore.addLibraryToCollection(
-                collectionId,
-                libraryId
-            )
+            root.handleLibraryCreated(library)
         }
 
         function onLoadingLibrariesChanged() {
@@ -1885,6 +1961,12 @@ Rectangle {
             theme: root.theme
             libraryContent: libraryBrowser
             onCloseRequested: root.closeRequested()
+            Component.onCompleted: root.workspaceNavigator = this
+            Component.onDestruction: {
+                if (root.workspaceNavigator === this) {
+                    root.workspaceNavigator = null
+                }
+            }
         }
     }
 
@@ -1972,6 +2054,7 @@ Rectangle {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 30
                     color: root.theme.controlSurfaceBg
+                    visible: !root.noProjectOpen
 
                     Rectangle {
                         anchors.left: parent.left
@@ -2445,6 +2528,7 @@ Rectangle {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 34
                     color: root.theme.surfaceBg
+                    visible: !root.noProjectOpen
 
                     TextField {
                         id: libraryFilter
@@ -2597,28 +2681,53 @@ Rectangle {
                     }
 
                     Column {
+                        id: emptyState
+
+                        // Nothing to browse yet: with no project open this
+                        // explains what the sidebar is for, in the words Home
+                        // uses, and offers the one step that fills it.
+                        readonly property bool welcoming: root.noProjectOpen
+                            && root.libraryFlowError.length === 0
+                            && !LibraryStore.creatingLibrary
+                            && !CollectionStore.mutating
+
                         anchors.centerIn: parent
-                        width: Math.max(120, parent.width - 28)
+                        width: Math.min(260, Math.max(120, parent.width - 28))
                         spacing: 10
                         visible: visibleTree.count === 0
+
+                        Text {
+                            width: parent.width
+                            visible: emptyState.welcoming
+                            text: "No folder open"
+                            color: root.theme.appText
+                            font.pixelSize: root.theme.textBodySize
+                            font.weight: Font.DemiBold
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.Wrap
+                        }
 
                         Text {
                             width: parent.width
                             text: root.libraryFlowError.length > 0
                                 ? root.libraryFlowError
                                 : LibraryStore.creatingLibrary
-                                    ? "Adding Library…"
-                                    : LibraryStore.loadingLibraries
-                                        ? "Loading Libraries…"
-                                        : LibraryStore.loadingFiles
-                                            ? "Loading files…"
-                                            : CollectionStore.selectedCollectionId.length === 0
-                                                ? "Create or select a Collection first."
-                                                : root.scopedLibraries.length === 0
-                                                    ? "No Libraries in this Collection."
-                                                    : LibraryStore.selectedLibraryId.length === 0
-                                                        ? "Choose a Library to continue."
-                                                        : "No cataloged files yet.\nUse Rescan Library to refresh the catalog."
+                                    ? "Adding the folder…"
+                                    : CollectionStore.mutating
+                                        ? "Setting up the project…"
+                                        : root.noProjectOpen
+                                            ? (CollectionStore.collections.length > 0
+                                                ? "Choose a project above, or open a folder to see its files here."
+                                                : "Conversations work without one. Open a folder to see its files here and ask Archivist about them.")
+                                            : LibraryStore.loadingLibraries
+                                                ? "Loading folders…"
+                                                : LibraryStore.loadingFiles
+                                                    ? "Loading files…"
+                                                    : root.scopedLibraries.length === 0
+                                                        ? "This project has no folders yet."
+                                                        : LibraryStore.selectedLibraryId.length === 0
+                                                            ? "Choose a folder above."
+                                                            : "No cataloged files yet.\nUse Rescan Library to refresh the catalog."
                             color: root.libraryFlowError.length > 0
                                 ? root.theme.danger
                                 : root.theme.mutedText
@@ -2629,17 +2738,17 @@ Rectangle {
                         }
 
                         Button {
+                            id: openFolderButton
+
                             anchors.horizontalCenter: parent.horizontalCenter
                             width: Math.min(174, parent.width)
                             height: 32
                             visible: root.libraryFlowError.length === 0
-                                && CollectionStore.selectedCollectionId.length > 0
-                                && root.scopedLibraries.length === 0
+                                && (root.noProjectOpen
+                                    || root.scopedLibraries.length === 0)
                             enabled: !LibraryStore.creatingLibrary
                                 && !CollectionStore.mutating
-                            text: LibraryStore.creatingLibrary
-                                ? "Adding Library…"
-                                : "Add Library Folder"
+                            text: root.noProjectOpen ? "Open a folder" : "Add a folder"
                             hoverEnabled: true
                             padding: 0
                             onClicked: root.openLibraryFolderDialog()
@@ -2664,6 +2773,28 @@ Rectangle {
                                 border.color: parent.hovered
                                     ? root.theme.accent
                                     : root.theme.panelBorder
+                            }
+                        }
+
+                        Text {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            visible: emptyState.welcoming
+                                && root.workspaceNavigator !== null
+                            text: "New empty project…"
+                            color: newProjectLink.containsMouse
+                                ? root.theme.accentBright
+                                : root.theme.mutedText
+                            font.pixelSize: root.theme.textCaptionSize
+                            font.underline: newProjectLink.containsMouse
+
+                            MouseArea {
+                                id: newProjectLink
+
+                                anchors.fill: parent
+                                anchors.margins: -4
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.openNewProject()
                             }
                         }
                     }

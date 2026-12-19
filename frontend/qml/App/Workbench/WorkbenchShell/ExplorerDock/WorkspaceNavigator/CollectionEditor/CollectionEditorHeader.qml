@@ -33,7 +33,7 @@ Rectangle {
         spacing: 3
 
         Text {
-            text: root.editing ? "COLLECTION MANAGEMENT" : "NEW COLLECTION"
+            text: root.editing ? "PROJECT SETTINGS" : "NEW PROJECT"
             color: root.theme.accentBright
             font.pixelSize: root.theme.typeSize(9)
             font.weight: Font.Bold
@@ -44,7 +44,7 @@ Rectangle {
             width: parent.width
             text: root.editing
                 ? root.collectionPath
-                : "Organize a working world"
+                : "Group the folders you work with"
             color: root.theme.appText
             font.family: root.theme.titleFontFamily
             font.pixelSize: root.theme.typeSize(21)

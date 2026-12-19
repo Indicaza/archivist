@@ -38,7 +38,7 @@ Rectangle {
             Layout.preferredWidth: root.confirmingArchive ? 178 : 98
             Layout.preferredHeight: 34
             text: root.confirmingArchive
-                ? "Archive this Collection?"
+                ? "Archive this project?"
                 : "Archive"
             enabled: !root.busy
             hoverEnabled: true
