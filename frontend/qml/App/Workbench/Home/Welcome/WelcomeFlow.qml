@@ -368,7 +368,7 @@ Item {
 
                                 Layout.fillWidth: true
                                 Layout.preferredWidth: 1
-                                Layout.preferredHeight: 196
+                                Layout.preferredHeight: Math.max(196, viewDescription.y + viewDescription.implicitHeight + 14)
                                 theme: root.theme
                                 Accessible.role: Accessible.RadioButton
                                 Accessible.name: modelData.name + (suggested ? ", suggested" : "")
@@ -395,9 +395,11 @@ Item {
                                         shows: viewCard.modelData.shows
                                     }
 
-                                    Row {
+                                    Flow {
+                                        id: viewHeading
                                         x: 12
                                         y: 108
+                                        width: parent.width - 24
                                         spacing: 6
 
                                         Text {
@@ -409,7 +411,6 @@ Item {
 
                                         Rectangle {
                                             visible: viewCard.suggested
-                                            anchors.verticalCenter: parent.verticalCenter
                                             width: suggestedLabel.implicitWidth + 10
                                             height: suggestedLabel.implicitHeight + 2
                                             radius: height / 2
@@ -426,15 +427,14 @@ Item {
                                     }
 
                                     Text {
+                                        id: viewDescription
                                         x: 12
-                                        y: 132
+                                        y: viewHeading.y + viewHeading.implicitHeight + 6
                                         width: parent.width - 24
                                         text: viewCard.modelData.description
                                         color: root.theme.mutedText
                                         font.pixelSize: root.theme.textCaptionSize
                                         wrapMode: Text.Wrap
-                                        maximumLineCount: 3
-                                        elide: Text.ElideRight
                                     }
                                 }
                             }
