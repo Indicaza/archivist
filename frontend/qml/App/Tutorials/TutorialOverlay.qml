@@ -295,7 +295,7 @@ Item {
                     color: root.theme.mutedText
                     font.family: root.theme.bodyFontFamily
                     font.pixelSize: root.theme.typeMicro
-                    elide: Text.ElideRight
+                    wrapMode: Text.Wrap
                 }
 
                 Text {
@@ -361,7 +361,7 @@ Item {
 
             Text {
                 Layout.fillWidth: true
-                visible: root.waiting && !root.targetMissing
+                visible: root.waiting && root.hasHole
                 text: root.satisfied ? "Done." : "Use the highlighted control to continue."
                 color: root.satisfied ? root.theme.accentBright : root.theme.mutedText
                 font.family: root.theme.bodyFontFamily
