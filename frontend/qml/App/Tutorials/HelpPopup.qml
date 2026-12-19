@@ -48,14 +48,14 @@ AppDialog {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 18
+        anchors.margins: root.theme.px(18)
         spacing: 10
 
         TextField {
             id: searchField
 
             Layout.fillWidth: true
-            Layout.preferredHeight: 32
+            Layout.preferredHeight: root.theme.px(32)
             placeholderText: "Search lessons by topic…"
             placeholderTextColor: root.theme.composerPlaceholder
             color: root.theme.appText

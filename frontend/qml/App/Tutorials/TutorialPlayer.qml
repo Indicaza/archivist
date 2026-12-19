@@ -235,8 +235,8 @@ Item {
         case "split": {
             if (mode === "demonstrate" && !canArrange) {
                 describe(String(Docking.collectionId || "").length === 0
-                    ? "With a project open, the panel would split here. Open a folder and watch again to see it."
-                    : "The workspace has an arrangement waiting for Keep or Put back, so this demonstration only describes the split.")
+                    ? "Open a folder first, then watch again to see the split."
+                    : "Choose Keep or Put back above first; until then this step is only described.")
                 return
             }
             const result = Docking.runAgentRequest({
@@ -257,11 +257,11 @@ Item {
         }
         case "terminal":
             if (mode === "demonstrate") {
-                describe("A terminal would open here, idle. A demonstration doesn't start one, because it would stay open afterwards. Do it for me starts a real one.")
+                describe("A terminal would open here. Do it for me starts a real one.")
                 return
             }
             if (!press("dock.newTerminal")) {
-                fail("New terminal isn't on screen, so Archivist couldn't start one. " + String(step.fallback || ""))
+                fail("New terminal isn't on screen. " + String(step.fallback || ""))
                 return
             }
             break

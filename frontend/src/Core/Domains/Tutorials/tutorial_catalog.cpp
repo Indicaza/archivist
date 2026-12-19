@@ -205,6 +205,16 @@ QStringList validate(const Catalog &catalog)
             if (step.title.isEmpty() || step.body.isEmpty()) {
                 errors.append(QStringLiteral("%1 needs a title and a body.").arg(where));
             }
+            // The lesson card shows one short line per step; details belong
+            // in a fallback or in a conversation, not on the card.
+            if (step.title.size() > maxStepTitleLength) {
+                errors.append(QStringLiteral("%1 has a title over %2 characters.").arg(where).arg(maxStepTitleLength));
+            }
+            if (step.body.size() > maxStepBodyLength || step.fallback.size() > maxStepBodyLength
+                || step.demo.narration.size() > maxStepBodyLength) {
+                errors.append(QStringLiteral("%1 has a body, fallback or narration over %2 characters: keep it to one short line.")
+                                  .arg(where).arg(maxStepBodyLength));
+            }
             if (!conditions.contains(step.doneWhen)) {
                 errors.append(QStringLiteral("%1 waits for unknown condition \"%2\".").arg(where, step.doneWhen));
             }

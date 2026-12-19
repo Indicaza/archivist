@@ -98,6 +98,10 @@ struct Catalog
 //   simulate            describe only; nothing changes. When doing the steps
 //                       for the person, the step stays theirs
 [[nodiscard]] QStringList demoActions();
+
+// The lesson card fits one short line per step.
+inline constexpr int maxStepTitleLength = 40;
+inline constexpr int maxStepBodyLength = 90;
 // The run modes: guide (point and wait), demonstrate (show it on a practice
 // arrangement, put back afterwards), execute (do it for real).
 [[nodiscard]] QStringList modes();

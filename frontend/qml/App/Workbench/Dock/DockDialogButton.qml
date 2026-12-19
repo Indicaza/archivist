@@ -9,8 +9,11 @@ Button {
     property bool primary: false
     property bool destructive: false
 
-    implicitHeight: 30
-    implicitWidth: Math.max(78, label.implicitWidth + 28)
+    // Before the interface size (Theme.px) is applied.
+    property int minimumWidth: 78
+
+    implicitHeight: root.theme.px(30)
+    implicitWidth: Math.max(root.theme.px(minimumWidth), label.implicitWidth + root.theme.px(28))
     hoverEnabled: true
     focusPolicy: Qt.StrongFocus
     opacity: enabled ? 1 : 0.45
