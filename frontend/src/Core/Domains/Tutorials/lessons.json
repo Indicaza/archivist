@@ -51,7 +51,7 @@
           "id": "help",
           "target": "topbar.help",
           "title": "Help is always here",
-          "body": "Press F1 or this button to search lessons, take this tour again, or set up your workspace."
+          "body": "Press F1 (or Option-Cmd-/ on a Mac) or this button to search lessons, take this tour again, or set up your workspace."
         }
       ]
     },
