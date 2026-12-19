@@ -132,6 +132,22 @@ const QRegularExpression &workspaceRequestPattern()
 }
 
 // A standing preference, not a one-off: only these may be stored.
+// "How do I ...", "where is ...", "walk me through ...": a question about
+// using Archivist may be answered from its own lessons (help_lessons). The
+// tool is only offered; the model decides whether the question is about
+// the app.
+const QRegularExpression &helpQuestionPattern()
+{
+    static const QRegularExpression pattern(
+        QStringLiteral(
+            "\\b(?:how\\s+(?:do|can|would|should)\\s+(?:i|you|we)|how\\s+to|where\\s+(?:is|are|do|can)|"
+            "show\\s+me\\s+how|teach\\s+me|walk\\s+me\\s+through|guide\\s+me|tutorials?|lessons?|tour)\\b"
+        ),
+        QRegularExpression::CaseInsensitiveOption
+    );
+    return pattern;
+}
+
 const QRegularExpression &lastingPreferencePattern()
 {
     static const QRegularExpression pattern(
@@ -1789,6 +1805,16 @@ ChatRunJob::ToolPlan ChatRunJob::planTools(int initialRetrievalSourceCount, cons
         workspaceOnly.workspace = true;
         providerTools.append(AITools::providerTools(workspaceOnly));
         m_maximumToolRounds = m_workspaceIntent.layoutOnly ? 4 : std::max(m_maximumToolRounds, m_workspaceRequested ? 8 : 3);
+    }
+
+    if (helpQuestionPattern().match(userContent).hasMatch()) {
+        AITools::Availability helpOnly;
+        helpOnly.discovery = false;
+        helpOnly.fullFileRead = false;
+        helpOnly.verification = false;
+        helpOnly.help = true;
+        providerTools.append(AITools::providerTools(helpOnly));
+        m_maximumToolRounds = std::max(m_maximumToolRounds, 2);
     }
 
     QVariantList toolIds;

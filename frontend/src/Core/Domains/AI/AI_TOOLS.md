@@ -15,6 +15,7 @@ proposals and `workspace_*` arrangement tools. The rest of the app uses only
 | `ai_tools_read.{h,cpp}` | Library adapter (read) | six read-only tools: definitions and handlers |
 | `ai_tools_mutation.cpp` | Library adapter (proposals) | five proposal tools: definitions and handlers; never writes files |
 | `ai_tools_workspace.cpp` | Workspace adapter | seven `workspace_*` tools; the only tools file that includes Workspace headers |
+| `ai_tools_help.cpp` | Lessons adapter | `help_lessons`: Archivist's own lessons for "how do I ..." questions (see the [Tutorials README](../Tutorials/README.md)) |
 | `ai_tools.cpp` | Execution | parse → permission → run → cancellation → `ai_tool_executions` row and `tool.*` events |
 
 Dependency direction (no cycles):

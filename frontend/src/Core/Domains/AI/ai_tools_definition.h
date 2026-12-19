@@ -13,6 +13,7 @@
 //   ai_tools_read.cpp       Library read-only tools (discovery, file reads)
 //   ai_tools_mutation.cpp   Library edit proposals (never write files)
 //   ai_tools_workspace.cpp  workspace_* tools (through Workspace::Gateway)
+//   ai_tools_help.cpp       help_lessons (Archivist's own lessons)
 //
 // Adding a tool: append a Definition to its family's list (or add a family
 // function here and list it in ai_tools_catalog.cpp), then extend
@@ -27,6 +28,9 @@ inline const QString safeLocalMutationPermission = QStringLiteral("safe-local-mu
 inline const QString directMode = QStringLiteral("direct");
 inline const QString proposalMode = QStringLiteral("proposal");
 inline const QString workspaceMode = QStringLiteral("workspace");
+// Archivist's own lessons (help_lessons): offered when a message asks how
+// to do something in the app, with or without a Library.
+inline const QString helpMode = QStringLiteral("help");
 
 struct Definition
 {
@@ -50,6 +54,7 @@ struct Definition
 [[nodiscard]] QList<Definition> libraryReadTools();
 [[nodiscard]] QList<Definition> libraryMutationTools();
 [[nodiscard]] QList<Definition> workspaceTools();
+[[nodiscard]] QList<Definition> helpTools();
 
 // Every tool, sorted by id (ai_tools_catalog.cpp).
 [[nodiscard]] const QList<Definition> &definitions();

@@ -84,6 +84,15 @@ struct Catalog
 // empty query returns every lesson in catalog order.
 [[nodiscard]] QList<Lesson> search(const Catalog &catalog, const QString &query);
 
+// For questions in a person's own words ("how do I get a terminal next
+// to my notes?"): lessons scored by how many of the question's words they
+// mention (title words count most), best first, at most `limit`. Short and
+// common words are ignored. Lessons mentioning none are left out.
+[[nodiscard]] QList<Lesson> rank(const Catalog &catalog, const QString &question, int limit);
+
+// The link that opens a lesson in the overlay from a chat message.
+[[nodiscard]] QString lessonLink(const QString &lessonId);
+
 [[nodiscard]] QVariantMap toVariant(const Step &step);
 [[nodiscard]] QVariantMap toVariant(const Lesson &lesson);
 }

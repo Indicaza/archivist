@@ -350,13 +350,14 @@ private slots:
         AITools::Availability everything;
         everything.mutationProposals = true;
         everything.workspace = true;
+        everything.help = true;
         const QVariantList offered = names(AITools::providerTools(everything));
         QCOMPARE(offered, toVariantList(AITools::toolIds()));
 
         QStringList sorted = AITools::toolIds();
         std::sort(sorted.begin(), sorted.end());
         QCOMPARE(AITools::toolIds(), sorted);
-        QCOMPARE(AITools::toolIds().size(), 18);
+        QCOMPARE(AITools::toolIds().size(), 19);
     }
 };
 

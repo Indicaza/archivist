@@ -278,6 +278,18 @@ Item {
     function openSafeLink(link) {
         const target = String(link).trim()
         const lowerTarget = target.toLowerCase()
+
+        // A lesson link from help_lessons opens the guide, and only for a
+        // lesson that exists: a made-up id does nothing.
+        const lessonPrefix = "archivist://lesson/"
+        if (lowerTarget.indexOf(lessonPrefix) === 0) {
+            const lessonId = target.slice(lessonPrefix.length)
+            if (String(Tutorials.lesson(lessonId).id || "") === lessonId) {
+                Tutorials.start(lessonId)
+            }
+            return
+        }
+
         const allowed = lowerTarget.indexOf("https://") === 0
             || lowerTarget.indexOf("http://") === 0
             || lowerTarget.indexOf("mailto:") === 0

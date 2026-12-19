@@ -123,6 +123,24 @@ private slots:
         QVERIFY(ids(QStringLiteral("terminal openai")).isEmpty());
     }
 
+    // Chat questions in a person's own words find the right lesson.
+    void rankingReadsQuestions()
+    {
+        const Tutorials::Catalog &catalog = Tutorials::builtIn();
+        const auto first = [&](const QString &question) {
+            const QList<Tutorials::Lesson> found = Tutorials::rank(catalog, question, 3);
+            return found.isEmpty() ? QString() : found.first().id;
+        };
+        QCOMPARE(first(QStringLiteral("How do I open a terminal beside my files?")), QStringLiteral("sidebar-terminal"));
+        QCOMPARE(first(QStringLiteral("how can I split the panels")), QStringLiteral("sidebar-terminal"));
+        QCOMPARE(first(QStringLiteral("I want to connect to OpenAI")), QStringLiteral("connect-ai"));
+        QCOMPARE(first(QStringLiteral("give me a tour")), QStringLiteral("quick-tour"));
+        QVERIFY(Tutorials::rank(catalog, QStringLiteral("how do I do it"), 3).isEmpty());
+        QVERIFY(Tutorials::rank(catalog, QStringLiteral("bake sourdough"), 3).isEmpty());
+        QCOMPARE(Tutorials::rank(catalog, QStringLiteral("key layout terminal chat tour"), 2).size(), 2);
+        QCOMPARE(Tutorials::lessonLink(QStringLiteral("chat")), QStringLiteral("archivist://lesson/chat"));
+    }
+
     void aLessonRunsForwardAndBackAndIsRecorded()
     {
         auto settings = freshSettings(QStringLiteral("run"));

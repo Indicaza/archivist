@@ -124,6 +124,7 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/AI/ai_tools_read.cpp
     src/Core/Domains/AI/ai_tools_read.h
     src/Core/Domains/AI/ai_tools_workspace.cpp
+    src/Core/Domains/AI/ai_tools_help.cpp
     src/Core/Domains/AI/edit_file_system.cpp
     src/Core/Domains/AI/edit_file_system.h
     src/Core/Domains/AI/edit_transactions.cpp
