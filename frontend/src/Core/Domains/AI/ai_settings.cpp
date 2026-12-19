@@ -53,6 +53,7 @@ QVariantList AISettings::openAIKeySources() const
         {QStringLiteral("environment"), QStringLiteral("OPENAI_API_KEY in the environment")},
         {QStringLiteral("env-file"), QStringLiteral(".env file")},
         {QStringLiteral("app"), QStringLiteral("Saved in Archivist")},
+        {QStringLiteral("session"), QStringLiteral("This session only")},
     };
     QVariantList result;
     bool found = false;
@@ -60,9 +61,10 @@ QVariantList AISettings::openAIKeySources() const
     for (const AIProvider::KeySource &source : AIProvider::openAIKeySources(m_databasePath)) {
         const bool active = source.present && !found;
         found = found || source.present;
+        const bool session = source.id == QLatin1String("app") && sessionOnlyKey();
         result.append(QVariantMap{
             {QStringLiteral("id"), source.id},
-            {QStringLiteral("label"), labels.value(source.id)},
+            {QStringLiteral("label"), labels.value(session ? QStringLiteral("session") : source.id)},
             {QStringLiteral("present"), source.present},
             {QStringLiteral("active"), active},
             {QStringLiteral("location"), source.location},
@@ -80,6 +82,16 @@ QString AISettings::envFilePath() const
 QString AISettings::keyLocation() const
 {
     return SecretStore::locationName();
+}
+
+bool AISettings::persistentStorageAvailable() const
+{
+    return SecretStore::persistentAvailable();
+}
+
+bool AISettings::sessionOnlyKey() const
+{
+    return SecretStore::hasSessionSecret(AIProvider::openAIKeyAccount);
 }
 
 QString AISettings::openAIHost() const
@@ -283,6 +295,27 @@ bool AISettings::saveCandidateKey()
     setMessages(QStringLiteral("Saved to the %1.%2").arg(keyLocation(), shadowNotice()), {});
 
     // A shadowed key changes nothing in use, so the notice above stays.
+    if (m_keySource == QLatin1String("app")) {
+        refreshModels(AIProvider::openAIProvider);
+    }
+
+    return true;
+}
+
+bool AISettings::useCandidateForSession()
+{
+    if (!candidateReady()) {
+        setCheck(m_checkState, QStringLiteral("Check the key before using it."));
+        return false;
+    }
+
+    SecretStore::setSessionSecret(AIProvider::openAIKeyAccount, m_candidate);
+    m_candidate.clear();
+    m_candidateAccepted = false;
+    reload();
+    setCheck({}, {});
+    setMessages(QStringLiteral("Using this key until Archivist quits. It isn't saved anywhere.%1").arg(shadowNotice()), {});
+
     if (m_keySource == QLatin1String("app")) {
         refreshModels(AIProvider::openAIProvider);
     }

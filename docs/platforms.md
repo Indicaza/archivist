@@ -89,6 +89,7 @@ Tested on Ubuntu 24.04 x64. Besides Node, CMake, Ninja and a C++20 compiler, the
 | --- | --- | --- |
 | Qt 6.8+ with WebEngine, WebChannel, Pdf, Positioning | Qt Online Installer or `aqt` (`linux_gcc_64`, modules `qtwebengine qtwebchannel qtpositioning qtpdf`) | Ubuntu's own Qt is 6.4. conda-forge's `qt6-main` with `qt6-webengine` (6.10.2) also works: point `ARCHIVIST_QT_PREFIX` at the environment |
 | SQLite with FTS5 | `libsqlite3-dev` | `npm run doctor` checks FTS5 by running it |
+| Saving API keys | `libsecret-1-dev`, and a running keyring (GNOME Keyring, KWallet or KeePassXC's Secret Service) | optional at build time: without it CMake warns and keys can be used for a session but never saved. With conda-forge Qt, install `libsecret` and `glib` into the same environment so only one GLib is loaded |
 | Terminal (PTY) | glibc's `libutil` | linked automatically. `forkpty` lives there |
 | X11 and xcb | `libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0` | without `libxcb-cursor0` the xcb plugin does not load (Qt 6.5+) |
 | OpenGL and fonts | `libgl1-mesa-dev libegl1 libfontconfig1` | |
@@ -131,7 +132,7 @@ These four job names are what a branch-protection rule would require. Each one f
 | --- | --- | --- |
 | Private files (settings, AI access file, copied files) | mode 0600 checked bit for bit | owner read/write only, since Windows has no group or other bits |
 | Symlink tests | `std::filesystem::create_symlink` | same call; needs Developer Mode or an elevated shell on a personal PC (CI runners allow it). The error is only asserted off Windows |
-| Stored API keys | Keychain (macOS), 0600 settings file (Linux) | registry, labelled unencrypted in Settings |
+| Stored API keys | Keychain (macOS), Secret Service via libsecret (Linux); never plain text. An older plain copy is moved on first read | Credential Manager. Tests use a fake store and never touch any of these |
 | Terminal shell | `$SHELL`, then `/bin/zsh` or `/bin/bash` | `pwsh`, then `powershell`, then `%ComSpec%`, through ConPTY |
 | Test output | stdout | each test is a console program (`WIN32_EXECUTABLE FALSE`); on failure CI reruns it with `-o file,txt` because QtTest otherwise reports to the debugger |
 | App log during the smoke | stderr | stderr only because the smoke sets `QT_FORCE_STDERR_LOGGING=1` |

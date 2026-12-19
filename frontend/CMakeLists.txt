@@ -267,6 +267,27 @@ qt_add_resources(archivist-core "archivist-core-themes"
 cmake_path(GET CMAKE_CURRENT_SOURCE_DIR PARENT_PATH ARCHIVIST_REPOSITORY_ROOT)
 
 target_include_directories(archivist-core PUBLIC src)
+
+# Protected storage for API keys (see src/Core/Support/secret_store.h).
+# macOS uses the Keychain (Security framework, linked below), Windows uses
+# Credential Manager (Advapi32). Linux uses the Secret Service through
+# libsecret when it is installed (Ubuntu: libsecret-1-dev); without it the
+# app still builds, and keys can be used for a session but not saved.
+if(WIN32)
+    target_link_libraries(archivist-core PRIVATE Advapi32)
+elseif(UNIX AND NOT APPLE)
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(LIBSECRET IMPORTED_TARGET libsecret-1)
+    endif()
+    if(LIBSECRET_FOUND)
+        target_link_libraries(archivist-core PRIVATE PkgConfig::LIBSECRET)
+        target_compile_definitions(archivist-core PRIVATE ARCHIVIST_HAVE_LIBSECRET)
+        message(STATUS "Archivist: saving API keys in the Secret Service (libsecret ${LIBSECRET_VERSION})")
+    else()
+        message(WARNING "Archivist: libsecret-1 not found, so API keys can't be saved on this build (session-only). Install libsecret-1-dev and reconfigure.")
+    endif()
+endif()
 # Dev builds fall back to the repository's backend/data/archivist.db, its
 # frontend/dist/ide and its node_modules/.bin. Release packages turn this off
 # so the app only uses its own bundle and Application Support.
@@ -678,6 +699,11 @@ if(ARCHIVIST_BUILD_TESTS)
     target_link_libraries(core-ai-credential-check-test PRIVATE archivist-core Qt6::Test)
     set_target_properties(core-ai-credential-check-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-ai-credential-check-test COMMAND core-ai-credential-check-test)
+
+    qt_add_executable(core-secret-store-test tests/core_secret_store_test.cpp)
+    target_link_libraries(core-secret-store-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-secret-store-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-secret-store-test COMMAND core-secret-store-test)
 
     qt_add_executable(core-edit-file-system-test tests/core_edit_file_system_test.cpp)
     target_link_libraries(core-edit-file-system-test PRIVATE archivist-core Qt6::Test)

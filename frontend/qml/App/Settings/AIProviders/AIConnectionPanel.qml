@@ -66,7 +66,8 @@ ColumnLayout {
     }
 
     function save() {
-        if (AISettings.saveCandidateKey()) {
+        var saved = AISettings.persistentStorageAvailable ? AISettings.saveCandidateKey() : AISettings.useCandidateForSession()
+        if (saved) {
             keyField.text = ""
             entryOpen = false
         }
@@ -83,7 +84,24 @@ ColumnLayout {
                 ? source.location + (source.active ? ". Edit this file to change the key; Archivist reads it again without restarting and never changes it." : "")
                 : "None at " + source.location + "."
         }
+        if (AISettings.sessionOnlyKey) {
+            return "Kept in memory until Archivist quits. Nothing is written to disk."
+        }
         return source.present ? "In the " + source.location + "." : "Nothing saved yet."
+    }
+
+    // "OPENAI_API_KEY from the environment", for sentences.
+    function sourcePhrase(source) {
+        if (!source) {
+            return "a key"
+        }
+        if (source.id === "environment") {
+            return "OPENAI_API_KEY from the environment"
+        }
+        if (source.id === "env-file") {
+            return "the key in " + source.location
+        }
+        return AISettings.sessionOnlyKey ? "a key for this session only" : "the key saved in the " + source.location
     }
 
     function sourceBadge(source) {
@@ -152,7 +170,7 @@ ColumnLayout {
         Text {
             Layout.fillWidth: true
             text: (AISettings.openAIKeyConfigured
-                    ? "Connected with " + (root.activeSource ? root.activeSource.label.charAt(0).toLowerCase() + root.activeSource.label.slice(1) : "a key")
+                    ? "Connected using " + root.sourcePhrase(root.activeSource)
                     : "Not connected")
                 + " · sends requests to " + AISettings.openAIHost
                 + (AISettings.lastCheckedAt.length > 0 ? " · checked " + new Date(AISettings.lastCheckedAt).toLocaleTimeString(Qt.locale(), Locale.ShortFormat) : "")
@@ -284,7 +302,7 @@ ColumnLayout {
                     }
                 }
                 return "Remove the key saved in the " + AISettings.keyLocation + "? "
-                    + (next ? "Archivist will then use " + next.label.charAt(0).toLowerCase() + next.label.slice(1) + "."
+                    + (next ? "Archivist will then use " + root.sourcePhrase(next) + "."
                             : "OpenAI agents will stop working until you add a key again.")
             }
             color: root.theme.appText
@@ -323,7 +341,9 @@ ColumnLayout {
             Layout.fillWidth: true
             visible: !root.compact
             text: "Archivist checks a key by asking " + AISettings.openAIHost + " for its list of models. No prompts or project files are sent. "
-                + "The key is saved to the " + AISettings.keyLocation + " only after the check passes and you press Save."
+                + (AISettings.persistentStorageAvailable
+                    ? "The key is saved to the " + AISettings.keyLocation + " only after the check passes and you press Save."
+                    : "No system keyring is available, so after the check you can use the key until Archivist quits; it won't be saved in plain text.")
             color: root.theme.mutedText
             font.pixelSize: root.theme.textCaptionSize
             wrapMode: Text.Wrap
@@ -399,7 +419,9 @@ ColumnLayout {
                 theme: root.theme
                 visible: AISettings.candidateReady
                 primary: true
-                text: AISettings.openAIKeySource === "app" ? "Replace" : "Save"
+                text: !AISettings.persistentStorageAvailable
+                    ? "Use for this session"
+                    : AISettings.openAIKeySource === "app" ? "Replace" : "Save"
                 onClicked: root.save()
             }
 
@@ -458,7 +480,20 @@ ColumnLayout {
 
         Row {
             spacing: 6
-            visible: AISettings.checkState === "confirm-destination" || root.retryable
+            visible: AISettings.checkState === "confirm-destination" || root.retryable || AISettings.checkState === "storage-failed"
+
+            DockDialogButton {
+                theme: root.theme
+                visible: AISettings.checkState === "storage-failed" && AISettings.candidateReady
+                primary: true
+                text: "Use for this session only"
+                onClicked: {
+                    if (AISettings.useCandidateForSession()) {
+                        keyField.text = ""
+                        root.entryOpen = false
+                    }
+                }
+            }
 
             DockDialogButton {
                 theme: root.theme

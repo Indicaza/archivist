@@ -250,12 +250,13 @@ private slots:
         qputenv("ARCHIVIST_PROFILE_DIR", saved);
 #if defined(Q_OS_MACOS)
         QCOMPARE(label, QStringLiteral("macOS Keychain"));
+#elif defined(Q_OS_WIN)
+        QCOMPARE(label, QStringLiteral("Windows Credential Manager"));
 #else
-        // Off macOS nothing is encrypted, and the label must say so.
-        QVERIFY2(label.contains(QStringLiteral("unencrypted")), qPrintable(label));
-        QVERIFY(!label.contains(QStringLiteral("Keychain")));
-        QVERIFY(!label.contains(QStringLiteral("vault"), Qt::CaseInsensitive));
+        QCOMPARE(label, QStringLiteral("system keyring"));
 #endif
+        // Nothing claims plain-text storage any more.
+        QVERIFY2(!label.contains(QStringLiteral("unencrypted")), qPrintable(label));
     }
 };
 
