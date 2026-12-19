@@ -183,6 +183,26 @@ QString openAIKeySource(const QString &databasePath)
     return {};
 }
 
+QList<KeySource> openAIKeySources(const QString &databasePath)
+{
+    const QString dotEnv = dotEnvPath(databasePath);
+    return {
+        KeySource{QStringLiteral("environment"), !qEnvironmentVariable("OPENAI_API_KEY").trimmed().isEmpty(), QStringLiteral("OPENAI_API_KEY")},
+        KeySource{QStringLiteral("env-file"), !dotEnvValue(dotEnv, QStringLiteral("OPENAI_API_KEY")).isEmpty(), QDir::toNativeSeparators(dotEnv)},
+        KeySource{
+            QStringLiteral("app"),
+            !SecretStore::read(openAIKeyAccount).trimmed().isEmpty()
+                || !QSettings().value(QStringLiteral("ai/openaiApiKey")).toString().trimmed().isEmpty(),
+            SecretStore::locationName(),
+        },
+    };
+}
+
+QString envFilePath(const QString &databasePath)
+{
+    return QDir::toNativeSeparators(dotEnvPath(databasePath));
+}
+
 OpenAIConfig openAIConfig(const QString &databasePath)
 {
     const QString dotEnv = dotEnvPath(databasePath);

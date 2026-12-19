@@ -1,9 +1,12 @@
 #include "ai_settings.h"
 
 #include "Core/Domains/AI/ai_provider.h"
+#include "Core/Domains/AI/credential_check.h"
 #include "Core/Domains/Models/model_catalog_cache.h"
 #include "Core/Support/secret_store.h"
 
+#include <QDateTime>
+#include <QHash>
 #include <QNetworkAccessManager>
 #include <QSettings>
 #include <QUrl>
@@ -12,6 +15,12 @@ AISettings::AISettings(QObject *parent)
     : QObject(parent)
     , m_network(new QNetworkAccessManager(this))
 {
+}
+
+AISettings::~AISettings()
+{
+    dropCheck();
+    m_candidate.clear();
 }
 
 void AISettings::setDatabasePath(const QString &databasePath)
@@ -38,9 +47,50 @@ QString AISettings::openAIKeySource() const
     return m_keySource;
 }
 
+QVariantList AISettings::openAIKeySources() const
+{
+    static const QHash<QString, QString> labels{
+        {QStringLiteral("environment"), QStringLiteral("OPENAI_API_KEY in the environment")},
+        {QStringLiteral("env-file"), QStringLiteral(".env file")},
+        {QStringLiteral("app"), QStringLiteral("Saved in Archivist")},
+    };
+    QVariantList result;
+    bool found = false;
+
+    for (const AIProvider::KeySource &source : AIProvider::openAIKeySources(m_databasePath)) {
+        const bool active = source.present && !found;
+        found = found || source.present;
+        result.append(QVariantMap{
+            {QStringLiteral("id"), source.id},
+            {QStringLiteral("label"), labels.value(source.id)},
+            {QStringLiteral("present"), source.present},
+            {QStringLiteral("active"), active},
+            {QStringLiteral("location"), source.location},
+        });
+    }
+
+    return result;
+}
+
+QString AISettings::envFilePath() const
+{
+    return m_databasePath.isEmpty() ? QString() : AIProvider::envFilePath(m_databasePath);
+}
+
 QString AISettings::keyLocation() const
 {
     return SecretStore::locationName();
+}
+
+QString AISettings::openAIHost() const
+{
+    const QUrl url = AIProvider::openAIConfig(m_databasePath).baseUrl;
+    return url.port() > 0 ? QStringLiteral("%1:%2").arg(url.host()).arg(url.port()) : url.host();
+}
+
+bool AISettings::openAIHostIsCustom() const
+{
+    return !CredentialCheck::isOfficialOpenAIUrl(AIProvider::openAIConfig(m_databasePath).baseUrl);
 }
 
 QString AISettings::localBaseUrl() const
@@ -79,6 +129,199 @@ QString AISettings::errorMessage() const
 int AISettings::modelRevision() const
 {
     return m_modelRevision;
+}
+
+QString AISettings::checkState() const
+{
+    return m_checkState;
+}
+
+QString AISettings::checkMessage() const
+{
+    return m_checkMessage;
+}
+
+bool AISettings::candidateReady() const
+{
+    return m_candidateAccepted && !m_candidate.isEmpty();
+}
+
+QString AISettings::lastCheckedAt() const
+{
+    return m_lastCheckedAt;
+}
+
+void AISettings::testCandidateKey(const QString &key, bool destinationConfirmed)
+{
+    const QString trimmed = key.trimmed();
+
+    if (trimmed.isEmpty()) {
+        cancelCheck();
+        setCheck({}, QStringLiteral("Paste an OpenAI API key first."));
+        return;
+    }
+
+    startCheck(trimmed, true, destinationConfirmed);
+}
+
+void AISettings::testActiveKey(bool destinationConfirmed)
+{
+    m_candidate.clear();
+    m_candidateAccepted = false;
+    const QString key = AIProvider::openAIConfig(m_databasePath).apiKey;
+
+    if (key.isEmpty()) {
+        dropCheck();
+        setCheck({}, QStringLiteral("No OpenAI key is set up yet."));
+        return;
+    }
+
+    startCheck(key, false, destinationConfirmed);
+}
+
+void AISettings::startCheck(const QString &key, bool candidate, bool destinationConfirmed)
+{
+    dropCheck();
+    const quint64 generation = ++m_checkGeneration;
+    m_candidate = candidate ? key : QString();
+    m_candidateAccepted = false;
+    const QUrl baseUrl = AIProvider::openAIConfig(m_databasePath).baseUrl;
+
+    if (!baseUrl.isValid() || baseUrl.host().isEmpty() || CredentialCheck::isInsecureRemoteUrl(baseUrl)) {
+        m_candidate.clear();
+        setCheck(QStringLiteral("unavailable"),
+                 QStringLiteral("OPENAI_BASE_URL points to %1 without https, so Archivist won't send a key there.")
+                     .arg(baseUrl.host().isEmpty() ? baseUrl.toString() : baseUrl.host()));
+        return;
+    }
+
+    if (!destinationConfirmed && !CredentialCheck::isOfficialOpenAIUrl(baseUrl)) {
+        setCheck(QStringLiteral("confirm-destination"),
+                 QStringLiteral("OPENAI_BASE_URL sends OpenAI requests to %1, not api.openai.com. Check the key there only if you trust that server.")
+                     .arg(openAIHost()));
+        return;
+    }
+
+    auto *check = new OpenAIKeyCheck(m_network, baseUrl, key, this);
+    m_check = check;
+    setCheck(QStringLiteral("checking"), QStringLiteral("Checking with %1…").arg(openAIHost()));
+
+    connect(check, &OpenAIKeyCheck::finished, this, [this, check, candidate, generation](CredentialCheck::Outcome outcome, const QString &code) {
+        check->deleteLater();
+
+        // A newer check or a cancel came after this one started.
+        if (generation != m_checkGeneration) {
+            return;
+        }
+
+        m_check = nullptr;
+        const bool accepted = outcome == CredentialCheck::Outcome::Accepted;
+        QString message = CredentialCheck::messageFor(outcome, code);
+
+        if (candidate) {
+            m_candidateAccepted = accepted;
+
+            if (accepted) {
+                message = QStringLiteral("Key accepted. Save to start using it.");
+            } else {
+                m_candidate.clear();
+            }
+        } else if (accepted) {
+            m_lastCheckedAt = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+        }
+
+        setCheck(CredentialCheck::outcomeId(outcome), message);
+    });
+    check->start();
+}
+
+void AISettings::dropCheck()
+{
+    ++m_checkGeneration;
+
+    if (m_check) {
+        m_check->abort();
+        m_check->deleteLater();
+        m_check = nullptr;
+    }
+}
+
+void AISettings::cancelCheck()
+{
+    dropCheck();
+    m_candidate.clear();
+    m_candidateAccepted = false;
+    setCheck({}, {});
+}
+
+bool AISettings::saveCandidateKey()
+{
+    if (!candidateReady()) {
+        setCheck(m_checkState, QStringLiteral("Check the key before saving it."));
+        return false;
+    }
+
+    QString error;
+
+    if (!storeKey(m_candidate, &error)) {
+        // The candidate stays in memory so Save can be retried; the key in
+        // use is untouched.
+        setCheck(QStringLiteral("storage-failed"), QStringLiteral("Could not save the key to the %1: %2 Your previous setup is unchanged.")
+                                                       .arg(keyLocation(), error));
+        return false;
+    }
+
+    m_candidate.clear();
+    m_candidateAccepted = false;
+    reload();
+
+    if (m_keySource == QLatin1String("app")) {
+        m_lastCheckedAt = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+    }
+
+    setCheck({}, {});
+    setMessages(QStringLiteral("Saved to the %1.%2").arg(keyLocation(), shadowNotice()), {});
+
+    // A shadowed key changes nothing in use, so the notice above stays.
+    if (m_keySource == QLatin1String("app")) {
+        refreshModels(AIProvider::openAIProvider);
+    }
+
+    return true;
+}
+
+bool AISettings::storeKey(const QString &key, QString *error)
+{
+    if (!SecretStore::write(AIProvider::openAIKeyAccount, key, error)) {
+        return false;
+    }
+
+    // Only once the new copy reads back is the older plain copy removed.
+    if (SecretStore::read(AIProvider::openAIKeyAccount) != key) {
+        if (error) {
+            *error = QStringLiteral("The saved key could not be read back.");
+        }
+        return false;
+    }
+
+    QSettings().remove(QStringLiteral("ai/openaiApiKey"));
+    return true;
+}
+
+QString AISettings::shadowNotice() const
+{
+    if (m_keySource == QLatin1String("environment")) {
+        return QStringLiteral(" OPENAI_API_KEY in the environment still takes precedence, so the saved key isn't in use. "
+                              "Unset it and restart Archivist to use the saved key.");
+    }
+
+    if (m_keySource == QLatin1String("env-file")) {
+        return QStringLiteral(" %1 still sets OPENAI_API_KEY and takes precedence, so the saved key isn't in use. "
+                              "Remove that line to use the saved key; no restart is needed.")
+            .arg(envFilePath());
+    }
+
+    return {};
 }
 
 QString AISettings::cachePath() const
@@ -122,29 +365,33 @@ bool AISettings::saveOpenAIKey(const QString &key)
 
     QString error;
 
-    if (!SecretStore::write(AIProvider::openAIKeyAccount, trimmed, &error)) {
+    if (!storeKey(trimmed, &error)) {
         setMessages({}, QStringLiteral("Could not save the key to the %1: %2").arg(keyLocation(), error));
         return false;
     }
 
-    // This copy replaces the ai/openaiApiKey value older builds kept.
-    QSettings().remove(QStringLiteral("ai/openaiApiKey"));
     reload();
-    setMessages(QStringLiteral("Saved to the %1.").arg(keyLocation()), {});
-    refreshModels(AIProvider::openAIProvider);
+    setMessages(QStringLiteral("Saved to the %1.%2").arg(keyLocation(), shadowNotice()), {});
+
+    if (m_keySource == QLatin1String("app")) {
+        refreshModels(AIProvider::openAIProvider);
+    }
     return true;
 }
 
 void AISettings::removeOpenAIKey()
 {
+    cancelCheck();
     SecretStore::remove(AIProvider::openAIKeyAccount);
     QSettings().remove(QStringLiteral("ai/openaiApiKey"));
+    m_lastCheckedAt.clear();
+    emit checkChanged();
     reload();
 
     if (m_keySource == QStringLiteral("environment")) {
         setMessages({}, QStringLiteral("Removed the saved key, but OPENAI_API_KEY is still set in the environment."));
     } else if (m_keySource == QStringLiteral("env-file")) {
-        setMessages({}, QStringLiteral("Removed the saved key, but backend/.env still sets OPENAI_API_KEY."));
+        setMessages({}, QStringLiteral("Removed the saved key, but %1 still sets OPENAI_API_KEY, so that key is now in use.").arg(envFilePath()));
     } else {
         setMessages(QStringLiteral("Removed the key from the %1.").arg(keyLocation()), {});
     }
@@ -231,6 +478,18 @@ void AISettings::setMessages(const QString &status, const QString &error)
     m_statusMessage = status;
     m_errorMessage = error;
     emit messageChanged();
+}
+
+void AISettings::setCheck(const QString &state, const QString &message)
+{
+    if (m_checkState == state && m_checkMessage == message) {
+        emit checkChanged(); // candidateReady may still have changed
+        return;
+    }
+
+    m_checkState = state;
+    m_checkMessage = message;
+    emit checkChanged();
 }
 
 void AISettings::setBusy(bool busy)

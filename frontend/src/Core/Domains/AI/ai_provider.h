@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QJsonObject>
+#include <QList>
 #include <QMap>
 #include <QObject>
 #include <QPointer>
@@ -40,6 +41,18 @@ struct OpenAIConfig
 [[nodiscard]] OpenAIConfig openAIConfig(const QString &databasePath);
 // Where the OpenAI key comes from: "environment", "env-file", "app" or "".
 [[nodiscard]] QString openAIKeySource(const QString &databasePath);
+
+// One place an OpenAI key can come from. Never carries the key itself.
+struct KeySource
+{
+    QString id;       // "environment", "env-file" or "app"
+    bool present = false;
+    QString location; // the .env path, or SecretStore::locationName()
+};
+// Every source in precedence order; the first present one is used.
+[[nodiscard]] QList<KeySource> openAIKeySources(const QString &databasePath);
+// The .env file read beside this database, whether or not it exists.
+[[nodiscard]] QString envFilePath(const QString &databasePath);
 
 // ARCHIVIST_LOCAL_AI_URL, then QSettings ai/localBaseUrl, then Ollama's
 // default address. Local servers do not need a key.

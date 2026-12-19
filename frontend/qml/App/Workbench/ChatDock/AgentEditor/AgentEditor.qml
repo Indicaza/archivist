@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Archivist.Services 1.0
+import "../../../Settings/AIProviders"
 
 Popup {
     id: editorRoot
@@ -374,7 +375,7 @@ Popup {
         generationModel = stringValue(value.model) || (generationProvider === "openai" ? "gpt-5-mini" : "")
         originalProvider = editing ? generationProvider : ""
         originalModel = editing ? generationModel : ""
-        openAIKeyField.text = ""
+        AISettings.cancelCheck()
         AISettings.reload()
     }
 
@@ -1406,105 +1407,16 @@ Popup {
                             }
                         }
 
-                        // OpenAI key. Saved keys go where AISettings.keyLocation says (the macOS
-                        // Keychain, or unencrypted app settings elsewhere). OPENAI_API_KEY in
-                        // the environment works without saving anything.
-                        RowLayout {
+                        // The connection for this agent's provider: the same panel
+                        // as Settings > AI Providers, so a key is checked before it
+                        // is kept wherever it is entered.
+                        AIConnectionPanel {
                             Layout.fillWidth: true
-                            visible: !editorRoot.isLocalProvider
-                            spacing: 8
-
-                            EditorTextField {
-                                id: openAIKeyField
-
-                                theme: editorRoot.theme
-                                visible: !AISettings.openAIKeyConfigured
-                                label: "OpenAI API key — stored in the " + AISettings.keyLocation
-                                placeholderText: "sk-…"
-                                enabled: editorRoot.formEnabled
-                                echoMode: TextInput.Password
-                            }
-
-                            Text {
-                                Layout.fillWidth: true
-                                visible: AISettings.openAIKeyConfigured
-                                text: AISettings.openAIKeySource === "environment"
-                                    ? "API key: from OPENAI_API_KEY in the environment."
-                                    : AISettings.openAIKeySource === "env-file"
-                                        ? "API key: from backend/.env."
-                                        : "API key: saved in the " + AISettings.keyLocation + "."
-                                color: editorRoot.theme.mutedText
-                                font.pixelSize: editorRoot.theme.textCaptionSize
-                                wrapMode: Text.Wrap
-                            }
-
-                            Button {
-                                Layout.alignment: Qt.AlignBottom
-                                Layout.preferredHeight: 34
-                                visible: !AISettings.openAIKeyConfigured
-                                text: "Save key"
-                                enabled: editorRoot.formEnabled && openAIKeyField.text.trim().length > 0
-                                onClicked: {
-                                    if (AISettings.saveOpenAIKey(openAIKeyField.text)) {
-                                        openAIKeyField.text = ""
-                                    }
-                                }
-                            }
-
-                            Button {
-                                Layout.preferredHeight: 30
-                                visible: AISettings.openAIKeySource === "app"
-                                text: "Remove key"
-                                enabled: editorRoot.formEnabled
-                                onClicked: AISettings.removeOpenAIKey()
-                            }
-                        }
-
-                        Text {
-                            Layout.fillWidth: true
-                            visible: !editorRoot.isLocalProvider && !AISettings.openAIKeyConfigured
-                            text: "To use a key without saving it, set OPENAI_API_KEY in the environment before starting Archivist."
-                            color: editorRoot.theme.mutedText
-                            font.pixelSize: editorRoot.theme.textCaptionSize
-                            wrapMode: Text.Wrap
-                        }
-
-                        // Local model server (Ollama, LM Studio, llama.cpp…).
-                        RowLayout {
-                            Layout.fillWidth: true
-                            visible: editorRoot.isLocalProvider
-                            spacing: 8
-
-                            EditorTextField {
-                                id: localUrlField
-
-                                theme: editorRoot.theme
-                                label: "Server address — any OpenAI-compatible server"
-                                text: AISettings.localBaseUrl
-                                placeholderText: AISettings.defaultLocalBaseUrl
-                                enabled: editorRoot.formEnabled
-                            }
-
-                            Button {
-                                Layout.alignment: Qt.AlignBottom
-                                Layout.preferredHeight: 34
-                                text: "Connect"
-                                enabled: editorRoot.formEnabled && !AISettings.busy
-                                onClicked: AISettings.setLocalBaseUrl(localUrlField.text)
-                            }
-                        }
-
-                        Text {
-                            Layout.fillWidth: true
-                            visible: text.length > 0
-                            text: AISettings.errorMessage.length > 0
-                                ? AISettings.errorMessage
-                                : AISettings.statusMessage
-                            color: AISettings.errorMessage.length > 0
-                                ? "#d98c7a"
-                                : editorRoot.theme.mutedText
-                            font.pixelSize: editorRoot.theme.textCaptionSize
-                            wrapMode: Text.Wrap
+                            theme: editorRoot.theme
+                            provider: editorRoot.generationProvider
+                            showProviderTabs: false
+                            compact: true
+                            enabled: editorRoot.formEnabled
                         }
                     }
                 }

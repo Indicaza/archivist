@@ -132,6 +132,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/AI/ai_provider.h
     src/Core/Domains/AI/ai_runtime.cpp
     src/Core/Domains/AI/ai_runtime.h
+    src/Core/Domains/AI/credential_check.cpp
+    src/Core/Domains/AI/credential_check.h
     src/Core/Domains/AI/ai_settings.cpp
     src/Core/Domains/AI/ai_settings.h
     src/Core/Domains/Libraries/library_edit_inspection.cpp
@@ -416,6 +418,8 @@ qt_add_qml_module(archivist-qt
         qml/App/Files/Renderers/DocumentLoadingState.qml
         qml/App/Topbar/Topbar.qml
         qml/App/Topbar/CodeThemePicker.qml
+        qml/App/Settings/SettingsDialog.qml
+        qml/App/Settings/AIProviders/AIConnectionPanel.qml
         qml/App/Workbench/WorkbenchShell/WorkbenchShell.qml
         qml/App/Workbench/WorkbenchShell/EdgeSpring.qml
         qml/App/Workbench/WorkbenchShell/ActivityRail/ActivityRail.qml
@@ -669,6 +673,11 @@ if(ARCHIVIST_BUILD_TESTS)
     target_link_libraries(core-secret-settings-test PRIVATE archivist-core Qt6::Test)
     set_target_properties(core-secret-settings-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-secret-settings-test COMMAND core-secret-settings-test)
+
+    qt_add_executable(core-ai-credential-check-test tests/core_ai_credential_check_test.cpp)
+    target_link_libraries(core-ai-credential-check-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-ai-credential-check-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-ai-credential-check-test COMMAND core-ai-credential-check-test)
 
     qt_add_executable(core-edit-file-system-test tests/core_edit_file_system_test.cpp)
     target_link_libraries(core-edit-file-system-test PRIVATE archivist-core Qt6::Test)
