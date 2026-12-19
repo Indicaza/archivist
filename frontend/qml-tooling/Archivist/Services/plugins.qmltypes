@@ -2703,6 +2703,109 @@ Module {
     }
 
     Component {
+        name: "TutorialStore"
+        prototype: "QObject"
+        exports: ["Archivist.Services/Tutorials 1.0"]
+        exportMetaObjectRevisions: [256]
+        isSingleton: true
+        isCreatable: false
+        Property { name: "lessons"; type: "QVariantList"; isReadonly: true }
+        Property { name: "catalogErrors"; type: "QStringList"; isReadonly: true }
+        Property { name: "tourLessonId"; type: "QString"; isReadonly: true }
+        Property { name: "completed"; type: "QStringList"; isReadonly: true; notify: "progressChanged" }
+        Property { name: "resumeLessonId"; type: "QString"; isReadonly: true; notify: "progressChanged" }
+        Property { name: "resumeLessonTitle"; type: "QString"; isReadonly: true; notify: "progressChanged" }
+        Property { name: "active"; type: "bool"; isReadonly: true; notify: "lessonChanged" }
+        Property { name: "lessonId"; type: "QString"; isReadonly: true; notify: "lessonChanged" }
+        Property { name: "lessonTitle"; type: "QString"; isReadonly: true; notify: "lessonChanged" }
+        Property { name: "stepIndex"; type: "int"; isReadonly: true; notify: "lessonChanged" }
+        Property { name: "stepCount"; type: "int"; isReadonly: true; notify: "lessonChanged" }
+        Property { name: "step"; type: "QVariantMap"; isReadonly: true; notify: "lessonChanged" }
+        Property { name: "enteredForward"; type: "bool"; isReadonly: true; notify: "lessonChanged" }
+        Property { name: "targetRevision"; type: "int"; isReadonly: true; notify: "targetsChanged" }
+        Property { name: "flags"; type: "QVariantMap"; isReadonly: true; notify: "flagsChanged" }
+        Signal {
+            name: "lessonChanged"
+        }
+        Signal {
+            name: "progressChanged"
+        }
+        Signal {
+            name: "targetsChanged"
+        }
+        Signal {
+            name: "flagsChanged"
+        }
+        Signal {
+            name: "lessonFinished"
+            Parameter { name: "lessonId"; type: "QString" }
+        }
+        Method {
+            name: "search"
+            type: "QVariantList"
+            Parameter { name: "query"; type: "QString" }
+        }
+        Method {
+            name: "lesson"
+            type: "QVariantMap"
+            Parameter { name: "lessonId"; type: "QString" }
+        }
+        Method {
+            name: "start"
+            type: "bool"
+            Parameter { name: "lessonId"; type: "QString" }
+        }
+        Method {
+            name: "resume"
+            type: "bool"
+        }
+        Method {
+            name: "next"
+        }
+        Method {
+            name: "back"
+        }
+        Method {
+            name: "pause"
+        }
+        Method {
+            name: "exit"
+        }
+        Method {
+            name: "resetProgress"
+        }
+        Method {
+            name: "registerTarget"
+            Parameter { name: "targetId"; type: "QString" }
+            Parameter { name: "item"; type: "QObject"; isPointer: true }
+        }
+        Method {
+            name: "unregisterTarget"
+            Parameter { name: "targetId"; type: "QString" }
+            Parameter { name: "item"; type: "QObject"; isPointer: true }
+        }
+        Method {
+            name: "targets"
+            type: "QVariantList"
+            Parameter { name: "targetId"; type: "QString" }
+        }
+        Method {
+            name: "targetIds"
+            type: "QStringList"
+        }
+        Method {
+            name: "setFlag"
+            Parameter { name: "name"; type: "QString" }
+            Parameter { name: "value"; type: "bool" }
+        }
+        Method {
+            name: "flag"
+            type: "bool"
+            Parameter { name: "name"; type: "QString" }
+        }
+    }
+
+    Component {
         name: "Knowledge::KnowledgeService"
         prototype: "QObject"
         exports: ["Archivist.Services/Wiki 1.0"]

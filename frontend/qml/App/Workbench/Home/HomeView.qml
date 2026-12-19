@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import Archivist.Services 1.0
 import "../../Icons"
 import "Welcome"
+import "../../Tutorials"
 
 // Home: the personal layer above every project. A conversation up front;
 // under it, the modules the person chose (Resume work, Pinned, Activity,
@@ -625,6 +626,8 @@ Rectangle {
                         HomeComposer {
                             id: composer
 
+                            TutorialTarget { targetId: "home.composer" }
+
                             Layout.fillWidth: true
                             Layout.topMargin: 28
                             theme: root.theme
@@ -743,6 +746,10 @@ Rectangle {
                             root.focusComposer()
                         }
                         onClosed: root.setupOpen = false
+                        onTourRequested: {
+                            root.setupOpen = false
+                            Tutorials.start(Tutorials.tourLessonId)
+                        }
                     }
 
                     // Someone who already works here: setup is offered, never

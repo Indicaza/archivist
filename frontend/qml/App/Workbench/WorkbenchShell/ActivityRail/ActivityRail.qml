@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import Archivist.Services 1.0
 import "RailButton"
 import "../../Dock"
+import "../../../Tutorials"
 
 // The left-edge rail. Its items and what a click does come from Shell
 // (Core/Domains/Shell): Home first, then the side panels, one list. The
@@ -66,6 +67,9 @@ Rectangle {
                     }
                 }
                 onClicked: Shell.activate(String(railButton.modelData.id))
+
+                // rail.<rail id>, such as rail.navigation.navigator.
+                TutorialTarget { targetId: "rail." + String(railButton.modelData.id) }
 
                 TapHandler {
                     acceptedButtons: Qt.RightButton

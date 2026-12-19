@@ -14,6 +14,7 @@
 #include "App/Domains/Onboarding/onboarding_store.h"
 #include "App/Domains/Library/library_store.h"
 #include "App/Domains/Shell/shell_store.h"
+#include "App/Domains/Tutorials/tutorial_store.h"
 #include "App/Domains/Workspace/workspace_store.h"
 #include "App/Domains/Worktree/worktree_store.h"
 #include "App/Services/interface_scale.h"
@@ -197,6 +198,7 @@ const QList<QmlService> &all()
             singleton<RuntimeTraceStore>("RuntimeTrace"),
             singleton<Retrieval::SemanticIndexService>("SemanticIndex"),
             singleton<ShellStore>("Shell"),
+            singleton<TutorialStore>("Tutorials"),
             singleton<Knowledge::KnowledgeService>("Wiki"),
             singleton<WorkspaceStateStore>("WorkspaceState"),
             singleton<WorktreeStore>("WorktreeStore"),

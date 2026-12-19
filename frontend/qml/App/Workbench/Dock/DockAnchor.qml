@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import Archivist.Services 1.0
 import "../../Icons"
+import "../../Tutorials"
 import "TabStrip.js" as TabStrip
 
 // One Anchor: a dockable tab group. The tab strip moves single views; the
@@ -929,6 +930,8 @@ Item {
                 ToolTip.text: "Split right (Ctrl+\\)"
                 onClicked: root.workspace.splitAnchor(root.anchorId, "right")
 
+                TutorialTarget { targetId: "dock.split" }
+
                 contentItem: Item {
                     DockSplitGlyph {
                         anchors.centerIn: parent
@@ -1275,6 +1278,8 @@ Item {
                 text: "New terminal"
                 iconName: "terminal"
                 onClicked: root.workspace.openTerminal(root.anchorId)
+
+                TutorialTarget { targetId: "dock.newTerminal" }
             }
 
             DockPillButton {

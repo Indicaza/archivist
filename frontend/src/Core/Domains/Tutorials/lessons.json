@@ -1,0 +1,243 @@
+{
+  "version": 1,
+  "capabilities": [
+    { "id": "home.conversation", "title": "Conversations", "summary": "Ask Archivist anything from Home, with or without a project folder." },
+    { "id": "workspace.sidebar", "title": "Sidebar", "summary": "The Workspace Navigator: a project's libraries, files and chats." },
+    { "id": "workspace.panels", "title": "Panels", "summary": "Split the workspace into panels and put any view in any panel." },
+    { "id": "workspace.terminal", "title": "Terminal", "summary": "A terminal inside the workspace, in the panel you choose." },
+    { "id": "workspace.layouts", "title": "Layouts", "summary": "Saved and built-in arrangements of panels." },
+    { "id": "ai.connection", "title": "AI connection", "summary": "Connect, test and replace the key or local server Archivist uses." },
+    { "id": "help.tutorials", "title": "Help and tutorials", "summary": "Find a lesson, take the tour again or reset your progress." }
+  ],
+  "lessons": [
+    {
+      "id": "quick-tour",
+      "kind": "tour",
+      "title": "Quick tour",
+      "summary": "Five stops: where to talk, where your files are, layouts, settings and help.",
+      "capabilities": ["home.conversation", "workspace.sidebar", "workspace.layouts", "ai.connection", "help.tutorials"],
+      "keywords": ["tour", "overview", "start", "basics", "new"],
+      "steps": [
+        {
+          "id": "welcome",
+          "title": "A quick look around",
+          "body": "Five stops, about a minute. Nothing changes unless you click something yourself. Press Next, or Esc to stop at any time."
+        },
+        {
+          "id": "home",
+          "target": "rail.navigation.home",
+          "title": "Home",
+          "body": "Home is where conversations start and recent work waits. Click it again to go back to your workspace."
+        },
+        {
+          "id": "sidebar",
+          "target": "rail.navigation.navigator",
+          "title": "Your files",
+          "body": "The Workspace Navigator shows a project's libraries, files and chats. Click it to open or close the sidebar."
+        },
+        {
+          "id": "layouts",
+          "target": "topbar.layouts",
+          "title": "Layouts",
+          "body": "Switch between built-in arrangements of panels, or save your own. Ctrl+Alt+L opens the list too."
+        },
+        {
+          "id": "settings",
+          "target": "topbar.settings",
+          "title": "Settings",
+          "body": "Appearance and AI Providers live here. This is where you connect, test or replace a key."
+        },
+        {
+          "id": "help",
+          "target": "topbar.help",
+          "title": "Help is always here",
+          "body": "Press F1 (or Option-Cmd-/ on a Mac) or this button to search lessons, take this tour again, or set up your workspace."
+        }
+      ]
+    },
+    {
+      "id": "sidebar-terminal",
+      "kind": "chapter",
+      "chapter": "Your workspace",
+      "title": "Open the sidebar, split a panel and add a terminal",
+      "summary": "Put a terminal beside your work: open the sidebar, split the panel and start a terminal in the new half.",
+      "capabilities": ["workspace.sidebar", "workspace.panels", "workspace.terminal"],
+      "keywords": ["terminal", "shell", "command line", "split", "panel", "sidebar", "navigator", "side by side"],
+      "steps": [
+        {
+          "id": "folder",
+          "title": "Open a folder first",
+          "body": "A terminal starts in one of your folders. On Home, choose Open a folder, or Set up a project in the sidebar. This step finishes by itself once a folder is open.",
+          "doneWhen": "folder-open"
+        },
+        {
+          "id": "workspace",
+          "target": "rail.navigation.home",
+          "title": "Go to your workspace",
+          "body": "Panels live in the workspace. Click Home to leave Home for your workspace.",
+          "doneWhen": "workspace-active",
+          "fallback": "Open a project or a conversation from Home and the workspace appears."
+        },
+        {
+          "id": "sidebar",
+          "target": "rail.navigation.navigator",
+          "title": "Open the sidebar",
+          "body": "Click the Workspace Navigator to open the sidebar with your libraries, files and chats.",
+          "doneWhen": "sidebar-open",
+          "fallback": "The Workspace Navigator is the second button on the left edge of the window."
+        },
+        {
+          "id": "split",
+          "target": "dock.split",
+          "title": "Split the panel",
+          "body": "Click Split right in the panel's header. The panel divides and the new half starts empty.",
+          "doneWhen": "panels-split",
+          "fallback": "Press Ctrl+\\ in a panel, or choose Split Right from the panel's menu."
+        },
+        {
+          "id": "terminal",
+          "target": "dock.newTerminal",
+          "title": "Start a terminal",
+          "body": "In the new, empty half, click New terminal.",
+          "doneWhen": "terminal-open",
+          "fallback": "An empty panel offers New terminal in its middle. Drag an existing terminal tab here instead if you have one."
+        },
+        {
+          "id": "done",
+          "title": "Terminal beside your work",
+          "body": "Drag the terminal's tab to move it to any panel, or drag a panel edge to resize. Layouts in the top bar can save this arrangement."
+        }
+      ]
+    },
+    {
+      "id": "layouts",
+      "kind": "chapter",
+      "chapter": "Your workspace",
+      "title": "Switch and save layouts",
+      "summary": "Try a built-in layout, or save the arrangement you have now.",
+      "capabilities": ["workspace.layouts", "workspace.panels"],
+      "keywords": ["layout", "arrangement", "preset", "focus", "research", "development", "save"],
+      "steps": [
+        {
+          "id": "workspace",
+          "target": "rail.navigation.home",
+          "title": "Go to your workspace",
+          "body": "Layouts arrange the workspace's panels. Click Home to leave Home for your workspace.",
+          "doneWhen": "workspace-active",
+          "fallback": "Open a project or a conversation from Home and the workspace appears."
+        },
+        {
+          "id": "picker",
+          "target": "topbar.layouts",
+          "title": "Open the layouts",
+          "body": "Click the layout name in the top bar. Each layout only rearranges panels; nothing closes or gets locked away.",
+          "fallback": "Press Ctrl+Alt+L to open the list."
+        },
+        {
+          "id": "keep",
+          "title": "Try one, keep yours",
+          "body": "Pick a layout to try it; nothing you have open is closed. Save Layout in the same list keeps the arrangement you have now."
+        }
+      ]
+    },
+    {
+      "id": "chat",
+      "kind": "chapter",
+      "chapter": "Home and conversations",
+      "title": "Start a conversation",
+      "summary": "Ask Archivist something from Home. A project folder is optional.",
+      "capabilities": ["home.conversation"],
+      "keywords": ["chat", "ask", "question", "conversation", "message", "prompt"],
+      "steps": [
+        {
+          "id": "home",
+          "target": "rail.navigation.home",
+          "title": "Go Home",
+          "body": "Conversations start on Home. Click Home if you're in the workspace.",
+          "doneWhen": "home-active",
+          "fallback": "Home is the first button on the left edge of the window."
+        },
+        {
+          "id": "composer",
+          "target": "home.composer",
+          "title": "Ask anything",
+          "body": "Type here and press Enter. With a project open, answers cite the files they used. Without one, it's a plain conversation.",
+          "fallback": "Connect AI first if the box says so: Help has a lesson for that."
+        }
+      ]
+    },
+    {
+      "id": "connect-ai",
+      "kind": "chapter",
+      "chapter": "AI connection",
+      "title": "Connect AI",
+      "summary": "Paste an OpenAI key or point Archivist at a local model server. The key is tested before it's saved.",
+      "capabilities": ["ai.connection"],
+      "keywords": ["api key", "openai", "connect", "provider", "local", "ollama", "model", "setup"],
+      "steps": [
+        {
+          "id": "settings",
+          "target": "topbar.settings",
+          "title": "Open Settings",
+          "body": "Click the gear in the top bar.",
+          "doneWhen": "settings-open",
+          "fallback": "Press Ctrl+, (Cmd+, on a Mac)."
+        },
+        {
+          "id": "section",
+          "target": "settings.section.ai-providers",
+          "title": "AI Providers",
+          "body": "Choose AI Providers on the left.",
+          "doneWhen": "settings-ai-providers",
+          "fallback": "Settings lists its sections down the left side."
+        },
+        {
+          "id": "key",
+          "target": "settings.ai.keyField",
+          "title": "Paste your key",
+          "body": "Paste a key to test it, or type it and press Test. After it passes, choose Save key or Use for this session. This guide never reads your key.",
+          "doneWhen": "ai-connected",
+          "fallback": "For an existing key, choose Test. Choose Replace to enter a new one. For a local server, choose Local model server and press Test connection."
+        },
+        {
+          "id": "done",
+          "title": "Check the connection status",
+          "body": "Look for Connected or Reachable before starting a chat. You can return to AI Providers to test or change your connection."
+        }
+      ]
+    },
+    {
+      "id": "change-key",
+      "kind": "task",
+      "title": "Replace or test your API key",
+      "summary": "Swap in a new key. The old one stays in use until the new one passes its test.",
+      "capabilities": ["ai.connection"],
+      "keywords": ["api key", "replace", "change", "rotate", "test", "remove", "openai"],
+      "steps": [
+        {
+          "id": "settings",
+          "target": "topbar.settings",
+          "title": "Open Settings",
+          "body": "Click the gear in the top bar.",
+          "doneWhen": "settings-open",
+          "fallback": "Press Ctrl+, (Cmd+, on a Mac)."
+        },
+        {
+          "id": "section",
+          "target": "settings.section.ai-providers",
+          "title": "AI Providers",
+          "body": "Choose AI Providers on the left.",
+          "doneWhen": "settings-ai-providers",
+          "fallback": "Settings lists its sections down the left side."
+        },
+        {
+          "id": "replace",
+          "target": "settings.ai.replace",
+          "title": "Replace the key",
+          "body": "Click Replace and paste the new key. The current key keeps working until the new one passes its test and you save it.",
+          "fallback": "No key is connected yet, so paste one into the key field instead."
+        }
+      ]
+    }
+  ]
+}

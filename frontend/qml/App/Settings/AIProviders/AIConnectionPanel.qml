@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import Archivist.Services 1.0
 import "../../Workbench/Dock"
 import "../../Dialogs"
+import "../../Tutorials"
 
 // Connects Archivist to an AI provider: says whether it is connected and
 // with which key, checks a new key before anything is kept, and replaces or
@@ -279,6 +280,7 @@ ColumnLayout {
                     text: "Replace…"
                     implicitWidth: 84
                     onClicked: root.beginReplace()
+                    TutorialTarget { targetId: "settings.ai.replace" }
                 }
 
                 DockDialogButton {
@@ -393,6 +395,7 @@ ColumnLayout {
 
                 TextField {
                     id: keyField
+                    TutorialTarget { targetId: "settings.ai.keyField" }
 
                     // The length before the latest edit, to tell a paste (many
                     // characters at once) from typing.

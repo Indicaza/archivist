@@ -5,6 +5,7 @@ import Archivist.Services 1.0
 import "../Icons"
 import "../Workbench/Dock"
 import "../Settings"
+import "../Tutorials"
 
 Rectangle {
     id: root
@@ -39,6 +40,8 @@ Rectangle {
         ToolTip.delay: 500
         ToolTip.text: "Layouts (Ctrl+Alt+L)"
         onClicked: layoutPicker.opened ? layoutPicker.close() : layoutPicker.open()
+
+        TutorialTarget { targetId: "topbar.layouts" }
 
         contentItem: Row {
             spacing: 7
@@ -107,6 +110,25 @@ Rectangle {
         sequences: [StandardKey.Preferences, "Ctrl+,"]
         context: Qt.ApplicationShortcut
         onActivated: settingsDialog.opened ? settingsDialog.close() : settingsDialog.open()
+    }
+
+    // Help: lessons, the quick tour and setup. F1 everywhere.
+    function openHelp() {
+        helpPopup.open()
+    }
+
+    HelpPopup {
+        id: helpPopup
+
+        theme: root.theme
+    }
+
+    Shortcut {
+        // F1, plus Ctrl+Alt+/ (Option-Cmd-/ on macOS, where F1 is often a media key).
+        // Not Cmd+? / Cmd+= / Cmd+-: that key family belongs to UI scaling.
+        sequences: ["F1", "Ctrl+Alt+/"]
+        context: Qt.ApplicationShortcut
+        onActivated: helpPopup.opened ? helpPopup.close() : helpPopup.open()
     }
 
     Shortcut {
@@ -187,6 +209,21 @@ Rectangle {
         }
 
         IconButton {
+            id: helpButton
+
+            Layout.preferredWidth: 30
+            Layout.preferredHeight: 30
+            theme: root.theme
+            iconName: "info"
+            iconSize: 14
+            toolTipText: Qt.platform.os === "osx" ? "Help and tutorials (⌥⌘/ or F1)" : "Help and tutorials (F1 or Ctrl+Alt+/)"
+            checked: helpPopup.opened
+            onClicked: helpPopup.opened ? helpPopup.close() : helpPopup.open()
+
+            TutorialTarget { targetId: "topbar.help" }
+        }
+
+        IconButton {
             id: settingsButton
 
             Layout.preferredWidth: 30
@@ -197,6 +234,8 @@ Rectangle {
             toolTipText: Qt.platform.os === "osx" ? "Settings (⌘,)" : "Settings (Ctrl+,)"
             checked: settingsDialog.opened
             onClicked: settingsDialog.opened ? settingsDialog.close() : settingsDialog.open()
+
+            TutorialTarget { targetId: "topbar.settings" }
         }
 
         Rectangle {

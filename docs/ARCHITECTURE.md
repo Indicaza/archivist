@@ -166,6 +166,7 @@ Two groups include each other. They are recorded in `knownLoops` in `scripts/tes
 | --- | --- |
 | Docking workspace: anchors, magnets, Gravity Wells, layouts | [Workspace README](../frontend/src/Core/Domains/Workspace/README.md) |
 | Home and the shell around the workspace | [Shell](../frontend/src/Core/Domains/Shell/README.md), [Home](../frontend/src/Core/Domains/Home/README.md) |
+| Help, lessons and the tutorial overlay | [Tutorials](../frontend/src/Core/Domains/Tutorials/README.md) |
 | What the model sees on each turn | [Context Assembly](../frontend/src/Core/Domains/Context/CONTEXT_ASSEMBLY.md) |
 | AI tools, edit proposals and transactions | [AI tools](../frontend/src/Core/Domains/AI/AI_TOOLS.md) |
 | Keyword and semantic search | [Retrieval](../frontend/src/Core/Domains/Retrieval/RETRIEVAL.md) |

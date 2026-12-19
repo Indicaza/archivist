@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import "App/Theme"
 import "App/Topbar"
+import "App/Tutorials"
 import "App/Workbench/WorkbenchShell"
 
 ApplicationWindow {
@@ -36,6 +37,11 @@ ApplicationWindow {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
+        theme: theme
+    }
+
+    // Lessons draw here, above everything, dialogs included.
+    TutorialOverlay {
         theme: theme
     }
 

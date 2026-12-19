@@ -6,6 +6,7 @@ import "../Topbar"
 import "../Dialogs"
 import "AIProviders"
 import "../Workbench/Dock"
+import "../Tutorials"
 
 // Settings: opened from the top bar's gear and the platform's settings
 // shortcut (Cmd+, on macOS, Ctrl+, elsewhere). Sections are listed on the
@@ -27,6 +28,11 @@ AppDialog {
         }
         return sections[0]
     }
+
+    // What lessons wait for: Settings is open, its AI page is showing.
+    readonly property bool aiPageShowing: opened && section === "ai-providers"
+    onOpenedChanged: Tutorials.setFlag("settings-open", opened)
+    onAiPageShowingChanged: Tutorials.setFlag("settings-ai-providers", aiPageShowing)
 
     function openSection(name) {
         section = name
@@ -68,6 +74,9 @@ AppDialog {
                     highlighted: root.section === modelData.id
                     Accessible.role: Accessible.PageTab
                     onClicked: root.section = modelData.id
+
+                    // settings.section.<id>, such as settings.section.ai-providers.
+                    TutorialTarget { targetId: "settings.section." + String(sectionItem.modelData.id) }
 
                     contentItem: Text {
                         leftPadding: 10

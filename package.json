@@ -73,6 +73,7 @@
     "observatory:check": "npm run check-node && node scripts/observatory/cli.mjs check",
     "test:observatory": "node --test \"scripts/observatory/test/*.test.mjs\"",
     "check:migrations": "node scripts/check-migrations.mjs",
+    "check:tutorials": "node scripts/check-tutorials.mjs",
     "qml:types": "node scripts/qml-types.mjs",
     "package:mac": "./scripts/package-mac"
   },
