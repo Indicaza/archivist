@@ -55,7 +55,7 @@ If something goes wrong, see [Troubleshooting](docs/development.md#troubleshooti
 
 Choose **Set up a project** on the home screen and add a folder you know well. Archivist calls each folder a *Library*. A *Collection* groups the Libraries, chats, and layout for one project.
 
-You can browse files and search by keyword offline. For AI chat, open Settings (the gear in the top bar, or Cmd+, / Ctrl+,), choose **AI Providers** and paste an OpenAI key, or point Archivist at a local model server. Archivist checks the key before saving it. Developers can still set `OPENAI_API_KEY` in the shell before `npm run dev`; Settings shows which source is in use. Start with a question you can verify.
+You can browse files and search by keyword offline. For AI chat, open Settings (the gear in the top bar, or Cmd+, / Ctrl+,), choose **AI Providers** and paste an OpenAI key, or point Archivist at a local model server. Pasting tests the key. After it passes, choose **Save key**, **Replace key** or the session-only option if no keyring is available. Developers can still set `OPENAI_API_KEY` in the shell before `npm run dev`; Settings shows which source is in use. Start with a question you can verify.
 
 > Where does this project save its data? Show me the files that explain how it works.
 
