@@ -2265,7 +2265,9 @@ Item {
         width: Math.max(0, root.width - root.leftInset - root.rightInset)
         z: 5
         theme: root.theme
-        open: arrangement.since !== undefined && !agentSuggestionBar.open
+        // A demonstration's practice arrangement is put back by the lesson
+        // itself; the line returns for anything left afterwards.
+        open: arrangement.since !== undefined && !agentSuggestionBar.open && Tutorials.mode !== "demonstrate"
         iconName: "workspace"
         text: "Arranged for this task" + (arrangement.summary ? ": " + String(arrangement.summary) : "")
         shortText: "Arranged for this task"

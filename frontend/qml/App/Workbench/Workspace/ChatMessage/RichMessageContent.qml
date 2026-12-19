@@ -279,13 +279,18 @@ Item {
         const target = String(link).trim()
         const lowerTarget = target.toLowerCase()
 
-        // A lesson link from help_lessons opens the guide, and only for a
-        // lesson that exists: a made-up id does nothing.
+        // A lesson link from help_lessons opens the guide (or, ending in
+        // /watch, the demonstration), and only for a lesson that exists: a
+        // made-up id does nothing. Nothing else a link names can run.
         const lessonPrefix = "archivist://lesson/"
         if (lowerTarget.indexOf(lessonPrefix) === 0) {
-            const lessonId = target.slice(lessonPrefix.length)
-            if (lessonId.length > 0 && String(Tutorials.lesson(lessonId).id || "") === lessonId) {
-                Tutorials.start(lessonId)
+            const parts = target.slice(lessonPrefix.length).split("/")
+            const lessonId = parts[0]
+            const watch = parts.length === 2 && parts[1] === "watch"
+            if (parts.length <= 2 && lessonId.length > 0 && String(Tutorials.lesson(lessonId).id || "") === lessonId) {
+                if (!watch || !Tutorials.startIn(lessonId, "demonstrate")) {
+                    Tutorials.start(lessonId)
+                }
             }
             return
         }

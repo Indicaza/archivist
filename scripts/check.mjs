@@ -69,6 +69,7 @@ const scriptTests = [
   "scripts/test-compile-errors.mjs",
   "scripts/test-check-migrations.mjs",
   "scripts/test-check-tutorials.mjs",
+  "scripts/test-tutorial-player.mjs",
 ];
 
 // Each step: a name, the commands to run in order, and optionally a

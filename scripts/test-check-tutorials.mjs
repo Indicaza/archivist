@@ -76,6 +76,21 @@ test("a condition the overlay stopped evaluating is reported", (t) => {
   assert.match(problems, /TutorialOverlay\.qml evaluates "terminal-shown"/);
 });
 
+test("a demo action the player stopped performing is reported", (t) => {
+  const player = copyOf(t, "player");
+  fs.writeFileSync(player, fs.readFileSync(player, "utf8").replace('case "split": {', 'case "divide": {'));
+  const problems = checkTutorials({ player }).join("\n");
+  assert.match(problems, /demo action "split" is listed in demoActions\(\) but TutorialPlayer\.qml doesn't perform it/);
+  assert.match(problems, /TutorialPlayer\.qml performs "divide"/);
+});
+
+test("a step with an unknown demo action is reported", (t) => {
+  const lessons = editLessons(t, (catalog) => {
+    catalog.lessons.find((lesson) => lesson.id === "sidebar-terminal").steps[3].demo.action = "teleport";
+  });
+  assert.match(checkTutorials({ lessons }).join("\n"), /step 4 \(split\) has demo action "teleport"/);
+});
+
 test("a removed rail item breaks lessons that point at it", (t) => {
   const rail = copyOf(t, "rail");
   fs.writeFileSync(rail, fs.readFileSync(rail, "utf8").replace('QStringLiteral("navigation.navigator")', 'QStringLiteral("navigation.files")'));

@@ -12,9 +12,13 @@
 // lessons.json, compiled in as a resource. TutorialStore (App) runs a
 // lesson; the shared overlay draws it.
 //
-// A lesson never acts for the person. Each step points at a control by its
-// target id (a TutorialTarget in QML) and waits for a condition the person
-// makes true, or for Next. Targets carry geometry only: no lesson, step or
+// In Guide, the default, a lesson never acts for the person: each step
+// points at a control by its target id (a TutorialTarget in QML) and waits
+// for a condition the person makes true, or for Next. A step may also carry
+// a demo, an action from demoActions() that Archivist performs when the
+// person asks it to Demonstrate (on a practice arrangement that is put back
+// afterwards) or to do the steps for them (Execute). Credentials are never
+// part of a demo: a step on a key field is always the person's. Targets carry geometry only: no lesson, step or
 // condition can read a field's text, so a key typed into a highlighted
 // field stays out of tutorial state.
 //
@@ -22,6 +26,19 @@
 // condition the app no longer has. See README.md beside this file.
 namespace Tutorials
 {
+// What Archivist does for a step when it demonstrates or performs a lesson.
+struct Demo
+{
+    // One of demoActions(); empty when the step is always the person's.
+    QString action;
+    // The panel for "panel".
+    QString argument;
+    // What the card says while it happens ("Opening the sidebar.").
+    QString narration;
+
+    [[nodiscard]] bool isEmpty() const { return action.isEmpty(); }
+};
+
 struct Step
 {
     QString id;
@@ -34,6 +51,7 @@ struct Step
     QString doneWhen = QStringLiteral("always");
     // Shown when the target isn't on screen: another way to do the step.
     QString fallback;
+    Demo demo;
 };
 
 struct Lesson
@@ -69,6 +87,22 @@ struct Catalog
 // Every condition a step can wait for. TutorialOverlay.qml evaluates each.
 [[nodiscard]] QStringList conditionIds();
 [[nodiscard]] QStringList lessonKinds();
+// Every demo action. TutorialPlayer.qml performs each:
+//   home, workspace     show Home / the workspace
+//   panel <id>          open a sidebar panel
+//   split               add an empty panel on the right (a workspace step
+//                       that Put back undoes)
+//   terminal            open an idle terminal; it runs nothing. Only when
+//                       doing the steps for the person: a demonstration
+//                       describes it instead, since terminals stay open
+//   simulate            describe only; nothing changes. When doing the steps
+//                       for the person, the step stays theirs
+[[nodiscard]] QStringList demoActions();
+// The run modes: guide (point and wait), demonstrate (show it on a practice
+// arrangement, put back afterwards), execute (do it for real).
+[[nodiscard]] QStringList modes();
+// Whether any step of the lesson has a demo.
+[[nodiscard]] bool demonstrable(const Lesson &lesson);
 
 // Reads catalog JSON. Structural problems and validate() findings go to
 // errors; a lesson with errors is still returned so a test can name it.
@@ -92,6 +126,8 @@ struct Catalog
 
 // The link that opens a lesson in the overlay from a chat message.
 [[nodiscard]] QString lessonLink(const QString &lessonId);
+// The link that starts the lesson as a demonstration (lessonLink + "/watch").
+[[nodiscard]] QString watchLink(const QString &lessonId);
 
 [[nodiscard]] QVariantMap toVariant(const Step &step);
 [[nodiscard]] QVariantMap toVariant(const Lesson &lesson);
