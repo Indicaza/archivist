@@ -702,7 +702,8 @@ private slots:
                 QVERIFY(toolNames(first).contains(QStringLiteral("workspace_compose")));
                 QVERIFY(!toolNames(first).contains(QStringLiteral("search_library")));
                 // Picking a recipe needs little thought: no default reasoning.
-                QCOMPARE(first.value(QStringLiteral("reasoning")).toObject().value(QStringLiteral("effort")).toString(), QStringLiteral("minimal"));
+                // The default agent's gpt-6.1-terra has no "minimal", so a layout gets "low".
+                QCOMPARE(first.value(QStringLiteral("reasoning")).toObject().value(QStringLiteral("effort")).toString(), QStringLiteral("low"));
             }
             // The person asked, so the workspace may apply it now.
             const QVariantMap request = workspace.last();
@@ -1088,6 +1089,48 @@ private slots:
 
         QVERIFY(settings.removeOpenAIKey());
         QVERIFY(!settings.openAIKeyConfigured());
+    }
+
+    // OpenAI shut gpt-5-mini down: a run with it fails before any request,
+    // names the replacement, and sends nothing.
+    void aRetiredModelFailsBeforeAnyRequest()
+    {
+        FakeOpenAI openai;
+        QVERIFY(openai.server.isListening());
+        qputenv("OPENAI_API_KEY", "test-key");
+        qputenv("OPENAI_BASE_URL", openai.baseUrl().toUtf8());
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            database.exec(QStringLiteral(
+                "UPDATE agents SET generation_config = "
+                "'{\"provider\":\"openai\",\"model\":\"gpt-5-mini-2025-08-07\",\"temperature\":null,\"maxOutputTokens\":4000,"
+                "\"topP\":null,\"frequencyPenalty\":null,\"presencePenalty\":null}' "
+                "WHERE id = '%1'").arg(AgentDefaults::defaultAgentId));
+        }
+
+        AIRuntime runtime;
+        QVERIFY(runtime.start(m_databasePath));
+        QVariantMap failure;
+        connect(&runtime, &AIRuntime::runEvent, this, [&](const QVariantMap &value) {
+            if (value.value(QStringLiteral("eventType")).toString() == QStringLiteral("run.failed")) {
+                failure = value.value(QStringLiteral("payload")).toMap();
+            }
+        });
+
+        const CoreResult started = call([&](AIRuntime::Callback done) { runtime.startChatRun(m_chatId, QStringLiteral("Hi"), this, done); });
+        QString message = started.errorMessage;
+
+        if (started.ok) {
+            QTRY_VERIFY_WITH_TIMEOUT(!failure.isEmpty(), 10000);
+            message = QString::fromUtf8(QJsonDocument::fromVariant(failure).toJson(QJsonDocument::Compact));
+        }
+
+        QVERIFY2(message.contains(QStringLiteral("OpenAI retired gpt-5-mini on 11 December 2026")), qPrintable(message));
+        QVERIFY2(message.contains(QStringLiteral("gpt-6.1-terra")), qPrintable(message));
+        QVERIFY(openai.requests.isEmpty());
+        qunsetenv("OPENAI_API_KEY");
+        qunsetenv("OPENAI_BASE_URL");
     }
 
     void failsClearlyWithoutAnApiKey()

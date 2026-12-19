@@ -6,6 +6,7 @@
 #include "Core/Domains/Context/context_sources.h"
 #include "Core/Domains/Libraries/library_repository.h"
 #include "Core/Domains/Models/model_catalog_cache.h"
+#include "Core/Domains/Models/model_retirements.h"
 #include "Core/Domains/Observatory/live_events.h"
 #include "Core/Domains/Retrieval/embedding_client.h"
 #include "Core/Domains/Retrieval/hybrid_retrieval.h"
@@ -747,6 +748,11 @@ public:
     {
         guarded([this]() {
             throwIfAborted();
+            // A retired model would only come back as a provider error; say
+            // what to pick instead, before anything is sent.
+            if (const auto retirement = ModelRetirements::find(m_provider, m_model)) {
+                throw CoreError(ModelRetirements::message(*retirement));
+            }
             const QString cachePath = ModelCatalogCache::cachePathForDatabase(m_worker.databasePath());
 
             if (ModelCatalogCache::definition(cachePath, m_provider, m_model) || !AIProvider::isKnownProvider(m_provider)) {
@@ -1882,7 +1888,8 @@ ChatRunJob::ToolPlan ChatRunJob::planTools(int initialRetrievalSourceCount, cons
 QString ChatRunJob::layoutReasoningEffort() const
 {
     // Only OpenAI's reasoning models take this setting; others reject it.
-    static const QRegularExpression reasoningModel(QStringLiteral("^(gpt-5|o1|o3|o4)([.-]|$)"));
+    // The GPT-6 family takes none/low/medium/high/xhigh/max, not minimal.
+    static const QRegularExpression reasoningModel(QStringLiteral("^(gpt-5|gpt-6|o1|o3|o4)([.-]|$)"));
     if (!m_workspaceIntent.layoutOnly || m_config.chatCompletions || m_provider != QStringLiteral("openai")
         || !reasoningModel.match(m_model).hasMatch() || m_model.contains(QStringLiteral("-chat"))) {
         return {};

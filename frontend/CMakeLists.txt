@@ -185,6 +185,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Libraries/library_text_chunker.h
     src/Core/Domains/Models/model_catalog_cache.cpp
     src/Core/Domains/Models/model_catalog_cache.h
+    src/Core/Domains/Models/model_retirements.cpp
+    src/Core/Domains/Models/model_retirements.h
     src/Core/Domains/Themes/code_theme.cpp
     src/Core/Domains/Themes/code_theme.h
     src/Core/Domains/Themes/code_theme_library.cpp

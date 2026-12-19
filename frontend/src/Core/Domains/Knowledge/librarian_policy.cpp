@@ -109,6 +109,8 @@ double estimateCostUsd(const QString &model, int inputTokens, int outputTokens)
 
     // USD per million tokens (OpenAI list prices; an estimate, not a bill).
     static const QHash<QString, Price> prices{
+        {QStringLiteral("gpt-6.1-terra"), {1.0, 5.0}},
+        {QStringLiteral("gpt-6-luna"), {0.10, 0.50}},
         {QStringLiteral("gpt-5"), {1.25, 10.0}},
         {QStringLiteral("gpt-5-mini"), {0.25, 2.0}},
         {QStringLiteral("gpt-5-nano"), {0.05, 0.40}},

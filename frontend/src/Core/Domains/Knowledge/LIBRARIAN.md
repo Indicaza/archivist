@@ -86,7 +86,7 @@ Per Library (`knowledge_librarian_settings`, migration 24):
   (`knowledge_librarian_usage`).
 - Provider health: a retryable or auth failure backs off every librarian of
   the Library (1 min doubling to 1 h); a success clears it.
-- Model: the Library's choice or `gpt-5-mini`, through the existing OpenAI
+- Model: the Library's choice or `gpt-6.1-terra`, through the existing OpenAI
   provider (`OpenAIKnowledgeModel`). No web research, no other providers.
 
 ## Scheduling and concurrency

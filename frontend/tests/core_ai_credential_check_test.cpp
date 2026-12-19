@@ -585,6 +585,91 @@ private slots:
         QVERIFY(failed.first().first().toString().contains(QStringLiteral("https")));
     }
 
+    // Providers add and retire models, so the lists stay current: quietly
+    // when a surface opens or a timer fires, never over a load the person
+    // asked for, and never offering a retired model.
+    void modelListsStayCurrent()
+    {
+        useFreshProfile();
+        m_server->okBody = R"({"object":"list","data":[)"
+                           R"({"id":"gpt-5-mini","created":1,"owned_by":"openai"},)"
+                           R"({"id":"gpt-6.1-terra","created":2,"owned_by":"openai"},)"
+                           R"({"id":"gpt-6-luna","created":3,"owned_by":"openai"}]})";
+        AISettings settings;
+        settings.setDatabasePath(m_databasePath);
+        AIKeyCheck keys(&settings);
+        check(keys, QLatin1String(goodKey));
+        waitForOutcome(keys);
+        QVERIFY(keys.save());
+        QTRY_VERIFY(!settings.busy());
+        const qsizetype afterSave = m_server->keysSeen.size();
+
+        QStringList ids;
+        for (const QVariant &model : settings.models(AIProvider::openAIProvider)) {
+            ids.append(model.toMap().value(QStringLiteral("modelId")).toString());
+        }
+        QVERIFY2(!ids.contains(QStringLiteral("gpt-5-mini")), qPrintable(ids.join(u',')));
+        QVERIFY2(ids.contains(QStringLiteral("gpt-6.1-terra")) && ids.contains(QStringLiteral("gpt-6-luna")), qPrintable(ids.join(u',')));
+        const auto terra = ModelCatalogCache::definition(ModelCatalogCache::cachePathForDatabase(m_databasePath),
+                                                         AIProvider::openAIProvider, QStringLiteral("gpt-6.1-terra"));
+        QVERIFY(terra);
+        QCOMPARE(terra->value(QStringLiteral("status")).toString(), QStringLiteral("verified"));
+        // An agent saved with the retired model still loads.
+        QVERIFY(ModelCatalogCache::definition(QString(), AIProvider::openAIProvider, QStringLiteral("gpt-5-mini")));
+
+        // Just answered: nothing is asked again.
+        const QString status = settings.statusMessage();
+        settings.refreshModelsIfStale(AIProvider::openAIProvider, 300);
+        QVERIFY(!settings.busy());
+        QCOMPARE(m_server->keysSeen.size(), afterSave);
+
+        // Stale: asked again, without touching what Settings shows.
+        m_server->okBody = R"({"object":"list","data":[{"id":"gpt-6.2-sol","created":4,"owned_by":"openai"}]})";
+        settings.refreshModelsIfStale(AIProvider::openAIProvider, 0);
+        QTRY_VERIFY(!settings.busy());
+        QCOMPARE(m_server->keysSeen.size(), afterSave + 1);
+        QCOMPARE(settings.statusMessage(), status);
+        QVERIFY(settings.errorMessage().isEmpty());
+        ids.clear();
+        for (const QVariant &model : settings.models(AIProvider::openAIProvider)) {
+            ids.append(model.toMap().value(QStringLiteral("modelId")).toString());
+        }
+        QVERIFY2(ids.contains(QStringLiteral("gpt-6.2-sol")), qPrintable(ids.join(u',')));
+
+        // A quiet refresh never interrupts a load the person asked for.
+        m_server->delayMs = 300;
+        settings.refreshModels(AIProvider::openAIProvider);
+        QVERIFY(settings.busy());
+        settings.refreshModelsIfStale(AIProvider::openAIProvider, 0);
+        QTRY_VERIFY(!settings.busy());
+        QCOMPARE(m_server->keysSeen.size(), afterSave + 2);
+        QVERIFY2(settings.statusMessage().endsWith(QStringLiteral("models available.")), qPrintable(settings.statusMessage()));
+        m_server->delayMs = 0;
+
+        // At startup the lists are fetched at once, then on a timer.
+        settings.startAutomaticRefresh(1500);
+        QTRY_COMPARE(m_server->keysSeen.size(), afterSave + 3);
+        QTRY_VERIFY(!settings.busy());
+        QTRY_COMPARE_WITH_TIMEOUT(m_server->keysSeen.size(), afterSave + 4, 4000);
+    }
+
+    void retiredModelsNameTheirReplacement()
+    {
+        AISettings settings;
+        const QVariantMap mini = settings.modelRetirement(QStringLiteral("openai"), QStringLiteral("gpt-5-mini-2025-08-07"));
+        QVERIFY(mini.value(QStringLiteral("retired")).toBool());
+        QCOMPARE(mini.value(QStringLiteral("replacement")).toString(), QStringLiteral("gpt-6.1-terra"));
+        QCOMPARE(mini.value(QStringLiteral("notice")).toString(),
+                 QStringLiteral("OpenAI retired gpt-5-mini on 11 December 2026. This agent can't run until you pick another model."));
+        QCOMPARE(settings.modelRetirement(QStringLiteral("openai"), QStringLiteral("gpt-5")).value(QStringLiteral("replacement")).toString(),
+                 QStringLiteral("gpt-6.2-sol"));
+        QCOMPARE(settings.modelRetirement(QStringLiteral("openai"), QStringLiteral("gpt-5-nano")).value(QStringLiteral("replacement")).toString(),
+                 QStringLiteral("gpt-6-luna"));
+        QVERIFY(settings.modelRetirement(QStringLiteral("openai"), QStringLiteral("gpt-6.1-terra")).isEmpty());
+        QVERIFY(settings.modelRetirement(QStringLiteral("openai"), QStringLiteral("gpt-5.1")).isEmpty());
+        QVERIFY(settings.modelRetirement(QStringLiteral("local"), QStringLiteral("gpt-5-mini")).isEmpty());
+    }
+
     // P1: a provider that quotes the key back never gets it on screen, in a
     // log or in the model cache.
     void providerErrorsAreRedacted()

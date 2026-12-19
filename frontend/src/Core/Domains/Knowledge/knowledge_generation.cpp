@@ -129,7 +129,7 @@ Request Request::fromVariant(const QString &libraryId, const QString &jobType, c
     request.runId = map.value(QStringLiteral("runId")).toString();
 
     if (request.model.isEmpty()) {
-        request.model = QStringLiteral("gpt-5-mini");
+        request.model = QStringLiteral("gpt-6.1-terra");
     }
 
     return request;

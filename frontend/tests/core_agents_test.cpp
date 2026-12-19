@@ -111,7 +111,7 @@ private slots:
         QCOMPARE(profession.value(QStringLiteral("responsibilities")).toList().size(), 3);
 
         const QVariantMap generation = agent.value(QStringLiteral("generation")).toMap();
-        QCOMPARE(generation.value(QStringLiteral("model")).toString(), QStringLiteral("gpt-5-mini"));
+        QCOMPARE(generation.value(QStringLiteral("model")).toString(), QStringLiteral("gpt-6.1-terra"));
         QCOMPARE(generation.value(QStringLiteral("maxOutputTokens")).toInt(), 4000);
 
         // Built-in first, then most recently updated.

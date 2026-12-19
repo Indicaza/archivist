@@ -180,7 +180,7 @@ void validateGeneration(
     ).toString();
     const QString model = generation.value(
         QStringLiteral("model"),
-        currentGeneration.value(QStringLiteral("model"), QStringLiteral("gpt-5-mini"))
+        currentGeneration.value(QStringLiteral("model"), QStringLiteral("gpt-6.1-terra"))
     ).toString();
 
     const auto definition = ModelCatalogCache::definition(modelCachePath, provider, model);

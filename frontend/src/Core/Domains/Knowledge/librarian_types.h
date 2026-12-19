@@ -113,5 +113,5 @@ inline constexpr int research = 10;
     return QStringLiteral("librarian:") + kind;
 }
 
-inline const QString defaultModel = QStringLiteral("gpt-5-mini");
+inline const QString defaultModel = QStringLiteral("gpt-6.1-terra");
 }
