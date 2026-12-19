@@ -123,9 +123,24 @@ inline constexpr int maxStepBodyLength = 90;
 [[nodiscard]] QList<Lesson> search(const Catalog &catalog, const QString &query);
 
 // For questions in a person's own words ("how do I get a terminal next
-// to my notes?"): lessons scored by how many of the question's words they
-// mention (title words count most), best first, at most `limit`. Short and
-// common words are ignored. Lessons mentioning none are left out.
+// to my notes?"): lessons scored by the question's words they mention as
+// whole words (title 3, keywords 2, summary, chapter, capability and step
+// titles 1), best first, at most `limit`. Short and common words are
+// ignored. Only relevant lessons come back, never filler: a lesson needs at
+// least minimumRelevantScore, a third of the question's words, and half the
+// best lesson's score. An empty result means no lesson answers it.
+inline constexpr int minimumRelevantScore = 3;
+
+struct Ranked
+{
+    Lesson lesson;
+    int score = 0;
+    // Share of the question's words the lesson mentions, 0..1.
+    double relevance = 0;
+    QStringList matchedWords;
+};
+
+[[nodiscard]] QList<Ranked> rankScored(const Catalog &catalog, const QString &question, int limit);
 [[nodiscard]] QList<Lesson> rank(const Catalog &catalog, const QString &question, int limit);
 
 // The link that opens a lesson in the overlay from a chat message.
