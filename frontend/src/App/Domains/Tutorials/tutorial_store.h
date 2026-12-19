@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QHash>
+#include <map>
 #include <QList>
 #include <QObject>
 #include <QPointer>
@@ -11,10 +12,7 @@
 
 class QSettings;
 
-namespace Tutorials
-{
-struct Catalog;
-}
+#include "Core/Domains/Tutorials/tutorial_catalog.h"
 
 // Runs one lesson at a time (QML singleton "Tutorials") and remembers
 // progress per profile: finished lessons and where a paused lesson stopped,
@@ -50,6 +48,8 @@ class TutorialStore final : public QObject
     // put back afterwards) or "execute" (Archivist does the steps for real,
     // after the person asked). Back to "guide" whenever no lesson runs.
     Q_PROPERTY(QString mode READ mode NOTIFY modeChanged)
+    // The running lesson was composed in chat and isn't saved yet.
+    Q_PROPERTY(bool lessonTemporary READ lessonTemporary NOTIFY lessonChanged)
 
 public:
     // catalog: the lessons to offer; null uses Tutorials::builtIn(). Not
@@ -73,6 +73,7 @@ public:
     [[nodiscard]] int targetRevision() const;
     [[nodiscard]] QVariantMap flags() const;
     [[nodiscard]] QString mode() const;
+    [[nodiscard]] bool lessonTemporary() const;
 
     // Lessons matching the query (see Tutorials::search), each with
     // `completed`.
@@ -101,6 +102,18 @@ public:
     Q_INVOKABLE void exit();
     Q_INVOKABLE void resetProgress();
 
+    // Composed lessons (Tutorials::Compose): temporary until saved here.
+    // Saved ones live in the profile's settings and show in Help.
+    [[nodiscard]] Q_INVOKABLE bool isTemporary(const QString &lessonId) const;
+    Q_INVOKABLE bool saveLesson(const QString &lessonId);
+    Q_INVOKABLE bool forgetLesson(const QString &lessonId);
+    // "Do it for me" from a chat link: starts the lesson in Guide and asks
+    // the overlay to show what will change. Only its Do it acts.
+    Q_INVOKABLE bool startToExecute(const QString &lessonId);
+    // The overlay's view of the current step: "waiting", "done",
+    // "control-missing" or "failed", and why. Read by help_session.
+    Q_INVOKABLE void reportStepStatus(const QString &status, const QString &reason);
+
     Q_INVOKABLE void registerTarget(const QString &targetId, QObject *item);
     Q_INVOKABLE void unregisterTarget(const QString &targetId, QObject *item);
     // Live objects registered under the id, oldest first.
@@ -117,9 +130,14 @@ signals:
     void flagsChanged();
     void modeChanged();
     void lessonFinished(const QString &lessonId);
+    void executeConfirmationRequested();
 
 private:
     void goTo(int index, bool forward);
+    [[nodiscard]] const Tutorials::Lesson *lessonById(const QString &lessonId) const;
+    [[nodiscard]] Tutorials::Catalog catalogWithSaved() const;
+    void writeSavedLessons();
+    void reportSession();
     [[nodiscard]] bool modeAllowed(const QString &lessonId, const QString &mode) const;
     void stop();
     [[nodiscard]] QVariant value(const QString &key) const;
@@ -134,4 +152,11 @@ private:
     QHash<QString, QList<QPointer<QObject>>> m_targets;
     int m_targetRevision = 0;
     QVariantMap m_flags;
+    // Copies of composed lessons handed out by lessonById.
+    mutable std::map<QString, Tutorials::Lesson> m_composed;
+    QString m_stepStatus;
+    QString m_stepReason;
+    QString m_lastLessonId;
+    QString m_lastOutcome;
+    QString m_pendingOutcome;
 };

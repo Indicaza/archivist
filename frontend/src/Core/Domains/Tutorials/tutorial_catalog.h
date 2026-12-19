@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QJsonObject>
 #include <QList>
 #include <QString>
 #include <QStringList>
@@ -147,6 +148,14 @@ struct Ranked
 [[nodiscard]] QString lessonLink(const QString &lessonId);
 // The link that starts the lesson as a demonstration (lessonLink + "/watch").
 [[nodiscard]] QString watchLink(const QString &lessonId);
+// The link that offers to do the lesson for the person (lessonLink + "/do").
+// It opens the lesson with "Do it for me" asking first; nothing happens
+// until the person presses Do it.
+[[nodiscard]] QString doLink(const QString &lessonId);
+
+// One lesson as catalog JSON, and back (saved composed lessons).
+[[nodiscard]] QJsonObject lessonToJson(const Lesson &lesson);
+[[nodiscard]] Lesson lessonFromJson(const QJsonObject &object);
 
 [[nodiscard]] QVariantMap toVariant(const Step &step);
 [[nodiscard]] QVariantMap toVariant(const Lesson &lesson);

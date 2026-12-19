@@ -2778,6 +2778,7 @@ Module {
         Property { name: "targetRevision"; type: "int"; isReadonly: true; notify: "targetsChanged" }
         Property { name: "flags"; type: "QVariantMap"; isReadonly: true; notify: "flagsChanged" }
         Property { name: "mode"; type: "QString"; isReadonly: true; notify: "modeChanged" }
+        Property { name: "lessonTemporary"; type: "bool"; isReadonly: true; notify: "lessonChanged" }
         Signal {
             name: "lessonChanged"
         }
@@ -2796,6 +2797,9 @@ Module {
         Signal {
             name: "lessonFinished"
             Parameter { name: "lessonId"; type: "QString" }
+        }
+        Signal {
+            name: "executeConfirmationRequested"
         }
         Method {
             name: "search"
@@ -2846,6 +2850,31 @@ Module {
         }
         Method {
             name: "resetProgress"
+        }
+        Method {
+            name: "isTemporary"
+            type: "bool"
+            Parameter { name: "lessonId"; type: "QString" }
+        }
+        Method {
+            name: "saveLesson"
+            type: "bool"
+            Parameter { name: "lessonId"; type: "QString" }
+        }
+        Method {
+            name: "forgetLesson"
+            type: "bool"
+            Parameter { name: "lessonId"; type: "QString" }
+        }
+        Method {
+            name: "startToExecute"
+            type: "bool"
+            Parameter { name: "lessonId"; type: "QString" }
+        }
+        Method {
+            name: "reportStepStatus"
+            Parameter { name: "status"; type: "QString" }
+            Parameter { name: "reason"; type: "QString" }
         }
         Method {
             name: "registerTarget"

@@ -9,11 +9,13 @@
 #include "ai_tools_input.h"
 
 #include "Core/Domains/Capabilities/capability_registry.h"
+#include "Core/Domains/Tutorials/lesson_composer.h"
 #include "Core/Domains/Tutorials/tutorial_catalog.h"
 
 #include <QRegularExpression>
 
 #include <algorithm>
+#include <optional>
 
 using namespace AITools::Input;
 using AITools::Context;
@@ -49,23 +51,52 @@ QVariantMap lessonSummary(const Tutorials::Lesson &lesson)
     return entry;
 }
 
-// The whole lesson, steps included.
-QVariantMap lessonDetail(const Tutorials::Lesson &lesson)
+const QStringList &levels()
+{
+    static const QStringList values{QStringLiteral("beginner"), QStringLiteral("standard"), QStringLiteral("experienced")};
+    return values;
+}
+
+// The whole lesson, steps included, at the person's level. One lesson,
+// three depths: an experienced person gets the step titles and the quick
+// way; a beginner also gets what each capability is for.
+QVariantMap lessonDetail(const Tutorials::Lesson &lesson, const QString &level = QStringLiteral("standard"))
 {
     QVariantMap entry = lessonSummary(lesson);
+    const bool experienced = level == QLatin1String("experienced");
     QVariantList steps;
     for (const Tutorials::Step &step : lesson.steps) {
-        QVariantMap row{
-            {QStringLiteral("title"), step.title},
-            {QStringLiteral("instruction"), step.body},
-        };
+        QVariantMap row{{QStringLiteral("title"), step.title}};
+        if (!experienced || step.fallback.isEmpty()) {
+            row.insert(QStringLiteral("instruction"), step.body);
+        }
         if (!step.fallback.isEmpty()) {
             row.insert(QStringLiteral("otherWay"), step.fallback);
         }
         steps.append(row);
     }
     entry.insert(QStringLiteral("steps"), steps);
+    entry.insert(QStringLiteral("level"), level);
+    if (level == QLatin1String("beginner")) {
+        QVariantList background;
+        const Capabilities::Registry registry = Capabilities::shared();
+        for (const QString &id : lesson.capabilities) {
+            if (const Capabilities::Capability *capability = registry.capability(id)) {
+                background.append(QVariantMap{{QStringLiteral("title"), capability->title}, {QStringLiteral("summary"), capability->summary}});
+            }
+        }
+        entry.insert(QStringLiteral("background"), background);
+    }
     return entry;
+}
+
+// A built-in lesson, or one composed in chat.
+std::optional<Tutorials::Lesson> findLesson(const QString &lessonId)
+{
+    if (const Tutorials::Lesson *lesson = Tutorials::builtIn().lesson(lessonId)) {
+        return *lesson;
+    }
+    return Tutorials::Composed::find(lessonId);
 }
 
 // What the model may honestly offer beyond the curated lessons.
@@ -73,7 +104,7 @@ QVariantMap capabilities()
 {
     return {
         {QStringLiteral("canListLessons"), true},
-        {QStringLiteral("canComposeLesson"), false},
+        {QStringLiteral("canComposeLesson"), true},
     };
 }
 
@@ -108,7 +139,7 @@ QVariantMap lessons(const QVariantMap &input, Context &)
 
     if (action == QLatin1String("get")) {
         const QString lessonId = input.value(QStringLiteral("lessonId")).toString();
-        const Tutorials::Lesson *lesson = catalog.lesson(lessonId);
+        const std::optional<Tutorials::Lesson> lesson = findLesson(lessonId);
         if (!lesson) {
             return {
                 {QStringLiteral("status"), QStringLiteral("not_found")},
@@ -120,7 +151,7 @@ QVariantMap lessons(const QVariantMap &input, Context &)
         }
         return {
             {QStringLiteral("status"), QStringLiteral("found")},
-            {QStringLiteral("lessons"), QVariantList{lessonDetail(*lesson)}},
+            {QStringLiteral("lessons"), QVariantList{lessonDetail(*lesson, input.value(QStringLiteral("level")).toString())}},
             {QStringLiteral("capabilities"), capabilities()},
             {QStringLiteral("note"), foundNote},
         };
@@ -129,7 +160,7 @@ QVariantMap lessons(const QVariantMap &input, Context &)
     const QString question = input.value(QStringLiteral("question")).toString();
     QVariantList found;
     for (const Tutorials::Ranked &entry : Tutorials::rankScored(catalog, question, maximumLessons)) {
-        QVariantMap detail = lessonDetail(entry.lesson);
+        QVariantMap detail = lessonDetail(entry.lesson, input.value(QStringLiteral("level")).toString());
         detail.insert(QStringLiteral("relevance"), entry.relevance);
         found.append(detail);
     }
@@ -226,6 +257,89 @@ QVariantMap capabilityList(const QVariantMap &input, Context &)
                         "This tool changes nothing.")},
     };
 }
+
+// help_compose: a lesson from registered actions, validated before it
+// exists. Temporary until the person saves it from the lesson card.
+QVariantMap composeLesson(const QVariantMap &input, Context &)
+{
+    Tutorials::Compose::Request request;
+    request.title = input.value(QStringLiteral("title")).toString();
+    request.summary = input.value(QStringLiteral("summary")).toString();
+    for (const QVariant &value : input.value(QStringLiteral("steps")).toList()) {
+        const QVariantMap step = value.toMap();
+        Tutorials::Compose::StepRequest asked;
+        asked.action = step.value(QStringLiteral("action")).toString();
+        asked.title = step.value(QStringLiteral("title")).toString();
+        asked.explanation = step.value(QStringLiteral("explanation")).toString();
+        for (const QVariant &argument : step.value(QStringLiteral("arguments")).toList()) {
+            const QVariantMap pair = argument.toMap();
+            asked.arguments.insert(pair.value(QStringLiteral("name")).toString(), pair.value(QStringLiteral("value")).toString());
+        }
+        request.steps.append(asked);
+    }
+
+    const QHash<QString, bool> states = Capabilities::LiveState::snapshot();
+    const Tutorials::Compose::Result result = Tutorials::Compose::compose(request, Capabilities::shared(), states);
+    if (!result.ok) {
+        QVariantList errors;
+        for (const Tutorials::Compose::Issue &issue : result.errors) {
+            errors.append(issue.toVariant());
+        }
+        return {
+            {QStringLiteral("status"), QStringLiteral("validation_failed")},
+            {QStringLiteral("errors"), errors},
+            {QStringLiteral("note"), QStringLiteral("Nothing was created. Fix every error (use help_capabilities for the registered actions) "
+                                                    "and call again, or tell the person what can't be taught. Don't show them a link.")},
+        };
+    }
+
+    Tutorials::Composed::add(result.lesson, false);
+    QVariantList steps;
+    for (const Tutorials::Step &step : result.lesson.steps) {
+        steps.append(QVariantMap{{QStringLiteral("title"), step.title}, {QStringLiteral("instruction"), step.body}});
+    }
+    QVariantMap out{
+        {QStringLiteral("status"), QStringLiteral("created")},
+        {QStringLiteral("validated"), true},
+        {QStringLiteral("lessonId"), result.lesson.id},
+        {QStringLiteral("title"), result.lesson.title},
+        {QStringLiteral("stepCount"), int(result.lesson.steps.size())},
+        {QStringLiteral("steps"), steps},
+        {QStringLiteral("addedSteps"), result.added},
+        {QStringLiteral("alreadyDone"), result.alreadyDone},
+        {QStringLiteral("liveStateKnown"), !states.isEmpty()},
+        {QStringLiteral("persistence"), QStringLiteral("temporary")},
+        {QStringLiteral("guideLink"), Tutorials::lessonLink(result.lesson.id)},
+    };
+    const bool watch = std::any_of(result.lesson.steps.cbegin(), result.lesson.steps.cend(), [](const Tutorials::Step &step) {
+        return !step.demo.isEmpty() && step.demo.action != QLatin1String("simulate");
+    });
+    if (watch) {
+        out.insert(QStringLiteral("watchLink"), Tutorials::watchLink(result.lesson.id));
+        out.insert(QStringLiteral("doLink"), Tutorials::doLink(result.lesson.id));
+    }
+    out.insert(QStringLiteral("note"),
+               QStringLiteral("Offer guideLink as [Walk me through it](...)%1. Mention addedSteps (what Archivist added and why) and "
+                              "alreadyDone (steps that will be skipped because they're done) in a few words. The lesson is temporary: "
+                              "the person can save it from the lesson card. Don't say it worked until the person runs it.")
+                   .arg(watch ? QStringLiteral(", watchLink as [Show me](...) and doLink as [Do it for me](...): Do it for me asks the person to confirm before anything changes")
+                              : QString()));
+    return out;
+}
+
+// help_session: the running lesson, as the overlay sees it. Read-only.
+QVariantMap lessonSession(const QVariantMap &, Context &)
+{
+    QVariantMap status = Tutorials::Session::current();
+    if (status.isEmpty()) {
+        status.insert(QStringLiteral("status"), QStringLiteral("idle"));
+    }
+    status.insert(QStringLiteral("note"),
+                  QStringLiteral("Explain where the person is and what the step waits for, using instruction and otherWay. blocked means "
+                                 "the control isn't on screen or the step failed; reason says why. Only the person moves, pauses or exits "
+                                 "a lesson (the card's buttons). Offer a lesson's link again to restart it."));
+    return status;
+}
 } // namespace
 
 namespace AITools
@@ -253,11 +367,12 @@ QList<Definition> helpTools()
                 {QStringLiteral("action"), enumSchema(helpActions(), QStringLiteral("search (default), list or get."))},
                 {QStringLiteral("question"), stringSchema(0, 500, QStringLiteral("search: what the person wants to do, in their words; else \"\"."))},
                 {QStringLiteral("lessonId"), stringSchema(0, 80, QStringLiteral("get: a lesson id from search or list; else \"\"."))},
+                {QStringLiteral("level"), enumSchema(levels(), QStringLiteral("How much the person needs: beginner, standard or experienced."))},
             },
-            {QStringLiteral("action"), QStringLiteral("question"), QStringLiteral("lessonId")}
+            {QStringLiteral("action"), QStringLiteral("question"), QStringLiteral("lessonId"), QStringLiteral("level")}
         ),
         [](const QVariant &input) {
-            const QVariantMap map = strictObject(input, {QStringLiteral("action"), QStringLiteral("question"), QStringLiteral("lessonId")});
+            const QVariantMap map = strictObject(input, {QStringLiteral("action"), QStringLiteral("question"), QStringLiteral("lessonId"), QStringLiteral("level")});
             // Calls written before action existed send only a question.
             const QString action = map.contains(QStringLiteral("action"))
                 ? enumField(map, QStringLiteral("action"), helpActions())
@@ -274,10 +389,11 @@ QList<Definition> helpTools()
                 {QStringLiteral("action"), action},
                 {QStringLiteral("question"), question},
                 {QStringLiteral("lessonId"), lessonId},
+                {QStringLiteral("level"), map.contains(QStringLiteral("level")) ? enumField(map, QStringLiteral("level"), levels()) : QStringLiteral("standard")},
             };
         },
         lessons,
-        [](const QVariantMap &input) { return pick(input, {QStringLiteral("action"), QStringLiteral("question"), QStringLiteral("lessonId")}); },
+        [](const QVariantMap &input) { return pick(input, {QStringLiteral("action"), QStringLiteral("question"), QStringLiteral("lessonId"), QStringLiteral("level")}); },
         [](const QVariantMap &output) {
             QStringList ids;
             for (const QVariant &lesson : output.value(QStringLiteral("lessons")).toList()) {
@@ -318,6 +434,120 @@ QList<Definition> helpTools()
                 {QStringLiteral("status"), output.value(QStringLiteral("status"))},
                 {QStringLiteral("capabilityIds"), ids},
                 {QStringLiteral("liveStateKnown"), output.value(QStringLiteral("liveStateKnown"))},
+            };
+        },
+    });
+    const QVariantMap argumentSchema = objectSchema(
+        {
+            {QStringLiteral("name"), stringSchema(1, 40)},
+            {QStringLiteral("value"), stringSchema(0, 200)},
+        },
+        {QStringLiteral("name"), QStringLiteral("value")});
+    const QVariantMap stepSchema = objectSchema(
+        {
+            {QStringLiteral("action"), stringSchema(1, 80, QStringLiteral("A registered action id from help_capabilities."))},
+            {QStringLiteral("arguments"), QVariantMap{{QStringLiteral("type"), QStringLiteral("array")}, {QStringLiteral("items"), argumentSchema}, {QStringLiteral("maxItems"), 4}}},
+            {QStringLiteral("title"), stringSchema(0, 40, QStringLiteral("Short step title, or \"\" for the action's own."))},
+            {QStringLiteral("explanation"), stringSchema(0, 90, QStringLiteral("One short instruction, or \"\" for the action's own."))},
+        },
+        {QStringLiteral("action"), QStringLiteral("arguments"), QStringLiteral("title"), QStringLiteral("explanation")});
+    tools.append({
+        QStringLiteral("help_compose"),
+        QStringLiteral("Compose an Archivist Lesson"),
+        QStringLiteral(
+            "Build an interactive lesson from Archivist's registered actions (help_capabilities lists them) when no built-in "
+            "lesson fits what the person wants to learn. Archivist validates it before it exists: unknown actions, bad "
+            "arguments or missing prerequisites come back as validation_failed with errors and alternatives, and nothing is "
+            "created. It adds the steps a precondition needs (for example opening a folder before a terminal) and reports steps "
+            "already done in the live app. A created lesson is temporary and has a guideLink, and a watchLink and doLink when "
+            "Archivist can show or do its steps. Never invent actions or links."
+        ),
+        readOnlyPermission, helpMode,
+        objectSchema(
+            {
+                {QStringLiteral("title"), stringSchema(1, 80, QStringLiteral("What the lesson teaches."))},
+                {QStringLiteral("summary"), stringSchema(0, 200, QStringLiteral("One sentence, or \"\"."))},
+                {QStringLiteral("steps"), QVariantMap{{QStringLiteral("type"), QStringLiteral("array")}, {QStringLiteral("items"), stepSchema}, {QStringLiteral("minItems"), 1}, {QStringLiteral("maxItems"), Tutorials::Compose::maximumSteps}}},
+            },
+            {QStringLiteral("title"), QStringLiteral("summary"), QStringLiteral("steps")}
+        ),
+        [](const QVariant &input) {
+            const QVariantMap map = strictObject(input, {QStringLiteral("title"), QStringLiteral("summary"), QStringLiteral("steps")});
+            const QVariant stepsValue = map.value(QStringLiteral("steps"));
+            if (stepsValue.typeId() != QMetaType::QVariantList) {
+                invalid(QStringLiteral("steps"), QStringLiteral("Expected array."));
+            }
+            const QVariantList list = stepsValue.toList();
+            if (list.isEmpty() || list.size() > Tutorials::Compose::maximumSteps) {
+                invalid(QStringLiteral("steps"), QStringLiteral("Between one and %1 steps.").arg(Tutorials::Compose::maximumSteps));
+            }
+            QVariantList steps;
+            for (const QVariant &value : list) {
+                const QVariantMap step = strictObject(value, {QStringLiteral("action"), QStringLiteral("arguments"), QStringLiteral("title"), QStringLiteral("explanation")});
+                QVariantList arguments;
+                const QVariant argumentsValue = step.value(QStringLiteral("arguments"));
+                if (argumentsValue.isValid() && argumentsValue.typeId() != QMetaType::QVariantList) {
+                    invalid(QStringLiteral("arguments"), QStringLiteral("Expected array."));
+                }
+                for (const QVariant &argument : argumentsValue.toList()) {
+                    const QVariantMap pair = strictObject(argument, {QStringLiteral("name"), QStringLiteral("value")});
+                    arguments.append(QVariantMap{
+                        {QStringLiteral("name"), stringField(pair, QStringLiteral("name"), 1, 40, true)},
+                        {QStringLiteral("value"), stringField(pair, QStringLiteral("value"), 0, 200, true)},
+                    });
+                }
+                steps.append(QVariantMap{
+                    {QStringLiteral("action"), stringField(step, QStringLiteral("action"), 1, 80, true)},
+                    {QStringLiteral("arguments"), arguments},
+                    {QStringLiteral("title"), stringField(step, QStringLiteral("title"), 0, 80, true, QString())},
+                    {QStringLiteral("explanation"), stringField(step, QStringLiteral("explanation"), 0, 200, true, QString())},
+                });
+            }
+            return QVariantMap{
+                {QStringLiteral("title"), stringField(map, QStringLiteral("title"), 1, 120, true)},
+                {QStringLiteral("summary"), stringField(map, QStringLiteral("summary"), 0, 200, true, QString())},
+                {QStringLiteral("steps"), steps},
+            };
+        },
+        composeLesson,
+        [](const QVariantMap &input) {
+            QStringList actions;
+            for (const QVariant &step : input.value(QStringLiteral("steps")).toList()) {
+                actions.append(step.toMap().value(QStringLiteral("action")).toString());
+            }
+            return QVariantMap{{QStringLiteral("title"), input.value(QStringLiteral("title"))}, {QStringLiteral("actions"), actions}};
+        },
+        [](const QVariantMap &output) {
+            return QVariantMap{
+                {QStringLiteral("status"), output.value(QStringLiteral("status"))},
+                {QStringLiteral("lessonId"), output.value(QStringLiteral("lessonId"))},
+                {QStringLiteral("stepCount"), output.value(QStringLiteral("stepCount"))},
+                {QStringLiteral("errorCount"), output.value(QStringLiteral("errors")).toList().size()},
+            };
+        },
+    });
+
+    tools.append({
+        QStringLiteral("help_session"),
+        QStringLiteral("Current Archivist Lesson"),
+        QStringLiteral(
+            "The lesson the person is running now, if any: which lesson, the step they're on, what it waits for, whether it is "
+            "blocked and why, and the other way to do the step. Call it when the person says they're stuck or asks about the "
+            "lesson in progress. Read-only: only the person moves, pauses or exits a lesson."
+        ),
+        readOnlyPermission, helpMode,
+        objectSchema({}, {}),
+        [](const QVariant &input) {
+            strictObject(input, {});
+            return QVariantMap{};
+        },
+        lessonSession,
+        [](const QVariantMap &) { return QVariantMap{}; },
+        [](const QVariantMap &output) {
+            return QVariantMap{
+                {QStringLiteral("status"), output.value(QStringLiteral("status"))},
+                {QStringLiteral("lessonId"), output.value(QStringLiteral("lessonId"))},
+                {QStringLiteral("currentStep"), output.value(QStringLiteral("currentStep"))},
             };
         },
     });

@@ -98,6 +98,22 @@ Item {
             satisfied = false
             advanceTimer.stop()
         }
+        reportStatus()
+    }
+
+    // What the step is doing, for the AI's help_session: waiting, done, its
+    // control missing, or a demonstration that failed, and why.
+    function reportStatus() {
+        if (!running) {
+            return
+        }
+        if (playing && player.phase === "failed") {
+            Tutorials.reportStepStatus("failed", player.note)
+        } else if (targetMissing) {
+            Tutorials.reportStepStatus("control-missing", "The control for this step isn't on screen. " + String(step.fallback || ""))
+        } else {
+            Tutorials.reportStepStatus(satisfied ? "done" : "waiting", "")
+        }
     }
 
     function enterStep() {
@@ -133,6 +149,8 @@ Item {
         target: Tutorials
         function onTargetsChanged() { root.refresh() }
         function onFlagsChanged() { root.refresh() }
+        // A chat link's "Do it for me": show what will change, then wait.
+        function onExecuteConfirmationRequested() { root.confirmingExecute = true }
     }
 
     Timer {
@@ -377,11 +395,12 @@ Item {
             // Guide: Archivist can show this lesson, or do it, when asked.
             Flow {
                 Layout.fillWidth: true
-                visible: !root.playing && root.lessonDemonstrable && !root.confirmingExecute
+                visible: !root.playing && !root.confirmingExecute && (root.lessonDemonstrable || Tutorials.lessonTemporary)
                 spacing: root.theme.px(14)
 
                 TutorialLink {
                     theme: root.theme
+                    visible: root.lessonDemonstrable
                     text: "Show me"
                     toolTip: "Watch it on a practice panel, then it's put back"
                     onActivated: Tutorials.startIn(Tutorials.lessonId, "demonstrate")
@@ -389,9 +408,19 @@ Item {
 
                 TutorialLink {
                     theme: root.theme
+                    visible: root.lessonDemonstrable
                     text: "Do it for me"
                     toolTip: "Do the steps in your workspace, after you confirm"
                     onActivated: root.confirmingExecute = true
+                }
+
+                // A lesson made in chat is temporary until it's saved.
+                TutorialLink {
+                    theme: root.theme
+                    visible: Tutorials.lessonTemporary
+                    text: "Save lesson"
+                    toolTip: "Keep it in Help under Your lessons"
+                    onActivated: Tutorials.saveLesson(Tutorials.lessonId)
                 }
             }
 

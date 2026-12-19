@@ -202,6 +202,16 @@ AppDialog {
                             }
                         }
 
+                        // A lesson saved from chat can be removed again.
+                        TutorialLink {
+                            Layout.alignment: Qt.AlignTop
+                            theme: root.theme
+                            visible: lessonRow.modelData.saved === true
+                            text: "Remove"
+                            toolTip: "Remove this saved lesson"
+                            onActivated: Tutorials.forgetLesson(String(lessonRow.modelData.id))
+                        }
+
                         Text {
                             text: lessonRow.modelData.completed ? "✓ Done" : lessonRow.modelData.stepCount + " steps"
                             Layout.alignment: Qt.AlignTop

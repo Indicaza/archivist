@@ -138,6 +138,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Onboarding/onboarding.h
     src/Core/Domains/Capabilities/capability_registry.cpp
     src/Core/Domains/Capabilities/capability_registry.h
+    src/Core/Domains/Tutorials/lesson_composer.cpp
+    src/Core/Domains/Tutorials/lesson_composer.h
     src/Core/Domains/Tutorials/tutorial_catalog.cpp
     src/Core/Domains/Tutorials/tutorial_catalog.h
     src/Core/Domains/AI/credential_check.h
