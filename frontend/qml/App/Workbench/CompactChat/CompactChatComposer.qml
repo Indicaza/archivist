@@ -32,12 +32,23 @@ FocusScope {
     readonly property color surfaceColor: theme.compactComposerBg
     property bool loadingDraft: false
 
+    readonly property bool aiReady: {
+        AISettings.modelRevision
+        return AISettings.openAIKeyConfigured || AISettings.health("local").status === "connected"
+    }
+    readonly property bool projectOpen: String(CollectionStore.selectedCollectionId || "").length > 0
+
+    // The same rule as Home: with no project open a new conversation starts
+    // with no folder; inside a project it starts in the chosen folder.
     readonly property string blockedReason: {
         if (hasChat) {
             return ""
         }
-        if (libraryId.length === 0) {
-            return "Choose a folder in the Explorer to start a chat"
+        if (!aiReady) {
+            return "Connect AI to send. What you type stays here."
+        }
+        if (projectOpen && libraryId.length === 0) {
+            return "Choose a folder in the sidebar to start a chat"
         }
         return ""
     }
@@ -85,7 +96,7 @@ FocusScope {
             composer.input.text = ""
             return
         }
-        if (libraryId.length === 0) {
+        if (blockedReason.length > 0) {
             return
         }
         starting = true

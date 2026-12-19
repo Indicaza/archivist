@@ -195,7 +195,7 @@ Popup {
         selectedAgentIds = []
         defaultAgentId = ""
         confirmingArchive = false
-        nameField.text = "New Collection"
+        nameField.text = "New project"
         parentField.model = parentOptions()
         parentField.currentIndex = 0
         open()
@@ -291,7 +291,7 @@ Popup {
             editing: editorRoot.editing
             busy: editorRoot.busy
             collectionPath: String(
-                editorRoot.editingCollection.path || "Collection"
+                editorRoot.editingCollection.path || "Project"
             )
             onCloseRequested: editorRoot.close()
         }
@@ -324,7 +324,7 @@ Popup {
                         spacing: 5
 
                         Text {
-                            text: "Collection name"
+                            text: "Project name"
                             color: editorRoot.theme.mutedText
                             font.pixelSize: editorRoot.theme.typeSize(9)
                             font.weight: Font.DemiBold
@@ -363,7 +363,7 @@ Popup {
                         spacing: 5
 
                         Text {
-                            text: "Parent Collection"
+                            text: "Inside project"
                             color: editorRoot.theme.mutedText
                             font.pixelSize: editorRoot.theme.typeSize(9)
                             font.weight: Font.DemiBold
@@ -393,7 +393,7 @@ Popup {
                     Layout.fillWidth: true
                     Layout.leftMargin: 20
                     Layout.rightMargin: 20
-                    text: "Collections are references. Removing one never moves files or deletes Chats."
+                    text: "A project only points at your folders. Removing one never moves files or deletes chats."
                     color: editorRoot.theme.mutedText
                     font.pixelSize: editorRoot.theme.typeSize(9)
                     wrapMode: Text.Wrap
@@ -417,8 +417,8 @@ Popup {
 
                     CollectionMembershipCard {
                         theme: editorRoot.theme
-                        heading: "LIBRARIES"
-                        description: "Knowledge roots visible in this Collection."
+                        heading: "FOLDERS"
+                        description: "Folders this project reads and works in."
                         // Worktrees join a Collection through the
                         // Library they were opened from.
                         items: (LibraryStore.libraries || []).filter(
@@ -446,7 +446,7 @@ Popup {
                     CollectionMembershipCard {
                         theme: editorRoot.theme
                         heading: "PINNED CHATS"
-                        description: "Curated Chats. Library Chats appear automatically."
+                        description: "Conversations kept with this project. Chats about its folders appear by themselves."
                         items: ChatStore.chats
                         selectedIds: editorRoot.selectedChatIds
                         itemLabel: function(item) {
@@ -466,7 +466,7 @@ Popup {
                     CollectionMembershipCard {
                         theme: editorRoot.theme
                         heading: "AGENT ROSTER"
-                        description: "Preferred workers appear first; Agents remain global."
+                        description: "Agents this project prefers appear first. Every agent stays available everywhere."
                         items: AgentStore.agents
                         selectedIds: editorRoot.selectedAgentIds
                         itemLabel: function(item) {

@@ -19,7 +19,7 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.preferredHeight: 34
         text: (root.expanded ? "▾" : "▸")
-            + "  Archived Collections  "
+            + "  Archived projects  "
             + String(CollectionStore.archivedCollections.length)
         enabled: !root.busy
         hoverEnabled: true
@@ -64,7 +64,7 @@ ColumnLayout {
                 anchors.right: restoreButton.left
                 anchors.rightMargin: 10
                 anchors.verticalCenter: parent.verticalCenter
-                text: String(modelData.path || modelData.name || "Collection")
+                text: String(modelData.path || modelData.name || "Project")
                 color: root.theme.mutedText
                 font.pixelSize: root.theme.typeSize(10)
                 elide: Text.ElideRight

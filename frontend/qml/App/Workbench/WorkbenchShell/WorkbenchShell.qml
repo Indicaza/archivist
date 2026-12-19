@@ -795,6 +795,7 @@ Rectangle {
 
     function setupProjectFromHome() {
         Shell.showPanel("navigation.navigator")
+        Qt.callLater(explorerDock.openNewProject)
     }
 
     RecentActivityTracker {}

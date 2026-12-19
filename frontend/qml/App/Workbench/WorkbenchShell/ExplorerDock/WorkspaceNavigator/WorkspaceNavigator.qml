@@ -57,6 +57,12 @@ Item {
         return filtered
     }
 
+    function createProject() {
+        if (!CollectionStore.mutating) {
+            collectionEditor.openForCreate()
+        }
+    }
+
     Component.onCompleted: CollectionStore.refresh()
 
     ColumnLayout {
@@ -100,7 +106,7 @@ Item {
                     rightPadding: 22
 
                     ToolTip.visible: hovered && !popup.visible
-                    ToolTip.text: "Collections"
+                    ToolTip.text: "Projects"
                     ToolTip.delay: 3000
                     ToolTip.timeout: 2400
 
@@ -125,10 +131,10 @@ Item {
                         text: collectionSelector.displayText.length > 0
                             ? collectionSelector.displayText
                             : CollectionStore.loading
-                                ? "Loading Collections…"
+                                ? "Loading projects…"
                                 : CollectionStore.collections.length === 0
-                                    ? "Create a Collection"
-                                    : "Select Collection"
+                                    ? "No project yet"
+                                    : "Choose a project"
                         color: root.theme.appText
                         font.family: root.theme.titleFontFamily
                         font.pixelSize: root.theme.typeSize(9)
@@ -246,7 +252,7 @@ Item {
                     iconName: "add"
                     iconSize: 15
                     enabled: !CollectionStore.mutating
-                    toolTipText: "Create Collection"
+                    toolTipText: "New project"
                     onClicked: collectionEditor.openForCreate()
                 }
 
@@ -265,7 +271,7 @@ Item {
                     iconSize: 15
                     visible: CollectionStore.selectedCollectionId.length > 0
                     enabled: !CollectionStore.mutating
-                    toolTipText: "Manage Collection"
+                    toolTipText: "Project settings"
                     onClicked: collectionEditor.openForEdit(
                         CollectionStore.selectedCollection
                     )
