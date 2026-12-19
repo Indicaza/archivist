@@ -28,6 +28,9 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 export const PATHS = {
   lessons: "frontend/src/Core/Domains/Tutorials/lessons.json",
+  capabilities: "frontend/src/Core/Domains/Capabilities/capabilities.json",
+  registry: "frontend/src/Core/Domains/Capabilities/capability_registry.cpp",
+  states: "frontend/qml/App/Capabilities/CapabilityState.qml",
   catalog: "frontend/src/Core/Domains/Tutorials/tutorial_catalog.cpp",
   overlay: "frontend/qml/App/Tutorials/TutorialOverlay.qml",
   player: "frontend/qml/App/Tutorials/TutorialPlayer.qml",
@@ -99,16 +102,26 @@ export function declaredTargets(paths) {
   return { ids, problems };
 }
 
-export function catalogConditions(paths) {
-  const source = fs.readFileSync(paths.catalog, "utf8");
-  const block = source.match(/QStringList conditionIds\(\)\s*\{([\s\S]*?)\n\}/);
-  return block ? [...block[1].matchAll(/QStringLiteral\("([^"]+)"\)/g)].map((match) => match[1]) : [];
+function readCapabilities(paths) {
+  return JSON.parse(fs.readFileSync(paths.capabilities, "utf8"));
 }
 
+// "always" plus the registry's states: what conditionIds() returns.
+export function catalogConditions(paths) {
+  const states = (readCapabilities(paths).states ?? []).map((state) => state.id);
+  return states.length > 0 ? ["always", ...states] : [];
+}
+
+// The registry's operations() plus the catalog's own ("simulate"): what
+// demoActions() returns.
 export function catalogDemoActions(paths) {
-  const source = fs.readFileSync(paths.catalog, "utf8");
-  const block = source.match(/QStringList demoActions\(\)\s*\{([\s\S]*?)\n\}/);
-  return block ? [...block[1].matchAll(/QStringLiteral\("([^"]+)"\)/g)].map((match) => match[1]) : [];
+  const listed = (file, name) => {
+    const source = fs.readFileSync(file, "utf8");
+    const block = source.match(new RegExp(`QStringList ${name}\\(\\)\\s*\\{([\\s\\S]*?)\\n\\}`));
+    return block ? [...block[1].matchAll(/QStringLiteral\("([^"]+)"\)/g)].map((match) => match[1]) : [];
+  };
+  const operations = listed(paths.registry, "operations");
+  return operations.length > 0 ? [...operations, ...listed(paths.catalog, "demoActions")] : [];
 }
 
 export function playerDemoActions(paths) {
@@ -117,10 +130,13 @@ export function playerDemoActions(paths) {
   return block ? [...block[1].matchAll(/case "([^"]+)":/g)].map((match) => match[1]) : [];
 }
 
+// The states CapabilityState.qml evaluates, plus "always", which the
+// overlay handles itself.
 export function overlayConditions(paths) {
-  const source = fs.readFileSync(paths.overlay, "utf8");
-  const block = source.match(/function conditionMet\(id\)\s*\{([\s\S]*?)\n    \}/);
-  return block ? [...block[1].matchAll(/case "([^"]+)":/g)].map((match) => match[1]) : [];
+  const source = fs.readFileSync(paths.states, "utf8");
+  const block = source.match(/function holds\(id\)\s*\{([\s\S]*?)\n    \}/);
+  const states = block ? [...block[1].matchAll(/case "([^"]+)":/g)].map((match) => match[1]) : [];
+  return states.length > 0 ? ["always", ...states] : [];
 }
 
 export function checkTutorials(overrides = {}) {
@@ -136,18 +152,18 @@ export function checkTutorials(overrides = {}) {
 
   const conditions = catalogConditions(paths);
   const evaluated = overlayConditions(paths);
-  if (conditions.length === 0) problems.push("conditionIds() in tutorial_catalog.cpp lists no conditions (or moved)");
-  if (evaluated.length === 0) problems.push("TutorialOverlay.qml's conditionMet() handles no conditions (or moved)");
+  if (conditions.length === 0) problems.push("capabilities.json lists no states (or moved)");
+  if (evaluated.length === 0) problems.push("CapabilityState.qml's holds() handles no states (or moved)");
   for (const id of conditions) {
-    if (!evaluated.includes(id)) problems.push(`condition "${id}" is listed in conditionIds() but TutorialOverlay.qml doesn't evaluate it`);
+    if (!evaluated.includes(id)) problems.push(`state "${id}" is listed in capabilities.json but CapabilityState.qml doesn't evaluate it`);
   }
   for (const id of evaluated) {
-    if (!conditions.includes(id)) problems.push(`TutorialOverlay.qml evaluates "${id}", which conditionIds() doesn't list`);
+    if (!conditions.includes(id)) problems.push(`CapabilityState.qml evaluates "${id}", which capabilities.json doesn't list`);
   }
 
   const actions = catalogDemoActions(paths);
   const performed = playerDemoActions(paths);
-  if (actions.length === 0) problems.push("demoActions() in tutorial_catalog.cpp lists no actions (or moved)");
+  if (actions.length === 0) problems.push("operations() in capability_registry.cpp lists no operations (or moved)");
   for (const id of actions) {
     if (!performed.includes(id)) problems.push(`demo action "${id}" is listed in demoActions() but TutorialPlayer.qml doesn't perform it`);
   }
@@ -157,6 +173,24 @@ export function checkTutorials(overrides = {}) {
 
   const targets = declaredTargets(paths);
   problems.push(...targets.problems);
+
+  // Every registered action points at a control that exists, waits on
+  // states the app evaluates, and uses an operation the player performs.
+  for (const capability of readCapabilities(paths).capabilities ?? []) {
+    for (const action of capability.actions ?? []) {
+      const where = `capability action ${action.id}`;
+      const param = action.target?.match(/\{(\w+)\}/);
+      if (action.target && !param && !targets.ids.has(action.target)) {
+        problems.push(`${where} points at "${action.target}", which no TutorialTarget declares`);
+      }
+      for (const state of [...(action.requires ?? []), ...(action.produces ? [action.produces] : [])]) {
+        if (!conditions.includes(state)) problems.push(`${where} uses state "${state}", which isn't evaluated`);
+      }
+      if (action.operation && !performed.includes(action.operation)) {
+        problems.push(`${where} has operation "${action.operation}", which TutorialPlayer.qml can't perform`);
+      }
+    }
+  }
 
   for (const lesson of catalog.lessons ?? []) {
     (lesson.steps ?? []).forEach((step, index) => {

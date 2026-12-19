@@ -1,14 +1,5 @@
 {
   "version": 1,
-  "capabilities": [
-    { "id": "home.conversation", "title": "Conversations", "summary": "Ask Archivist anything from Home, with or without a project folder." },
-    { "id": "workspace.sidebar", "title": "Sidebar", "summary": "The Workspace Navigator: a project's libraries, files and chats." },
-    { "id": "workspace.panels", "title": "Panels", "summary": "Split the workspace into panels and put any view in any panel." },
-    { "id": "workspace.terminal", "title": "Terminal", "summary": "A terminal inside the workspace, in the panel you choose." },
-    { "id": "workspace.layouts", "title": "Layouts", "summary": "Saved and built-in arrangements of panels." },
-    { "id": "ai.connection", "title": "AI connection", "summary": "Connect, test and replace the key or local server Archivist uses." },
-    { "id": "help.tutorials", "title": "Help and tutorials", "summary": "Find a lesson, take the tour again or reset your progress." }
-  ],
   "lessons": [
     {
       "id": "quick-tour",

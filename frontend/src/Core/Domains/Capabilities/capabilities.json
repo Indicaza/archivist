@@ -1,0 +1,264 @@
+{
+  "version": 1,
+  "states": [
+    { "id": "home-active", "summary": "Home is showing.", "unmet": "Home isn't showing." },
+    { "id": "workspace-active", "summary": "The workspace is showing.", "unmet": "Home is showing, not the workspace." },
+    { "id": "folder-open", "summary": "The current project has a folder.", "unmet": "No project folder is open." },
+    { "id": "sidebar-open", "summary": "The Workspace Navigator is open.", "unmet": "The sidebar is closed." },
+    { "id": "panels-split", "summary": "The main window has more than one panel.", "unmet": "The main window has one panel." },
+    { "id": "terminal-open", "summary": "A terminal view exists.", "unmet": "No terminal is open." },
+    { "id": "settings-open", "summary": "Settings is open.", "unmet": "Settings is closed." },
+    { "id": "settings-ai-providers", "summary": "Settings is showing AI Providers.", "unmet": "Settings isn't showing AI Providers." },
+    { "id": "ai-connected", "summary": "An AI connection passed its check.", "unmet": "No AI connection has passed its check." }
+  ],
+  "capabilities": [
+    {
+      "id": "project.folder",
+      "title": "Project folders",
+      "summary": "The folder a project works in. Terminals start there.",
+      "owner": "Libraries",
+      "keywords": ["folder", "project", "open", "library"],
+      "actions": [
+        {
+          "id": "project.folder.open",
+          "title": "Open a folder",
+          "summary": "Choose the folder a project works in.",
+          "instruction": "On Home, choose Open a folder.",
+          "fallback": "Set up a project in the sidebar also opens a folder.",
+          "produces": "folder-open",
+          "permission": "person",
+          "reversibility": "persistent",
+          "sideEffects": "Adds the folder to the project. Only the person chooses a folder."
+        }
+      ]
+    },
+    {
+      "id": "home.conversation",
+      "title": "Conversations",
+      "summary": "Ask Archivist anything from Home, with or without a project folder.",
+      "owner": "Shell",
+      "keywords": ["chat", "ask", "question", "conversation", "home"],
+      "actions": [
+        {
+          "id": "home.open",
+          "title": "Go Home",
+          "summary": "Show Home, where conversations start.",
+          "instruction": "Click Home on the left edge.",
+          "target": "rail.navigation.home",
+          "fallback": "Home is the first button on the left edge of the window.",
+          "produces": "home-active",
+          "operation": "home",
+          "narration": "Going Home.",
+          "permission": "arrange",
+          "reversibility": "undoable",
+          "sideEffects": "Switches the view; nothing closes."
+        },
+        {
+          "id": "home.ask",
+          "title": "Ask a question",
+          "summary": "Start a conversation from Home.",
+          "instruction": "Type a question and press Enter.",
+          "target": "home.composer",
+          "fallback": "Connect AI first if the box says so.",
+          "requires": ["home-active"],
+          "permission": "person",
+          "reversibility": "persistent",
+          "sideEffects": "Sends the message to the AI provider."
+        }
+      ]
+    },
+    {
+      "id": "workspace.sidebar",
+      "title": "Sidebar",
+      "summary": "The Workspace Navigator: a project's libraries, files and chats.",
+      "owner": "Shell",
+      "keywords": ["sidebar", "navigator", "files", "workspace"],
+      "actions": [
+        {
+          "id": "workspace.enter",
+          "title": "Go to your workspace",
+          "summary": "Leave Home for the workspace, where panels live.",
+          "instruction": "Click Home to switch to your workspace.",
+          "target": "rail.navigation.home",
+          "fallback": "Open a project or a conversation from Home and the workspace appears.",
+          "produces": "workspace-active",
+          "operation": "workspace",
+          "narration": "Leaving Home for the workspace.",
+          "permission": "arrange",
+          "reversibility": "undoable",
+          "sideEffects": "Switches the view; nothing closes."
+        },
+        {
+          "id": "workspace.sidebar.open",
+          "title": "Open the sidebar",
+          "summary": "Show your libraries, files and chats beside your work.",
+          "instruction": "Click the Workspace Navigator.",
+          "target": "rail.navigation.navigator",
+          "fallback": "The Workspace Navigator is the second button on the left edge.",
+          "requires": ["workspace-active"],
+          "produces": "sidebar-open",
+          "operation": "panel",
+          "argument": "navigation.navigator",
+          "narration": "Opening the Workspace Navigator.",
+          "permission": "arrange",
+          "reversibility": "undoable",
+          "sideEffects": "Opens the side panel; nothing closes."
+        },
+        {
+          "id": "shell.panel.open",
+          "title": "Open a side panel",
+          "summary": "Show one of the left edge's panels.",
+          "instruction": "Click the panel's button on the left edge.",
+          "target": "rail.{panel}",
+          "fallback": "The panel buttons run down the left edge of the window.",
+          "requires": ["workspace-active"],
+          "operation": "panel",
+          "argument": "{panel}",
+          "narration": "Opening the panel.",
+          "permission": "arrange",
+          "reversibility": "undoable",
+          "sideEffects": "Opens the side panel; nothing closes.",
+          "parameters": [
+            { "name": "panel", "type": "enum", "values": "shell.panels", "summary": "Which panel to open." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workspace.panels",
+      "title": "Panels",
+      "summary": "Split the workspace into panels and put any view in any panel.",
+      "owner": "Workspace",
+      "keywords": ["panel", "split", "side by side", "arrange"],
+      "actions": [
+        {
+          "id": "workspace.panels.split",
+          "title": "Split the panel",
+          "summary": "Add an empty panel on the right.",
+          "instruction": "Click Split right in the panel's header.",
+          "target": "dock.split",
+          "fallback": "Press Ctrl+\\ in a panel, or choose Split Right from the panel's menu.",
+          "requires": ["workspace-active", "folder-open"],
+          "produces": "panels-split",
+          "operation": "split",
+          "narration": "Splitting the panel. The new half starts empty.",
+          "permission": "arrange",
+          "reversibility": "undoable",
+          "sideEffects": "Adds an empty panel. Put back or Undo removes it."
+        }
+      ]
+    },
+    {
+      "id": "workspace.terminal",
+      "title": "Terminal",
+      "summary": "A terminal inside the workspace, in the panel you choose.",
+      "owner": "Workspace",
+      "keywords": ["terminal", "shell", "command line", "console"],
+      "actions": [
+        {
+          "id": "workspace.terminal.open",
+          "title": "Start a terminal",
+          "summary": "Open an idle terminal in the project folder.",
+          "instruction": "In an empty panel, click New terminal.",
+          "target": "dock.newTerminal",
+          "fallback": "An empty panel offers New terminal in its middle.",
+          "requires": ["workspace-active", "folder-open"],
+          "produces": "terminal-open",
+          "operation": "terminal",
+          "narration": "Starting a terminal. It opens idle and runs nothing.",
+          "permission": "arrange",
+          "reversibility": "persistent",
+          "sideEffects": "Starts an idle shell in the project folder. It runs nothing and stays open."
+        }
+      ]
+    },
+    {
+      "id": "workspace.layouts",
+      "title": "Layouts",
+      "summary": "Saved and built-in arrangements of panels.",
+      "owner": "Workspace",
+      "keywords": ["layout", "arrangement", "preset", "save"],
+      "actions": [
+        {
+          "id": "workspace.layouts.choose",
+          "title": "Open the layouts",
+          "summary": "Pick a built-in layout or save your own.",
+          "instruction": "Click the layout name in the top bar.",
+          "target": "topbar.layouts",
+          "fallback": "Press Ctrl+Alt+L to open the list.",
+          "requires": ["workspace-active"],
+          "permission": "person",
+          "reversibility": "undoable",
+          "sideEffects": "Rearranges panels; nothing closes."
+        }
+      ]
+    },
+    {
+      "id": "ai.connection",
+      "title": "AI connection",
+      "summary": "Connect, test and replace the key or local server Archivist uses.",
+      "owner": "AI",
+      "keywords": ["api key", "openai", "provider", "connect", "local model"],
+      "actions": [
+        {
+          "id": "settings.open",
+          "title": "Open Settings",
+          "summary": "Appearance and AI Providers live here.",
+          "instruction": "Click the gear in the top bar.",
+          "target": "topbar.settings",
+          "fallback": "Press Ctrl+, (Cmd+, on a Mac).",
+          "produces": "settings-open",
+          "permission": "person",
+          "reversibility": "undoable",
+          "sideEffects": "Opens a dialog; nothing changes until you change something."
+        },
+        {
+          "id": "settings.ai-providers.open",
+          "title": "Show AI Providers",
+          "summary": "Where a key or local server is connected and tested.",
+          "instruction": "Choose AI Providers on the left of Settings.",
+          "target": "settings.section.ai-providers",
+          "fallback": "Settings lists its sections down the left side.",
+          "requires": ["settings-open"],
+          "produces": "settings-ai-providers",
+          "permission": "person",
+          "reversibility": "undoable",
+          "sideEffects": "Switches the Settings page."
+        },
+        {
+          "id": "ai.key.enter",
+          "title": "Paste your key",
+          "summary": "Connect an OpenAI key; it is tested before it's saved.",
+          "instruction": "Paste your key, then Save key once it passes.",
+          "target": "settings.ai.keyField",
+          "fallback": "For a local server, choose Local model server and press Test connection.",
+          "requires": ["settings-ai-providers"],
+          "produces": "ai-connected",
+          "permission": "person",
+          "reversibility": "persistent",
+          "sideEffects": "Stores a credential. Only the person enters it; nothing reads it."
+        }
+      ]
+    },
+    {
+      "id": "help.tutorials",
+      "title": "Help and tutorials",
+      "summary": "Find a lesson, take the tour again or reset your progress.",
+      "owner": "Tutorials",
+      "keywords": ["help", "tutorial", "lesson", "tour"],
+      "actions": [
+        {
+          "id": "help.open",
+          "title": "Open Help",
+          "summary": "Search lessons or take the tour again.",
+          "instruction": "Click Help in the top bar, or press F1.",
+          "target": "topbar.help",
+          "fallback": "Press F1 (Option-Cmd-/ on a Mac).",
+          "permission": "person",
+          "reversibility": "undoable",
+          "sideEffects": "Opens a dialog."
+        }
+      ]
+    }
+  ]
+}

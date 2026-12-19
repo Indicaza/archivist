@@ -68,12 +68,24 @@ test("a lesson waiting for an unknown condition is reported", (t) => {
   assert.match(checkTutorials({ lessons }).join("\n"), /waits for "moon-full", which isn't a condition/);
 });
 
-test("a condition the overlay stopped evaluating is reported", (t) => {
-  const overlay = copyOf(t, "overlay");
-  fs.writeFileSync(overlay, fs.readFileSync(overlay, "utf8").replace('case "terminal-open":', 'case "terminal-shown":'));
-  const problems = checkTutorials({ overlay }).join("\n");
-  assert.match(problems, /condition "terminal-open" is listed in conditionIds\(\) but TutorialOverlay\.qml doesn't evaluate it/);
-  assert.match(problems, /TutorialOverlay\.qml evaluates "terminal-shown"/);
+test("a state the app stopped evaluating is reported", (t) => {
+  const states = copyOf(t, "states");
+  fs.writeFileSync(states, fs.readFileSync(states, "utf8").replace('case "terminal-open":', 'case "terminal-shown":'));
+  const problems = checkTutorials({ states }).join("\n");
+  assert.match(problems, /state "terminal-open" is listed in capabilities\.json but CapabilityState\.qml doesn't evaluate it/);
+  assert.match(problems, /CapabilityState\.qml evaluates "terminal-shown"/);
+});
+
+test("a registered action pointing at a missing control or state is reported", (t) => {
+  const file = copyOf(t, "capabilities");
+  const registry = JSON.parse(fs.readFileSync(file, "utf8"));
+  const split = registry.capabilities.flatMap((capability) => capability.actions).find((action) => action.id === "workspace.panels.split");
+  split.target = "dock.divide";
+  split.produces = "moon-full";
+  fs.writeFileSync(file, JSON.stringify(registry));
+  const problems = checkTutorials({ capabilities: file }).join("\n");
+  assert.match(problems, /workspace\.panels\.split points at "dock\.divide"/);
+  assert.match(problems, /workspace\.panels\.split uses state "moon-full"/);
 });
 
 test("a demo action the player stopped performing is reported", (t) => {
@@ -81,6 +93,7 @@ test("a demo action the player stopped performing is reported", (t) => {
   fs.writeFileSync(player, fs.readFileSync(player, "utf8").replace('case "split": {', 'case "divide": {'));
   const problems = checkTutorials({ player }).join("\n");
   assert.match(problems, /demo action "split" is listed in demoActions\(\) but TutorialPlayer\.qml doesn't perform it/);
+  assert.match(problems, /workspace\.panels\.split has operation "split", which TutorialPlayer\.qml can't perform/);
   assert.match(problems, /TutorialPlayer\.qml performs "divide"/);
 });
 
@@ -108,10 +121,10 @@ test("Help lists the quick tour once and preserves it in search", () => {
 });
 
 test("the connection lesson waits for a verified provider", () => {
-  const source = fs.readFileSync(path.join(root, PATHS.overlay), "utf8");
-  const code = source.match(/    function conditionMet\([^]*?\n    \}/)[0];
+  const source = fs.readFileSync(path.join(root, PATHS.states), "utf8");
+  const code = source.match(/    function holds\([^]*?\n    \}/)[0];
   const AISettings = { openAIKeyConfigured: true, health: () => ({ status: "offline" }) };
-  const met = vm.runInNewContext(code + "\nconditionMet", { AISettings });
+  const met = vm.runInNewContext(code + "\nholds", { AISettings });
   for (const state of ["configured", "checking", "invalid", "restricted", "unreachable", "none"]) {
     AISettings.connectionState = state;
     assert.equal(met("ai-connected"), false, state);

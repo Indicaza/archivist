@@ -1,5 +1,7 @@
 #include "tutorial_catalog.h"
 
+#include "Core/Domains/Capabilities/capability_registry.h"
+
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -81,18 +83,9 @@ const Lesson *Catalog::lesson(const QString &id) const
 
 QStringList conditionIds()
 {
-    return {
-        QStringLiteral("always"),
-        QStringLiteral("home-active"),
-        QStringLiteral("workspace-active"),
-        QStringLiteral("folder-open"),
-        QStringLiteral("sidebar-open"),
-        QStringLiteral("panels-split"),
-        QStringLiteral("terminal-open"),
-        QStringLiteral("settings-open"),
-        QStringLiteral("settings-ai-providers"),
-        QStringLiteral("ai-connected"),
-    };
+    // The states the capability registry describes, plus "always" (wait
+    // for Next). One list for lessons, the AI and the app.
+    return QStringList{QStringLiteral("always")} + Capabilities::shared().stateIds();
 }
 
 QStringList lessonKinds()
@@ -102,14 +95,8 @@ QStringList lessonKinds()
 
 QStringList demoActions()
 {
-    return {
-        QStringLiteral("home"),
-        QStringLiteral("workspace"),
-        QStringLiteral("panel"),
-        QStringLiteral("split"),
-        QStringLiteral("terminal"),
-        QStringLiteral("simulate"),
-    };
+    // The registry's operations, plus "simulate" (describe only).
+    return Capabilities::operations() + QStringList{QStringLiteral("simulate")};
 }
 
 QStringList modes()
@@ -256,7 +243,16 @@ const Catalog &builtIn()
             missing.errors.append(QStringLiteral("The built-in lesson catalog is missing."));
             return missing;
         }
-        return parse(file.readAll());
+        Catalog parsed = parse(file.readAll());
+        // What lessons teach is the app's capability registry, not a list
+        // of their own: lessons.json names capabilities by id only.
+        if (parsed.capabilities.isEmpty()) {
+            for (const Capabilities::Capability &capability : Capabilities::shared().capabilities) {
+                parsed.capabilities.append({capability.id, capability.title, capability.summary});
+            }
+            parsed.errors = validate(parsed);
+        }
+        return parsed;
     }();
     return catalog;
 }

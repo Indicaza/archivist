@@ -812,6 +812,81 @@
                 ]
             }
         },
+        "help_capabilities": {
+            "notAnObject": {
+                "error": {
+                    "code": "invalid_input",
+                    "details": {
+                        "issues": [
+                            {
+                                "code": "custom",
+                                "message": "Expected object.",
+                                "path": [
+                                ]
+                            }
+                        ]
+                    },
+                    "message": "AI tool \"help_capabilities\" received invalid input.",
+                    "thrown": true
+                },
+                "events": [
+                    {
+                        "payload": {
+                            "executionMode": "help",
+                            "permission": "read-only",
+                            "toolId": "help_capabilities",
+                            "toolName": "Archivist Capabilities"
+                        },
+                        "type": "tool.requested"
+                    },
+                    {
+                        "payload": {
+                            "errorCode": "invalid_input",
+                            "message": "AI tool \"help_capabilities\" received invalid input.",
+                            "toolId": "help_capabilities"
+                        },
+                        "type": "tool.failed"
+                    }
+                ]
+            },
+            "unknownKey": {
+                "error": {
+                    "code": "invalid_input",
+                    "details": {
+                        "issues": [
+                            {
+                                "code": "custom",
+                                "message": "Unrecognized key.",
+                                "path": [
+                                    "__unexpected"
+                                ]
+                            }
+                        ]
+                    },
+                    "message": "AI tool \"help_capabilities\" received invalid input.",
+                    "thrown": true
+                },
+                "events": [
+                    {
+                        "payload": {
+                            "executionMode": "help",
+                            "permission": "read-only",
+                            "toolId": "help_capabilities",
+                            "toolName": "Archivist Capabilities"
+                        },
+                        "type": "tool.requested"
+                    },
+                    {
+                        "payload": {
+                            "errorCode": "invalid_input",
+                            "message": "AI tool \"help_capabilities\" received invalid input.",
+                            "toolId": "help_capabilities"
+                        },
+                        "type": "tool.failed"
+                    }
+                ]
+            }
+        },
         "help_lessons": {
             "notAnObject": {
                 "error": {
@@ -2097,6 +2172,10 @@
             "mutationProposal": true,
             "workspace": false
         },
+        "help_capabilities": {
+            "mutationProposal": false,
+            "workspace": false
+        },
         "help_lessons": {
             "mutationProposal": false,
             "workspace": false
@@ -2988,7 +3067,7 @@
                 "status": "completed"
             }
         },
-        "storedExecutionCount": 56,
+        "storedExecutionCount": 58,
         "workspace_arrange": {
             "events": [
                 {
@@ -4287,6 +4366,7 @@
     "toolIds": [
         "create_directory",
         "create_file",
+        "help_capabilities",
         "help_lessons",
         "list_directory",
         "move_file",
