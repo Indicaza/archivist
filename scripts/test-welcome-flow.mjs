@@ -32,3 +32,10 @@ test("direct connection returns to the composer without sending or touching the 
   });
   assert.deepEqual(events, ["complete", "composer"]);
 });
+
+test("view previews grow to fit wrapped titles, suggestions and descriptions", () => {
+  const card = flow.slice(flow.indexOf("id: viewCard"), flow.indexOf("id: connectStep"));
+  assert.doesNotMatch(card, /maximumLineCount|elide:/);
+  assert.match(card, /Layout.preferredHeight: .*viewDescription.implicitHeight/);
+  assert.match(card, /viewHeading.y \+ viewHeading.implicitHeight/);
+});
