@@ -192,6 +192,43 @@ Module {
     }
 
     Component {
+        name: "CapabilityStore"
+        prototype: "QObject"
+        exports: ["Archivist.Services/Capabilities 1.0"]
+        exportMetaObjectRevisions: [256]
+        isSingleton: true
+        isCreatable: false
+        Property { name: "capabilities"; type: "QVariantList"; isReadonly: true; notify: "registryChanged" }
+        Property { name: "stateIds"; type: "QStringList"; isReadonly: true; notify: "registryChanged" }
+        Property { name: "states"; type: "QVariantMap"; isReadonly: true; notify: "statesChanged" }
+        Signal {
+            name: "registryChanged"
+        }
+        Signal {
+            name: "statesChanged"
+        }
+        Method {
+            name: "action"
+            type: "QVariantMap"
+            Parameter { name: "actionId"; type: "QString" }
+        }
+        Method {
+            name: "holds"
+            type: "bool"
+            Parameter { name: "stateId"; type: "QString" }
+        }
+        Method {
+            name: "unmetReason"
+            type: "QString"
+            Parameter { name: "stateId"; type: "QString" }
+        }
+        Method {
+            name: "reportState"
+            Parameter { name: "states"; type: "QVariantMap" }
+        }
+    }
+
+    Component {
         name: "ChatDraftStore"
         prototype: "QObject"
         exports: ["Archivist.Services/ChatDrafts 1.0"]

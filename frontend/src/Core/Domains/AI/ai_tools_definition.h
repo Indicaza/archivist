@@ -13,7 +13,7 @@
 //   ai_tools_read.cpp       Library read-only tools (discovery, file reads)
 //   ai_tools_mutation.cpp   Library edit proposals (never write files)
 //   ai_tools_workspace.cpp  workspace_* tools (through Workspace::Gateway)
-//   ai_tools_help.cpp       help_lessons (Archivist's own lessons)
+//   ai_tools_help.cpp       help_lessons, help_capabilities (the app itself)
 //
 // Adding a tool: append a Definition to its family's list (or add a family
 // function here and list it in ai_tools_catalog.cpp), then extend

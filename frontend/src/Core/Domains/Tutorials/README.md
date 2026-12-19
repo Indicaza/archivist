@@ -6,7 +6,8 @@ the welcome flow offers the quick tour.
 
 | Piece | Where | Role |
 | --- | --- | --- |
-| Lessons and capabilities | `lessons.json` (this folder, compiled in as `:/archivist/tutorials/lessons.json`) | The data: what each lesson teaches and its steps |
+| Lessons | `lessons.json` (this folder, compiled in as `:/archivist/tutorials/lessons.json`) | The data: each lesson's steps, and the capabilities it teaches by id |
+| Capabilities and states | the [capability registry](../Capabilities/README.md) | What the app can do, the states a step can wait for, the operations a demo can use |
 | Catalog | `tutorial_catalog.h` | Parses and validates the data, searches it, lists the conditions a step can wait for |
 | Runner | `frontend/src/App/Domains/Tutorials/tutorial_store.h` (QML `Tutorials`) | One lesson at a time; progress and a paused lesson per profile (`tutorials/` in QSettings); target and flag registry |
 | Targets | `frontend/qml/App/Tutorials/TutorialTarget.qml` | Marks a control a lesson can point at |
@@ -91,10 +92,12 @@ approvals instead.
    from `demoActions()` (`home`, `workspace`, `panel <id>`, `split`,
    `terminal`, `simulate`); a lesson with any demo offers Show me and Do it
    for me. A step on a `settings.ai.*` target can't have one but `simulate`.
-   A new action goes in `demoActions()` and in `perform()` in
+   The actions besides `simulate` are the capability registry's
+   `operations()`; a new one goes there and in `perform()` in
    `TutorialPlayer.qml`.
-3. A new condition goes in `conditionIds()` in `tutorial_catalog.cpp` and in
-   `conditionMet()` in `TutorialOverlay.qml`. A surface without a store of
+3. A condition is a registry state (`always` aside). A new one goes in
+   `states` in `capabilities.json` and in `holds()` in
+   `qml/App/Capabilities/CapabilityState.qml`. A surface without a store of
    its own reports state with `Tutorials.setFlag(name, value)` (Settings
    does this for `settings-open`).
 4. Run `npm run check:tutorials` and `core-tutorials-test`. The check fails
@@ -102,6 +105,8 @@ approvals instead.
    doesn't evaluate, so renaming a control breaks the build, not a lesson.
 
 ## Conditions
+
+The registry's states (see `capabilities.json`), plus `always`.
 
 | Id | True when |
 | --- | --- |

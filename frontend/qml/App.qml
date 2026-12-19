@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import "App/Theme"
 import "App/Topbar"
+import "App/Capabilities"
 import "App/Tutorials"
 import "App/Workbench/WorkbenchShell"
 
@@ -40,9 +41,15 @@ ApplicationWindow {
         theme: theme
     }
 
+    // The app's live state, for lessons and the AI's tools.
+    CapabilityState {
+        id: capabilityState
+    }
+
     // Lessons draw here, above everything, dialogs included.
     TutorialOverlay {
         theme: theme
+        capabilityState: capabilityState
     }
 
     // The Observatory UI Lab's scenario driver; only in a test profile

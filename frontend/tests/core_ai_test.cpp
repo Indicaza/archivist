@@ -1,6 +1,7 @@
 #include <sqlite3.h>
 #include "Core/Domains/AI/ai_run_repository.h"
 #include "Core/Domains/AI/ai_tools.h"
+#include "Core/Domains/Capabilities/capability_registry.h"
 #include "Core/Domains/Tutorials/tutorial_catalog.h"
 #include "Core/Domains/AI/context_compilers.h"
 #include "Core/Domains/AI/edit_file_system.h"
@@ -418,10 +419,13 @@ private slots:
         help.verification = false;
         help.help = true;
         const QVariantList offered = AITools::providerTools(help);
-        QCOMPARE(offered.size(), 1);
-        QCOMPARE(offered.first().toMap().value(QStringLiteral("name")).toString(), QStringLiteral("help_lessons"));
+        QStringList offeredNames;
+        for (const QVariant &definition : offered) {
+            offeredNames.append(definition.toMap().value(QStringLiteral("name")).toString());
+        }
+        QCOMPARE(offeredNames, (QStringList{QStringLiteral("help_capabilities"), QStringLiteral("help_lessons")}));
         for (const QVariant &definition : AITools::providerTools(plain)) {
-            QVERIFY(definition.toMap().value(QStringLiteral("name")).toString() != QStringLiteral("help_lessons"));
+            QVERIFY(!definition.toMap().value(QStringLiteral("name")).toString().startsWith(QStringLiteral("help_")));
         }
 
         const QString runId = newRun().value(QStringLiteral("id")).toString();
@@ -503,6 +507,49 @@ private slots:
                  QStringLiteral("invalid_input"));
 
         QCOMPARE(toolErrorCode(runId, QStringLiteral("help_lessons"), {{QStringLiteral("question"), QString()}}), QStringLiteral("invalid_input"));
+    }
+
+    // help_capabilities: what the app can do, and whether it can right now
+    // by the state the app last reported. Without a report it claims nothing.
+    void helpCapabilitiesReportsWhatCanHappenNow()
+    {
+        const QString runId = newRun().value(QStringLiteral("id")).toString();
+        AITools::Context context = toolContext(runId);
+        context.libraryId.clear();
+        const auto ask = [&](const QString &question) {
+            return AITools::execute(context, QStringLiteral("help_capabilities"), QVariantMap{{QStringLiteral("question"), question}})
+                .value(QStringLiteral("output")).toMap();
+        };
+        const auto findAction = [](const QVariantMap &output, const QString &id) {
+            for (const QVariant &capability : output.value(QStringLiteral("capabilities")).toList()) {
+                for (const QVariant &action : capability.toMap().value(QStringLiteral("actions")).toList()) {
+                    if (action.toMap().value(QStringLiteral("id")).toString() == id) {
+                        return action.toMap();
+                    }
+                }
+            }
+            return QVariantMap{};
+        };
+
+        Capabilities::LiveState::clear();
+        const QVariantMap unknown = ask(QStringLiteral("terminal"));
+        QCOMPARE(unknown.value(QStringLiteral("status")).toString(), QStringLiteral("found"));
+        QVERIFY(!unknown.value(QStringLiteral("liveStateKnown")).toBool());
+        QVERIFY(!findAction(unknown, QStringLiteral("workspace.terminal.open")).contains(QStringLiteral("availableNow")));
+
+        Capabilities::LiveState::report({{QStringLiteral("workspace-active"), true}, {QStringLiteral("folder-open"), false}});
+        const QVariantMap terminal = findAction(ask(QStringLiteral("open a terminal")), QStringLiteral("workspace.terminal.open"));
+        QVERIFY(!terminal.value(QStringLiteral("availableNow")).toBool());
+        const QVariantList unmet = terminal.value(QStringLiteral("unmet")).toList();
+        QCOMPARE(unmet.size(), 1);
+        QCOMPARE(unmet.first().toMap().value(QStringLiteral("state")).toString(), QStringLiteral("folder-open"));
+        QCOMPARE(unmet.first().toMap().value(QStringLiteral("reason")).toString(), QStringLiteral("No project folder is open."));
+        QVERIFY(!terminal.value(QStringLiteral("alreadyDone")).toBool());
+        QCOMPARE(terminal.value(QStringLiteral("permission")).toString(), QStringLiteral("arrange"));
+
+        QCOMPARE(ask(QStringLiteral("bake sourdough")).value(QStringLiteral("status")).toString(), QStringLiteral("no_match"));
+        QVERIFY(ask(QString()).value(QStringLiteral("capabilities")).toList().size() >= 6);
+        Capabilities::LiveState::clear();
     }
 
     void workspaceToolsTalkInPlainTerms()

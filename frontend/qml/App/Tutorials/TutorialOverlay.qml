@@ -52,34 +52,12 @@ Item {
     z: 10000
     visible: running || player.report.length > 0
 
-    // Every condition a lesson step can wait for. Tutorials::conditionIds()
-    // lists the same ids; scripts/check-tutorials.mjs keeps them in step.
+    // The app's live states (Capabilities/CapabilityState.qml). "always"
+    // never holds: the step waits for Next.
+    required property var capabilityState
+
     function conditionMet(id) {
-        switch (id) {
-        case "always":
-            return false
-        case "home-active":
-            return Shell.homeActive
-        case "workspace-active":
-            return !Shell.homeActive
-        case "folder-open":
-            return LibraryStore.libraries.length > 0
-        case "sidebar-open":
-            return Shell.panelShown && Shell.panelId === "navigation.navigator"
-        case "panels-split": {
-            const surface = Docking.surface(Docking.primarySurfaceId)
-            return Number(surface.anchorCount || 0) > 1
-        }
-        case "terminal-open":
-            return Docking.viewIdsOfType("archivist.terminal").length > 0
-        case "settings-open":
-            return Tutorials.flag("settings-open")
-        case "settings-ai-providers":
-            return Tutorials.flag("settings-ai-providers")
-        case "ai-connected":
-            return AISettings.connectionState === "connected" || AISettings.health("local").status === "connected"
-        }
-        return false
+        return id !== "always" && capabilityState.holds(id)
     }
 
     function findTarget() {

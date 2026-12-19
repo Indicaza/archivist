@@ -1,6 +1,7 @@
 #include "App/Services/qml_services.h"
 
 #include "App/Domains/Agent/agent_store.h"
+#include "App/Domains/Capabilities/capability_store.h"
 #include "App/Domains/Chat/chat_draft_store.h"
 #include "App/Domains/Chat/chat_store.h"
 #include "App/Domains/Chat/chat_text_item.h"
@@ -181,6 +182,7 @@ const QList<QmlService> &all()
             singleton<ChatDraftStore>("ChatDrafts"),
             singleton<ChatStore>("ChatStore"),
             singleton<ChatUi>("ChatUi"),
+            singleton<CapabilityStore>("Capabilities"),
             singleton<CodeThemeLibrary>("CodeThemes"),
             singleton<CollectionStore>("CollectionStore"),
             singleton<CoreRuntime>("Core"),

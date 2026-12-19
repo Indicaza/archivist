@@ -8,7 +8,12 @@
 #include "ai_tools_definition.h"
 #include "ai_tools_input.h"
 
+#include "Core/Domains/Capabilities/capability_registry.h"
 #include "Core/Domains/Tutorials/tutorial_catalog.h"
+
+#include <QRegularExpression>
+
+#include <algorithm>
 
 using namespace AITools::Input;
 using AITools::Context;
@@ -148,6 +153,79 @@ QVariantMap lessons(const QVariantMap &input, Context &)
         {QStringLiteral("note"), foundNote},
     };
 }
+
+// An action as the model sees it: what it is, plus whether it can happen
+// now, by the app's live state.
+QVariantMap liveAction(const Capabilities::Registry &registry, const Capabilities::Action &action, const QHash<QString, bool> &states)
+{
+    QVariantMap entry = Capabilities::toVariant(action);
+    if (states.isEmpty()) {
+        return entry;
+    }
+    QVariantList unmet;
+    for (const QString &id : Capabilities::unmetRequirements(action, states)) {
+        const Capabilities::State *state = registry.state(id);
+        unmet.append(QVariantMap{{QStringLiteral("state"), id}, {QStringLiteral("reason"), state ? state->unmet : QString()}});
+    }
+    entry.insert(QStringLiteral("availableNow"), unmet.isEmpty());
+    entry.insert(QStringLiteral("unmet"), unmet);
+    if (!action.produces.isEmpty()) {
+        entry.insert(QStringLiteral("alreadyDone"), states.value(action.produces, false));
+    }
+    return entry;
+}
+
+QVariantMap capabilityList(const QVariantMap &input, Context &)
+{
+    const Capabilities::Registry registry = Capabilities::shared();
+    const QHash<QString, bool> states = Capabilities::LiveState::snapshot();
+    const QString question = input.value(QStringLiteral("question")).toString().toLower();
+    static const QRegularExpression separators(QStringLiteral("[^\\p{L}\\p{N}]+"));
+    QStringList words;
+    for (const QString &word : question.split(separators, Qt::SkipEmptyParts)) {
+        if (word.size() >= 4) {
+            words.append(word.endsWith(QLatin1Char('s')) ? word.chopped(1) : word);
+        }
+    }
+
+    QVariantList found;
+    for (const Capabilities::Capability &capability : registry.capabilities) {
+        QStringList haystack{capability.id, capability.title, capability.summary, capability.keywords.join(QLatin1Char(' '))};
+        for (const Capabilities::Action &action : capability.actions) {
+            haystack << action.id << action.title << action.summary;
+        }
+        const QString text = haystack.join(QLatin1Char(' ')).toLower();
+        const bool relevant = words.isEmpty() || std::any_of(words.cbegin(), words.cend(), [&](const QString &word) {
+            return text.contains(word);
+        });
+        if (!relevant) {
+            continue;
+        }
+        QVariantMap entry = Capabilities::toVariant(capability);
+        QVariantList actions;
+        for (const Capabilities::Action &action : capability.actions) {
+            actions.append(liveAction(registry, action, states));
+        }
+        entry.insert(QStringLiteral("actions"), actions);
+        found.append(entry);
+    }
+
+    QVariantMap live;
+    for (auto it = states.cbegin(); it != states.cend(); ++it) {
+        live.insert(it.key(), it.value());
+    }
+    return {
+        {QStringLiteral("status"), found.isEmpty() ? QStringLiteral("no_match") : QStringLiteral("found")},
+        {QStringLiteral("capabilities"), found},
+        {QStringLiteral("liveState"), live},
+        {QStringLiteral("liveStateKnown"), !states.isEmpty()},
+        {QStringLiteral("note"),
+         QStringLiteral("These are the only things Archivist can teach or do; never describe or promise an action that isn't listed. "
+                        "permission person means only the person can do it (credentials, choosing a folder). availableNow and "
+                        "alreadyDone come from the app's live state; when liveStateKnown is false, don't claim either. "
+                        "This tool changes nothing.")},
+    };
+}
 } // namespace
 
 namespace AITools
@@ -209,6 +287,37 @@ QList<Definition> helpTools()
                 {QStringLiteral("status"), output.value(QStringLiteral("status"))},
                 {QStringLiteral("lessonCount"), ids.size()},
                 {QStringLiteral("lessonIds"), ids},
+            };
+        },
+    });
+    tools.append({
+        QStringLiteral("help_capabilities"),
+        QStringLiteral("Archivist Capabilities"),
+        QStringLiteral(
+            "What Archivist itself can do and teach, from its capability registry: each capability's actions with a stable "
+            "id, a one-line instruction, what it needs first (requires) and what it makes true (produces), who may perform it "
+            "(permission), whether it can be undone, its side effects, and whether it is available or already done right now. "
+            "Call it to answer what the app can do, why something can't be done yet, or before building a lesson. question "
+            "narrows the list (\"\" for all). Read-only."
+        ),
+        readOnlyPermission, helpMode,
+        objectSchema({{QStringLiteral("question"), stringSchema(0, 500, QStringLiteral("What the person wants to do, or \"\" for every capability."))}},
+                     {QStringLiteral("question")}),
+        [](const QVariant &input) {
+            const QVariantMap map = strictObject(input, {QStringLiteral("question")});
+            return QVariantMap{{QStringLiteral("question"), stringField(map, QStringLiteral("question"), 0, 500, true, QString())}};
+        },
+        capabilityList,
+        [](const QVariantMap &input) { return pick(input, {QStringLiteral("question")}); },
+        [](const QVariantMap &output) {
+            QStringList ids;
+            for (const QVariant &capability : output.value(QStringLiteral("capabilities")).toList()) {
+                ids.append(capability.toMap().value(QStringLiteral("id")).toString());
+            }
+            return QVariantMap{
+                {QStringLiteral("status"), output.value(QStringLiteral("status"))},
+                {QStringLiteral("capabilityIds"), ids},
+                {QStringLiteral("liveStateKnown"), output.value(QStringLiteral("liveStateKnown"))},
             };
         },
     });
