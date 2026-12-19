@@ -1059,6 +1059,12 @@ if(ARCHIVIST_BUILD_TESTS)
             # GUI program's QtTest report never reaches CTest's pipe: a failed
             # test would show no reason. Tests are console programs.
             set_target_properties(${archivist_target} PROPERTIES WIN32_EXECUTABLE FALSE)
+            # Every test that can reach the core runs in a disposable
+            # profile: never the person's Keychain, settings or AI key.
+            get_target_property(archivist_target_links ${archivist_target} LINK_LIBRARIES)
+            if("archivist-core" IN_LIST archivist_target_links)
+                target_sources(${archivist_target} PRIVATE tests/support/test_profile_guard.cpp)
+            endif()
         endif()
     endforeach()
 endif()
