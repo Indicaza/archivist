@@ -115,3 +115,9 @@ test("Show me opens a catalog lesson and ignores unknown or empty links", () => 
   assert.deepEqual(starts, ["sidebar-terminal"]);
   assert.deepEqual(external, ["https://example.org/"]);
 });
+
+test("waiting for a folder does not promise a nonexistent highlight", () => {
+  const source = fs.readFileSync(path.join(root, PATHS.overlay), "utf8");
+  const status = source.split('text: root.satisfied ? "Done."')[0].trimEnd().split("\n").pop();
+  assert.match(status, /root\.hasHole/);
+});
