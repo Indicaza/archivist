@@ -21,6 +21,9 @@ Item {
     // Unique per page instance: edits this page reports are not echoed back.
     readonly property string hostId: "editor:" + anchorId + ":" + Math.random().toString(36).slice(2, 10)
     property string documentId: ""
+    // The store only loads "document" resources into buffers (see
+    // isDocumentView in workspace_store.cpp); anything else never loads.
+    property string documentKind: ""
     property var openedDocuments: ({})
     property bool markdownDocument: false
 
@@ -32,7 +35,13 @@ Item {
         return root.documentId.length > 0 ? Documents.snapshot(root.documentId) : ({})
     }
     readonly property bool loaded: Boolean(snapshot.loaded)
-    readonly property string loadError: String(snapshot.error || "")
+    // A tab that points at something other than a Library document would
+    // otherwise wait on a load nobody started and spin forever.
+    readonly property string loadError: snapshot.error
+        ? String(snapshot.error)
+        : root.documentId.length > 0 && root.documentKind !== "document"
+            ? "This tab does not point at a file in a Library, so there is nothing to edit."
+            : ""
 
     function libraryRootPath(libraryId) {
         var libraries = LibraryStore.libraries || []
@@ -62,6 +71,7 @@ Item {
         var resource = view.resource || ({})
         var nextDocument = String(resource.id || "")
 
+        root.documentKind = String(resource.kind || "")
         root.documentId = nextDocument
 
         if (!root.shown || nextDocument.length === 0) {

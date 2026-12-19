@@ -1,5 +1,7 @@
 #include "terminal_sessions.h"
 
+#include "Core/Domains/Ide/terminal_process.h"
+
 #include "Core/Domains/Ide/ide_http_error.h"
 #include "Core/Domains/Ide/web_socket_connection.h"
 #include "Core/Domains/Libraries/library_repository.h"
@@ -16,21 +18,16 @@
 #include <QProcessEnvironment>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QStandardPaths>
 
-#include <cerrno>
+#include <QDebug>
+
 #include <cmath>
-#include <csignal>
-#include <fcntl.h>
-#include <string>
-#include <sys/ioctl.h>
-#include <sys/wait.h>
-#include <unistd.h>
-#include <vector>
+#include <memory>
+#include <utility>
 
-#if defined(Q_OS_MACOS)
-#include <util.h>
-#else
-#include <pty.h>
+#ifndef Q_OS_WIN
+#include <unistd.h>
 #endif
 
 
@@ -39,6 +36,15 @@ namespace
 {
 constexpr int maximumTerminalSessions = 16;
 constexpr qsizetype maximumScrollbackCharacters = 1'500'000;
+
+bool canEnter(const QString &directory)
+{
+#ifdef Q_OS_WIN
+    return QDir(directory).isReadable();
+#else
+    return ::access(QFile::encodeName(directory).constData(), R_OK | X_OK) == 0;
+#endif
+}
 
 QString identity(const IdeTerminals::Context &context)
 {
@@ -261,6 +267,16 @@ PreparedShell prepareShell(const QString &stateRoot, const Context &context, con
 
     environment.insert(QStringLiteral("HISTFILE"), historyPath);
     environment.insert(QStringLiteral("ARCHIVIST_TERMINAL_HISTORY"), historyPath);
+
+    // Windows shells have no login mode; PowerShell keeps its own history.
+    if (shellName == QStringLiteral("pwsh.exe") || shellName == QStringLiteral("powershell.exe")) {
+        return {{QStringLiteral("-NoLogo")}, flatten(environment)};
+    }
+
+    if (shellName == QStringLiteral("cmd.exe")) {
+        return {{}, flatten(environment)};
+    }
+
     return {{QStringLiteral("-l")}, flatten(environment)};
 }
 }
@@ -292,81 +308,19 @@ TerminalSession::TerminalSession(
     }
 
     const IdeTerminals::PreparedShell prepared = IdeTerminals::prepareShell(stateRoot, context, shell);
+    std::unique_ptr<TerminalProcess> process;
 
-    // Everything the child needs is built before fork(): only async-signal-safe
-    // calls are allowed after it in a threaded process.
-    std::vector<std::string> argumentStorage{shell.toStdString()};
-    std::vector<std::string> environmentStorage;
-
-    for (const QString &argument : prepared.args) {
-        argumentStorage.push_back(argument.toStdString());
-    }
-
-    for (const QString &entry : prepared.environment) {
-        environmentStorage.push_back(entry.toStdString());
-    }
-
-    std::vector<char *> arguments;
-    std::vector<char *> environment;
-
-    for (std::string &argument : argumentStorage) {
-        arguments.push_back(argument.data());
-    }
-
-    for (std::string &entry : environmentStorage) {
-        environment.push_back(entry.data());
-    }
-
-    arguments.push_back(nullptr);
-    environment.push_back(nullptr);
-    const std::string workingDirectory = cwd.toStdString();
-    const long descriptorLimit = std::min<long>(sysconf(_SC_OPEN_MAX) > 0 ? sysconf(_SC_OPEN_MAX) : 1024, 10240);
-
-    struct winsize size {};
-    size.ws_col = static_cast<unsigned short>(context.cols);
-    size.ws_row = static_cast<unsigned short>(context.rows);
-    int master = -1;
-    const pid_t pid = forkpty(&master, nullptr, nullptr, &size);
-
-    if (pid < 0) {
+    try {
+        process = TerminalProcess::start({shell, prepared.args, prepared.environment, cwd, context.cols, context.rows});
+    } catch (const TerminalProcess::StartError &error) {
+        qWarning().noquote() << QStringLiteral("[Terminal] could not start %1: %2").arg(shell, QString::fromUtf8(error.what()));
         throw IdeHttpError(500, QStringLiteral("Terminal unavailable"));
     }
 
-    if (pid == 0) {
-        sigset_t signalMask;
-        sigemptyset(&signalMask);
-        sigprocmask(SIG_SETMASK, &signalMask, nullptr);
-
-        for (int signal = 1; signal < NSIG; ++signal) {
-            ::signal(signal, SIG_DFL);
-        }
-
-        for (long descriptor = 3; descriptor < descriptorLimit; ++descriptor) {
-            ::close(static_cast<int>(descriptor));
-        }
-
-        if (::chdir(workingDirectory.c_str()) != 0) {
-            _exit(1);
-        }
-
-        ::execve(arguments.front(), arguments.data(), environment.data());
-        _exit(1);
-    }
-
-    m_pid = pid;
-    m_master = master;
-    ::fcntl(m_master, F_SETFL, ::fcntl(m_master, F_GETFL) | O_NONBLOCK);
-    ::fcntl(m_master, F_SETFD, FD_CLOEXEC);
-
-    m_readNotifier = new QSocketNotifier(m_master, QSocketNotifier::Read, this);
-    connect(m_readNotifier, &QSocketNotifier::activated, this, &TerminalSession::readOutput);
-    m_writeNotifier = new QSocketNotifier(m_master, QSocketNotifier::Write, this);
-    m_writeNotifier->setEnabled(false);
-    connect(m_writeNotifier, &QSocketNotifier::activated, this, &TerminalSession::flushInput);
-
-    m_exitTimer.setInterval(250);
-    connect(&m_exitTimer, &QTimer::timeout, this, &TerminalSession::checkExit);
-    m_exitTimer.start();
+    m_process = process.release();
+    m_process->setParent(this);
+    connect(m_process, &TerminalProcess::output, this, &TerminalSession::handleOutput);
+    connect(m_process, &TerminalProcess::finished, this, &TerminalSession::finishExit);
 
     m_snapshotTimer.setSingleShot(true);
     m_snapshotTimer.setInterval(750);
@@ -375,13 +329,8 @@ TerminalSession::TerminalSession(
 
 TerminalSession::~TerminalSession()
 {
-    if (!m_exited && m_pid > 0) {
-        ::kill(static_cast<pid_t>(m_pid), SIGHUP);
-    }
-
-    if (m_master >= 0) {
-        ::close(m_master);
-    }
+    // The process is a child QObject: deleting it hangs up a live shell.
+    delete std::exchange(m_process, nullptr);
 }
 
 bool TerminalSession::hasExited() const
@@ -391,7 +340,7 @@ bool TerminalSession::hasExited() const
 
 qint64 TerminalSession::processId() const
 {
-    return m_pid;
+    return m_process ? m_process->processId() : -1;
 }
 
 QString TerminalSession::cwd() const
@@ -444,48 +393,16 @@ void TerminalSession::write(const QString &data)
         return;
     }
 
-    m_pendingInput += data.toUtf8();
-    flushInput();
-}
-
-void TerminalSession::flushInput()
-{
-    while (!m_pendingInput.isEmpty() && m_master >= 0) {
-        const ssize_t written = ::write(m_master, m_pendingInput.constData(), static_cast<size_t>(m_pendingInput.size()));
-
-        if (written > 0) {
-            m_pendingInput.remove(0, written);
-            continue;
-        }
-
-        if (written < 0 && errno == EINTR) {
-            continue;
-        }
-
-        if (written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-            m_writeNotifier->setEnabled(true);
-            return;
-        }
-
-        m_pendingInput.clear();
-        break;
-    }
-
-    if (m_writeNotifier) {
-        m_writeNotifier->setEnabled(false);
-    }
+    m_process->write(data.toUtf8());
 }
 
 void TerminalSession::resize(int cols, int rows)
 {
-    if (m_exited || m_master < 0) {
+    if (m_exited) {
         return;
     }
 
-    struct winsize size {};
-    size.ws_col = static_cast<unsigned short>(cols);
-    size.ws_row = static_cast<unsigned short>(rows);
-    ::ioctl(m_master, TIOCSWINSZ, &size);
+    m_process->resize(cols, rows);
 }
 
 void TerminalSession::kill()
@@ -498,7 +415,7 @@ void TerminalSession::kill()
     m_snapshotTimer.stop();
     deleteSnapshot();
     QDir(QDir(m_stateRoot).filePath(QStringLiteral("shells/") + identityHash())).removeRecursively();
-    ::kill(static_cast<pid_t>(m_pid), SIGHUP);
+    m_process->hangUp();
 }
 
 void TerminalSession::dispose()
@@ -513,92 +430,31 @@ void TerminalSession::dispose()
     persistSnapshot();
 
     if (!m_exited) {
-        ::kill(static_cast<pid_t>(m_pid), SIGHUP);
+        m_process->hangUp();
     }
 }
 
-void TerminalSession::readOutput()
+void TerminalSession::handleOutput(const QByteArray &bytes)
 {
-    char buffer[65536];
-    QString output;
-    bool ended = false;
+    const QString output = m_decoder.decode(bytes);
 
-    while (true) {
-        const ssize_t count = ::read(m_master, buffer, sizeof buffer);
-
-        if (count > 0) {
-            output += m_decoder.decode(QByteArrayView(buffer, count));
-            continue;
-        }
-
-        if (count < 0 && errno == EINTR) {
-            continue;
-        }
-
-        if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-            break;
-        }
-
-        // EOF or EIO: the shell side of the pty is gone.
-        ended = true;
-        break;
-    }
-
-    if (!output.isEmpty()) {
-        appendScrollback(output);
-        m_snapshotTimer.start();
-        broadcast(message({
-            {QStringLiteral("type"), QStringLiteral("output")},
-            {QStringLiteral("sessionId"), m_context.sessionId},
-            {QStringLiteral("data"), output},
-        }));
-    }
-
-    if (ended && m_readNotifier) {
-        m_readNotifier->setEnabled(false);
-        checkExit();
-    }
-}
-
-void TerminalSession::checkExit()
-{
-    if (m_exited || m_pid <= 0) {
+    if (output.isEmpty()) {
         return;
     }
 
-    int status = 0;
-    const pid_t result = ::waitpid(static_cast<pid_t>(m_pid), &status, WNOHANG);
-
-    if (result == 0) {
-        return;
-    }
-
-    if (result < 0 && errno == EINTR) {
-        return;
-    }
-
-    if (m_readNotifier && m_readNotifier->isEnabled()) {
-        readOutput();
-    }
-
-    const int exitCode = result > 0 && WIFEXITED(status) ? WEXITSTATUS(status) : 0;
-    const int signal = result > 0 && WIFSIGNALED(status) ? WTERMSIG(status) : 0;
-    finishExit(exitCode, signal);
+    appendScrollback(output);
+    m_snapshotTimer.start();
+    broadcast(message({
+        {QStringLiteral("type"), QStringLiteral("output")},
+        {QStringLiteral("sessionId"), m_context.sessionId},
+        {QStringLiteral("data"), output},
+    }));
 }
 
 void TerminalSession::finishExit(int exitCode, int signal)
 {
     m_exited = true;
-    m_exitTimer.stop();
     m_snapshotTimer.stop();
-
-    if (m_readNotifier) {
-        m_readNotifier->setEnabled(false);
-    }
-
-    if (m_writeNotifier) {
-        m_writeNotifier->setEnabled(false);
-    }
 
     if (m_removeSnapshotOnExit) {
         deleteSnapshot();
@@ -688,6 +544,24 @@ TerminalSessionManager::~TerminalSessionManager()
 
 QString TerminalSessionManager::resolveShell()
 {
+#ifdef Q_OS_WIN
+    // PowerShell 7 if installed, else Windows PowerShell, else cmd.exe.
+    const QString pwsh = QStandardPaths::findExecutable(QStringLiteral("pwsh.exe"));
+
+    if (!pwsh.isEmpty()) {
+        return pwsh;
+    }
+
+    const QString windowsPowerShell = QDir(qEnvironmentVariable("SystemRoot", QStringLiteral("C:/Windows")))
+                                          .filePath(QStringLiteral("System32/WindowsPowerShell/v1.0/powershell.exe"));
+
+    if (QFileInfo::exists(windowsPowerShell)) {
+        return QDir::cleanPath(windowsPowerShell);
+    }
+
+    const QString commandProcessor = qEnvironmentVariable("ComSpec");
+    return commandProcessor.isEmpty() ? QStringLiteral("C:/Windows/System32/cmd.exe") : QDir::fromNativeSeparators(commandProcessor);
+#else
     const QString configured = qEnvironmentVariable("SHELL");
 
     if (!configured.isEmpty() && QFileInfo(configured).isAbsolute() && QFileInfo::exists(configured)) {
@@ -695,6 +569,7 @@ QString TerminalSessionManager::resolveShell()
     }
 
     return QFileInfo::exists(QStringLiteral("/bin/zsh")) ? QStringLiteral("/bin/zsh") : QStringLiteral("/bin/bash");
+#endif
 }
 
 TerminalSession *TerminalSessionManager::getOrCreate(CoreDatabase &database, const IdeTerminals::Context &context)
@@ -733,7 +608,7 @@ TerminalSession *TerminalSessionManager::getOrCreate(CoreDatabase &database, con
         throw IdeHttpError(409, QStringLiteral("The Library root is no longer a folder."));
     }
 
-    if (::access(QFile::encodeName(rootPath).constData(), R_OK | X_OK) != 0) {
+    if (!canEnter(rootPath)) {
         throw IdeHttpError(403, QStringLiteral("Archivist cannot enter the Library folder."));
     }
 

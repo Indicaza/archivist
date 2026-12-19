@@ -1,31 +1,91 @@
 # Developing Archivist
 
-Start with the [macOS setup](../README.md#run-it-on-macos). Run commands from the repository root.
+Run commands from the repository root. [Platforms](platforms.md) has the tested systems, per-OS packages and CI status.
+
+## Quick start
+
+Every platform uses the same three commands once the prerequisites are installed: `npm ci`, `npm run doctor`, `npm run dev`. `doctor` is read-only and names anything missing with a fix.
+
+| | Install first | Then |
+| --- | --- | --- |
+| macOS (Apple silicon) | Xcode Command Line Tools, Homebrew, Node 24: `brew install qt cmake ninja` | `npm ci && npm run doctor && npm run dev` |
+| Ubuntu 24.04 | Node 24, `build-essential cmake ninja-build libsqlite3-dev`, Qt 6.8+ from the Qt Online Installer or `aqt`, and the runtime packages listed under [Linux desktop](platforms.md#linux-desktop). Set `ARCHIVIST_QT_PREFIX` to the Qt kit | `npm ci && npm run doctor && npm run dev` |
+| Windows 11 | Node 24, Visual Studio 2022 (C++), CMake, Ninja, Qt 6.8+ (`msvc2022_64`), SQLite with FTS5 from vcpkg. Run from a Developer PowerShell and set `ARCHIVIST_QT_PREFIX` | `npm ci; npm run doctor; npm run dev` |
+
+**Exceptions today.** macOS is the platform people use day to day. Ubuntu builds, passes the native tests and the desktop smoke check in CI and in a container under Xvfb. Windows builds and passes the native tests in CI, but its smoke check still fails there because the window draws no frame on the runner (see [Platforms](platforms.md#required-checks)). Nobody has run it on a Windows desktop yet.
 
 ## What starts when you run the app
 
-`npm run dev` builds the embedded editor, compiles the Qt desktop app, launches it, and follows its log. The native app opens SQLite and runs the AI and IDE services in process. You don't need to start an Express server.
+`npm run dev` builds the embedded editor and the Qt desktop app as needed, then runs the app in the foreground. Its output goes to the terminal and to `runtime/logs/frontend.log`. Ctrl+C stops the app and anything it started. This works the same way on macOS, Linux and Windows. The native app opens SQLite and runs the AI and IDE services in process. You don't need to start an Express server.
+
+Logs, the app's PID file and chat traces live in one runtime folder per checkout: `runtime/` at the root of the checkout. Set `ARCHIVIST_RUNTIME_DIR` to put them elsewhere. When `ARCHIVIST_PROFILE_DIR` selects a test profile, they go in that profile's `runtime/` folder instead. `node scripts/runtime-paths.mjs` prints the folder in use, and `npm run dev:logs` (or `dev:logs:follow`) shows the app log. `npm run dev:stop` only stops the app this checkout started, so a second checkout keeps running.
 
 The build expects Node 24, npm 10+, a C++20 compiler, CMake 3.24+, Ninja, SQLite with FTS5, and Qt 6.8+ with Network, PDF, Quick, Quick Controls, Quick Dialogs, WebChannel, and WebEngine Quick. Native tests also need Qt Test. See [CMakeLists.txt](../frontend/CMakeLists.txt) for the exact module names.
 
-If you use nvm, run `nvm install` and `nvm use` in the checkout to select the version in `.nvmrc`. If CMake can't find Qt, check the missing module named in its output and point `CMAKE_PREFIX_PATH` at the matching Qt installation.
+Run `npm run doctor` to check these, with a fix for anything missing. [Platforms](platforms.md) lists the systems we test on. If you use nvm, run `nvm install` and `nvm use` in the checkout to select the version in `.nvmrc`. If CMake can't find Qt, check the missing module named in its output and point `CMAKE_PREFIX_PATH` at the matching Qt installation.
 
 ## Everyday commands
 
-| Task | Command |
-| --- | --- |
-| Build without launching | `npm run build` |
-| Reuse an unchanged editor bundle | `npm run build:fast` |
-| Run in the foreground | `npm run dev:foreground` |
-| Restart on QML changes | `npm run dev:qml` |
-| Follow the desktop log | `npm run dev:logs:follow` |
-| Stop the managed session | `npm run dev:stop` |
-| Check installed language tools | `npm run lsp:doctor` |
-| Install optional language tools | `npm run lsp:install` |
+One command per task. The aliases in the last column still work for older notes and muscle memory; prefer the first column in docs and scripts.
 
-Save your work before using the QML watcher. It restarts the app and can reset focus and scroll position. Restart with `npm run dev` after changing C++, CMake, or the web editor. The [language test lab](../language-test-lab/README.md) contains intentional errors for checking editor diagnostics.
+| Task | Command | Aliases |
+| --- | --- | --- |
+| Check prerequisites | `npm run doctor` | |
+| Build and run in the foreground | `npm run dev` | `dev:foreground`, `dev:frontend`, `dev:qt`, `frontend:run`, `qt:run` |
+| Build without launching | `npm run build` | `build:frontend` and `build:qt` build only the desktop app |
+| Reuse an unchanged editor bundle | `npm run build:fast` | |
+| Rebuild the editor bundle | `npm run build:ide` (always) | `build:ide:cached` reuses a valid build |
+| Configure the debug build | `npm run configure` | `frontend:configure`, `qt:configure` |
+| Run in the background (macOS/Linux) | `npm run dev:detached`, or `npm run dev:follow` to stream the log | |
+| Restart on QML changes | `npm run dev:qml` | |
+| Follow the desktop log | `npm run dev:logs:follow` (`dev:logs` prints the end) | |
+| Stop the app this checkout launched | `npm run dev:stop` | |
+| Checks before a PR | `npm run check:fast`, then `npm run check:pre-pr` | |
+| Native tests | `npm run test:native` (add `-- -R <regex>` for some) | `test:library-index` runs the Library index tests |
+| Desktop smoke check | `npm run smoke` | |
+| Check installed language tools | `npm run lsp:doctor` | |
+| Install optional language tools | `npm run lsp:install` | |
+| Diagnose editor language features in the running app | `npm run diagnose:language-support` (add `-- --port N` for an app this checkout didn't start) | |
+| Regenerate QML type metadata | `npm run qml:types` | |
+| Package the macOS app | `npm run package:mac` | |
+| Remove dependencies and build output | `npm run clean` | |
+
+Save your work before using the QML watcher. It restarts the app and can reset focus and scroll position. Restart with `npm run dev` after changing C++, CMake, or the web editor. The [language test lab](../language-test-lab/README.md) contains intentional errors for checking editor diagnostics. The diagnostic finds this checkout's app from the address it logged in `runtime/logs/frontend.log` (the IDE host uses port 3334, `ARCHIVIST_IDE_PORT`, or a free port when 3334 is taken), and says so when the app isn't running or another checkout owns the port.
+
+## Isolated profiles
+
+Set `ARCHIVIST_PROFILE_DIR` to a folder to run the app with nothing of yours: the database, settings (an INI file), unsaved-edit recovery, imported themes, caches, logs and the PID file all live under it, and stored API keys stay out of your Keychain. It never falls back to your real profile.
+
+```sh
+ARCHIVIST_PROFILE_DIR=/tmp/archivist-try npm run dev
+```
+
+`npm run smoke` and the UI Lab create a throwaway profile this way on every run. Delete the folder to start over. To point only the database somewhere else, use `ARCHIVIST_DB_PATH` (see below); to move only logs, use `ARCHIVIST_RUNTIME_DIR`.
+
+## Fonts
+
+The app bundles one font, the Seti icon font (`frontend/qml/App/Icons/Assets/fonts/seti.ttf`), generated with the icons (see [Vendored icons](#vendored-icons)). Text uses system fonts chosen in [Theme.qml](../frontend/qml/App/Theme/Theme.qml): SF on macOS, Segoe UI Variable on Windows and Noto Sans on Linux, with Menlo or the system `monospace` for code. On a minimal Linux install, add `fonts-noto-core` so chat text doesn't fall back to a bitmap face. Use the Theme's size tokens, never pixel sizes (see [Typography](#typography)).
+
+## The editor bundle and language tools
+
+The editor and terminal are a small web app (Monaco and xterm) in [IdeHost/Web](../frontend/qml/App/Workbench/IdeHost/Web), built by Vite into `frontend/dist/ide`. `npm run dev` and `npm run build` rebuild it only when its inputs change (its sources, the package files, the build script or the Node major version) and reuse it otherwise. After changing only TypeScript in `IdeHost/Web`, `npm run dev` picks it up; `npm run build:ide` forces a rebuild if the cached one looks wrong. `npm run check:ide -w frontend` typechecks it.
+
+Language features in the editor come from language servers on your machine. `npm run lsp:doctor` lists what's installed, `npm run lsp:install` installs the pinned npm-based ones, and `lsp:check`, `lsp:update` and `lsp:set` manage the pins. Missing native servers (clangd, rust-analyzer and so on) only turn off features for that language.
+
+## What Node still does
+
+The app itself runs without Node: the native core opens SQLite and runs the AI and IDE services in process. Node 24 is still needed to develop it, for:
+
+- building the editor bundle (Vite and TypeScript);
+- the launcher, build and test wrappers in `scripts/` (`npm run dev`, `build`, `test:native`, `smoke`, `doctor`);
+- the checks (`check:fast`, typography, icons, migrations, the script tests) and the Observatory and UI Lab;
+- the optional npm-based language servers.
+
+The old Express server is gone; [legacy-backend.md](legacy-backend.md) says where its source is in git history.
 
 ## Where to make a change
+
+[ARCHITECTURE.md](ARCHITECTURE.md) has the layers, the main behaviour paths with their tests, storage ownership and a glossary. In short:
 
 | If you're changing… | Start here |
 | --- | --- |
@@ -35,13 +95,65 @@ Save your work before using the QML watcher. It restarts the app and can reset f
 | AI requests and evidence selection | [Context assembly](../frontend/src/Core/Domains/Context/CONTEXT_ASSEMBLY.md), [retrieval](../frontend/src/Core/Domains/Retrieval/RETRIEVAL.md), and [AI tools](../frontend/src/Core/Domains/AI/AI_TOOLS.md) |
 | Wiki claims and background maintenance | [Knowledge](../frontend/src/Core/Domains/Knowledge/KNOWLEDGE.md) and [Librarians](../frontend/src/Core/Domains/Knowledge/LIBRARIAN.md) |
 | Editor and terminal | [Web UI](../frontend/qml/App/Workbench/IdeHost/Web) and [native IDE host](../frontend/src/Core/Domains/Ide) |
-| Database and migrations | [Native database](../frontend/src/Core/Database) and [migration source](../backend/src/database/migrations.ts) |
+| Database and migrations | [Native database](../frontend/src/Core/Database) and its [migrations](../frontend/src/Core/Database/Migrations/README.md) |
 
-The old server still supplies the migration generator. Preserve existing `backend/data` and `backend/.env` files. The app can use a pre-existing development database there. A fresh checkout normally uses the operating system's app data directory.
+The native core owns the schema; the old server's migrations are frozen at version 24. Preserve existing `backend/data` and `backend/.env` files.
+
+### Which database the app opens
+
+The first match wins ([database_location.h](../frontend/src/Core/Support/database_location.h)):
+
+1. `ARCHIVIST_DB_PATH`, when set.
+2. `archivist.db` inside the test profile, when `ARCHIVIST_PROFILE_DIR` is set. A profile never falls back to your own database.
+3. `backend/data/archivist.db` in this checkout, in a development build, and only if that file already exists. This keeps the database an older setup created there.
+4. `archivist.db` in the operating system's app data folder (`~/Library/Application Support/Archivist/Archivist` on macOS, `~/.local/share/Archivist/Archivist` on Linux, `%APPDATA%\Archivist\Archivist` on Windows). A fresh checkout uses this one.
+
+The app never moves, copies or deletes a database to follow this rule, and never copies keys. When another Archivist database exists that the rule passed over, or `ARCHIVIST_DB_PATH` points outside a test profile, the app log says so at startup. Run `archivist-qt --database-location` (for example `build/frontend-debug/archivist-qt --database-location`, or `…/archivist-qt.app/Contents/MacOS/archivist-qt --database-location` on macOS) to print the choice, the reason and any unused databases, without opening anything.
+
+Settings follow a fixed order too. The OpenAI key comes from `OPENAI_API_KEY` in the environment, then a `.env` file one folder above the database's folder, then the app's saved key. The OpenAI base URL comes from `OPENAI_BASE_URL`, then that `.env` file, then the public API. The local model URL comes from `ARCHIVIST_LOCAL_AI_URL`, then the app's saved URL, then the default. For the checkout database the `.env` file is `backend/.env`; for the other locations it is the folder above the database's folder, which normally has no `.env`. That lookup is older than this rule and is unchanged; `--database-location` shows the file it reads.
 
 ## Check your work
 
-Choose the checks that cover your change. The native suite builds registered tests and runs CTest. The IDE check runs TypeScript without producing a bundle.
+Two commands cover the repository's checks. They work the same from PowerShell, cmd, and macOS or Linux shells:
+
+```sh
+npm run check:fast     # everything except the desktop build: about 2 minutes
+npm run check:pre-pr   # check:fast, then the native build, native tests and the desktop smoke check
+```
+
+`check:fast` runs these in order:
+1. Node version
+2. IDE typecheck
+3. Language tools. Missing pinned npm tools fail. Missing native language servers are only reported
+4. Vendored icons. Fetches the pinned Seti theme the first time
+5. Typography
+6. Script tests
+7. Observatory tests
+8. Chat workspace
+9. Gravity wells
+10. Migrations: the manifest is valid and no shipped migration changed (`npm run check:migrations`)
+11. The cached IDE build
+12. Whitespace checks on your working tree and on the commits since your branch left `origin/main` (use `--base <ref>` for another base)
+
+The command stops at the first failure and shows its last output lines. Any step that changes a tracked file fails. The summary names each skipped step and skipped test with the reason. The full output goes to `runtime/logs/check-fast.log` (or `check-pre-pr.log`). Add `-- --follow` to stream it, or `-- --only <name>` to run some steps.
+
+### Desktop smoke check
+
+`npm run smoke` starts the built app the way a person would, but in a throwaway profile, and checks that it comes up:
+
+1. It creates a fresh profile in the system temp folder (`archivist-smoke-*`) for settings, the database, logs, the Observatory and secrets. On macOS, a test profile never reads or writes your Keychain.
+2. It starts the app with no `ARCHIVIST_*` overrides and no provider credentials (`OPENAI_*`, `ANTHROPIC_*` and any `*_API_KEY`). It prints the names it cleared, never the values. The database sits one folder down in the profile, so the app's `backend/.env` lookup finds nothing either. The IDE host gets a free port.
+3. The UI Lab driver waits for the workspace window, then seeds a tiny Library (three notes and one short conversation) in the profile.
+4. While the app runs, the harness asks the IDE host for `/api/health` and `/ide/`.
+5. After the app quits, it reads the profile's database and checks that your own profile did not change: `backend/data`, and the app's data, settings and cache folders for your OS.
+
+Each check has a time limit. A failing run names the check that failed, gives a hint for known startup problems (no display, missing WebEngine pieces, a missing IDE bundle, a database error) and shows the end of the app log. The log is kept at `runtime/logs/smoke.log`, and the profile is deleted. Add `-- --keep` to keep the profile, `-- --repeat 2` to prove two runs share nothing, or `-- --app <path>` to test another build. On Linux without a display, set `QT_QPA_PLATFORM=offscreen` or use `xvfb-run`.
+
+If another copy of Archivist is open while the smoke check runs, it may change your profile and fail the last check. Close it and run again.
+
+The smoke check never clicks through the app. Opening a file in the editor and using the terminal are still manual checks.
+
+To run individual checks while you work:
 
 ```sh
 npm run test:native
@@ -51,12 +163,9 @@ node scripts/test-chat-workspace.mjs
 node scripts/test-gravity-wells.mjs
 ```
 
-For schema changes, build the migration source and compare it with the bundled SQL.
+To change the schema, add a migration as described in the [migrations README](../frontend/src/Core/Database/Migrations/README.md), then run `npm run check:migrations` and the native tests. Shipped migrations are frozen: `core-database-test` and `check:migrations` compare their bytes with `frontend/tests/fixtures/migrations-baseline.json`.
 
-```sh
-npm run build -w backend
-node scripts/core-migrations.mjs --check
-```
+**What happens at startup.** Before the app opens the database for writing, it checks the bundled manifest (valid JSON, versions 1 to N with no gaps or repeats, `latestVersion` matching, every SQL file present) and reads the database's schema version read-only. A database newer than the build is refused and left exactly as it was; the error says which versions are involved. Each migration then runs in its own transaction. If one fails, that migration is rolled back, the ones before it in the same start stay applied, and the error names the version the database is left at. Fix the cause and start again: the next start continues from that version.
 
 ## Vendored icons
 
@@ -66,10 +175,33 @@ Run `npm run icons:vendor` to regenerate after changing the icon manifest or `sc
 
 Building and running the app uses the committed icons and needs no editor. Checking or regenerating them needs the Seti theme pinned in `scripts/icon-inputs.json` (VS Code 1.151.0). The scripts look in `ARCHIVIST_SETI_THEME_DIR` if it's set, then in the copy that `npm run icons:fetch-seti` downloads into `build/icon-inputs/`, then in standard VS Code, Cursor and VSCodium installs. A copy whose checksums differ from the pin fails with both checksums. On CI or any machine without VS Code, run `npm run icons:fetch-seti` first. Behind a proxy, prefix it with `NODE_USE_ENV_PROXY=1`. To adopt a newer Seti theme, run `npm run icons:vendor -- --allow-unpinned-seti` with `ARCHIVIST_SETI_THEME_DIR` pointing at it, then update the version and checksums in `scripts/icon-inputs.json` and THIRD_PARTY_ICONS.md.
 
-**Known issues.** The standalone typography check, `./scripts/qt-typography-audit --check`, has existing failures. Avoid `npm run clean` for routine rebuilds because it deletes the lockfile.
+## Typography
+
+Use the Theme's size tokens (`textCaptionSize`, `textMetadataSize`, `typeLabel`, `typeBody` and so on) for font sizes. Don't use `typeSize(number)` or literal pixel sizes. `npm run check:typography` fails on a new `typeSize(number)` call beyond `scripts/typography-legacy-baseline.txt`, or on any literal `font.pixelSize`/`font.pointSize`. Don't regenerate the baseline to make it pass. Only lower an entry after removing calls, or move one with its code. `npm run test:typography` checks that the audit still catches violations.
+
+`npm run clean` removes dependencies and build output but keeps `package-lock.json`, so `npm ci` afterwards reproduces the same tree.
+
+## Troubleshooting
+
+| Symptom | Likely cause and fix |
+| --- | --- |
+| CMake can't find Qt, or a Qt module | Point `ARCHIVIST_QT_PREFIX` at the Qt kit (for example `~/Qt/6.8.3/macos`). `npm run doctor` names the missing module |
+| CMake finds an old Qt (6.4 on Ubuntu) | Same: the system Qt is too old. Set `ARCHIVIST_QT_PREFIX` to a 6.8+ kit |
+| `SQLite3 ... FTS5` error | Install a SQLite built with FTS5 (`libsqlite3-dev`, Homebrew `sqlite`, vcpkg `sqlite3[fts5]`) |
+| The build folder was configured elsewhere | It is reconfigured automatically; to force it, `node scripts/native-config.mjs configure debug --fresh` |
+| The editor panel says the web bundle is missing | `npm run build:ide`, then restart |
+| No window on Linux, or `xcb` plugin errors | Install `libxcb-cursor0` and the packages under [Linux desktop](platforms.md#linux-desktop); headless, use `xvfb-run -a` |
+| WebEngine won't start as root (containers) | `QTWEBENGINE_DISABLE_SANDBOX=1` |
+| The app opened a different database than expected | `build/frontend-debug/archivist-qt --database-location` prints the choice and why |
+| Chat says no API key | Set `OPENAI_API_KEY` in the shell before `npm run dev`, or save one in Settings |
+| `npm run dev:stop` didn't stop a second checkout's app | By design: each checkout stops only its own app |
+| A check fails and the output is cut off | The full log is in `runtime/logs/check-fast.log` (or `check-pre-pr.log`) |
+| Something else | `npm run dev:logs` for the app log; logs are in the folder `node scripts/runtime-paths.mjs` prints |
 
 ## Investigate a slow build or UI interaction
 
-Use `npm run observatory:build` to capture build timings or `npm run observatory:cpp-profile` to inspect slow C++ files with Clang. Debug builds use precompiled headers by default. To compare timings, toggle `ARCHIVIST_DEBUG_PCH` in CMake and measure subsequent incremental builds after the initial rebuild.
+Use `npm run observatory:build` to capture build timings or `npm run observatory:cpp-profile` to inspect slow C++ files with Clang.
+
+**Precompiled headers.** Debug builds precompile the Qt and standard headers most files use ([stable_pch.h](../frontend/src/App/Services/stable_pch.h)). Only add headers there that rarely change: editing it rebuilds everything. To measure their effect, turn them off in the existing build folder with `cmake -DARCHIVIST_DEBUG_PCH=OFF build/frontend-debug`, do one full `npm run build`, then compare incremental builds of the same change with it off and back on (`-DARCHIVIST_DEBUG_PCH=ON`).
 
 For UI timings, run `npm run observatory:ui` on macOS or open **Observatory Here** from a panel menu. See the [Observatory guide](../scripts/observatory/README.md) for recording, baselines, and the dashboard.

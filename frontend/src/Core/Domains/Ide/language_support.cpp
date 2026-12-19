@@ -25,7 +25,9 @@
 
 #include <algorithm>
 #include <cmath>
+#ifndef Q_OS_WIN
 #include <unistd.h>
+#endif
 
 using LanguageServers::Definition;
 using LanguageServers::Workspace;
@@ -120,7 +122,48 @@ QString optionalRealDirectory(const QString &candidate)
 bool isExecutable(const QString &path)
 {
     const QFileInfo info(path);
+#ifdef Q_OS_WIN
+    // Windows decides by extension (.exe, .cmd, .bat, .com).
+    return info.isFile() && info.isExecutable();
+#else
     return info.isFile() && ::access(QFile::encodeName(path).constData(), X_OK) == 0;
+#endif
+}
+
+// The names to try for a bare command: the name itself on macOS and Linux;
+// on Windows the name with each PATHEXT extension, so npm's foo.cmd shim
+// and foo.exe are found and its extensionless sh script is not.
+QStringList executableNames(const QString &command)
+{
+#ifdef Q_OS_WIN
+    if (!QFileInfo(command).suffix().isEmpty() && isExecutable(command)) {
+        return {command};
+    }
+
+    QStringList names;
+    QString extensions = qEnvironmentVariable("PATHEXT");
+
+    if (extensions.trimmed().isEmpty()) {
+        extensions = QStringLiteral(".COM;.EXE;.BAT;.CMD");
+    }
+
+    for (const QString &extension : extensions.split(QLatin1Char(';'), Qt::SkipEmptyParts)) {
+        names.append(command + extension.trimmed().toLower());
+    }
+
+    return names;
+#else
+    return {command};
+#endif
+}
+
+bool isPathLike(const QString &candidate)
+{
+#ifdef Q_OS_WIN
+    return candidate.contains(QLatin1Char('/')) || candidate.contains(QLatin1Char('\\'));
+#else
+    return candidate.contains(QLatin1Char('/'));
+#endif
 }
 
 QProcessEnvironment minimalEnvironment()
@@ -132,6 +175,15 @@ QProcessEnvironment minimalEnvironment()
              QStringLiteral("PATH"), QStringLiteral("HOME"), QStringLiteral("USER"), QStringLiteral("LOGNAME"),
              QStringLiteral("SHELL"), QStringLiteral("TMPDIR"), QStringLiteral("TMP"), QStringLiteral("TEMP"),
              QStringLiteral("LANG"), QStringLiteral("LC_ALL"),
+#ifdef Q_OS_WIN
+             // Node, cmd.exe and most Windows programs fail without these.
+             QStringLiteral("SystemRoot"), QStringLiteral("SystemDrive"), QStringLiteral("windir"),
+             QStringLiteral("ComSpec"), QStringLiteral("PATHEXT"), QStringLiteral("USERPROFILE"),
+             QStringLiteral("HOMEDRIVE"), QStringLiteral("HOMEPATH"), QStringLiteral("APPDATA"),
+             QStringLiteral("LOCALAPPDATA"), QStringLiteral("ProgramData"), QStringLiteral("ProgramFiles"),
+             QStringLiteral("ProgramFiles(x86)"), QStringLiteral("NUMBER_OF_PROCESSORS"),
+             QStringLiteral("PROCESSOR_ARCHITECTURE"), QStringLiteral("USERNAME"),
+#endif
          }) {
         const QString value = system.value(key);
 
@@ -576,31 +628,43 @@ QString resolveExecutable(const Definition &definition, const QString &workspace
     }
 
 #ifdef ARCHIVIST_REPOSITORY_ROOT
-    // The Node backend ran from backend/, so it looked in backend/ and the repository root.
-    add(QDir(QStringLiteral(ARCHIVIST_REPOSITORY_ROOT)).filePath(QStringLiteral("backend/node_modules/.bin")));
+    // The repository's own npm tools. backend/node_modules is no longer
+    // installed (M1 7c); an old checkout may still have one with outdated
+    // servers, so it is not searched.
     add(QDir(QStringLiteral(ARCHIVIST_REPOSITORY_ROOT)).filePath(QStringLiteral("node_modules/.bin")));
 #endif
 
-    for (const QString &entry : qEnvironmentVariable("PATH").split(QLatin1Char(':'))) {
-        add(entry.trimmed());
+    for (const QString &entry : qEnvironmentVariable("PATH").split(QDir::listSeparator(), Qt::SkipEmptyParts)) {
+        QString directory = entry.trimmed();
+
+        // Windows allows quoted PATH entries, e.g. "C:\Program Files\x".
+        if (directory.size() >= 2 && directory.startsWith(QLatin1Char('"')) && directory.endsWith(QLatin1Char('"'))) {
+            directory = directory.mid(1, directory.size() - 2);
+        }
+
+        add(QDir::fromNativeSeparators(directory));
     }
 
     for (const QString &candidate : definition.executableCandidates) {
-        if (candidate.contains(QLatin1Char('/'))) {
-            const QString resolved = QDir::cleanPath(QDir::current().absoluteFilePath(candidate));
+        if (isPathLike(candidate)) {
+            const QString absolute = QDir::cleanPath(QDir::current().absoluteFilePath(QDir::fromNativeSeparators(candidate)));
 
-            if (isExecutable(resolved)) {
-                return resolved;
+            for (const QString &resolved : executableNames(absolute)) {
+                if (isExecutable(resolved)) {
+                    return resolved;
+                }
             }
 
             continue;
         }
 
         for (const QString &directory : std::as_const(directories)) {
-            const QString resolved = QDir(directory).filePath(candidate);
+            for (const QString &name : executableNames(candidate)) {
+                const QString resolved = QDir(directory).filePath(name);
 
-            if (isExecutable(resolved)) {
-                return resolved;
+                if (isExecutable(resolved)) {
+                    return resolved;
+                }
             }
         }
     }

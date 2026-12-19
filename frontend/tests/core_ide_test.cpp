@@ -1,12 +1,15 @@
 #include "Core/Database/core_database.h"
 #include "Core/Domains/Chats/chat_repository.h"
 #include "Core/Domains/Ide/ide_server.h"
+#include "Core/Domains/Ide/terminal_process.h"
+#include "Core/Domains/Ide/language_support.h"
 #include "Core/Support/login_environment.h"
 #include "Core/Domains/Libraries/library_files.h"
 #include "Core/Domains/Libraries/library_repository.h"
 #include "Core/Support/core_values.h"
 #include "Core/Support/json_values.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -15,10 +18,12 @@
 #include <QTcpSocket>
 #include <QSemaphore>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QUrl>
 #include <QtEndian>
 #include <QtTest>
 #include <atomic>
+#include <cstdlib>
 #include <vector>
 #include <thread>
 
@@ -224,6 +229,84 @@ private:
     QString m_distribution;
     QString m_root;
     QString m_libraryId;
+    QString m_toolBin;
+    QString m_marksman;
+
+#ifdef Q_OS_WIN
+    static constexpr auto exe = ".exe";
+#else
+    static constexpr auto exe = "";
+#endif
+
+    // qputenv takes bytes in the ANSI code page on Windows, which can't hold
+    // every path ("tool bin ü"); set the wide environment there instead.
+    static void setEnvironment(const char *name, const QString &value)
+    {
+#ifdef Q_OS_WIN
+        _wputenv_s(QString::fromLatin1(name).toStdWString().c_str(), value.toStdWString().c_str());
+#else
+        qputenv(name, QFile::encodeName(value));
+#endif
+    }
+
+    // Copies the echo server to `path` as an executable.
+    static bool installEcho(const QString &path)
+    {
+        QFile::remove(path);
+        return QFile::copy(QStringLiteral(ECHO_LANGUAGE_SERVER), path)
+            && QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    }
+
+    static bool writeScript(const QString &path, const QByteArray &content)
+    {
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly)) {
+            return false;
+        }
+        file.write(content);
+        file.close();
+        return file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    }
+
+    static LanguageServers::Definition markdownWith(const QStringList &candidates)
+    {
+        LanguageServers::Definition definition = *LanguageServers::definition(QStringLiteral("markdown"));
+        definition.executableCandidates = candidates;
+        return definition;
+    }
+
+    // One line of terminal input as the page sends it. ConPTY expects the
+    // Enter key as a carriage return; a Unix pty takes a newline.
+    static QByteArray typed(const QString &line)
+    {
+#ifdef Q_OS_WIN
+        const QString ending = QStringLiteral("\r");
+#else
+        const QString ending = QStringLiteral("\n");
+#endif
+        return QJsonDocument(QJsonObject{{QStringLiteral("type"), QStringLiteral("input")},
+                                         {QStringLiteral("data"), line + ending}})
+            .toJson(QJsonDocument::Compact);
+    }
+
+    // The same checks in each platform's default shell (PowerShell on
+    // Windows, bash elsewhere). Each prints its marker only once the shell
+    // has evaluated the arithmetic, so the echoed input never matches.
+#ifdef Q_OS_WIN
+    static constexpr auto answer42 = "Write-Output \"archivist-$(40+2)\"";
+    static constexpr auto sizeAndMarker =
+        "$s=$Host.UI.RawUI.WindowSize; Write-Output \"$($s.Height) $($s.Width) marker-$(6*7)\"";
+    static constexpr auto longCommand = "Start-Sleep -Seconds 30";
+    static constexpr auto afterInterrupt = "Write-Output \"after-$(1+1)\"";
+    static bool promptShown(const QByteArray &output) { return output.contains("> "); }
+#else
+    static constexpr auto answer42 = "echo archivist-$((40+2))";
+    static constexpr auto sizeAndMarker = "stty size; echo marker-$((6*7))";
+    static constexpr auto longCommand = "sleep 30";
+    static constexpr auto afterInterrupt = "echo after-$((1+1))";
+    static bool promptShown(const QByteArray &output) { return output.contains("$ ") || output.contains("# "); }
+#endif
+
     QString m_collectionId = QStringLiteral("11111111-2222-4333-8444-555555555555");
 
     QByteArray origin(const IdeServer &server) const
@@ -267,16 +350,16 @@ private slots:
         notes.write("# Notes\n");
         notes.close();
 
-        // A stand-in language server: echoes the framed stdio messages back.
-        const QString bin = m_directory.filePath(QStringLiteral("bin"));
-        QDir().mkpath(bin);
-        QFile server(bin + QStringLiteral("/marksman"));
-        QVERIFY(server.open(QIODevice::WriteOnly));
-        server.write("#!/bin/sh\nexec cat\n");
-        server.close();
-        server.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
-        qputenv("PATH", (bin + QStringLiteral(":") + qEnvironmentVariable("PATH")).toUtf8());
+        // A stand-in language server that echoes the framed stdio messages
+        // back, on PATH from a folder with a space and a non-ASCII name.
+        m_toolBin = m_directory.filePath(QStringLiteral("tool bin \u00fc"));
+        QDir().mkpath(m_toolBin);
+        m_marksman = m_toolBin + QStringLiteral("/marksman") + QLatin1String(exe);
+        QVERIFY(installEcho(m_marksman));
+        setEnvironment("PATH", QDir::toNativeSeparators(m_toolBin) + QDir::listSeparator() + qEnvironmentVariable("PATH"));
+#ifndef Q_OS_WIN
         qputenv("SHELL", "/bin/bash");
+#endif
 
         m_databasePath = m_directory.filePath(QStringLiteral("archivist.db"));
         CoreDatabase database;
@@ -304,6 +387,12 @@ private slots:
             QTRY_VERIFY_WITH_TIMEOUT(done, 10000);
             worker.join();
         };
+
+        // scripts/ide-instance.mjs matches the pid to a checkout's PID file.
+        fetch("GET", "/api/health");
+        QCOMPARE(reply.status, 200);
+        QCOMPARE(reply.json().value(QStringLiteral("app")).toString(), QStringLiteral("Archivist IDE host"));
+        QCOMPARE(reply.json().value(QStringLiteral("pid")).toLongLong(), QCoreApplication::applicationPid());
 
         fetch("GET", "/ide?surface=terminal");
         QCOMPARE(reply.status, 301);
@@ -426,8 +515,13 @@ private slots:
         QVERIFY(server.observatoryAgentAccess());
         QFile accessFile(IdeServer::agentAccessFile());
         QVERIFY(accessFile.exists());
+#ifndef Q_OS_WIN
+        // Windows has no group or other bits: QFile reports them as the
+        // owner's. There the file is private through the per-user profile
+        // folder it lives in.
         QCOMPARE(accessFile.permissions() & (QFileDevice::ReadGroup | QFileDevice::ReadOther | QFileDevice::WriteGroup | QFileDevice::WriteOther),
                  QFileDevice::Permissions());
+#endif
         QVERIFY(accessFile.open(QIODevice::ReadOnly));
         const QJsonObject access = QJsonDocument::fromJson(accessFile.readAll()).object();
         accessFile.close();
@@ -573,7 +667,7 @@ private slots:
                 transcript += socket.until([](const QByteArray &all) { return all.contains("\"ready\""); });
                 socket.send(R"({"type":"ping","sentAt":42})");
                 transcript += socket.until([](const QByteArray &all) { return all.contains("pong"); });
-                socket.send(R"({"type":"input","data":"echo archivist-$((40+2))\n"})");
+                socket.send(typed(QString::fromLatin1(answer42)));
                 transcript += socket.until([](const QByteArray &all) { return all.contains("archivist-42"); });
                 socket.send(R"({"type":"kill"})");
                 transcript += socket.until([](const QByteArray &all) { return all.contains("\"exit\""); });
@@ -591,6 +685,160 @@ private slots:
         QVERIFY2(transcript.contains("\"sentAt\":42"), transcript.constData());
         QVERIFY2(transcript.contains("archivist-42"), transcript.constData());
         QVERIFY2(transcript.contains("\"exit\""), transcript.constData());
+    }
+
+    // M1 4e/4f: shell interaction through the platform transport (forkpty
+    // on macOS and Linux, ConPTY on Windows).
+    // The shell's exit code arrives intact even when its exit and its last
+    // output are noticed in the same turn of a busy event loop (macOS CI
+    // once reported "exit 3" as exit code 0).
+    void aShellsExitCodeSurvivesABusyEventLoop()
+    {
+        for (int attempt = 0; attempt < 8; ++attempt) {
+            TerminalProcess::Start request;
+#ifdef Q_OS_WIN
+            request.program = qEnvironmentVariable("ComSpec", QStringLiteral("cmd.exe"));
+            request.arguments = {QStringLiteral("/c"), QStringLiteral("exit 3")};
+#else
+            request.program = QStringLiteral("/bin/sh");
+            request.arguments = {QStringLiteral("-c"), QStringLiteral("echo bye; exit 3")};
+#endif
+            request.environment = QProcessEnvironment::systemEnvironment().toStringList();
+            request.workingDirectory = m_root;
+            const std::unique_ptr<TerminalProcess> process = TerminalProcess::start(request);
+            QSignalSpy finished(process.get(), &TerminalProcess::finished);
+            // The shell exits and its exit poll comes due while nothing runs.
+            QThread::msleep(400 + 60 * attempt);
+            QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 10000);
+            QCOMPARE(finished.first().at(0).toInt(), 3);
+            QCOMPARE(finished.first().at(1).toInt(), 0);
+        }
+    }
+
+    void terminalResizesReconnectsInterruptsAndExits()
+    {
+        IdeServer server;
+        QVERIFY(server.start(m_databasePath, m_distribution));
+        const quint16 port = server.port();
+        const QByteArray origin = "http://127.0.0.1:" + QByteArray::number(port);
+        const QByteArray target = "/api/terminals/socket?sessionId=transport&collectionId=" + m_collectionId.toUtf8()
+            + "&libraryId=" + m_libraryId.toUtf8() + "&cols=100&rows=30";
+        QByteArray first;
+        QByteArray second;
+        std::atomic_bool done = false;
+
+        std::thread client([&]() {
+            {
+                TestWebSocket socket;
+                if (socket.open(port, target, origin)) {
+                    first += socket.until([](const QByteArray &all) { return all.contains("\"ready\""); });
+                    socket.send(R"({"type":"resize","cols":91,"rows":17})");
+                    socket.send(typed(QString::fromLatin1(sizeAndMarker)));
+                    first += socket.until([](const QByteArray &all) { return all.contains("marker-42"); });
+                }
+            } // the page closes; the shell keeps running
+
+            TestWebSocket socket;
+            if (socket.open(port, target, origin)) {
+                // Reconnecting replays the scrollback.
+                second += socket.until([](const QByteArray &all) { return all.contains("marker-42"); });
+                // Ctrl+C stops a running command and the shell carries on.
+                socket.send(typed(QString::fromLatin1(longCommand)));
+                second += socket.until([](const QByteArray &all) { return all.contains("30"); });
+                QThread::msleep(300);
+                socket.send(R"({"type":"input","data":"\u0003"})");
+                // Type the next line once the prompt is back, as a person
+                // does: Windows drops console input typed during Ctrl+C.
+                second += socket.until(promptShown);
+                socket.send(typed(QString::fromLatin1(afterInterrupt)));
+                second += socket.until([](const QByteArray &all) { return all.contains("after-2"); });
+                socket.send(typed(QStringLiteral("exit 3")));
+                second += socket.until([](const QByteArray &all) { return all.contains("\"exit\""); });
+            }
+
+            done = true;
+        });
+
+        QTRY_VERIFY_WITH_TIMEOUT(done, 30000);
+        client.join();
+
+        QVERIFY2(first.contains("17 91"), first.constData());
+        QVERIFY2(second.contains("marker-42"), second.constData());
+        QVERIFY2(second.contains("after-2"), second.constData());
+        QVERIFY2(second.contains("\"exitCode\":3"), second.constData());
+    }
+
+    void findsALanguageServerOnPathInAFolderWithSpaces()
+    {
+        QCOMPARE(LanguageServers::resolveExecutable(markdownWith({QStringLiteral("marksman")}), {}), m_marksman);
+    }
+
+    void aMissingToolIsReportedNotGuessed()
+    {
+        QCOMPARE(LanguageServers::resolveExecutable(markdownWith({QStringLiteral("archivist-no-such-tool")}), {}), QString());
+        QCOMPARE(LanguageServers::resolveExecutable(markdownWith({m_toolBin + QStringLiteral("/archivist-no-such-tool")}), {}), QString());
+    }
+
+    void explicitPathsWorkWithAndWithoutTheExtension()
+    {
+        QCOMPARE(LanguageServers::resolveExecutable(markdownWith({m_marksman}), {}), m_marksman);
+        QCOMPARE(LanguageServers::resolveExecutable(markdownWith({QDir::toNativeSeparators(m_marksman)}), {}), m_marksman);
+#ifdef Q_OS_WIN
+        // Like a command prompt: C:\tools\marksman finds marksman.exe.
+        QCOMPARE(LanguageServers::resolveExecutable(markdownWith({m_toolBin + QStringLiteral("/marksman")}), {}), m_marksman);
+#endif
+    }
+
+    // npm installs a shell script and, on Windows, a .cmd next to it. The
+    // workspace's own node_modules/.bin wins over PATH.
+    void prefersTheWorkspaceNpmShim()
+    {
+        const QString workspace = m_directory.filePath(QStringLiteral("work space \u00e9"));
+        const QString shims = workspace + QStringLiteral("/node_modules/.bin");
+        QVERIFY(QDir().mkpath(shims));
+        QVERIFY(writeScript(shims + QStringLiteral("/marksman"), "#!/bin/sh\nexec cat\n"));
+#ifdef Q_OS_WIN
+        QVERIFY(writeScript(shims + QStringLiteral("/marksman.cmd"), "@echo off\r\n"));
+        const QString expected = shims + QStringLiteral("/marksman.cmd");
+#else
+        const QString expected = shims + QStringLiteral("/marksman");
+#endif
+        QCOMPARE(LanguageServers::resolveExecutable(markdownWith({QStringLiteral("marksman")}), workspace), expected);
+        QCOMPARE(LanguageServers::resolveExecutable(markdownWith({QStringLiteral("marksman")}), {}), m_marksman);
+    }
+
+    void startingAMissingServerSaysItIsNotInstalled()
+    {
+        QString missing;
+        for (const LanguageServers::Definition &definition : LanguageServers::definitions()) {
+            if (LanguageServers::resolveExecutable(definition, m_root).isEmpty()) {
+                missing = definition.id;
+                break;
+            }
+        }
+        if (missing.isEmpty()) {
+            QSKIP("Every language server is installed on this machine.");
+        }
+
+        IdeServer server;
+        QVERIFY(server.start(m_databasePath, m_distribution));
+        const quint16 port = server.port();
+        HttpReply created;
+        std::atomic_bool done = false;
+        std::thread client([&]() {
+            created = request(
+                port,
+                "POST",
+                "/api/language-support/sessions",
+                QJsonDocument(QJsonObject{{QStringLiteral("libraryId"), m_libraryId}, {QStringLiteral("serverId"), missing}}).toJson(QJsonDocument::Compact),
+                {"Origin: http://127.0.0.1:" + QByteArray::number(port)}
+            );
+            done = true;
+        });
+        QTRY_VERIFY_WITH_TIMEOUT(done, 30000);
+        client.join();
+        QCOMPARE(created.status, 409);
+        QVERIFY2(created.body.contains("is not installed"), created.body.constData());
     }
 
     void bridgesALanguageServer()

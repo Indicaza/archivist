@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Builds Archivist and launches it in the background, logging to
-# backend/data/runtime/logs/frontend.log. --follow streams the log and stops
+# runtime/logs/frontend.log (see scripts/runtime-paths.sh). --follow streams the log and stops
 # the app on Ctrl+C.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-RUNTIME_DIR="$ROOT/backend/data/runtime"
-LOG_DIR="$RUNTIME_DIR/logs"
+# shellcheck source=scripts/runtime-paths.sh
+source "$ROOT/scripts/runtime-paths.sh"
 FRONTEND_PID_FILE="$RUNTIME_DIR/qt-dev-frontend.pid"
 FRONTEND_LOG="$LOG_DIR/frontend.log"
 BUILD_DIR="$ROOT/build/frontend-debug"

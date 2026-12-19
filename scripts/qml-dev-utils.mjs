@@ -1,4 +1,5 @@
 import path from "node:path";
+import { appExecutableCandidates } from "./app-launcher.mjs";
 
 export function isQmlRuntimeFile(name) {
   if (typeof name !== "string" || !name.length) return false;
@@ -9,10 +10,7 @@ export function sourceQmlDirectory(root) {
   return path.join(root, "frontend", "qml");
 }
 
+// The debug app on macOS (bundle), Linux and Windows; see app-launcher.mjs.
 export function qtBinaryCandidates(root) {
-  const build = path.join(root, "build", "frontend-debug");
-  return [
-    path.join(build, "archivist-qt.app", "Contents", "MacOS", "archivist-qt"),
-    path.join(build, "archivist-qt"),
-  ];
+  return appExecutableCandidates(root);
 }

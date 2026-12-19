@@ -11,9 +11,10 @@ const policyPath = path.join(
   root,
   "frontend/qml/App/Workbench/Workspace/ChatViewportPolicy.js",
 );
-const workspacePath = path.join(
+// The transcript and its scrolling rules live in ChatSurface; the dock hosts it.
+const chatSurfacePath = path.join(
   root,
-  "frontend/qml/App/Workbench/Workspace/Workspace.qml",
+  "frontend/qml/App/Workbench/Workspace/ChatSurface/ChatSurface.qml",
 );
 const messagePath = path.join(
   root,
@@ -316,7 +317,7 @@ assert.equal(
   "Dragging, wheel movement, or flicking must not start a history prepend.",
 );
 
-const workspace = read(workspacePath);
+const workspace = read(chatSurfacePath);
 const message = read(messagePath);
 const activityRow = read(activityRowPath);
 const cmake = read(cmakePath);
@@ -325,7 +326,27 @@ const runtimeTraceHeader = read(runtimeTraceHeaderPath);
 const runtimeTraceSource = read(runtimeTraceSourcePath);
 const diagnoseChatViewport = read(diagnoseChatViewportPath);
 
-assert.match(workspace, /import "ChatViewportPolicy\.js" as ChatViewportPolicy/);
+assert.match(workspace, /import "\.\.\/ChatViewportPolicy\.js" as ChatViewportPolicy/);
+assert.match(cmake, /qml\/App\/Workbench\/Workspace\/ChatSurface\/ChatSurface\.qml/);
+const dockWorkspace = read(
+  path.join(root, "frontend/qml/App/Workbench/Dock/DockWorkspace.qml"),
+);
+assert.match(
+  dockWorkspace,
+  /ChatSurface \{\s*id:\s*chatSurface[\s\S]*objectName:\s*"workspace\.chatSurface"[\s\S]*paintBackground:\s*true/,
+  "The docking workspace must place ChatSurface itself as the live chat view.",
+);
+assert.doesNotMatch(
+  dockWorkspace,
+  /^\s*Workspace \{/m,
+  "The docking workspace must not host the full-window Workspace for chat.",
+);
+assert.equal(
+  fs.existsSync(path.join(root, "frontend/qml/App/Workbench/Workspace/Workspace.qml")),
+  false,
+  "The full-window Workspace was retired in M1 8f; the docked chat path is ChatSurface.",
+);
+assert.doesNotMatch(main, /ARCHIVIST_LEGACY_WORKSPACE/, "The legacy workspace flag was retired.");
 assert.doesNotMatch(
   workspace,
   /Diagnostics\/RuntimeTrace\.js/,
@@ -475,8 +496,13 @@ assert.match(
 );
 assert.match(
   main,
-  /qmlRegisterSingletonInstance\([\s\S]*"RuntimeTrace"[\s\S]*&runtimeTraceStore/,
+  /registerQmlService\(&runtimeTraceStore\)/,
   "The native runtime trace service must be registered for QML before the app loads.",
+);
+assert.match(
+  read(path.join(root, "frontend/src/App/Services/qml_services.cpp")),
+  /singleton<RuntimeTraceStore>\("RuntimeTrace"\)/,
+  "QML reads the trace service as RuntimeTrace.",
 );
 assert.match(
   workspace,

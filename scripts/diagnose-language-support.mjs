@@ -5,28 +5,32 @@ import path from "node:path";
 import process from "node:process";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { findIdeInstance } from "./ide-instance.mjs";
+import { logsDirectory } from "./runtime-paths.mjs";
 
 const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = path.resolve(scriptDirectory, "..");
-const backendLog = path.join(
-  repositoryRoot,
-  "backend/data/runtime/logs/backend.log",
-);
-const frontendLog = path.join(
-  repositoryRoot,
-  "backend/data/runtime/logs/frontend.log",
-);
+// This checkout's app log (ARCHIVIST_RUNTIME_DIR and ARCHIVIST_PROFILE_DIR
+// move it, as they do for the launcher).
+const frontendLog = path.join(logsDirectory(repositoryRoot), "frontend.log");
 
 function parsedArguments() {
   const args = process.argv.slice(2);
   let lines = 500;
   let full = false;
+  let port = null;
 
   for (let index = 0; index < args.length; index += 1) {
     const value = args[index];
 
     if (value === "--full") {
       full = true;
+      continue;
+    }
+
+    if (value === "--port") {
+      port = args[index + 1] ?? "";
+      index += 1;
       continue;
     }
 
@@ -39,7 +43,7 @@ function parsedArguments() {
     }
   }
 
-  return { lines, full };
+  return { lines, full, port };
 }
 
 function section(title) {
@@ -127,8 +131,11 @@ function listFiles(rootPath, maximumDepth = 4) {
 }
 
 async function fetchJson(pathValue) {
-  const port = Number(process.env.PORT || 3333);
-  const url = `http://127.0.0.1:${port}${pathValue}`;
+  // The native IDE host serves these routes; ideInstance says where it is.
+  if (!ideInstance.ok) {
+    return { ok: false, skipped: "No IDE host found (see the IDE host section)." };
+  }
+  const url = `${ideInstance.url}${pathValue}`;
 
   try {
     const response = await fetch(url, {
@@ -168,6 +175,10 @@ function printJson(value) {
 }
 
 const options = parsedArguments();
+const ideInstance = await findIdeInstance({
+  root: repositoryRoot,
+  port: options.port,
+});
 
 section("Generated");
 process.stdout.write(`${new Date().toISOString()}\n`);
@@ -183,6 +194,18 @@ printCommand(
   process.platform === "win32" ? "npm.cmd" : "npm",
   ["--version"],
 );
+
+section("IDE host");
+if (ideInstance.ok) {
+  process.stdout.write(
+    `${ideInstance.url} (pid ${ideInstance.pid ?? "unknown"}, found by ${ideInstance.source})\n`,
+  );
+} else {
+  process.stdout.write(`${ideInstance.error}\n`);
+}
+for (const note of ideInstance.notes) {
+  process.stdout.write(`- ${note}\n`);
+}
 
 section("Language tool doctor");
 printCommand(process.execPath, [
@@ -214,8 +237,7 @@ process.stdout.write(
 );
 
 for (const [title, filePath] of [
-  ["Backend language log", backendLog],
-  ["Frontend language log", frontendLog],
+  ["App language log", frontendLog],
 ]) {
   section(title);
   const tail = readTail(filePath, options.lines);
@@ -231,6 +253,6 @@ for (const [title, filePath] of [
 section("Reproduction note");
 process.stdout.write(
   "Open the failing file, wait two seconds, then rerun this command.\n"
-  + "Client events are fetched directly from the backend and do not depend on QWebEngine console logs.\n"
-  + "Use --full for unfiltered log tails or --lines 1500 for a larger window.\n",
+  + "Client events come from the app's IDE host and do not depend on QWebEngine console logs.\n"
+  + "Use --full for unfiltered log tails, --lines 1500 for a larger window, or --port N for a host this checkout did not start.\n",
 );

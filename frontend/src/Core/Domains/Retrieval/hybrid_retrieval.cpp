@@ -2,7 +2,7 @@
 
 #include "embedding_index.h"
 
-#include "Core/Domains/AI/library_retrieval.h"
+#include "Core/Domains/Retrieval/library_retrieval.h"
 #include "Core/Domains/Observatory/live_events.h"
 #include "Core/Support/core_values.h"
 

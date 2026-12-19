@@ -11,8 +11,11 @@ import Archivist.Services 1.0
 //   stateMs     the step's expected UI state was first seen (polled ~1 ms)
 //   settledMs   the last frame the window swapped before rendering went
 //               quiet (settleQuietMs without a frame); null if no frame
+//               or if the step says "settle": false
 // plus the frames swapped in between (count, longest interval). The step's
 // method is recorded so input-driven steps are never confused with calls.
+// When rendering never goes quiet, the step also lists the QML animations
+// still running (runningAnimations), which is what keeps the window drawing.
 //
 // While a step runs, UiLab tags every operation the app reports (LiveEvents
 // spans and markers) and every event-loop stall with the step's index; the
@@ -20,13 +23,19 @@ import Archivist.Services 1.0
 Item {
     id: root
 
-    readonly property int driverVersion: 2
+    readonly property int driverVersion: 3
     property var window: null
     property var shell: null
     property var scenario: UiLab ? UiLab.scenario : ({})
     property var plan: []
     property int cursor: 0
     property var keys: ({})
+    // Chat positions a step remembered by name (rememberChatPosition).
+    property var marks: ({})
+    // Where each opened view was docked (rememberLayout).
+    property var layoutMark: null
+    // Where a pressTab drag left the pointer.
+    property point pointer: Qt.point(0, 0)
     property var actions: []
     property var report: ({})
     property double runStart: 0
@@ -118,6 +127,21 @@ Item {
             && UiLab.lastFrameMs() >= 0
     }
 
+    // Which part of ready() is still missing, for the timeout message.
+    function notReadyReason() {
+        var ws = workspace()
+        var missing = []
+        if (!window || !window.visible)
+            missing.push("window not visible")
+        if (!ws || typeof ws.minimizeView !== "function")
+            missing.push("workspace not loaded")
+        if (String(Docking.primarySurfaceId || "").length === 0)
+            missing.push("no primary surface")
+        if (UiLab.lastFrameMs() < 0)
+            missing.push("no frame drawn")
+        return missing.join(", ")
+    }
+
     // The id of a seeded fixture chat ("big" -> its chat id), or "".
     function seededChat(key) {
         var chats = UiLab.seedStatus().chats || ({})
@@ -173,6 +197,12 @@ Item {
         return { item: item }
     }
 
+    // The chat transcript, when it is shown (either workspace mode).
+    function transcript() {
+        var found = findShown("workspace.transcript")
+        return found.item || null
+    }
+
     // Performs a step. Returns { ok, method, error }.
     function dispatch(step) {
         var ws = workspace()
@@ -212,9 +242,62 @@ Item {
             return { ok: true, method: "store-call" }
         case "seedChats":
             // Deterministic fixture chats in the test profile's database.
-            return UiLab.seedChats({ seed: Number(step.seed || 1), chats: step.chats || [], files: Number(step.files || 0) })
+            return UiLab.seedChats({ seed: Number(step.seed || 1), chats: step.chats || [], files: Number(step.files || 0), collection: String(step.collection || "") })
                 ? { ok: true, method: "fixture" }
                 : { ok: false, method: "fixture", error: String(UiLab.seedStatus().error || "seeding refused") }
+        case "refreshLibraries":
+            LibraryStore.refresh()
+            return { ok: true, method: "store-call" }
+        case "previewSeededFile": {
+            // What picking a file in the side panel does.
+            var seededLibrary = String(UiLab.seedStatus().libraryId || "")
+            if (!seededLibrary) {
+                return { ok: false, method: "store-call", error: "no seeded Library" }
+            }
+            LibraryStore.previewFilePathFromLibrary(seededLibrary, String(step.path))
+            return { ok: true, method: "store-call" }
+        }
+        case "pressTab": {
+            // Presses a view's tab and drags it `dx`, `dy` without letting go.
+            var tab = UiLab.findShownItem("dock.tab", "viewId", viewId(step.key))
+            if (!tab) {
+                return { ok: false, method: "input", error: "no shown tab for " + step.key }
+            }
+            var start = sceneCenter(tab)
+            var steps = Math.max(1, Number(step.moves || 8))
+            UiLab.mouse("press", start.x, start.y)
+            for (var m = 1; m <= steps; m += 1) {
+                UiLab.mouse("move", start.x + Number(step.dx || 0) * m / steps, start.y + Number(step.dy || 0) * m / steps)
+            }
+            pointer = Qt.point(start.x + Number(step.dx || 0), start.y + Number(step.dy || 0))
+            return { ok: true, method: "input" }
+        }
+        case "cancelDrag":
+            // What Escape does during a drag (DockWorkspace's Escape
+            // shortcut), then the button is let go where the pointer is.
+            ws.cancelDrag()
+            UiLab.mouse("release", pointer.x, pointer.y)
+            return { ok: true, method: "ui-function" }
+        case "rememberLayout": {
+            var anchors = {}
+            for (var lk in keys) {
+                anchors[lk] = String(Docking.view(keys[lk]).anchorId || "")
+            }
+            layoutMark = { layoutId: String(Docking.currentLayoutId), anchors: anchors }
+            return { ok: true, method: "none" }
+        }
+        case "refreshCollections":
+            CollectionStore.refresh()
+            return { ok: true, method: "store-call" }
+        case "selectSeededCollection": {
+            // What picking the seeded Collection in the side panel does.
+            var collectionId = String(UiLab.seedStatus().collectionId || "")
+            if (!collectionId) {
+                return { ok: false, method: "store-call", error: "no seeded Collection" }
+            }
+            CollectionStore.selectCollection(collectionId)
+            return { ok: true, method: "store-call" }
+        }
         case "refreshChats":
             ChatStore.refresh()
             return { ok: true, method: "store-call" }
@@ -273,6 +356,28 @@ Item {
             // What the Stop button does.
             ChatStore.cancelActiveRun()
             return { ok: true, method: "store-call" }
+        case "scrollChat": {
+            // Moves the transcript toward older messages by `pixels`, as a
+            // scroll gesture leaves it. A direct contentY write: synthetic
+            // wheel bursts are turned into flicks whose distance depends on
+            // timing, so they can't give a repeatable position.
+            var list = findShown("workspace.transcript")
+            if (!list.item) {
+                return { ok: false, method: "ui-function", error: list.error }
+            }
+            var flick = list.item
+            var top = flick.originY - flick.topMargin
+            flick.contentY = Math.max(top, flick.contentY - Number(step.pixels || 120))
+            return { ok: true, method: "ui-function" }
+        }
+        case "rememberChatPosition": {
+            var shown = transcript()
+            if (!shown) {
+                return { ok: false, method: "none", error: "the transcript is not shown" }
+            }
+            marks[String(step.name)] = { fromEnd: shown.distanceFromEnd, contentY: shown.contentY }
+            return { ok: true, method: "none" }
+        }
         case "noop":
             return { ok: true, method: "none" }
         default:
@@ -338,6 +443,91 @@ Item {
                     && String(last.status) === String(want.status || "complete")
                 break
             }
+            case "libraryListed": {
+                var seededLib = String(UiLab.seedStatus().libraryId || "")
+                ok = seededLib.length > 0 && LibraryStore.libraries.some(function(library) {
+                    return String(library.id) === seededLib
+                }) === (want === true)
+                break
+            }
+            case "filePreviewShown": {
+                // A shown preview of this Library-relative path, loaded.
+                var preview = UiLab.findShownItem("workspace.filePreview")
+                ok = preview !== null && !preview.loading
+                    && String((preview.file || {}).relativePath || "") === String(want.path)
+                    && String(preview.errorMessage || "").length === 0
+                break
+            }
+            case "dragActive":
+                ok = Docking.dragActive === (want === true)
+                break
+            case "layoutUnchanged": {
+                ok = layoutMark !== null && String(Docking.currentLayoutId) === layoutMark.layoutId
+                for (var ak in (layoutMark ? layoutMark.anchors : {})) {
+                    ok = ok && String(Docking.view(keys[ak]).anchorId || "") === layoutMark.anchors[ak]
+                }
+                break
+            }
+            case "collectionListed": {
+                var seededCollection = String(UiLab.seedStatus().collectionId || "")
+                var collections = CollectionStore.collections || []
+                var listedNow = false
+                for (var ci = 0; ci < collections.length; ci += 1) {
+                    listedNow = listedNow || String(collections[ci].id) === seededCollection
+                }
+                ok = seededCollection.length > 0 && listedNow === (want === true)
+                break
+            }
+            case "collectionSelected":
+                ok = (String(CollectionStore.selectedCollectionId || "").length > 0
+                    && String(CollectionStore.selectedCollectionId) === String(UiLab.seedStatus().collectionId || "")) === (want === true)
+                break
+            case "workspaceMode":
+                // Only the docking workspace remains (M1 8f retired the other).
+                ok = String(want) === "dock"
+                break
+            case "chatSurfaceShown": {
+                var surface = UiLab.findItem("workspace.chatSurface")
+                var visibleNow = surface !== null && surface.visible && surface.width > 1 && surface.height > 1
+                ok = visibleNow === (want === true)
+                break
+            }
+            case "shown": {
+                // { objectName: true | false } for items that must (not) show.
+                for (var objectName in want) {
+                    var named = UiLab.findItem(String(objectName))
+                    var isShown = named !== null && named.visible && named.width > 0 && named.height > 0
+                    ok = ok && isShown === (want[objectName] === true)
+                }
+                break
+            }
+            case "chatAtEnd": {
+                // At the newest message, as the jump button judges it.
+                var atEndList = transcript()
+                ok = atEndList !== null && atEndList.nearEnd === (want === true)
+                break
+            }
+            case "chatAwayFromEnd": {
+                var awayList = transcript()
+                ok = awayList !== null && awayList.distanceFromEnd >= Number(want.min || 1)
+                break
+            }
+            case "chatPositionNear": {
+                // Back where a step remembered it, within `tolerance` pixels,
+                // measured from the end (default) or, while a reply grows
+                // below, from the top ("from": "top").
+                var nearList = transcript()
+                var mark = marks[String(want.name)]
+                var fromTop = String(want.from || "end") === "top"
+                ok = nearList !== null && mark !== undefined
+                    && Math.abs((fromTop ? nearList.contentY : nearList.distanceFromEnd)
+                                - (fromTop ? mark.contentY : mark.fromEnd)) <= Number(want.tolerance || 8)
+                break
+            }
+            case "profileFile":
+                // A file a harness outside the app creates in the profile.
+                ok = UiLab.profileFileExists(String(want))
+                break
             case "seeded":
                 var seed = UiLab.seedStatus()
                 if (seed.state === "failed") {
@@ -367,6 +557,13 @@ Item {
                 return "unknown expectation " + name
             }
             if (!ok) {
+                // Where the transcript is, for chat expectations.
+                if (name.indexOf("chat") === 0 && name !== "chatShown" && name !== "chatsListed") {
+                    var list = transcript()
+                    return list
+                        ? name + " (" + Math.round(list.distanceFromEnd) + " px from the end, " + list.count + " rows)"
+                        : name + " (transcript not shown)"
+                }
                 return name
             }
         }
@@ -413,7 +610,13 @@ Item {
         var now = UiLab.nowMs()
         if (missing === "") {
             current.stateAt = now
-            stage = "settle"
+            // "settle": false ends the step at its state: a reply that is
+            // still streaming never lets the window go quiet, and the next
+            // step (Stop) has to land while it streams.
+            if (plan[cursor].step.settle === false)
+                completeAction(null, false)
+            else
+                stage = "settle"
         } else if (now - current.t0 > actionTimeoutMs) {
             current.ok = false
             current.timedOut = true
@@ -457,6 +660,10 @@ Item {
             settleTimedOut: settleTimedOut,
             frames: UiLab.frames(current.t0, end)
         }
+        // What kept the window drawing.
+        if (settleTimedOut) {
+            record.runningAnimations = UiLab.runningAnimations()
+        }
         var list = actions
         list.push(record)
         actions = list
@@ -490,7 +697,7 @@ Item {
                 }
                 stage = "next"
             } else if (now - runStart > readyTimeoutMs) {
-                finishRun("timeout", "the app was not ready after " + readyTimeoutMs + " ms")
+                finishRun("timeout", "the app was not ready after " + readyTimeoutMs + " ms (" + notReadyReason() + ")")
             }
             break
         case "next":

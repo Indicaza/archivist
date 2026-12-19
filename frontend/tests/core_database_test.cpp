@@ -3,6 +3,10 @@
 #include "Core/Domains/Observatory/live_events.h"
 #include "Core/Domains/Observatory/live_session.h"
 
+#include <QCryptographicHash>
+#include <sqlite3.h>
+#include <QDir>
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -11,6 +15,105 @@
 #include <QTemporaryDir>
 #include <QThread>
 #include <QtTest>
+
+
+namespace {
+QString migrationResources()
+{
+    return QString::fromLatin1(CoreDatabase::migrationResourceDirectory);
+}
+
+QJsonObject readJson(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    return QJsonDocument::fromJson(file.readAll()).object();
+}
+
+// The bundled migrations up to and including `version`, copied to `target`
+// with a trimmed manifest, so a database can stop at an older schema.
+bool copyMigrationsUpTo(int version, const QString &target)
+{
+    const QDir source(migrationResources());
+    QJsonObject manifest = readJson(source.filePath(QStringLiteral("migrations.json")));
+    QJsonArray kept;
+    for (const QJsonValue &value : manifest.value(QStringLiteral("migrations")).toArray()) {
+        const QJsonObject entry = value.toObject();
+        if (entry.value(QStringLiteral("version")).toInt() > version) {
+            continue;
+        }
+        const QString file = entry.value(QStringLiteral("file")).toString();
+        const QString copy = QDir(target).filePath(file);
+        // Copies of resources are read-only; on Windows that also stops a
+        // test from deleting one.
+        if (!QFile::copy(source.filePath(file), copy)
+            || !QFile::setPermissions(copy, QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
+            return false;
+        }
+        kept.append(entry);
+    }
+    manifest.insert(QStringLiteral("migrations"), kept);
+    manifest.insert(QStringLiteral("latestVersion"), version);
+    QFile out(QDir(target).filePath(QStringLiteral("migrations.json")));
+    return out.open(QIODevice::WriteOnly) && out.write(QJsonDocument(manifest).toJson()) > 0;
+}
+
+// Every table, index, trigger and view with its SQL, in a stable order.
+QStringList schemaOf(CoreDatabase &database)
+{
+    QStringList schema;
+    const auto rows = database.prepare(QStringLiteral(
+        "SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name"
+    )).all();
+    for (const QVariantMap &row : rows) {
+        schema.append(QStringLiteral("%1 %2 on %3: %4").arg(
+            row.value(QStringLiteral("type")).toString(),
+            row.value(QStringLiteral("name")).toString(),
+            row.value(QStringLiteral("tbl_name")).toString(),
+            row.value(QStringLiteral("sql")).toString()
+        ));
+    }
+    return schema;
+}
+
+int countOf(CoreDatabase &database, const QString &sql)
+{
+    return database.prepare(sql).scalar().toInt();
+}
+
+// A copy of the bundled migrations in `target` whose manifest `edit` may
+// change; the fixtures for every way a migration set can be broken (M1 6b).
+template<typename Edit>
+bool brokenMigrations(const QString &target, Edit edit)
+{
+    if (!QDir().mkpath(target) || !copyMigrationsUpTo(CoreDatabase::latestBundledVersion(), target)) {
+        return false;
+    }
+    QFile file(QDir(target).filePath(QStringLiteral("migrations.json")));
+    if (!file.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    QByteArray manifest = file.readAll();
+    file.close();
+    edit(manifest);
+    return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(manifest) >= 0;
+}
+
+QByteArray fileHash(const QString &path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly)
+        ? QCryptographicHash::hash(file.readAll(), QCryptographicHash::Sha256)
+        : QByteArray();
+}
+
+QJsonObject manifestObject(const QByteArray &bytes)
+{
+    return QJsonDocument::fromJson(bytes).object();
+}
+}
 
 class CoreDatabaseTest final : public QObject
 {
@@ -116,6 +219,387 @@ private slots:
             QStringLiteral("wal")
         );
         QCOMPARE(database.prepare(QStringLiteral("PRAGMA foreign_keys")).scalar().toInt(), 1);
+    }
+
+    // M1 6a: a shipped migration never changes. The bytes, versions and
+    // foreign-key flags are frozen in tests/fixtures/migrations-baseline.json;
+    // a new version is added there in the same change, and none may be
+    // edited or dropped.
+    void shippedMigrationsMatchTheFrozenBaseline()
+    {
+        const QJsonObject baseline = readJson(QStringLiteral(ARCHIVIST_TEST_FIXTURES "/migrations-baseline.json"));
+        const QJsonArray frozen = baseline.value(QStringLiteral("migrations")).toArray();
+        QVERIFY(frozen.size() >= 24);
+
+        const QDir source(migrationResources());
+        const QJsonObject manifest = readJson(source.filePath(QStringLiteral("migrations.json")));
+        const QJsonArray bundled = manifest.value(QStringLiteral("migrations")).toArray();
+        // A new migration joins the baseline in the same change.
+        QCOMPARE(bundled.size(), frozen.size());
+        QCOMPARE(manifest.value(QStringLiteral("latestVersion")).toInt(), CoreDatabase::latestBundledVersion());
+
+        for (qsizetype index = 0; index < frozen.size(); ++index) {
+            const QJsonObject expected = frozen.at(index).toObject();
+            const QJsonObject actual = bundled.at(index).toObject();
+            const QByteArray label = expected.value(QStringLiteral("file")).toString().toUtf8();
+            QVERIFY2(actual.value(QStringLiteral("version")) == expected.value(QStringLiteral("version")), label);
+            QVERIFY2(actual.value(QStringLiteral("file")) == expected.value(QStringLiteral("file")), label);
+            QVERIFY2(actual.value(QStringLiteral("foreignKeysDisabled")) == expected.value(QStringLiteral("foreignKeysDisabled")), label);
+            QVERIFY2(actual.value(QStringLiteral("checkForeignKeys")) == expected.value(QStringLiteral("checkForeignKeys")), label);
+
+            QFile file(source.filePath(expected.value(QStringLiteral("file")).toString()));
+            QVERIFY2(file.open(QIODevice::ReadOnly), label);
+            const QByteArray bytes = file.readAll();
+            QVERIFY2(!bytes.contains('\r'), label + " has CR line endings");
+            QCOMPARE(bytes.size(), expected.value(QStringLiteral("bytes")).toInteger());
+            QCOMPARE(
+                QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex()),
+                expected.value(QStringLiteral("sha256")).toString()
+            );
+        }
+    }
+
+    // M1 6a: a populated v23 database (tests/fixtures/database-v23.sql)
+    // upgrades to the latest schema, ends up with exactly the schema a fresh
+    // database gets, passes SQLite's integrity and foreign-key checks, and
+    // keeps every record, relationship and search index entry.
+    void aPopulatedV23DatabaseUpgradesToTheFreshSchema()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString v23 = directory.filePath(QStringLiteral("migrations-v23"));
+        QVERIFY(QDir().mkpath(v23));
+        QVERIFY(copyMigrationsUpTo(23, v23));
+
+        CoreDatabase fresh;
+        fresh.open(directory.filePath(QStringLiteral("fresh.db")));
+        fresh.runMigrations();
+
+        CoreDatabase upgraded;
+        upgraded.open(directory.filePath(QStringLiteral("upgraded.db")));
+        QCOMPARE(upgraded.runMigrations(v23), 23);
+        QCOMPARE(upgraded.userVersion(), 23);
+
+        QFile fixture(QStringLiteral(ARCHIVIST_TEST_FIXTURES "/database-v23.sql"));
+        QVERIFY(fixture.open(QIODevice::ReadOnly));
+        upgraded.exec(QString::fromUtf8(fixture.readAll()));
+
+        const QStringList tables = {
+            "libraries", "library_worktrees", "library_scans", "library_files", "library_documents",
+            "library_chunks", "collections", "collection_items", "collection_agents", "chats",
+            "chat_agents", "chat_file_attachments", "messages", "context_runs", "ai_runs",
+            "ai_run_events", "ai_tool_executions", "ai_edit_proposals", "ai_edit_operations",
+            "workspace_change_events", "knowledge_pages", "knowledge_claims", "knowledge_citations",
+            "knowledge_jobs", "knowledge_revisions", "semantic_library_settings", "agents",
+        };
+        QHash<QString, int> before;
+        for (const QString &table : tables) {
+            before.insert(table, countOf(upgraded, QStringLiteral("SELECT count(*) FROM ") + table));
+            QVERIFY2(before.value(table) > 0, qPrintable(table));
+        }
+
+        QCOMPARE(upgraded.runMigrations(), CoreDatabase::latestBundledVersion() - 23);
+        QCOMPARE(upgraded.userVersion(), fresh.userVersion());
+        QCOMPARE(schemaOf(upgraded), schemaOf(fresh));
+
+        QCOMPARE(upgraded.prepare(QStringLiteral("PRAGMA integrity_check")).scalar().toString(), QStringLiteral("ok"));
+        QVERIFY(upgraded.prepare(QStringLiteral("PRAGMA foreign_key_check")).all().isEmpty());
+        QCOMPARE(upgraded.prepare(QStringLiteral("PRAGMA foreign_keys")).scalar().toInt(), 1);
+
+        for (const QString &table : tables) {
+            QCOMPARE(countOf(upgraded, QStringLiteral("SELECT count(*) FROM ") + table), before.value(table));
+        }
+
+        // Relationships still resolve end to end.
+        QCOMPARE(countOf(upgraded, QStringLiteral(
+            "SELECT count(*) FROM ai_edit_operations o "
+            "JOIN ai_edit_proposals p ON p.id = o.proposal_id "
+            "JOIN ai_runs r ON r.id = p.run_id "
+            "JOIN messages m ON m.id = r.assistant_message_id "
+            "JOIN chats c ON c.id = m.chat_id "
+            "JOIN libraries l ON l.id = c.library_id "
+            "WHERE l.root_path = '/fixture/library'"
+        )), 1);
+        QCOMPARE(countOf(upgraded, QStringLiteral(
+            "SELECT count(*) FROM knowledge_citations k "
+            "JOIN knowledge_claims c ON c.id = k.claim_id "
+            "JOIN library_chunks ch ON ch.id = k.chunk_id "
+            "JOIN library_files f ON f.id = ch.library_file_id"
+        )), 1);
+        QCOMPARE(upgraded.prepare(QStringLiteral(
+            "SELECT relative_path FROM library_files WHERE id = 'file-notes'"
+        )).scalar().toString(), QStringLiteral("notes/ünïcode notes.txt"));
+        QCOMPARE(upgraded.prepare(QStringLiteral(
+            "SELECT selected_chat_id FROM app_settings WHERE id = 1"
+        )).scalar().toString(), QStringLiteral("chat-1"));
+
+        // Search indexes kept their entries.
+        QCOMPARE(countOf(upgraded, QStringLiteral(
+            "SELECT count(*) FROM message_search WHERE message_search MATCH 'harbour'")), 2);
+        QCOMPARE(countOf(upgraded, QStringLiteral(
+            "SELECT count(*) FROM library_chunk_search WHERE library_chunk_search MATCH 'lighthouse'")), 1);
+        QCOMPARE(countOf(upgraded, QStringLiteral(
+            "SELECT count(*) FROM knowledge_search WHERE knowledge_search MATCH 'lighthouse'")), 2);
+
+        // v24's new columns take their defaults on existing rows.
+        QCOMPARE(upgraded.prepare(QStringLiteral(
+            "SELECT priority FROM knowledge_jobs WHERE id = 'job-1'")).scalar().toInt(), 0);
+        QVERIFY(upgraded.prepare(QStringLiteral(
+            "SELECT checked_at FROM knowledge_claims WHERE id = 'claim-1'")).scalar().isNull());
+    }
+
+    // M1 6b: every broken migration set is refused before a database is
+    // written, with a message that says what is wrong.
+    void brokenMigrationSetsAreRefusedBeforeWriting_data()
+    {
+        QTest::addColumn<QString>("breakage");
+        QTest::addColumn<QString>("message");
+        QTest::newRow("malformed JSON") << "malformed" << "is not a valid JSON object";
+        QTest::newRow("no migrations") << "empty" << "lists no migrations";
+        QTest::newRow("bad entry") << "bad-entry" << "needs a whole-number version";
+        QTest::newRow("duplicate version") << "duplicate" << "Migration version 3 is listed twice";
+        QTest::newRow("missing version") << "gap" << "Migration version 5 is missing";
+        QTest::newRow("latestVersion mismatch") << "latest" << "says latestVersion 99";
+        QTest::newRow("SQL file missing") << "no-sql" << "Migration 7 (0007.sql) cannot be read";
+    }
+
+    void brokenMigrationSetsAreRefusedBeforeWriting()
+    {
+        QFETCH(QString, breakage);
+        QFETCH(QString, message);
+
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString databasePath = directory.filePath(QStringLiteral("archivist.db"));
+        {
+            CoreDatabase database;
+            database.open(databasePath);
+            database.runMigrations();
+            database.exec(QStringLiteral("INSERT INTO libraries (id, name, root_path) VALUES ('keep', 'Keep', '/keep')"));
+        }
+        const QByteArray before = fileHash(databasePath);
+        QVERIFY(!before.isEmpty());
+
+        const QString broken = directory.filePath(QStringLiteral("broken"));
+        QVERIFY(brokenMigrations(broken, [&](QByteArray &manifest) {
+            QJsonObject object = manifestObject(manifest);
+            QJsonArray list = object.value(QStringLiteral("migrations")).toArray();
+            if (breakage == QLatin1String("malformed")) {
+                manifest.chop(manifest.size() / 2);
+                return;
+            }
+            if (breakage == QLatin1String("empty")) {
+                list = {};
+            } else if (breakage == QLatin1String("bad-entry")) {
+                QJsonObject entry = list.at(1).toObject();
+                entry.insert(QStringLiteral("version"), QStringLiteral("two"));
+                list.replace(1, entry);
+            } else if (breakage == QLatin1String("duplicate")) {
+                list.append(list.at(2));
+            } else if (breakage == QLatin1String("gap")) {
+                list.removeAt(4);
+            } else if (breakage == QLatin1String("latest")) {
+                object.insert(QStringLiteral("latestVersion"), 99);
+            } else if (breakage == QLatin1String("no-sql")) {
+                QVERIFY(QFile::remove(QDir(broken).filePath(QStringLiteral("0007.sql"))));
+            }
+            object.insert(QStringLiteral("migrations"), list);
+            manifest = QJsonDocument(object).toJson();
+        }));
+
+        auto expectRefused = [&](auto &&call) {
+            try {
+                call();
+            } catch (const CoreError &error) {
+                QVERIFY2(error.message().contains(message), qPrintable(error.message()));
+                return;
+            }
+            QFAIL("the broken migration set was accepted");
+        };
+
+        expectRefused([&]() { CoreDatabase::checkCompatibility(databasePath, broken); });
+        QCOMPARE(fileHash(databasePath), before);
+
+        // A brand-new database is refused too, before it is created.
+        const QString newPath = directory.filePath(QStringLiteral("new.db"));
+        expectRefused([&]() { CoreDatabase::checkCompatibility(newPath, broken); });
+        QVERIFY(!QFile::exists(newPath));
+
+        // runMigrations checks the manifest before its first statement.
+        {
+            CoreDatabase database;
+            database.open(databasePath);
+            expectRefused([&]() { database.runMigrations(broken); });
+            QCOMPARE(database.userVersion(), CoreDatabase::latestBundledVersion());
+            QCOMPARE(database.prepare(QStringLiteral("SELECT count(*) FROM libraries")).scalar().toInt(), 1);
+        }
+        QCOMPARE(fileHash(databasePath), before);
+    }
+
+    // M1 6b: a database from a newer Archivist is refused at startup and left
+    // byte for byte as it was, journal mode included.
+    void aNewerDatabaseIsRefusedAndLeftUntouched()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString databasePath = directory.filePath(QStringLiteral("archivist.db"));
+        const int future = CoreDatabase::latestBundledVersion() + 1;
+        {
+            sqlite3 *raw = nullptr;
+            QCOMPARE(sqlite3_open(databasePath.toUtf8().constData(), &raw), SQLITE_OK);
+            const QByteArray sql = QStringLiteral(
+                "PRAGMA journal_mode = DELETE; CREATE TABLE from_the_future (v TEXT); "
+                "INSERT INTO from_the_future VALUES ('keep'); PRAGMA user_version = %1;"
+            ).arg(future).toUtf8();
+            QCOMPARE(sqlite3_exec(raw, sql.constData(), nullptr, nullptr, nullptr), SQLITE_OK);
+            sqlite3_close(raw);
+        }
+        const QByteArray before = fileHash(databasePath);
+
+        CoreRuntime runtime;
+        QVERIFY(!runtime.start(databasePath));
+        QVERIFY2(runtime.errorMessage().contains(QStringLiteral("schema version %1").arg(future)), qPrintable(runtime.errorMessage()));
+        QVERIFY(runtime.errorMessage().contains(QStringLiteral("Nothing was changed")));
+        runtime.stop();
+
+        QCOMPARE(fileHash(databasePath), before);
+        QVERIFY(!QFile::exists(databasePath + QStringLiteral("-wal")));
+
+        // runMigrations refuses it too, if something opens it directly.
+        CoreDatabase database;
+        database.open(databasePath);
+        bool refused = false;
+        try {
+            database.runMigrations();
+        } catch (const CoreError &error) {
+            refused = error.message().contains(QStringLiteral("only knows versions up to"));
+        }
+        QVERIFY(refused);
+        QCOMPARE(database.userVersion(), future);
+    }
+
+    // M1 6b: when a migration fails, its transaction rolls back, the ones
+    // before it in the same run stay, and the error names the version the
+    // database is left at.
+    void aFailingMigrationRollsBackToTheLastGoodVersion()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const int latest = CoreDatabase::latestBundledVersion();
+        const QString broken = directory.filePath(QStringLiteral("broken"));
+        QVERIFY(brokenMigrations(broken, [&](QByteArray &manifest) {
+            QJsonObject object = manifestObject(manifest);
+            QJsonArray list = object.value(QStringLiteral("migrations")).toArray();
+            for (int extra = latest + 1; extra <= latest + 2; ++extra) {
+                list.append(QJsonObject{
+                    {QStringLiteral("version"), extra},
+                    {QStringLiteral("file"), QStringLiteral("%1.sql").arg(extra)},
+                    {QStringLiteral("foreignKeysDisabled"), false},
+                    {QStringLiteral("checkForeignKeys"), false},
+                });
+            }
+            object.insert(QStringLiteral("migrations"), list);
+            object.insert(QStringLiteral("latestVersion"), latest + 2);
+            manifest = QJsonDocument(object).toJson();
+        }));
+        auto writeSql = [&](int version, const QByteArray &sql) {
+            QFile file(QDir(broken).filePath(QStringLiteral("%1.sql").arg(version)));
+            return file.open(QIODevice::WriteOnly) && file.write(sql) == sql.size();
+        };
+        QVERIFY(writeSql(latest + 1, "CREATE TABLE next_good (v TEXT);"));
+        // Creates a table, then fails: the table must not survive.
+        QVERIFY(writeSql(latest + 2, "CREATE TABLE next_partial (v TEXT); INSERT INTO no_such_table VALUES (1);"));
+
+        CoreDatabase database;
+        database.open(directory.filePath(QStringLiteral("archivist.db")));
+        database.runMigrations();
+        QCOMPARE(database.userVersion(), latest);
+
+        QString message;
+        try {
+            database.runMigrations(broken);
+        } catch (const CoreError &error) {
+            message = error.message();
+        }
+        QVERIFY2(message.contains(QStringLiteral("Migration %1 failed and was rolled back; the database stays at schema version %2")
+                     .arg(latest + 2).arg(latest + 1)), qPrintable(message));
+        QVERIFY(message.contains(QStringLiteral("no_such_table")));
+        QCOMPARE(database.userVersion(), latest + 1);
+        QVERIFY(database.tableExists(QStringLiteral("next_good")));
+        QVERIFY(!database.tableExists(QStringLiteral("next_partial")));
+        QVERIFY(!database.inTransaction());
+        QCOMPARE(database.prepare(QStringLiteral("PRAGMA foreign_keys")).scalar().toInt(), 1);
+        QCOMPARE(database.prepare(QStringLiteral("PRAGMA integrity_check")).scalar().toString(), QStringLiteral("ok"));
+    }
+
+    // M1 6c: the next schema version is just one more SQL file and manifest
+    // entry. A temporary v(latest+1) that adds a column applies on top of the
+    // shipped ones to the populated v23 fixture, and old rows get its default.
+    void aNextVersionMigrationAppliesOnTopOfTheShippedOnes()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const int latest = CoreDatabase::latestBundledVersion();
+        const int next = latest + 1;
+        const QString nextFile = QStringLiteral("%1.sql").arg(next, 4, 10, QLatin1Char('0'));
+
+        const QString v23 = directory.filePath(QStringLiteral("migrations-v23"));
+        QVERIFY(QDir().mkpath(v23));
+        QVERIFY(copyMigrationsUpTo(23, v23));
+        const QString withNext = directory.filePath(QStringLiteral("migrations-next"));
+        QVERIFY(brokenMigrations(withNext, [&](QByteArray &manifest) {
+            QJsonObject object = manifestObject(manifest);
+            QJsonArray list = object.value(QStringLiteral("migrations")).toArray();
+            list.append(QJsonObject{
+                {QStringLiteral("version"), next},
+                {QStringLiteral("file"), nextFile},
+                {QStringLiteral("foreignKeysDisabled"), false},
+                {QStringLiteral("checkForeignKeys"), false},
+            });
+            object.insert(QStringLiteral("migrations"), list);
+            object.insert(QStringLiteral("latestVersion"), next);
+            manifest = QJsonDocument(object).toJson();
+        }));
+        {
+            QFile sql(QDir(withNext).filePath(nextFile));
+            QVERIFY(sql.open(QIODevice::WriteOnly));
+            sql.write(QStringLiteral(
+                "-- Schema version %1 (test only).\n"
+                "ALTER TABLE libraries ADD COLUMN colour TEXT NOT NULL DEFAULT 'harbour';\n"
+                "CREATE INDEX libraries_colour_index ON libraries(colour);\n"
+            ).arg(next).toUtf8());
+        }
+
+        const QString databasePath = directory.filePath(QStringLiteral("archivist.db"));
+        {
+            CoreDatabase database;
+            database.open(databasePath);
+            QCOMPARE(database.runMigrations(v23), 23);
+            QFile fixture(QStringLiteral(ARCHIVIST_TEST_FIXTURES "/database-v23.sql"));
+            QVERIFY(fixture.open(QIODevice::ReadOnly));
+            database.exec(QString::fromUtf8(fixture.readAll()));
+        }
+
+        CoreDatabase::checkCompatibility(databasePath, withNext);
+        CoreDatabase database;
+        database.open(databasePath);
+        QCOMPARE(database.runMigrations(withNext), next - 23);
+        QCOMPARE(database.userVersion(), next);
+        QCOMPARE(countOf(database, QStringLiteral("SELECT count(*) FROM libraries WHERE colour = 'harbour'")), 2);
+        QCOMPARE(countOf(database, QStringLiteral("SELECT count(*) FROM messages")), 2);
+        QCOMPARE(database.prepare(QStringLiteral("PRAGMA integrity_check")).scalar().toString(), QStringLiteral("ok"));
+        QVERIFY(database.prepare(QStringLiteral("PRAGMA foreign_key_check")).all().isEmpty());
+        QCOMPARE(database.runMigrations(withNext), 0);
+
+        // To the shipped build this database is now from the future.
+        database.close();
+        bool refused = false;
+        try {
+            CoreDatabase::checkCompatibility(databasePath);
+        } catch (const CoreError &error) {
+            refused = error.message().contains(QStringLiteral("schema version %1").arg(next));
+        }
+        QVERIFY(refused);
     }
 
     void bindsReadsAndRollsBack()

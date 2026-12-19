@@ -78,7 +78,7 @@ Rectangle {
         Text {
             text: "Local"
             color: root.theme.mutedText
-            font.pixelSize: root.theme.typeSize(9)
+            font.pixelSize: root.theme.textCaptionSize
             font.weight: Font.DemiBold
         }
 
@@ -95,7 +95,7 @@ Rectangle {
                 ? "Library …"
                 : String(root.libraryFileCount) + " files"
             color: root.theme.mutedText
-            font.pixelSize: root.theme.typeSize(8)
+            font.pixelSize: root.theme.textMetadataSize
             font.weight: Font.DemiBold
         }
 
@@ -116,7 +116,7 @@ Rectangle {
                 return String(value || "").length > 0
             }).join("  ·  ")
             color: root.theme.mutedText
-            font.pixelSize: root.theme.typeSize(8)
+            font.pixelSize: root.theme.textMetadataSize
             font.weight: Font.DemiBold
         }
 
@@ -126,7 +126,7 @@ Rectangle {
             Layout.minimumWidth: 40
             text: root.filePath
             color: root.theme.appText
-            font.pixelSize: root.theme.typeSize(9)
+            font.pixelSize: root.theme.textCaptionSize
             elide: Text.ElideMiddle
             opacity: 0.84
         }
@@ -136,7 +136,7 @@ Rectangle {
                 && root.fileAttached
             text: "✓ Attached"
             color: root.theme.accentBright
-            font.pixelSize: root.theme.typeSize(8)
+            font.pixelSize: root.theme.textMetadataSize
             font.weight: Font.DemiBold
         }
 

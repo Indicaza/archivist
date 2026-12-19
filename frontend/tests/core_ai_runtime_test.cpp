@@ -12,6 +12,7 @@
 #include "Core/Domains/Retrieval/embedding_index.h"
 #include "Core/Domains/Workspace/workspace_gateway.h"
 #include "Core/Support/core_values.h"
+#include "support/fake_openai.h"
 
 #include <QDir>
 #include <QFile>
@@ -24,160 +25,11 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <functional>
+#include <memory>
 #include <mutex>
 
 using namespace CoreValues;
-
-// A tiny stand-in for the OpenAI Responses API. Each POST /v1/responses gets
-// the next queued SSE body; GET /v1/models lists gpt-5-mini.
-class FakeOpenAI final : public QObject
-{
-public:
-    QList<QByteArray> responses;
-    // Per POST, in order: an HTTP status other than 200 answers with that
-    // status, a retry-after-ms of 5 and no stream (and keeps the queued body).
-    QList<int> statuses;
-    // When set, each SSE event of a 200 reply is written this long apart.
-    int gapMs = 0;
-    QList<QJsonObject> requests;
-    QStringList paths;
-    QList<QByteArray> authorizations;
-    QByteArray modelsReply = R"({"object":"list","data":[{"id":"gpt-5-mini","created":1,"owned_by":"openai"}]})";
-    // POST /v1/embeddings: each request body, and the status to answer with
-    // (200 answers with one unit vector per input along the first axis).
-    QList<QJsonObject> embeddingRequests;
-    int embeddingStatus = 200;
-    QTcpServer server;
-
-    FakeOpenAI()
-    {
-        connect(&server, &QTcpServer::newConnection, this, [this]() {
-            while (QTcpSocket *socket = server.nextPendingConnection()) {
-                connect(socket, &QTcpSocket::readyRead, this, [this, socket]() { handle(socket); });
-            }
-        });
-        server.listen(QHostAddress::LocalHost);
-    }
-
-    QString baseUrl() const { return QStringLiteral("http://127.0.0.1:%1/v1").arg(server.serverPort()); }
-
-    static QByteArray sse(const QList<QJsonObject> &events)
-    {
-        QByteArray body;
-
-        for (const QJsonObject &event : events) {
-            body += "event: " + event.value(QStringLiteral("type")).toString().toUtf8() + "\ndata: "
-                + QJsonDocument(event).toJson(QJsonDocument::Compact) + "\n\n";
-        }
-
-        return body;
-    }
-
-private:
-    QHash<QTcpSocket *, QByteArray> m_pending;
-
-    void handle(QTcpSocket *socket)
-    {
-        QByteArray &data = m_pending[socket];
-        data += socket->readAll();
-        const qsizetype headerEnd = data.indexOf("\r\n\r\n");
-
-        if (headerEnd < 0) {
-            return;
-        }
-
-        const QByteArray head = data.left(headerEnd);
-        qsizetype length = 0;
-
-        QByteArray authorization;
-
-        for (const QByteArray &line : head.split('\n')) {
-            if (line.toLower().startsWith("content-length:")) {
-                length = line.mid(15).trimmed().toLongLong();
-            }
-
-            if (line.toLower().startsWith("authorization:")) {
-                authorization = line.mid(14).trimmed();
-            }
-        }
-
-        if (data.size() < headerEnd + 4 + length) {
-            return;
-        }
-
-        const QByteArray body = data.mid(headerEnd + 4, length);
-        data.clear();
-        QByteArray reply;
-        QByteArray contentType = "text/event-stream";
-
-        paths.append(QString::fromUtf8(head.left(head.indexOf('\r')).split(' ').value(1)));
-        authorizations.append(authorization);
-
-        if (head.startsWith("GET")) {
-            contentType = "application/json";
-            reply = modelsReply;
-        } else if (paths.last().endsWith(QStringLiteral("/embeddings"))) {
-            const QJsonObject request = QJsonDocument::fromJson(body).object();
-            embeddingRequests.append(request);
-            QJsonArray data;
-            const int dimensions = request.value(QStringLiteral("dimensions")).toInt();
-            for (int index = 0; index < request.value(QStringLiteral("input")).toArray().size(); ++index) {
-                QJsonArray vector;
-                for (int position = 0; position < dimensions; ++position) {
-                    vector.append(position == 0 ? 1.0 : 0.0);
-                }
-                data.append(QJsonObject{{QStringLiteral("index"), index}, {QStringLiteral("embedding"), vector}});
-            }
-            const QByteArray json = embeddingStatus == 200
-                ? QJsonDocument(QJsonObject{{QStringLiteral("data"), data}, {QStringLiteral("usage"), QJsonObject{{QStringLiteral("prompt_tokens"), 5}}}}).toJson(QJsonDocument::Compact)
-                : QByteArray(R"({"error":{"message":"embeddings unavailable"}})");
-            socket->write("HTTP/1.1 " + QByteArray::number(embeddingStatus) + " X\r\nContent-Type: application/json\r\nContent-Length: "
-                          + QByteArray::number(json.size()) + "\r\nConnection: close\r\n\r\n" + json);
-            socket->disconnectFromHost();
-            return;
-        } else {
-            requests.append(QJsonDocument::fromJson(body).object());
-            const int status = statuses.isEmpty() ? 200 : statuses.takeFirst();
-            if (status != 200) {
-                const QByteArray error = R"({"error":{"message":"busy"}})";
-                socket->write("HTTP/1.1 " + QByteArray::number(status) + " Busy\r\nContent-Type: application/json\r\nretry-after-ms: 5\r\nContent-Length: "
-                              + QByteArray::number(error.size()) + "\r\nConnection: close\r\n\r\n" + error);
-                socket->disconnectFromHost();
-                return;
-            }
-            reply = responses.isEmpty() ? QByteArray() : responses.takeFirst();
-            if (gapMs > 0) {
-                socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: " + QByteArray::number(reply.size())
-                              + "\r\nConnection: close\r\n\r\n");
-                const QList<QByteArray> blocks = reply.split('\n');
-                QByteArray pending;
-                int delay = 0;
-                for (const QByteArray &line : blocks) {
-                    pending += line + '\n';
-                    if (line.isEmpty() && !pending.trimmed().isEmpty()) {
-                        delay += gapMs;
-                        const QByteArray piece = pending;
-                        QTimer::singleShot(delay, socket, [socket, piece]() { socket->write(piece); });
-                        pending.clear();
-                    }
-                }
-                // The split leaves one trailing newline too many; keep the
-                // byte count exact.
-                QTimer::singleShot(delay + 1, socket, [socket, pending]() {
-                    if (pending.size() > 1) {
-                        socket->write(pending.left(pending.size() - 1));
-                    }
-                    socket->disconnectFromHost();
-                });
-                return;
-            }
-        }
-
-        socket->write("HTTP/1.1 200 OK\r\nContent-Type: " + contentType + "\r\nContent-Length: "
-                      + QByteArray::number(reply.size()) + "\r\nConnection: close\r\n\r\n" + reply);
-        socket->disconnectFromHost();
-    }
-};
 
 class CoreAIRuntimeTest final : public QObject
 {
@@ -373,6 +225,92 @@ private:
     static quint64 idOf(const QJsonObject &event) { return static_cast<quint64>(event.value(QStringLiteral("id")).toDouble()); }
     static quint64 parentOf(const QJsonObject &event) { return static_cast<quint64>(event.value(QStringLiteral("parent")).toDouble()); }
     static QJsonObject fieldsOf(const QJsonObject &event) { return event.value(QStringLiteral("fields")).toObject(); }
+
+
+    // One chat turn against the fake provider (M1 7b): what the runtime
+    // emitted, what it sent, and the stored outcome.
+    struct ProviderTurn
+    {
+        QStringList events;
+        QList<QVariantMap> payloads;
+        QList<QJsonObject> requests;
+        QString runId;
+        QString reply;
+        int toolExecutions = 0;
+
+        QVariantMap payload(const QString &type) const
+        {
+            const qsizetype index = events.indexOf(type);
+            return index < 0 ? QVariantMap() : payloads.at(index);
+        }
+
+        // The Library tools offered in request `index` (workspace tools left out).
+        QStringList tools(int index = 0) const
+        {
+            QStringList names;
+            for (const QJsonValue &tool : requests.value(index).value(QStringLiteral("tools")).toArray()) {
+                const QString name = tool.toObject().value(QStringLiteral("name")).toString();
+                if (!name.startsWith(QStringLiteral("workspace_"))) {
+                    names.append(name);
+                }
+            }
+            names.sort();
+            return names;
+        }
+    };
+
+    ProviderTurn providerTurn(const QString &message, const QList<QByteArray> &responses)
+    {
+        FakeOpenAI openai;
+        [&]() { QVERIFY(openai.server.isListening()); }();
+        qputenv("OPENAI_API_KEY", "test-key");
+        qputenv("OPENAI_BASE_URL", openai.baseUrl().toUtf8());
+        openai.responses = responses;
+
+        AIRuntime runtime;
+        [&]() { QVERIFY(runtime.start(m_databasePath)); }();
+        ProviderTurn turn;
+        connect(&runtime, &AIRuntime::runEvent, this, [&turn](const QVariantMap &value) {
+            turn.events.append(value.value(QStringLiteral("eventType")).toString());
+            turn.payloads.append(value.value(QStringLiteral("payload")).toMap());
+        });
+
+        const CoreResult started = call([&](AIRuntime::Callback done) { runtime.startChatRun(m_chatId, message, this, done); });
+        [&]() { QVERIFY2(started.ok, qPrintable(started.errorMessage)); }();
+        turn.runId = started.value.toMap().value(QStringLiteral("run")).toMap().value(QStringLiteral("id")).toString();
+        [&]() {
+            QTRY_VERIFY_WITH_TIMEOUT(
+                turn.events.contains(QStringLiteral("run.completed")) || turn.events.contains(QStringLiteral("run.failed")), 15000
+            );
+            QVERIFY2(turn.events.contains(QStringLiteral("run.completed")), qPrintable(turn.events.join(QLatin1Char(','))));
+        }();
+        turn.requests = openai.requests;
+
+        CoreDatabase database;
+        database.open(m_databasePath);
+        turn.reply = ChatRepository::messages(database, m_chatId).last().toMap().value(QStringLiteral("content")).toString();
+        turn.toolExecutions = database.prepare(QStringLiteral("SELECT COUNT(*) FROM ai_tool_executions WHERE run_id = ?"))
+                                  .bind(1, turn.runId)
+                                  .scalar()
+                                  .toInt();
+        qunsetenv("OPENAI_BASE_URL");
+        qunsetenv("OPENAI_API_KEY");
+        return turn;
+    }
+
+    static QByteArray toolCall(const QString &name, const QString &arguments, const QString &responseId = QStringLiteral("resp_tool"))
+    {
+        return FakeOpenAI::sse({
+            created(responseId),
+            event(QStringLiteral("response.output_item.done"), {{QStringLiteral("item"), QJsonObject{
+                {QStringLiteral("type"), QStringLiteral("function_call")},
+                {QStringLiteral("call_id"), QStringLiteral("call_") + name},
+                {QStringLiteral("name"), name},
+                {QStringLiteral("arguments"), arguments},
+            }}}),
+            completed(responseId),
+        });
+    }
 
 private slots:
     void initTestCase()
@@ -979,11 +917,33 @@ private slots:
         const quint16 deadPort = closed.serverPort();
         closed.close();
         qputenv("ARCHIVIST_LOCAL_AI_URL", QStringLiteral("http://127.0.0.1:%1/v1").arg(deadPort).toUtf8());
+        QElapsedTimer refusedAfter;
+        refusedAfter.start();
         settings.refreshModels(QStringLiteral("local"));
-        QTRY_VERIFY_WITH_TIMEOUT(!settings.busy(), 10000);
+        // Waits past the limit only to say how long a refusal took when it
+        // is too slow; the limit itself is unchanged.
+        QTRY_VERIFY_WITH_TIMEOUT(!settings.busy(), 60000);
+        QVERIFY2(refusedAfter.elapsed() < 10000,
+                 qPrintable(QStringLiteral("the missing server was reported after %1 ms: %2")
+                                .arg(refusedAfter.elapsed())
+                                .arg(settings.errorMessage())));
         QVERIFY(settings.errorMessage().contains(QStringLiteral("No model server answered")));
         QCOMPARE(settings.models(QStringLiteral("local")).size(), 2);
         QCOMPARE(settings.health(QStringLiteral("local")).value(QStringLiteral("status")).toString(), QStringLiteral("unavailable"));
+
+        // A server that accepts the connection and never answers (what a
+        // closed port looks like where the system drops instead of refusing
+        // connections, as on the macOS CI runners): still reported quickly.
+        QTcpServer silent;
+        QVERIFY(silent.listen(QHostAddress::LocalHost));
+        qputenv("ARCHIVIST_LOCAL_AI_URL", QStringLiteral("http://127.0.0.1:%1/v1").arg(silent.serverPort()).toUtf8());
+        QElapsedTimer silentFor;
+        silentFor.start();
+        settings.refreshModels(QStringLiteral("local"));
+        QTRY_VERIFY_WITH_TIMEOUT(!settings.busy(), 60000);
+        QVERIFY2(silentFor.elapsed() < 10000, qPrintable(QStringLiteral("a silent server was reported after %1 ms").arg(silentFor.elapsed())));
+        QVERIFY(settings.errorMessage().contains(QStringLiteral("No model server answered")));
+        QCOMPARE(settings.models(QStringLiteral("local")).size(), 2);
         qunsetenv("ARCHIVIST_LOCAL_AI_URL");
     }
 
@@ -1377,6 +1337,206 @@ private:
     static bool JsonValues_contains(const QVariantMap &map, const QString &needle)
     {
         return QString::fromUtf8(QJsonDocument::fromVariant(map).toJson()).contains(needle);
+    }
+
+private slots:
+    // M1 7b (G8): which Library tools a turn is offered depends on what the
+    // message asks and on what retrieval already found, and the Run reports
+    // the plan it used.
+    void toolPlanFollowsTheRequest()
+    {
+        const QStringList reads{
+            QStringLiteral("list_directory"), QStringLiteral("read_file"), QStringLiteral("read_file_range"),
+            QStringLiteral("read_file_ranges"), QStringLiteral("search_filenames"), QStringLiteral("search_library"),
+        };
+        const QStringList proposals{
+            QStringLiteral("create_directory"), QStringLiteral("create_file"), QStringLiteral("move_file"),
+            QStringLiteral("patch_file"), QStringLiteral("rename_file"),
+        };
+        const QByteArray reply = textTurn(QStringLiteral("resp_1"), QStringLiteral("Green."));
+        const auto plan = [](const ProviderTurn &turn, const char *key) { return turn.payload(QStringLiteral("model.started")).value(QLatin1String(key)); };
+
+        // Retrieval found the answer: no tools at all.
+        ProviderTurn turn = providerTurn(QStringLiteral("What colour are the harbour lights?"), {reply});
+        QCOMPARE(turn.tools(), QStringList());
+        QCOMPARE(plan(turn, "initialRetrievalAvailable").toBool(), true);
+        QCOMPARE(plan(turn, "discoveryToolsSuppressed").toBool(), true);
+        QCOMPARE(plan(turn, "fullFileReadSuppressed").toBool(), true);
+
+        // Asked to verify: only bounded, batched range reads.
+        turn = providerTurn(QStringLiteral("What colour are the harbour lights? Verify it in the library."), {reply});
+        QCOMPARE(turn.tools(), QStringList{QStringLiteral("read_file_ranges")});
+        QCOMPARE(plan(turn, "verificationToolsAvailable").toBool(), true);
+
+        // Retrieval found nothing: the full read set.
+        turn = providerTurn(QStringLiteral("What is the zebra plan?"), {reply});
+        QCOMPARE(turn.tools(), reads);
+        QCOMPARE(plan(turn, "initialRetrievalAvailable").toBool(), false);
+
+        // Asked to test the tools: the full read set even though retrieval found something.
+        turn = providerTurn(QStringLiteral("Test the library tools on the harbour notes."), {reply});
+        QCOMPARE(turn.tools(), reads);
+        QCOMPARE(plan(turn, "toolTestingRequested").toBool(), true);
+
+        // Asked to test the tools by changing files: reads and proposals.
+        turn = providerTurn(QStringLiteral("Test the tools: create two notes files about the harbour."), {reply});
+        QStringList both = reads + proposals;
+        both.sort();
+        QCOMPARE(turn.tools(), both);
+
+        // Asked to change files: the proposal tools.
+        turn = providerTurn(QStringLiteral("Create a file called plan.md with the harbour notes."), {reply});
+        QCOMPARE(turn.tools(), proposals);
+        QCOMPARE(plan(turn, "mutationProposalRequested").toBool(), true);
+        QStringList reported = plan(turn, "availableToolIds").toStringList();
+        reported.sort();
+        QCOMPARE(reported, proposals);
+    }
+
+    // M1 7b (G8): after retrieval the tool limit is one round. Calls made at
+    // the limit still run, and the round after must answer without tools.
+    // (The legacy backend failed the turn at that point instead.)
+    void verificationAfterRetrievalIsCapped()
+    {
+        const QString ranges = QStringLiteral(R"({"ranges":[{"fileId":"notes.txt","startLine":1,"endLine":1}]})");
+        ProviderTurn turn = providerTurn(
+            QStringLiteral("What colour are the harbour lights? Verify it in the library."),
+            {
+                toolCall(QStringLiteral("read_file_ranges"), ranges),
+                textTurn(QStringLiteral("resp_2"), QStringLiteral("Green, as the notes say.")),
+            }
+        );
+        QCOMPARE(turn.requests.size(), 2);
+        QCOMPARE(turn.toolExecutions, 1);
+        QCOMPARE(turn.reply, QStringLiteral("Green, as the notes say."));
+
+        turn = providerTurn(
+            QStringLiteral("What colour are the harbour lights? Verify it in the library."),
+            {
+                toolCall(QStringLiteral("read_file_ranges"), ranges, QStringLiteral("resp_1")),
+                toolCall(QStringLiteral("read_file_ranges"), ranges, QStringLiteral("resp_2")),
+                textTurn(QStringLiteral("resp_3"), QStringLiteral("Green.")),
+            }
+        );
+        QCOMPARE(turn.requests.size(), 3);
+        QCOMPARE(turn.toolExecutions, 2);
+        QCOMPARE(turn.requests.at(1).value(QStringLiteral("tool_choice")).toString(), QStringLiteral("auto"));
+        QCOMPARE(turn.requests.at(2).value(QStringLiteral("tool_choice")).toString(), QStringLiteral("none"));
+        QCOMPARE(turn.reply, QStringLiteral("Green."));
+    }
+
+    // M1 7b (G10): a question retrieval answers takes one provider round and
+    // leaves no tool trace.
+    void aGroundedAnswerUsesNoTools()
+    {
+        const ProviderTurn turn = providerTurn(
+            QStringLiteral("What colour are the harbour lights?"), {textTurn(QStringLiteral("resp_1"), QStringLiteral("They are green."))}
+        );
+        QCOMPARE(turn.requests.size(), 1);
+        QCOMPARE(turn.toolExecutions, 0);
+        for (const QString &type : turn.events) {
+            QVERIFY2(!type.startsWith(QStringLiteral("tool.")), qPrintable(type));
+        }
+        QVERIFY(turn.payload(QStringLiteral("retrieval.completed")).value(QStringLiteral("retrievedSourceCount")).toInt() > 0);
+        QCOMPARE(turn.reply, QStringLiteral("They are green."));
+    }
+
+    // M1 7b (G11): on a file-change turn the reply says what really happened,
+    // whatever the model claims.
+    void fileChangeTurnsNeverClaimWrites()
+    {
+        ProviderTurn turn = providerTurn(
+            QStringLiteral("Create a file called plan.md with the harbour notes."),
+            {textTurn(QStringLiteral("resp_1"), QStringLiteral("Done! I saved plan.md to your Library."))}
+        );
+        QCOMPARE(turn.reply, QStringLiteral("I could not create a reviewable Library edit proposal in this run, so no Library files were changed."));
+
+        turn = providerTurn(
+            QStringLiteral("Create a file called plan.md with the harbour notes."),
+            {
+                toolCall(QStringLiteral("create_file"), QStringLiteral(R"({"path":"plan.md","content":"Harbour lights are green.\n"})")),
+                textTurn(QStringLiteral("resp_2"), QStringLiteral("I wrote plan.md for you.")),
+            }
+        );
+        QCOMPARE(turn.reply, QStringLiteral("I created a reviewable Library edit proposal containing the requested changes. No file changes have been applied yet."));
+        QVERIFY(turn.events.contains(QStringLiteral("edit.proposed")));
+        CoreDatabase database;
+        database.open(m_databasePath);
+        const QString root = database.prepare(QStringLiteral("SELECT root_path FROM libraries LIMIT 1")).scalar().toString();
+        QVERIFY(!QFile::exists(QDir(root).filePath(QStringLiteral("plan.md"))));
+    }
+
+    // M1 7b (G9): retrieval keeps evidence for each subject the question
+    // names, and a standalone question gets a focused slice of history.
+    void retrievalCoversEveryNamedSubject()
+    {
+        CoreDatabase database;
+        database.open(m_databasePath);
+        const QString libraryId = database.prepare(QStringLiteral("SELECT id FROM libraries LIMIT 1")).scalar().toString();
+        const QString root = database.prepare(QStringLiteral("SELECT root_path FROM libraries LIMIT 1")).scalar().toString();
+        const auto write = [&](const QString &name, const QByteArray &content) {
+            QFile file(QDir(root).filePath(name));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(content);
+        };
+        // Many files about elves, one about dwarves: the dwarves still get a place.
+        for (int index = 0; index < 8; ++index) {
+            write(QStringLiteral("elves-%1.md").arg(index), QByteArray("The elves of the forest sing to the stars. Elves elves elves.\n"));
+        }
+        write(QStringLiteral("dwarves.md"), "The dwarves of the mountain forge iron.\n");
+        LibraryFiles::scan(database, libraryId);
+
+        for (int index = 0; index < 3; ++index) {
+            providerTurn(QStringLiteral("Tell me a joke."), {textTurn(QStringLiteral("resp_1"), QStringLiteral("A joke."))});
+        }
+        const ProviderTurn turn = providerTurn(
+            QStringLiteral("How do the elves and the dwarves differ?"), {textTurn(QStringLiteral("resp_2"), QStringLiteral("Song and iron."))}
+        );
+        QStringList paths;
+        for (const QVariant &source : turn.payload(QStringLiteral("retrieval.completed")).value(QStringLiteral("retrievedSources")).toList()) {
+            paths.append(JsonValues_contains(source.toMap(), QStringLiteral("dwarves.md")) ? QStringLiteral("dwarves") : QStringLiteral("elves"));
+        }
+        QVERIFY2(paths.contains(QStringLiteral("dwarves")), qPrintable(paths.join(QLatin1Char(','))));
+        QVERIFY2(paths.contains(QStringLiteral("elves")), qPrintable(paths.join(QLatin1Char(','))));
+
+        const QVariantMap plan = turn.payload(QStringLiteral("model.started"));
+        QCOMPARE(plan.value(QStringLiteral("focusedHistory")).toBool(), true);
+        QVERIFY(plan.value(QStringLiteral("omittedHistoryMessageCount")).toInt() > 0);
+    }
+
+    // M1 7b (G6): the Run records the files the person attached and whether
+    // each one reached the model.
+    void runActivityNamesAttachedFiles()
+    {
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            const QString libraryId = database.prepare(QStringLiteral("SELECT id FROM libraries LIMIT 1")).scalar().toString();
+            const QString fileId = database.prepare(QStringLiteral("SELECT id FROM library_files WHERE relative_path = 'notes.txt'")).scalar().toString();
+            QVERIFY(!fileId.isEmpty());
+            ChatRepository::createAttachment(database, m_chatId, libraryId, fileId);
+        }
+
+        const ProviderTurn turn = providerTurn(
+            QStringLiteral("Summarise the attached file."), {textTurn(QStringLiteral("resp_1"), QStringLiteral("Green lights."))}
+        );
+        const QVariantList attached = turn.payload(QStringLiteral("retrieval.completed")).value(QStringLiteral("attachedSources")).toList();
+        QCOMPARE(attached.size(), 1);
+        QVERIFY(JsonValues_contains(attached.first().toMap(), QStringLiteral("notes.txt")));
+        QVERIFY(QString::fromUtf8(QJsonDocument(turn.requests.first()).toJson()).contains(QStringLiteral("The harbour lights are green.")));
+
+        CoreDatabase database;
+        database.open(m_databasePath);
+        const QString assistantId = ChatRepository::messages(database, m_chatId).last().toMap().value(QStringLiteral("id")).toString();
+        const QVariantMap inspection = ChatRepository::contextRun(database, m_chatId, assistantId);
+        bool included = false;
+        for (const QVariant &value : inspection.value(QStringLiteral("sources")).toList()) {
+            const QVariantMap source = value.toMap();
+            if (source.value(QStringLiteral("label")).toString().endsWith(QStringLiteral("/notes.txt"))) {
+                included = source.value(QStringLiteral("status")).toString() == QStringLiteral("included");
+            }
+        }
+        QVERIFY2(included, qPrintable(QString::fromUtf8(QJsonDocument::fromVariant(inspection).toJson(QJsonDocument::Compact)).left(1500)));
     }
 };
 

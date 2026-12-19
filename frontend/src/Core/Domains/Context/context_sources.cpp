@@ -3,7 +3,7 @@
 #include "Core/Domains/Knowledge/knowledge_retrieval.h"
 
 #include "Core/Domains/AI/context_compilers.h"
-#include "Core/Domains/AI/library_retrieval.h"
+#include "Core/Domains/Retrieval/library_retrieval.h"
 #include "Core/Domains/Chats/chat_repository.h"
 #include "Core/Domains/Libraries/library_files.h"
 #include "Core/Domains/Libraries/library_repository.h"

@@ -132,8 +132,6 @@ Rectangle {
     // Where the sidebar's edge is drawn. A bouncy close can overshoot past
     // zero; the edge never goes behind the rail.
     readonly property real explorerRight: theme.activityRailWidth + Math.max(0, explorerExtent)
-    readonly property bool explorerEncroachesWorkspace: explorerOpen
-        && explorerRight + theme.panelCollisionGap >= centeredContentLeft
     readonly property real attachedDockX: explorerRight
     // The compact composer floats over the conversation: centred on the
     // chat pane when one is showing (else on the workspace), just above
@@ -169,10 +167,6 @@ Rectangle {
     // stays immediate.
     property bool composerMoving: false
     readonly property real compactEase: Math.max(0, Math.min(1, compactProgress))
-    readonly property real workspaceLeftObstruction: explorerEncroachesWorkspace
-        ? explorerRight
-        : theme.activityRailWidth
-    readonly property real workspacePreviewLeftObstruction: explorerRight
     // The bottom dock's height as drawn (it animates), so the workspace's
     // bottom edge stays on the dock's top edge every frame.
     readonly property real workspaceBottomObstruction: lerp(chatDock.height, 0, compactEase)
@@ -634,8 +628,6 @@ Rectangle {
     color: theme.workspaceBg
     clip: true
 
-    readonly property bool legacyWorkspace: typeof ArchivistDiagnostics !== "undefined"
-        && Boolean(ArchivistDiagnostics.legacyWorkspace)
     readonly property real workspaceAreaHeight: height
         - statusBar.height
         - root.workspaceBottomObstruction
@@ -912,7 +904,7 @@ Rectangle {
         y: 0
         width: parent.width
         height: root.workspaceAreaHeight
-        sourceComponent: root.legacyWorkspace ? legacyWorkspaceComponent : dockWorkspaceComponent
+        sourceComponent: dockWorkspaceComponent
         visible: !root.workspaceHidden
         // No motion of its own: it follows the dock's animated edge.
     }
@@ -933,22 +925,6 @@ Rectangle {
             composerRect: compactComposer.visible && compactComposer.opacity > 0.5
                 ? Qt.rect(compactComposer.x, compactComposer.y, compactComposer.width, compactComposer.height)
                 : Qt.rect(0, 0, 0, 0)
-            onContextInspectionRequested: function(messageId) {
-                artifactDrawer.openForMessage(messageId)
-            }
-            onRevealInLibraryRequested: function(libraryId, fileId, relativePath) {
-                root.revealFileInLibrary(libraryId, fileId, relativePath)
-            }
-        }
-    }
-
-    Component {
-        id: legacyWorkspaceComponent
-
-        Workspace {
-            theme: root.theme
-            leftObstruction: root.workspaceLeftObstruction
-            previewLeftObstruction: root.workspacePreviewLeftObstruction
             onContextInspectionRequested: function(messageId) {
                 artifactDrawer.openForMessage(messageId)
             }
@@ -1102,7 +1078,7 @@ Rectangle {
             opacity: root.explorerOpen || root.explorerWarm ? 1 : 0
             theme: root.theme
             activeViewIndex: root.activeViewIndex
-            dockWorkspace: !root.legacyWorkspace && workspaceLoader.item && workspaceLoader.item.registerSlotZone ? workspaceLoader.item : null
+            dockWorkspace: workspaceLoader.item && workspaceLoader.item.registerSlotZone ? workspaceLoader.item : null
             onCloseRequested: Shell.setPanelOpen(false)
 
             Behavior on opacity {

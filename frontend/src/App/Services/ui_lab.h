@@ -91,9 +91,22 @@ public:
 
     // Where this instance keeps its data, and whether each is in the profile.
     Q_INVOKABLE QVariantMap isolation() const;
+    // True when <profile>/<name> exists: a test harness outside the app
+    // creates it to say its own checks of the running app are done. Only
+    // plain names inside the profile are accepted.
+    Q_INVOKABLE bool profileFileExists(const QString &name) const;
+
+    // Every QML animation under the window that is running now: its QML
+    // file, animated property and whether its item is visible. A running
+    // animation keeps the window drawing every frame, even out of sight.
+    Q_INVOKABLE QVariantList runningAnimations() const;
 
     // The first item under the window with this objectName, or null.
     Q_INVOKABLE QObject *findItem(const QString &objectName) const;
+    // The first shown item with this objectName, skipping hidden subtrees;
+    // with `property`, only one whose property equals `value`.
+    Q_INVOKABLE QObject *findShownItem(const QString &objectName, const QString &property = QString(),
+                                       const QVariant &value = QVariant()) const;
     // Sends a left-button mouse event ("press", "move", "release") to the
     // window at a scene position, as the windowing system would.
     Q_INVOKABLE bool mouse(const QString &type, double sceneX, double sceneY);

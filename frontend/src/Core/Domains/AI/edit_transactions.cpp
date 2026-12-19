@@ -6,8 +6,10 @@
 #include "Core/Domains/Libraries/library_files.h"
 #include "Core/Domains/Worktrees/workspace_change_journal.h"
 #include "Core/Support/core_values.h"
+#include "Core/Support/file_identity.h"
 #include "Core/Support/js_compat.h"
 #include "Core/core_error.h"
+#include "edit_file_system.h"
 #include "edit_proposals.h"
 
 #include <QCryptographicHash>
@@ -15,13 +17,9 @@
 #include <QFile>
 #include <QHash>
 #include <QSet>
+#include <QUuid>
 #include <QtDebug>
 #include <algorithm>
-#include <cerrno>
-#include <cstring>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 using namespace CoreValues;
 namespace Inspection = LibraryEditInspection;
@@ -36,142 +34,8 @@ struct StaleError
     QString message;
 };
 
-// A failed filesystem call, shaped like a Node ErrnoException message.
-class FsError final : public std::runtime_error
-{
-public:
-    FsError(int number, const QString &syscall, const QString &path, const QString &destination = {})
-        : std::runtime_error(std::string())
-        , m_code(codeName(number))
-    {
-        m_message = QStringLiteral("%1: %2, %3 '%4'").arg(m_code, description(number), syscall, path);
-
-        if (!destination.isEmpty()) {
-            m_message += QStringLiteral(" -> '%1'").arg(destination);
-        }
-    }
-
-    [[nodiscard]] const char *what() const noexcept override
-    {
-        m_utf8 = m_message.toUtf8();
-        return m_utf8.constData();
-    }
-
-    [[nodiscard]] const QString &code() const noexcept { return m_code; }
-    [[nodiscard]] const QString &message() const noexcept { return m_message; }
-
-private:
-    static QString codeName(int number)
-    {
-        switch (number) {
-        case EEXIST: return QStringLiteral("EEXIST");
-        case ENOENT: return QStringLiteral("ENOENT");
-        case ENOTDIR: return QStringLiteral("ENOTDIR");
-        case ELOOP: return QStringLiteral("ELOOP");
-        case EACCES: return QStringLiteral("EACCES");
-        case EPERM: return QStringLiteral("EPERM");
-        case ENOTEMPTY: return QStringLiteral("ENOTEMPTY");
-        case EISDIR: return QStringLiteral("EISDIR");
-        case EXDEV: return QStringLiteral("EXDEV");
-        case ENOSPC: return QStringLiteral("ENOSPC");
-        case EIO: return QStringLiteral("EIO");
-        default: return QStringLiteral("E%1").arg(number);
-        }
-    }
-
-    static QString description(int number)
-    {
-        switch (number) {
-        case EEXIST: return QStringLiteral("file already exists");
-        case ENOENT: return QStringLiteral("no such file or directory");
-        case ENOTDIR: return QStringLiteral("not a directory");
-        case ELOOP: return QStringLiteral("too many symbolic links encountered");
-        case EACCES: return QStringLiteral("permission denied");
-        case EPERM: return QStringLiteral("operation not permitted");
-        case ENOTEMPTY: return QStringLiteral("directory not empty");
-        case EISDIR: return QStringLiteral("illegal operation on a directory");
-        case EXDEV: return QStringLiteral("cross-device link not permitted");
-        case ENOSPC: return QStringLiteral("no space left on device");
-        case EIO: return QStringLiteral("i/o error");
-        default: return QString::fromLocal8Bit(std::strerror(number)).toLower();
-        }
-    }
-
-    QString m_code;
-    QString m_message;
-    mutable QByteArray m_utf8;
-};
-
-QByteArray native(const QString &path)
-{
-    return QFile::encodeName(path);
-}
-
-void check(int result, const QString &syscall, const QString &path, const QString &destination = {})
-{
-    if (result != 0) {
-        throw FsError(errno, syscall, path, destination);
-    }
-}
-
-void fsLink(const QString &from, const QString &to)
-{
-    check(::link(native(from).constData(), native(to).constData()), QStringLiteral("link"), from, to);
-}
-
-void fsUnlink(const QString &path)
-{
-    check(::unlink(native(path).constData()), QStringLiteral("unlink"), path);
-}
-
-void fsRename(const QString &from, const QString &to)
-{
-    check(::rename(native(from).constData(), native(to).constData()), QStringLiteral("rename"), from, to);
-}
-
-void fsMkdir(const QString &path, mode_t mode = 0777)
-{
-    check(::mkdir(native(path).constData(), mode), QStringLiteral("mkdir"), path);
-}
-
-void fsRmdir(const QString &path)
-{
-    check(::rmdir(native(path).constData()), QStringLiteral("rmdir"), path);
-}
-
-mode_t fsMode(const QString &path)
-{
-    struct stat info {};
-    check(::lstat(native(path).constData(), &info), QStringLiteral("lstat"), path);
-    return info.st_mode & 07777;
-}
-
-// writeFile(path, content, {flag: "wx", mode})
-void writeExclusive(const QString &path, const QString &content, mode_t mode = 0666)
-{
-    const int descriptor = ::open(native(path).constData(), O_WRONLY | O_CREAT | O_EXCL, mode);
-
-    if (descriptor < 0) {
-        throw FsError(errno, QStringLiteral("open"), path);
-    }
-
-    const QByteArray bytes = content.toUtf8();
-    qsizetype written = 0;
-
-    while (written < bytes.size()) {
-        const ssize_t result = ::write(descriptor, bytes.constData() + written, static_cast<size_t>(bytes.size() - written));
-
-        if (result < 0) {
-            const int number = errno;
-            ::close(descriptor);
-            throw FsError(number, QStringLiteral("write"), path);
-        }
-
-        written += result;
-    }
-
-    ::close(descriptor);
-}
+namespace Fs = EditFileSystem;
+using FsError = EditFileSystem::Error;
 
 void ignoreErrors(const std::function<void()> &work)
 {
@@ -198,11 +62,18 @@ QString errorMessage(const std::exception &error)
 
 bool isStaleFilesystemError(const FsError &error)
 {
-    static const QSet<QString> codes{
-        QStringLiteral("EEXIST"), QStringLiteral("ENOENT"), QStringLiteral("ENOTDIR"), QStringLiteral("ELOOP"),
-        QStringLiteral("EACCES"), QStringLiteral("EPERM"), QStringLiteral("ENOTEMPTY"),
-    };
-    return codes.contains(error.code());
+    switch (error.kind()) {
+    case Fs::Code::Exists:
+    case Fs::Code::NotFound:
+    case Fs::Code::NotDirectory:
+    case Fs::Code::Loop:
+    case Fs::Code::Access:
+    case Fs::Code::Permission:
+    case Fs::Code::NotEmpty:
+        return true;
+    default:
+        return false;
+    }
 }
 
 QString canonicalRoot(CoreDatabase &database, const QString &libraryId)
@@ -274,14 +145,14 @@ QString beforeContent(const QVariantMap &operation) { return requireField(operat
 
 void requireWritablePath(const QString &path)
 {
-    if (::access(native(path).constData(), W_OK) != 0) {
+    if (!Fs::writable(path)) {
         throw CoreError(QStringLiteral("Archivist cannot write the approved edit source."));
     }
 }
 
 void requireWritableParent(const QString &path)
 {
-    if (::access(native(parentDirectory(path)).constData(), W_OK) != 0) {
+    if (!Fs::writable(parentDirectory(path))) {
         throw CoreError(QStringLiteral("Archivist cannot modify the approved edit source folder."));
     }
 }
@@ -320,7 +191,7 @@ QString hashFile(const QString &path)
     QFile file(path);
 
     if (!file.open(QIODevice::ReadOnly)) {
-        throw FsError(ENOENT, QStringLiteral("open"), path);
+        throw FsError(Fs::Code::NotFound, QStringLiteral("open"), path);
     }
 
     return QString::fromLatin1(QCryptographicHash::hash(file.readAll(), QCryptographicHash::Sha256).toHex());
@@ -336,6 +207,29 @@ void staleOnFailure(Work &&work)
         throw;
     } catch (const std::exception &error) {
         throw StaleError{errorMessage(error)};
+    }
+}
+
+// A rename that only changes letter case on a case-insensitive volume:
+// both names are the same file, so link() would fail with "exists".
+bool isCaseOnlyRename(const QString &from, const QString &to)
+{
+    return from != to && from.compare(to, Qt::CaseInsensitive) == 0 && FileIdentity::sameFile(from, to);
+}
+
+// Renames through a temporary name, since some volumes ignore a rename
+// between two spellings of one name. Puts the file back if the second step
+// fails.
+void renameCaseOnly(const QString &from, const QString &to)
+{
+    const QString temporary = QStringLiteral("%1/.archivist-case-%2").arg(parentDirectory(from), QUuid::createUuid().toString(QUuid::WithoutBraces));
+    Fs::rename(from, temporary);
+
+    try {
+        Fs::rename(temporary, to);
+    } catch (...) {
+        ignoreErrors([&]() { Fs::rename(temporary, from); });
+        throw;
     }
 }
 
@@ -380,7 +274,7 @@ void inspectOperation(CoreDatabase &database, const QVariantMap &proposal, const
             throw StaleError{QStringLiteral("The approved %1 source \"%2\" changed after proposal review.").arg(type, source)};
         }
 
-        (void)Inspection::createTarget(database, libraryId, destination);
+        (void)Inspection::createTarget(database, libraryId, destination, source);
         requireWritableParent(absolutePath(canonicalRoot(database, libraryId), source));
         return;
     }
@@ -400,27 +294,27 @@ Executed executeOperation(const QString &rootPath, const QString &proposalId, co
 
     if (type == QStringLiteral("create_file")) {
         const QString destination = absolutePath(rootPath, destinationPath(operation));
-        writeExclusive(destination, afterContent(operation));
-        return {[destination]() { fsUnlink(destination); }, destination};
+        Fs::writeExclusive(destination, afterContent(operation));
+        return {[destination]() { Fs::unlink(destination); }, destination};
     }
 
     if (type == QStringLiteral("create_directory")) {
         const QString destination = absolutePath(rootPath, destinationPath(operation));
-        fsMkdir(destination);
-        return {[destination]() { fsRmdir(destination); }, QString()};
+        Fs::mkdir(destination);
+        return {[destination]() { Fs::rmdir(destination); }, QString()};
     }
 
     if (type == QStringLiteral("patch_file")) {
         const QString source = absolutePath(rootPath, sourcePath(operation));
-        const mode_t mode = fsMode(source);
+        const Fs::Mode mode = Fs::mode(source);
         const QString temporary = parentDirectory(source)
             + QStringLiteral("/.%1.archivist-%2-%3.tmp").arg(fileName(source), proposalId, newId());
 
         try {
-            writeExclusive(temporary, afterContent(operation), mode);
-            fsRename(temporary, source);
+            Fs::writeExclusive(temporary, afterContent(operation), mode);
+            Fs::rename(temporary, source);
         } catch (...) {
-            ignoreErrors([&]() { fsUnlink(temporary); });
+            ignoreErrors([&]() { Fs::unlink(temporary); });
             throw;
         }
 
@@ -438,10 +332,10 @@ Executed executeOperation(const QString &rootPath, const QString &proposalId, co
                     parentDirectory(source) + QStringLiteral("/.%1.archivist-rollback-%2.tmp").arg(fileName(source), newId());
 
                 try {
-                    writeExclusive(rollbackPath, before, mode);
-                    fsRename(rollbackPath, source);
+                    Fs::writeExclusive(rollbackPath, before, mode);
+                    Fs::rename(rollbackPath, source);
                 } catch (...) {
-                    ignoreErrors([&]() { fsUnlink(rollbackPath); });
+                    ignoreErrors([&]() { Fs::unlink(rollbackPath); });
                     throw;
                 }
             },
@@ -452,23 +346,29 @@ Executed executeOperation(const QString &rootPath, const QString &proposalId, co
     if (type == QStringLiteral("rename_file") || type == QStringLiteral("move_file")) {
         const QString source = absolutePath(rootPath, sourcePath(operation));
         const QString destination = absolutePath(rootPath, destinationPath(operation));
-        fsLink(source, destination);
+
+        if (isCaseOnlyRename(source, destination)) {
+            renameCaseOnly(source, destination);
+            return {[source, destination]() { renameCaseOnly(destination, source); }, destination};
+        }
+
+        Fs::link(source, destination);
 
         try {
-            fsUnlink(source);
+            Fs::unlink(source);
         } catch (...) {
-            ignoreErrors([&]() { fsUnlink(destination); });
+            ignoreErrors([&]() { Fs::unlink(destination); });
             throw;
         }
 
         return {
             [source, destination]() {
-                fsLink(destination, source);
+                Fs::link(destination, source);
 
                 try {
-                    fsUnlink(destination);
+                    Fs::unlink(destination);
                 } catch (...) {
-                    ignoreErrors([&]() { fsUnlink(source); });
+                    ignoreErrors([&]() { Fs::unlink(source); });
                     throw;
                 }
             },
@@ -532,7 +432,7 @@ void inspectUndoOperation(CoreDatabase &database, const QVariantMap &proposal, c
             throw StaleError{QStringLiteral("The relocated file \"%1\" changed after Archivist wrote it.").arg(destination)};
         }
 
-        (void)Inspection::createTarget(database, libraryId, source);
+        (void)Inspection::createTarget(database, libraryId, source, destination);
         requireWritableParent(absolutePath(canonicalRoot(database, libraryId), destination));
         return;
     }
@@ -546,32 +446,32 @@ Rollback executeUndoOperation(const QString &rootPath, const QString &proposalId
 
     if (type == QStringLiteral("create_file")) {
         const QString destination = absolutePath(rootPath, destinationPath(operation));
-        const mode_t mode = fsMode(destination);
+        const Fs::Mode mode = Fs::mode(destination);
         const QString content = afterContent(operation);
-        fsUnlink(destination);
-        return [destination, content, mode]() { writeExclusive(destination, content, mode); };
+        Fs::unlink(destination);
+        return [destination, content, mode]() { Fs::writeExclusive(destination, content, mode); };
     }
 
     if (type == QStringLiteral("create_directory")) {
         const QString destination = absolutePath(rootPath, destinationPath(operation));
-        const mode_t mode = fsMode(destination);
-        fsRmdir(destination);
-        return [destination, mode]() { fsMkdir(destination, mode); };
+        const Fs::Mode mode = Fs::mode(destination);
+        Fs::rmdir(destination);
+        return [destination, mode]() { Fs::mkdir(destination, mode); };
     }
 
     if (type == QStringLiteral("patch_file")) {
         const QString source = absolutePath(rootPath, sourcePath(operation));
-        const mode_t mode = fsMode(source);
+        const Fs::Mode mode = Fs::mode(source);
         const QString before = beforeContent(operation);
         const QString after = afterContent(operation);
         const QString temporary = parentDirectory(source)
             + QStringLiteral("/.%1.archivist-undo-%2-%3.tmp").arg(fileName(source), proposalId, newId());
 
         try {
-            writeExclusive(temporary, before, mode);
-            fsRename(temporary, source);
+            Fs::writeExclusive(temporary, before, mode);
+            Fs::rename(temporary, source);
         } catch (...) {
-            ignoreErrors([&]() { fsUnlink(temporary); });
+            ignoreErrors([&]() { Fs::unlink(temporary); });
             throw;
         }
 
@@ -580,10 +480,10 @@ Rollback executeUndoOperation(const QString &rootPath, const QString &proposalId
                 parentDirectory(source) + QStringLiteral("/.%1.archivist-undo-rollback-%2.tmp").arg(fileName(source), newId());
 
             try {
-                writeExclusive(rollbackPath, after, mode);
-                fsRename(rollbackPath, source);
+                Fs::writeExclusive(rollbackPath, after, mode);
+                Fs::rename(rollbackPath, source);
             } catch (...) {
-                ignoreErrors([&]() { fsUnlink(rollbackPath); });
+                ignoreErrors([&]() { Fs::unlink(rollbackPath); });
                 throw;
             }
         };
@@ -592,22 +492,28 @@ Rollback executeUndoOperation(const QString &rootPath, const QString &proposalId
     if (type == QStringLiteral("rename_file") || type == QStringLiteral("move_file")) {
         const QString restored = absolutePath(rootPath, sourcePath(operation));
         const QString current = absolutePath(rootPath, destinationPath(operation));
-        fsLink(current, restored);
+
+        if (isCaseOnlyRename(current, restored)) {
+            renameCaseOnly(current, restored);
+            return [restored, current]() { renameCaseOnly(restored, current); };
+        }
+
+        Fs::link(current, restored);
 
         try {
-            fsUnlink(current);
+            Fs::unlink(current);
         } catch (...) {
-            ignoreErrors([&]() { fsUnlink(restored); });
+            ignoreErrors([&]() { Fs::unlink(restored); });
             throw;
         }
 
         return [restored, current]() {
-            fsLink(restored, current);
+            Fs::link(restored, current);
 
             try {
-                fsUnlink(restored);
+                Fs::unlink(restored);
             } catch (...) {
-                ignoreErrors([&]() { fsUnlink(current); });
+                ignoreErrors([&]() { Fs::unlink(current); });
                 throw;
             }
         };

@@ -524,7 +524,6 @@ Item {
         anchors.fill: parent
         clip: true
         interactive: root.imageReady
-        acceptedButtons: Qt.NoButton
         boundsBehavior: Flickable.StopAtBounds
         flickableDirection: Flickable.AutoFlickIfNeeded
         contentWidth: root.canvasWidth
@@ -551,6 +550,15 @@ Item {
         }
 
         onMovementEnded: root.emitViewportChanged()
+
+        // Mouse panning belongs to the handlers below. Flickable only gained
+        // acceptedButtons in Qt 6.9; on 6.8 it is absent and setting it in a
+        // binding stops the whole UI from loading.
+        Component.onCompleted: {
+            if ("acceptedButtons" in viewport) {
+                viewport.acceptedButtons = Qt.NoButton
+            }
+        }
 
         Item {
             id: canvas

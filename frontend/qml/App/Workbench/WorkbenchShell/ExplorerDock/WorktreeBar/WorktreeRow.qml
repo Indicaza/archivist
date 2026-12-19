@@ -138,7 +138,7 @@ Rectangle {
                     color: root.opened || root.active
                         ? root.theme.appText
                         : root.theme.mutedText
-                    font.pixelSize: root.theme.typeSize(11)
+                    font.pixelSize: root.theme.typeLabel
                     font.weight: root.active ? Font.DemiBold : Font.Normal
                     elide: Text.ElideRight
                 }
@@ -148,14 +148,14 @@ Rectangle {
                         || root.entry.anchor === true
                     text: "main checkout"
                     color: root.theme.mutedText
-                    font.pixelSize: root.theme.typeSize(9)
+                    font.pixelSize: root.theme.textCaptionSize
                 }
 
                 Text {
                     visible: root.entry.locked === true
                     text: "locked"
                     color: root.theme.warning
-                    font.pixelSize: root.theme.typeSize(9)
+                    font.pixelSize: root.theme.textCaptionSize
                 }
             }
 
@@ -168,7 +168,7 @@ Rectangle {
                     + " · "
                     + root.folderName(root.entry.path)
                 color: root.statusColor()
-                font.pixelSize: root.theme.typeSize(9)
+                font.pixelSize: root.theme.textCaptionSize
                 elide: Text.ElideMiddle
             }
         }
@@ -195,7 +195,7 @@ Rectangle {
                 anchors.centerIn: parent
                 text: root.unsaved + " unsaved"
                 color: root.theme.warning
-                font.pixelSize: root.theme.typeSize(8)
+                font.pixelSize: root.theme.textMetadataSize
             }
         }
 

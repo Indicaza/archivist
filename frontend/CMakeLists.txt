@@ -61,6 +61,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Retrieval/embedding_indexer.h
     src/Core/Domains/Retrieval/hybrid_retrieval.cpp
     src/Core/Domains/Retrieval/hybrid_retrieval.h
+    src/Core/Domains/Retrieval/library_retrieval.cpp
+    src/Core/Domains/Retrieval/library_retrieval.h
     src/Core/Domains/Retrieval/semantic_index_service.cpp
     src/Core/Domains/Retrieval/semantic_index_service.h
     src/Core/Domains/Retrieval/vector_codec.cpp
@@ -108,8 +110,6 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/AI/context_compilers.h
     src/Core/Domains/AI/agent_instructions.cpp
     src/Core/Domains/AI/agent_instructions.h
-    src/Core/Domains/AI/library_retrieval.cpp
-    src/Core/Domains/AI/library_retrieval.h
     src/Core/Domains/AI/chat_evidence.cpp
     src/Core/Domains/AI/chat_evidence.h
     src/Core/Domains/AI/edit_proposals.cpp
@@ -124,6 +124,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/AI/ai_tools_read.cpp
     src/Core/Domains/AI/ai_tools_read.h
     src/Core/Domains/AI/ai_tools_workspace.cpp
+    src/Core/Domains/AI/edit_file_system.cpp
+    src/Core/Domains/AI/edit_file_system.h
     src/Core/Domains/AI/edit_transactions.cpp
     src/Core/Domains/AI/edit_transactions.h
     src/Core/Domains/AI/ai_provider.cpp
@@ -138,6 +140,7 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Ide/ide_http_error.h
     src/Core/Domains/Ide/web_socket_connection.cpp
     src/Core/Domains/Ide/web_socket_connection.h
+    src/Core/Domains/Ide/terminal_process.h
     src/Core/Domains/Ide/terminal_sessions.cpp
     src/Core/Domains/Ide/terminal_sessions.h
     src/Core/Domains/Ide/language_support.cpp
@@ -225,12 +228,18 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Documents/document_buffers.h
     src/Core/Support/core_values.h
     src/Core/Support/js_compat.h
+    src/Core/Support/file_identity.cpp
+    src/Core/Support/file_identity.h
     src/Core/Support/secret_store.cpp
     src/Core/Support/secret_store.h
     src/Core/Support/login_environment.cpp
     src/Core/Support/login_environment.h
+    src/Core/Support/app_assets.cpp
+    src/Core/Support/app_assets.h
     src/Core/Support/app_profile.cpp
     src/Core/Support/app_profile.h
+    src/Core/Support/database_location.cpp
+    src/Core/Support/database_location.h
 )
 
 file(GLOB ARCHIVIST_CORE_MIGRATIONS
@@ -284,9 +293,28 @@ if(ARCHIVIST_DEBUG_PCH AND CMAKE_BUILD_TYPE STREQUAL "Debug")
     )
 endif()
 
+# The filesystem calls behind AI edit transactions, per platform.
+if(WIN32)
+    target_sources(archivist-core PRIVATE src/Core/Domains/AI/edit_file_system_windows.cpp)
+else()
+    target_sources(archivist-core PRIVATE src/Core/Domains/AI/edit_file_system_posix.cpp)
+endif()
+
+# The IDE terminal's pseudo-terminal transport, per platform.
+if(WIN32)
+    target_sources(archivist-core PRIVATE src/Core/Domains/Ide/terminal_process_windows.cpp)
+else()
+    target_sources(archivist-core PRIVATE src/Core/Domains/Ide/terminal_process_unix.cpp)
+endif()
+
 # forkpty() for the IDE terminal lives in libutil outside macOS.
 if(UNIX AND NOT APPLE)
     target_link_libraries(archivist-core PUBLIC util)
+endif()
+
+# Process memory figures for the Observatory (GetProcessMemoryInfo).
+if(WIN32)
+    target_link_libraries(archivist-core PUBLIC psapi)
 endif()
 
 # SecretStore keeps the API key in the macOS Keychain.
@@ -348,8 +376,12 @@ qt_add_executable(archivist-qt
     src/App/Services/runtime_trace_store.h
     src/App/Services/workspace_state_store.cpp
     src/App/Services/workspace_state_store.h
+    src/App/Services/qml_services.cpp
+    src/App/Services/qml_services.h
     src/App/Services/interface_scale.cpp
     src/App/Services/interface_scale.h
+    src/App/Services/library_updates.cpp
+    src/App/Services/library_updates.h
     src/App/Services/live_recorder.cpp
     src/App/Services/live_recorder.h
     src/App/Services/ui_lab.cpp
@@ -390,6 +422,7 @@ qt_add_qml_module(archivist-qt
         qml/App/Workbench/WorkbenchShell/ActivityRail/RailButton/RailButton.qml
         qml/App/Workbench/WorkbenchShell/SidePanelResizeHandle/SidePanelResizeHandle.qml
         qml/App/Workbench/WorkbenchShell/ExplorerDock/ExplorerDock.qml
+        qml/App/Workbench/WorkbenchShell/ExplorerDock/ExplorerTree/ExplorerTree.js
         qml/App/Workbench/WorkbenchShell/ExplorerDock/WorkspaceDragSession.qml
         qml/App/Workbench/WorkbenchShell/ExplorerDock/ExplorerItem/ExplorerItem.qml
         qml/App/Workbench/WorkbenchShell/ExplorerDock/SemanticIndexStrip/SemanticIndexStrip.qml
@@ -402,9 +435,6 @@ qt_add_qml_module(archivist-qt
         qml/App/Workbench/WorkbenchShell/ExplorerDock/WorktreeBar/AgentRunningBadge.qml
         qml/App/Workbench/WorkbenchShell/ExplorerDock/WorkspaceNavigator/WorkspaceNavigator.qml
         qml/App/Workbench/WorkbenchShell/ExplorerDock/WorkspaceNavigator/SidebarBandHeader.qml
-        qml/App/Workbench/WorkbenchShell/ExplorerDock/WorkspaceNavigator/CollectionBand.qml
-        qml/App/Workbench/WorkbenchShell/ExplorerDock/WorkspaceNavigator/ChatBand.qml
-        qml/App/Workbench/WorkbenchShell/ExplorerDock/WorkspaceNavigator/ChatAgentRow.qml
         qml/App/Workbench/WorkbenchShell/ExplorerDock/WorkspaceNavigator/CollectionEditor/CollectionEditor.qml
         qml/App/Workbench/WorkbenchShell/ExplorerDock/WorkspaceNavigator/CollectionEditor/CollectionEditorHeader.qml
         qml/App/Workbench/WorkbenchShell/ExplorerDock/WorkspaceNavigator/CollectionEditor/CollectionEditorFooter.qml
@@ -432,11 +462,9 @@ qt_add_qml_module(archivist-qt
         qml/App/Workbench/Home/PinnedModule.qml
         qml/App/Workbench/Home/ActivityModule.qml
         qml/App/Workbench/Home/LayoutsModule.qml
-        qml/App/Workbench/Workspace/Workspace.qml
+        qml/App/Workbench/Workspace/ChatSurface/ChatSurface.qml
         qml/App/Workbench/Workspace/ChatViewportPolicy.js
-        qml/App/Workbench/Workspace/EditorTabs/EditorTabStrip.qml
-        qml/App/Workbench/Workspace/FilePreview/FilePreview.qml
-        qml/App/Workbench/Workspace/CodeEditor/CodeEditor.qml
+        qml/App/Files/FilePreview/FilePreview.qml
         qml/App/Workbench/Workspace/ChatMessage/ChatMessage.qml
         qml/App/Workbench/Workspace/ChatMessage/AIEditProposalCard.qml
         qml/App/Workbench/Workspace/ChatMessage/RunActivityCard.qml
@@ -536,6 +564,50 @@ set_target_properties(archivist-qt PROPERTIES
     WIN32_EXECUTABLE TRUE
 )
 
+# Web folders the app serves: the IDE bundle (built by npm run build:ide)
+# and the Observatory page. Dev builds read them from this repository. A
+# build without repository paths gets a staged copy where AppAssets looks:
+# Contents/Resources/ in the macOS bundle, resources/ beside the executable
+# elsewhere. `cmake --install` lays them out the same way (Linux: share/archivist).
+set(ARCHIVIST_IDE_DIST_DIR "${ARCHIVIST_REPOSITORY_ROOT}/frontend/dist/ide")
+set(ARCHIVIST_OBSERVATORY_PAGE_DIR "${ARCHIVIST_REPOSITORY_ROOT}/scripts/observatory/dashboard/public")
+
+if(NOT ARCHIVIST_USE_REPOSITORY_PATHS)
+    if(APPLE)
+        set(archivist_asset_dir "$<TARGET_BUNDLE_CONTENT_DIR:archivist-qt>/Resources")
+    else()
+        set(archivist_asset_dir "$<TARGET_FILE_DIR:archivist-qt>/resources")
+    endif()
+    add_custom_command(TARGET archivist-qt POST_BUILD
+        COMMAND ${CMAKE_COMMAND}
+            -DSOURCE=${ARCHIVIST_IDE_DIST_DIR}
+            -DDESTINATION=${archivist_asset_dir}/ide
+            "-DHINT=Run npm run build:ide first."
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/StageWebAssets.cmake
+        COMMAND ${CMAKE_COMMAND}
+            -DSOURCE=${ARCHIVIST_OBSERVATORY_PAGE_DIR}
+            -DDESTINATION=${archivist_asset_dir}/observatory
+            "-DHINT=The Observatory page lives in scripts/observatory/dashboard/public."
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/StageWebAssets.cmake
+        COMMENT "Staging the IDE bundle and Observatory page beside the app"
+        VERBATIM
+    )
+endif()
+
+include(GNUInstallDirs)
+if(APPLE)
+    install(TARGETS archivist-qt BUNDLE DESTINATION .)
+    set(archivist_install_assets "archivist-qt.app/Contents/Resources")
+elseif(WIN32)
+    install(TARGETS archivist-qt RUNTIME DESTINATION .)
+    set(archivist_install_assets "resources")
+else()
+    install(TARGETS archivist-qt RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    set(archivist_install_assets "${CMAKE_INSTALL_DATADIR}/archivist")
+endif()
+install(DIRECTORY "${ARCHIVIST_IDE_DIST_DIR}/" DESTINATION "${archivist_install_assets}/ide" OPTIONAL)
+install(DIRECTORY "${ARCHIVIST_OBSERVATORY_PAGE_DIR}/" DESTINATION "${archivist_install_assets}/observatory" OPTIONAL)
+
 option(ARCHIVIST_BUILD_TESTS "Build native unit tests" OFF)
 
 if(ARCHIVIST_BUILD_TESTS)
@@ -583,7 +655,30 @@ if(ARCHIVIST_BUILD_TESTS)
     qt_add_executable(core-app-profile-test tests/core_app_profile_test.cpp)
     target_link_libraries(core-app-profile-test PRIVATE archivist-core Qt6::Test)
     set_target_properties(core-app-profile-test PROPERTIES MACOSX_BUNDLE FALSE)
+    if(ARCHIVIST_USE_REPOSITORY_PATHS)
+        target_compile_definitions(core-app-profile-test PRIVATE ARCHIVIST_TEST_REPOSITORY_ROOT="${ARCHIVIST_REPOSITORY_ROOT}")
+    endif()
     add_test(NAME core-app-profile-test COMMAND core-app-profile-test)
+
+    qt_add_executable(core-database-location-test tests/core_database_location_test.cpp)
+    target_link_libraries(core-database-location-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-database-location-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-database-location-test COMMAND core-database-location-test)
+
+    qt_add_executable(core-secret-settings-test tests/core_secret_settings_test.cpp)
+    target_link_libraries(core-secret-settings-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-secret-settings-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-secret-settings-test COMMAND core-secret-settings-test)
+
+    qt_add_executable(core-edit-file-system-test tests/core_edit_file_system_test.cpp)
+    target_link_libraries(core-edit-file-system-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-edit-file-system-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-edit-file-system-test COMMAND core-edit-file-system-test)
+
+    qt_add_executable(core-app-assets-test tests/core_app_assets_test.cpp)
+    target_link_libraries(core-app-assets-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-app-assets-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-app-assets-test COMMAND core-app-assets-test)
 
     qt_add_executable(core-observatory-records-test tests/core_observatory_records_test.cpp)
     target_link_libraries(core-observatory-records-test PRIVATE archivist-core Qt6::Test)
@@ -623,6 +718,9 @@ if(ARCHIVIST_BUILD_TESTS)
 
     qt_add_executable(core-database-test tests/core_database_test.cpp)
     target_link_libraries(core-database-test PRIVATE archivist-core Qt6::Test)
+    target_compile_definitions(core-database-test PRIVATE
+        ARCHIVIST_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+    )
     set_target_properties(core-database-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-database-test COMMAND core-database-test)
 
@@ -648,6 +746,20 @@ if(ARCHIVIST_BUILD_TESTS)
     )
     set_target_properties(core-library-files-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-library-files-test COMMAND core-library-files-test)
+    qt_add_executable(core-library-path-lookup-test tests/core_library_path_lookup_test.cpp)
+    target_link_libraries(core-library-path-lookup-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-library-path-lookup-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-library-path-lookup-test COMMAND core-library-path-lookup-test)
+    qt_add_executable(library-store-preview-path-test
+        tests/library_store_preview_path_test.cpp
+        src/App/Domains/Library/library_store.cpp
+        src/App/Domains/Library/library_store.h
+    )
+    target_include_directories(library-store-preview-path-test PRIVATE src)
+    target_link_libraries(library-store-preview-path-test PRIVATE archivist-core Qt6::Gui Qt6::Test)
+    set_target_properties(library-store-preview-path-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME library-store-preview-path-test COMMAND library-store-preview-path-test)
+    set_tests_properties(library-store-preview-path-test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
     qt_add_executable(core-library-file-operations-test tests/core_library_file_operations_test.cpp)
     target_link_libraries(core-library-file-operations-test PRIVATE archivist-core Qt6::Test)
     set_target_properties(core-library-file-operations-test PROPERTIES MACOSX_BUNDLE FALSE)
@@ -674,6 +786,11 @@ if(ARCHIVIST_BUILD_TESTS)
     target_link_libraries(core-ai-test PRIVATE archivist-core Qt6::Test)
     set_target_properties(core-ai-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-ai-test COMMAND core-ai-test)
+
+    qt_add_executable(core-ai-edit-transactions-test tests/core_ai_edit_transactions_test.cpp)
+    target_link_libraries(core-ai-edit-transactions-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-ai-edit-transactions-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-ai-edit-transactions-test COMMAND core-ai-edit-transactions-test)
 
     qt_add_executable(core-context-assembly-test tests/core_context_assembly_test.cpp)
     target_link_libraries(core-context-assembly-test PRIVATE archivist-core Qt6::Test)
@@ -708,6 +825,52 @@ if(ARCHIVIST_BUILD_TESTS)
     set_target_properties(core-ai-runtime-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-ai-runtime-test COMMAND core-ai-runtime-test)
 
+    # Scans, saves, moves, renames and AI edits each update derived state once (M1 10d).
+    qt_add_executable(library-updates-test
+        tests/library_updates_test.cpp
+        src/App/Services/library_updates.cpp
+        src/App/Services/library_updates.h
+        src/App/Domains/Library/library_store.cpp
+        src/App/Domains/Library/library_store.h
+        src/App/Domains/Chat/chat_store.cpp
+        src/App/Domains/Chat/chat_store.h
+        src/App/Domains/Chat/chat_message_model.cpp
+        src/App/Domains/Chat/chat_message_model.h
+    )
+    target_include_directories(library-updates-test PRIVATE src)
+    target_link_libraries(library-updates-test PRIVATE archivist-core Qt6::Gui Qt6::Network Qt6::Test)
+    set_target_properties(library-updates-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME library-updates-test COMMAND library-updates-test)
+    set_tests_properties(library-updates-test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+    # Editor saves land in their own Library or worktree (M1 9e).
+    qt_add_executable(document-saves-test
+        tests/document_saves_test.cpp
+        src/App/Domains/Documents/document_store.cpp
+        src/App/Domains/Documents/document_store.h
+        src/App/Domains/Library/library_store.cpp
+        src/App/Domains/Library/library_store.h
+    )
+    target_include_directories(document-saves-test PRIVATE src)
+    target_link_libraries(document-saves-test PRIVATE archivist-core Qt6::Gui Qt6::Test)
+    set_target_properties(document-saves-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME document-saves-test COMMAND document-saves-test)
+    set_tests_properties(document-saves-test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+
+    # ChatStore over the real core and AI runtime with a fake provider (M1 9d).
+    qt_add_executable(chat-store-runs-test
+        tests/chat_store_runs_test.cpp
+        tests/support/fake_openai.h
+        src/App/Domains/Chat/chat_store.cpp
+        src/App/Domains/Chat/chat_store.h
+        src/App/Domains/Chat/chat_message_model.cpp
+        src/App/Domains/Chat/chat_message_model.h
+    )
+    target_include_directories(chat-store-runs-test PRIVATE src)
+    target_link_libraries(chat-store-runs-test PRIVATE archivist-core Qt6::Network Qt6::Test)
+    set_target_properties(chat-store-runs-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME chat-store-runs-test COMMAND chat-store-runs-test)
+    set_tests_properties(chat-store-runs-test PROPERTIES TIMEOUT 120)
+
     qt_add_executable(core-code-themes-test tests/core_code_themes_test.cpp)
     target_link_libraries(core-code-themes-test PRIVATE archivist-core Qt6::Test)
     target_compile_definitions(core-code-themes-test PRIVATE
@@ -721,8 +884,12 @@ if(ARCHIVIST_BUILD_TESTS)
     set_target_properties(core-worktrees-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-worktrees-test COMMAND core-worktrees-test)
 
+    # Copies stdin to stdout: the language server core-ide-test launches.
+    add_executable(echo-language-server tests/fixtures/echo_language_server.cpp)
     qt_add_executable(core-ide-test tests/core_ide_test.cpp)
     target_link_libraries(core-ide-test PRIVATE archivist-core Qt6::Network Qt6::Test)
+    add_dependencies(core-ide-test echo-language-server)
+    target_compile_definitions(core-ide-test PRIVATE ECHO_LANGUAGE_SERVER="$<TARGET_FILE:echo-language-server>")
     set_target_properties(core-ide-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-ide-test COMMAND core-ide-test)
 
@@ -792,4 +959,20 @@ if(ARCHIVIST_BUILD_TESTS)
     target_link_libraries(workspace-store-test PRIVATE archivist-core Qt6::Gui Qt6::Test)
     set_target_properties(workspace-store-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME workspace-store-test COMMAND workspace-store-test)
+
+    # `archivist-tests` builds every executable registered above (everything
+    # but the app), so a test added here is always built before CTest runs
+    # it and never shows up as "Not Run". npm run test:native builds it.
+    get_property(archivist_directory_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+    add_custom_target(archivist-tests)
+    foreach(archivist_target IN LISTS archivist_directory_targets)
+        get_target_property(archivist_target_type ${archivist_target} TYPE)
+        if(archivist_target_type STREQUAL "EXECUTABLE" AND NOT archivist_target STREQUAL "archivist-qt")
+            add_dependencies(archivist-tests ${archivist_target})
+            # qt_add_executable makes a Windows GUI program by default, and a
+            # GUI program's QtTest report never reaches CTest's pipe: a failed
+            # test would show no reason. Tests are console programs.
+            set_target_properties(${archivist_target} PROPERTIES WIN32_EXECUTABLE FALSE)
+        endif()
+    endforeach()
 endif()

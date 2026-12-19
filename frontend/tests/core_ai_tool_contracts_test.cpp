@@ -327,7 +327,9 @@ private slots:
 
         QFile file(fixture);
         QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(fixture));
-        const QByteArray expected = file.readAll();
+        // A Windows checkout with core.autocrlf turns the fixture's line
+        // endings into CRLF; the contract is the same.
+        const QByteArray expected = file.readAll().replace("\r\n", "\n");
 
         if (actual != expected) {
             const QString written = m_directory.filePath(QStringLiteral("ai_tool_contracts.actual.json"));

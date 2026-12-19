@@ -3,6 +3,7 @@
 #include "core_error.h"
 #include "Core/Domains/Observatory/live_events.h"
 #include "Core/Support/app_profile.h"
+#include "Core/Support/database_location.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -210,6 +211,9 @@ bool CoreRuntime::start(const QString &databasePath)
     stop();
 
     try {
+        // Before opening normally (which switches the file to WAL), so a
+        // database this build cannot use is left untouched.
+        CoreDatabase::checkCompatibility(databasePath);
         m_reader.open(databasePath);
         m_reader.runMigrations();
         m_schemaVersion = m_reader.userVersion();
@@ -372,28 +376,7 @@ void CoreRuntime::run(TaskJob job, QObject *context, WriteCallback done, const c
 
 QString CoreRuntime::defaultDatabasePath()
 {
-    const QString configured = qEnvironmentVariable("ARCHIVIST_DB_PATH").trimmed();
-
-    if (!configured.isEmpty()) {
-        return configured;
-    }
-
-    // A test profile never falls back to the repository's database.
-    if (AppProfile::active()) {
-        return QDir(AppProfile::directory()).filePath(QStringLiteral("archivist.db"));
-    }
-
-#ifdef ARCHIVIST_REPOSITORY_ROOT
-    const QString repositoryDatabase = QDir(QStringLiteral(ARCHIVIST_REPOSITORY_ROOT))
-        .filePath(QStringLiteral("backend/data/archivist.db"));
-
-    if (QFileInfo::exists(repositoryDatabase)) {
-        return repositoryDatabase;
-    }
-#endif
-
-    return QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation))
-        .filePath(QStringLiteral("archivist.db"));
+    return DatabaseLocations::resolve(DatabaseLocations::current()).path;
 }
 
 void CoreRuntime::fail(const QString &message)

@@ -227,7 +227,7 @@ Rectangle {
                     text: "AI EDIT PROPOSAL"
                     color: root.theme.appText
                     font.family: root.theme.chatFontFamily
-                    font.pixelSize: root.theme.typeSize(9)
+                    font.pixelSize: root.theme.textCaptionSize
                     font.weight: Font.DemiBold
                     font.letterSpacing: root.theme.textTrackingCaps
                 }
@@ -251,7 +251,7 @@ Rectangle {
                     text: root.stateLabel
                     color: root.stateColor
                     font.family: root.theme.chatFontFamily
-                    font.pixelSize: root.theme.typeSize(8)
+                    font.pixelSize: root.theme.textMetadataSize
                     font.weight: Font.DemiBold
                     font.letterSpacing: root.theme.textTrackingLabel
                 }
@@ -263,7 +263,7 @@ Rectangle {
             text: String(root.proposal.summary || "Review proposed Library changes")
             color: root.theme.appText
             font.family: root.theme.chatFontFamily
-            font.pixelSize: root.theme.typeSize(11)
+            font.pixelSize: root.theme.typeLabel
             font.weight: Font.DemiBold
             wrapMode: Text.Wrap
         }
@@ -274,7 +274,7 @@ Rectangle {
             text: "Archivist is still collecting changes for this Run. Review unlocks when the response finishes."
             color: root.theme.mutedText
             font.family: root.theme.chatFontFamily
-            font.pixelSize: root.theme.typeSize(9)
+            font.pixelSize: root.theme.textCaptionSize
             wrapMode: Text.Wrap
             opacity: 0.8
         }
@@ -285,7 +285,7 @@ Rectangle {
             text: String(root.proposal.errorMessage || "")
             color: root.theme.danger
             font.family: root.theme.chatFontFamily
-            font.pixelSize: root.theme.typeSize(9)
+            font.pixelSize: root.theme.textCaptionSize
             wrapMode: Text.Wrap
         }
 
@@ -364,7 +364,7 @@ Rectangle {
                                         text: "✓"
                                         color: root.theme.appBgDeep
                                         font.family: root.theme.chatFontFamily
-                                        font.pixelSize: root.theme.typeSize(8)
+                                        font.pixelSize: root.theme.textMetadataSize
                                         font.weight: Font.Bold
                                     }
                                 }
@@ -374,7 +374,7 @@ Rectangle {
                                     text: root.operationTitle(operationCard.operation)
                                     color: root.theme.appText
                                     font.family: root.theme.chatFontFamily
-                                    font.pixelSize: root.theme.typeSize(9)
+                                    font.pixelSize: root.theme.textCaptionSize
                                     font.weight: Font.DemiBold
                                 }
                             }
@@ -391,7 +391,7 @@ Rectangle {
                                         ? root.theme.success
                                         : root.theme.mutedText
                                 font.family: root.theme.chatFontFamily
-                                font.pixelSize: root.theme.typeSize(8)
+                                font.pixelSize: root.theme.textMetadataSize
                                 font.weight: Font.DemiBold
                                 opacity: 0.75
                             }
@@ -402,7 +402,7 @@ Rectangle {
                             text: root.operationPath(operationCard.operation)
                             color: root.theme.codeBlockMutedText
                             font.family: root.theme.monospaceFontFamily
-                            font.pixelSize: root.theme.typeSize(9)
+                            font.pixelSize: root.theme.textCaptionSize
                             elide: Text.ElideMiddle
                         }
 
@@ -431,7 +431,7 @@ Rectangle {
                                     text: "BEFORE\n" + root.previewValue(operationCard.operation.beforeContent)
                                     color: root.theme.codeBlockMutedText
                                     font.family: root.theme.monospaceFontFamily
-                                    font.pixelSize: root.theme.typeSize(8)
+                                    font.pixelSize: root.theme.textMetadataSize
                                     wrapMode: Text.Wrap
                                     maximumLineCount: 6
                                     elide: Text.ElideRight
@@ -458,7 +458,7 @@ Rectangle {
                                     text: "AFTER\n" + root.previewValue(operationCard.operation.afterContent)
                                     color: root.theme.codeBlockText
                                     font.family: root.theme.monospaceFontFamily
-                                    font.pixelSize: root.theme.typeSize(8)
+                                    font.pixelSize: root.theme.textMetadataSize
                                     wrapMode: Text.Wrap
                                     maximumLineCount: 6
                                     elide: Text.ElideRight
@@ -472,7 +472,7 @@ Rectangle {
                             text: String(operationCard.operation.errorMessage || "")
                             color: root.theme.danger
                             font.family: root.theme.chatFontFamily
-                            font.pixelSize: root.theme.typeSize(8)
+                            font.pixelSize: root.theme.textMetadataSize
                             wrapMode: Text.Wrap
                         }
                     }
@@ -510,7 +510,7 @@ Rectangle {
                             : root.theme.mutedText
                         opacity: parent.enabled ? 1.0 : 0.45
                         font.family: root.theme.chatFontFamily
-                        font.pixelSize: root.theme.typeSize(9)
+                        font.pixelSize: root.theme.textCaptionSize
                         font.weight: Font.DemiBold
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
@@ -546,7 +546,7 @@ Rectangle {
                         color: root.theme.appText
                         opacity: parent.enabled ? 1.0 : 0.42
                         font.family: root.theme.chatFontFamily
-                        font.pixelSize: root.theme.typeSize(9)
+                        font.pixelSize: root.theme.textCaptionSize
                         font.weight: Font.DemiBold
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
@@ -579,7 +579,7 @@ Rectangle {
                         color: root.theme.appBgDeep
                         opacity: parent.enabled ? 1.0 : 0.48
                         font.family: root.theme.chatFontFamily
-                        font.pixelSize: root.theme.typeSize(9)
+                        font.pixelSize: root.theme.textCaptionSize
                         font.weight: Font.DemiBold
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
@@ -611,7 +611,7 @@ Rectangle {
                             : root.theme.mutedText
                         opacity: parent.enabled ? 1.0 : 0.45
                         font.family: root.theme.chatFontFamily
-                        font.pixelSize: root.theme.typeSize(9)
+                        font.pixelSize: root.theme.textCaptionSize
                         font.weight: Font.DemiBold
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter

@@ -1,0 +1,8 @@
+# Golden fixture: a CRLF line is part of what the typography audit must handle.
+scripts/test-fixtures/typography/qml/a.qml whitespace=cr-at-eol -text
+# Compared byte for byte by native tests: keep LF on every checkout.
+frontend/tests/fixtures/*.json text eol=lf
+# Shipped migrations are bundled and hashed byte for byte (M1 6a): LF everywhere.
+frontend/src/Core/Database/Migrations/*.sql text eol=lf
+frontend/src/Core/Database/Migrations/*.json text eol=lf
+frontend/tests/fixtures/*.sql text eol=lf

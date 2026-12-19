@@ -1,6 +1,7 @@
 #include "App/Services/ui_lab.h"
 
 #include "Core/Domains/Chats/chat_repository.h"
+#include "Core/Domains/Collections/collection_repository.h"
 #include "Core/Domains/Libraries/library_files.h"
 #include "Core/Domains/Libraries/library_repository.h"
 #include "Core/Support/app_profile.h"
@@ -9,13 +10,18 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMouseEvent>
 #include <QMutexLocker>
+#include <QQmlContext>
+#include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QRegularExpression>
 #include <QSaveFile>
+#include <QSet>
 #include <QSettings>
 #include <QTimer>
 #include <QtEnvironmentVariables>
@@ -33,6 +39,26 @@ QObject *findUnder(QQuickItem *item, const QString &objectName)
     const QList<QQuickItem *> children = item->childItems();
     for (QQuickItem *child : children) {
         if (QObject *found = findUnder(child, objectName)) {
+            return found;
+        }
+    }
+    return nullptr;
+}
+
+// The first shown item with this objectName (and, when `property` is set,
+// that property equal to `value`). Hidden subtrees are skipped.
+QObject *findShownUnder(QQuickItem *item, const QString &objectName, const QByteArray &property, const QVariant &value)
+{
+    if (!item || !item->isVisible()) {
+        return nullptr;
+    }
+    if (item->objectName() == objectName && item->width() > 0 && item->height() > 0
+        && (property.isEmpty() || item->property(property.constData()) == value)) {
+        return item;
+    }
+    const QList<QQuickItem *> children = item->childItems();
+    for (QQuickItem *child : children) {
+        if (QObject *found = findShownUnder(child, objectName, property, value)) {
             return found;
         }
     }
@@ -290,12 +316,24 @@ double UiLab::lastFrameMs() const
     return m_frames.isEmpty() ? -1 : m_frames.last();
 }
 
+bool UiLab::profileFileExists(const QString &name) const
+{
+    static const QRegularExpression plain(QStringLiteral("^[A-Za-z0-9._-]+$"));
+    if (!AppProfile::active() || !plain.match(name).hasMatch() || name.startsWith(QLatin1Char('.'))) {
+        return false;
+    }
+    return QFileInfo::exists(QDir(AppProfile::directory()).filePath(name));
+}
+
 QVariantMap UiLab::isolation() const
 {
     const QVariantList checks{
         check(QStringLiteral("database"), m_databasePath),
         check(QStringLiteral("settings"), QSettings().fileName()),
         check(QStringLiteral("appData"), AppProfile::dataLocation()),
+        check(QStringLiteral("cache"), AppProfile::cacheLocation()),
+        check(QStringLiteral("qmlCache"), qEnvironmentVariable("QML_DISK_CACHE_PATH")),
+        check(QStringLiteral("pipelineCache"), qEnvironmentVariable("QSG_RHI_PIPELINE_CACHE_SAVE")),
     };
     bool ok = AppProfile::active();
     for (const QVariant &entry : checks) {
@@ -385,6 +423,9 @@ bool UiLab::seedChats(const QVariantMap &spec)
     QDir().mkpath(libraryRoot);
     const quint32 seed = spec.value(QStringLiteral("seed"), 1).toUInt();
     const QVariantList chats = spec.value(QStringLiteral("chats")).toList();
+    // Optional: a Collection holding the UI Lab Library, as most people
+    // have one selected (chat scroll positions are kept per Collection).
+    const QString collectionName = spec.value(QStringLiteral("collection")).toString().trimmed();
     // A synthetic Library for retrieval: small deterministic notes, written
     // here and indexed (scan) once the conversations exist.
     const int files = qBound(0, spec.value(QStringLiteral("files")).toInt(), 2000);
@@ -399,7 +440,7 @@ bool UiLab::seedChats(const QVariantMap &spec)
         }
     }
     core->write(
-        [libraryRoot, seed, chats](CoreDatabase &database) {
+        [libraryRoot, seed, chats, collectionName](CoreDatabase &database) {
             LiveEvents::Scope live(QStringLiteral("ui-lab"), QStringLiteral("seed-chats"));
             const QVariantMap library = LibraryRepository::createLibrary(database, {
                 {QStringLiteral("rootPath"), libraryRoot},
@@ -425,7 +466,15 @@ bool UiLab::seedChats(const QVariantMap &spec)
             }
             // Nothing selected, so the scenario chooses what opens first.
             ChatRepository::selectChat(database, QString());
-            return QVariant(QVariantMap{{QStringLiteral("chats"), ids}, {QStringLiteral("messages"), total}, {QStringLiteral("libraryId"), libraryId}});
+            QVariantMap seeded{{QStringLiteral("chats"), ids}, {QStringLiteral("messages"), total}, {QStringLiteral("libraryId"), libraryId}};
+            if (!collectionName.isEmpty()) {
+                const QVariantMap collection = CollectionRepository::createCollection(database, {
+                    {QStringLiteral("name"), collectionName},
+                    {QStringLiteral("libraryIds"), QStringList{libraryId}},
+                });
+                seeded.insert(QStringLiteral("collectionId"), collection.value(QStringLiteral("id")).toString());
+            }
+            return QVariant(seeded);
         },
         this,
         [this, files](const CoreResult &result) {
@@ -468,9 +517,80 @@ bool UiLab::seedChats(const QVariantMap &spec)
     return true;
 }
 
+namespace
+{
+bool isAnimation(const QObject *object)
+{
+    for (const QMetaObject *type = object->metaObject(); type; type = type->superClass()) {
+        if (qstrcmp(type->className(), "QQuickAbstractAnimation") == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+QQuickItem *owningItem(QObject *object)
+{
+    for (QObject *parent = object->parent(); parent; parent = parent->parent()) {
+        if (auto *item = qobject_cast<QQuickItem *>(parent)) {
+            return item;
+        }
+    }
+    return nullptr;
+}
+
+void collectAnimations(QObject *object, QSet<QObject *> &seen, QVariantList &found)
+{
+    if (!object || seen.contains(object)) {
+        return;
+    }
+    seen.insert(object);
+
+    // An animation inside a running group is driven by the group: report
+    // only the outermost one.
+    if (isAnimation(object)) {
+        if (object->property("running").toBool()) {
+            const QQmlContext *context = QQmlEngine::contextForObject(object);
+            const QQuickItem *item = owningItem(object);
+            found.append(QVariantMap{
+                {QStringLiteral("type"), QString::fromLatin1(object->metaObject()->className()).section(QLatin1Char('_'), 0, 0)},
+                {QStringLiteral("file"), context ? context->baseUrl().fileName() : QString()},
+                {QStringLiteral("property"), object->property("property").toString()},
+                {QStringLiteral("itemVisible"), item ? item->isVisible() : false},
+            });
+        }
+        return;
+    }
+
+    for (QObject *child : object->children()) {
+        collectAnimations(child, seen, found);
+    }
+    if (auto *item = qobject_cast<QQuickItem *>(object)) {
+        for (QQuickItem *child : item->childItems()) {
+            collectAnimations(child, seen, found);
+        }
+    }
+}
+} // namespace
+
+QVariantList UiLab::runningAnimations() const
+{
+    QVariantList found;
+    if (m_window) {
+        QSet<QObject *> seen;
+        collectAnimations(m_window->contentItem(), seen, found);
+    }
+    return found;
+}
+
 QObject *UiLab::findItem(const QString &objectName) const
 {
     return m_window ? findUnder(m_window->contentItem(), objectName) : nullptr;
+}
+
+QObject *UiLab::findShownItem(const QString &objectName, const QString &property, const QVariant &value) const
+{
+    return m_window ? findShownUnder(m_window->contentItem(), objectName, property.toUtf8(), value) : nullptr;
 }
 
 bool UiLab::mouse(const QString &type, double sceneX, double sceneY)
