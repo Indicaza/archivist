@@ -1,7 +1,9 @@
 #include "ai_provider.h"
 
+#include "Core/Domains/AI/credential_check.h"
 #include "Core/Domains/Observatory/live_events.h"
 #include "Core/Support/database_location.h"
+#include "Core/Support/secret_redaction.h"
 #include "Core/Support/secret_store.h"
 
 #include <QDateTime>
@@ -183,6 +185,26 @@ QString openAIKeySource(const QString &databasePath)
     return {};
 }
 
+QList<KeySource> openAIKeySources(const QString &databasePath)
+{
+    const QString dotEnv = dotEnvPath(databasePath);
+    return {
+        KeySource{QStringLiteral("environment"), !qEnvironmentVariable("OPENAI_API_KEY").trimmed().isEmpty(), QStringLiteral("OPENAI_API_KEY")},
+        KeySource{QStringLiteral("env-file"), !dotEnvValue(dotEnv, QStringLiteral("OPENAI_API_KEY")).isEmpty(), QDir::toNativeSeparators(dotEnv)},
+        KeySource{
+            QStringLiteral("app"),
+            !SecretStore::read(openAIKeyAccount).trimmed().isEmpty()
+                || !QSettings().value(QStringLiteral("ai/openaiApiKey")).toString().trimmed().isEmpty(),
+            SecretStore::locationName(),
+        },
+    };
+}
+
+QString envFilePath(const QString &databasePath)
+{
+    return QDir::toNativeSeparators(dotEnvPath(databasePath));
+}
+
 OpenAIConfig openAIConfig(const QString &databasePath)
 {
     const QString dotEnv = dotEnvPath(databasePath);
@@ -278,6 +300,9 @@ QString errorMessageFor(int status, const QByteArray &body)
     } else if (!body.trimmed().isEmpty()) {
         message = QString::fromUtf8(body).trimmed();
     }
+
+    // Providers sometimes quote the key they were sent.
+    message = SecretRedaction::redact(message);
 
     if (status > 0 && !message.isEmpty()) {
         return QStringLiteral("%1 %2").arg(status).arg(message);
@@ -517,11 +542,12 @@ void OpenAIResponseStream::handleBlock(const QByteArray &block)
             const int status = m_reply ? m_reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() : m_stats.status;
             endAttempt(0, {{QStringLiteral("status"), status}, {QStringLiteral("error"), QStringLiteral("stream-error-event")}});
         }
-        emit failed(
+        emit failed(SecretRedaction::redact(
             error.value(QStringLiteral("message")).isString()
                 ? error.value(QStringLiteral("message")).toString()
-                : QString::fromUtf8(QJsonDocument(error).toJson(QJsonDocument::Compact))
-        );
+                : QString::fromUtf8(QJsonDocument(error).toJson(QJsonDocument::Compact)),
+            {m_config.apiKey}
+        ));
         return;
     }
 
@@ -614,7 +640,7 @@ void OpenAIResponseStream::handleFinished()
 
     if (status < 200 || status >= 300) {
         m_errorBody += reply->readAll();
-        const QString message = AIProvider::errorMessageFor(status, m_errorBody);
+        const QString message = SecretRedaction::redact(AIProvider::errorMessageFor(status, m_errorBody), {m_config.apiKey});
         const QByteArray shouldRetry = reply->rawHeader("x-should-retry");
         const bool retry = shouldRetry == "true" || (shouldRetry != "false" && retryableStatus(status));
 
@@ -743,6 +769,15 @@ OpenAIModelList::OpenAIModelList(QNetworkAccessManager *network, AIProvider::Ope
 
 void OpenAIModelList::start()
 {
+    // A key never travels in the clear to another computer, whoever asked
+    // for the model list.
+    if (!m_config.apiKey.isEmpty() && CredentialCheck::isInsecureRemoteUrl(m_config.baseUrl)) {
+        QMetaObject::invokeMethod(this, [this]() {
+            emit failed(QStringLiteral("%1 doesn't use https, so Archivist won't send a key there.").arg(m_config.baseUrl.host()));
+        }, Qt::QueuedConnection);
+        return;
+    }
+
     const int timeoutMs = isLoopbackHost(m_config.baseUrl.host()) ? localModelListTimeoutMs : remoteModelListTimeoutMs;
     m_reply = m_network->get(AIProvider::jsonRequest(m_config, QStringLiteral("models"), timeoutMs));
     connect(m_reply, &QNetworkReply::finished, this, [this]() {
@@ -762,7 +797,7 @@ void OpenAIModelList::start()
         }
 
         if (status < 200 || status >= 300) {
-            emit failed(AIProvider::errorMessageFor(status, body));
+            emit failed(SecretRedaction::redact(AIProvider::errorMessageFor(status, body), {m_config.apiKey}));
             return;
         }
 

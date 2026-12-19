@@ -13,7 +13,11 @@ Module {
         isCreatable: false
         Property { name: "openAIKeyConfigured"; type: "bool"; isReadonly: true; notify: "changed" }
         Property { name: "openAIKeySource"; type: "QString"; isReadonly: true; notify: "changed" }
+        Property { name: "openAIKeySources"; type: "QVariantList"; isReadonly: true; notify: "changed" }
+        Property { name: "envFilePath"; type: "QString"; isReadonly: true; notify: "changed" }
         Property { name: "keyLocation"; type: "QString"; isReadonly: true }
+        Property { name: "openAIHost"; type: "QString"; isReadonly: true; notify: "changed" }
+        Property { name: "openAIHostIsCustom"; type: "bool"; isReadonly: true; notify: "changed" }
         Property { name: "localBaseUrl"; type: "QString"; isReadonly: true; notify: "changed" }
         Property { name: "defaultLocalBaseUrl"; type: "QString"; isReadonly: true }
         Property { name: "providers"; type: "QVariantList"; isReadonly: true }
@@ -21,6 +25,10 @@ Module {
         Property { name: "statusMessage"; type: "QString"; isReadonly: true; notify: "messageChanged" }
         Property { name: "errorMessage"; type: "QString"; isReadonly: true; notify: "messageChanged" }
         Property { name: "modelRevision"; type: "int"; isReadonly: true; notify: "modelsChanged" }
+        Property { name: "connectionState"; type: "QString"; isReadonly: true; notify: "connectionChanged" }
+        Property { name: "connectionMessage"; type: "QString"; isReadonly: true; notify: "connectionChanged" }
+        Property { name: "lastCheckedAt"; type: "QString"; isReadonly: true; notify: "connectionChanged" }
+        Property { name: "savedKeyPresent"; type: "bool"; isReadonly: true; notify: "changed" }
         Signal {
             name: "changed"
         }
@@ -33,6 +41,9 @@ Module {
         Signal {
             name: "modelsChanged"
         }
+        Signal {
+            name: "connectionChanged"
+        }
         Method {
             name: "models"
             type: "QVariantList"
@@ -44,12 +55,13 @@ Module {
             Parameter { name: "provider"; type: "QString" }
         }
         Method {
-            name: "saveOpenAIKey"
-            type: "bool"
-            Parameter { name: "key"; type: "QString" }
+            name: "createKeyCheck"
+            type: "AIKeyCheck"; isPointer: true
+            Parameter { name: "owner"; type: "QObject"; isPointer: true }
         }
         Method {
             name: "removeOpenAIKey"
+            type: "bool"
         }
         Method {
             name: "setLocalBaseUrl"

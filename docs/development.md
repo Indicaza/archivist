@@ -110,7 +110,7 @@ The first match wins ([database_location.h](../frontend/src/Core/Support/databas
 
 The app never moves, copies or deletes a database to follow this rule, and never copies keys. When another Archivist database exists that the rule passed over, or `ARCHIVIST_DB_PATH` points outside a test profile, the app log says so at startup. Run `archivist-qt --database-location` (for example `build/frontend-debug/archivist-qt --database-location`, or `…/archivist-qt.app/Contents/MacOS/archivist-qt --database-location` on macOS) to print the choice, the reason and any unused databases, without opening anything.
 
-Settings follow a fixed order too. The OpenAI key comes from `OPENAI_API_KEY` in the environment, then a `.env` file one folder above the database's folder, then the app's saved key. The OpenAI base URL comes from `OPENAI_BASE_URL`, then that `.env` file, then the public API. The local model URL comes from `ARCHIVIST_LOCAL_AI_URL`, then the app's saved URL, then the default. For the checkout database the `.env` file is `backend/.env`; for the other locations it is the folder above the database's folder, which normally has no `.env`. That lookup is older than this rule and is unchanged; `--database-location` shows the file it reads.
+Settings follow a fixed order too. The OpenAI key comes from `OPENAI_API_KEY` in the environment, then a `.env` file one folder above the database's folder, then the app's saved key. The OpenAI base URL comes from `OPENAI_BASE_URL`, then that `.env` file, then the public API. The local model URL comes from `ARCHIVIST_LOCAL_AI_URL`, then the app's saved URL, then the default. For the checkout database the `.env` file is `backend/.env`; for the other locations it is the folder above the database's folder, which normally has no `.env`. That lookup is older than this rule and is unchanged; `--database-location` shows the file it reads. **Settings > AI Providers** lists all three sources in this order, marks the one in use and the ones it overrides, and never shows a key or edits a `.env` file.
 
 ## Check your work
 
@@ -193,7 +193,9 @@ Use the Theme's size tokens (`textCaptionSize`, `textMetadataSize`, `typeLabel`,
 | No window on Linux, or `xcb` plugin errors | Install `libxcb-cursor0` and the packages under [Linux desktop](platforms.md#linux-desktop); headless, use `xvfb-run -a` |
 | WebEngine won't start as root (containers) | `QTWEBENGINE_DISABLE_SANDBOX=1` |
 | The app opened a different database than expected | `build/frontend-debug/archivist-qt --database-location` prints the choice and why |
-| Chat says no API key | Set `OPENAI_API_KEY` in the shell before `npm run dev`, or save one in Settings |
+| Chat says no API key | Open Settings > AI Providers (Cmd+, or Ctrl+,) and paste a key, or set `OPENAI_API_KEY` in the shell before `npm run dev` |
+| A new key is saved but not used | Settings > AI Providers marks it Overridden: `OPENAI_API_KEY` or a `.env` file wins. Unset the variable and restart, or remove the line from the `.env` file named there |
+| Key check says Offline | No answer within 5 seconds. Check the connection or `OPENAI_BASE_URL`, then Retry; the key in use is unchanged |
 | `npm run dev:stop` didn't stop a second checkout's app | By design: each checkout stops only its own app |
 | A check fails and the output is cut off | The full log is in `runtime/logs/check-fast.log` (or `check-pre-pr.log`) |
 | Something else | `npm run dev:logs` for the app log; logs are in the folder `node scripts/runtime-paths.mjs` prints |

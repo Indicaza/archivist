@@ -46,11 +46,21 @@ QString settingsRead(const QString &account)
 bool settingsWrite(const QString &account, const QString &secret, QString *error)
 {
     QSettings settings;
-    settings.setValue(QStringLiteral("secrets/") + account, secret);
+    const QString key = QStringLiteral("secrets/") + account;
+    const QVariant previous = settings.value(key);
+    settings.setValue(key, secret);
     settings.sync();
     protectSettingsFile(settings);
 
     if (settings.status() != QSettings::NoError) {
+        // QSettings keeps a per-process cache: put the previous value back
+        // so this run doesn't use a key that never reached the disk.
+        if (previous.isValid()) {
+            settings.setValue(key, previous);
+        } else {
+            settings.remove(key);
+        }
+
         if (error) {
             *error = QStringLiteral("The app settings file could not be written.");
         }

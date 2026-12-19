@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import Archivist.Services 1.0
 import "../Icons"
 import "../Workbench/Dock"
+import "../Settings"
 
 Rectangle {
     id: root
@@ -88,6 +89,26 @@ Rectangle {
         }
     }
 
+    // Settings, from the gear or the platform's settings shortcut. Other
+    // surfaces (Home, the Agent editor) open a section with openSettings().
+    function openSettings(section) {
+        settingsDialog.openSection(section || "appearance")
+    }
+
+    SettingsDialog {
+        id: settingsDialog
+
+        theme: root.theme
+    }
+
+    Shortcut {
+        // StandardKey.Preferences is Cmd+, on macOS and empty on some
+        // desktops, so Ctrl+, is added for them.
+        sequences: [StandardKey.Preferences, "Ctrl+,"]
+        context: Qt.ApplicationShortcut
+        onActivated: settingsDialog.opened ? settingsDialog.close() : settingsDialog.open()
+    }
+
     Shortcut {
         sequence: "Ctrl+Alt+L"
         context: Qt.ApplicationShortcut
@@ -166,26 +187,16 @@ Rectangle {
         }
 
         IconButton {
-            id: codeThemeButton
+            id: settingsButton
 
             Layout.preferredWidth: 30
             Layout.preferredHeight: 30
             theme: root.theme
             iconName: "settings"
             iconSize: 14
-            toolTipText: "Code theme"
-            checked: codeThemePicker.opened
-            onClicked: codeThemePicker.opened
-                ? codeThemePicker.close()
-                : codeThemePicker.open()
-
-            CodeThemePicker {
-                id: codeThemePicker
-
-                theme: root.theme
-                x: codeThemeButton.width - width
-                y: codeThemeButton.height + 8
-            }
+            toolTipText: Qt.platform.os === "osx" ? "Settings (⌘,)" : "Settings (Ctrl+,)"
+            checked: settingsDialog.opened
+            onClicked: settingsDialog.opened ? settingsDialog.close() : settingsDialog.open()
         }
 
         Rectangle {
