@@ -1,3 +1,4 @@
+#include "Core/Support/secret_store.h"
 #include "Core/Database/core_database.h"
 #include "Core/Domains/Retrieval/library_retrieval.h"
 #include "Core/Domains/Context/context_assembler.h"
@@ -251,6 +252,9 @@ private slots:
         QStandardPaths::setTestModeEnabled(true);
         QCoreApplication::setOrganizationName(QStringLiteral("ArchivistTest"));
         QCoreApplication::setApplicationName(QStringLiteral("core-retrieval-test"));
+        // test_profile_guard.cpp: never the person's Keychain or shell key.
+        QCOMPARE(SecretStore::locationName(), QStringLiteral("test profile settings"));
+        QVERIFY(qEnvironmentVariableIsEmpty("OPENAI_API_KEY"));
     }
 
     void vectorsRoundTripAsLittleEndianFloat32()

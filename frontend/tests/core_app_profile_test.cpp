@@ -14,6 +14,13 @@ class AppProfileTest : public QObject
     Q_OBJECT
 
 private slots:
+    // Native tests start in a disposable profile (test_profile_guard.cpp);
+    // each case here sets up the variables it is about.
+    void init()
+    {
+        cleanup();
+    }
+
     void cleanup()
     {
         qunsetenv("ARCHIVIST_PROFILE_DIR");

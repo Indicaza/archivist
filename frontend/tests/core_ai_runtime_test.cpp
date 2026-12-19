@@ -325,6 +325,9 @@ private slots:
         QStandardPaths::setTestModeEnabled(true);
         QCoreApplication::setOrganizationName(QStringLiteral("ArchivistTest"));
         QCoreApplication::setApplicationName(QStringLiteral("core-ai-runtime-test"));
+        // test_profile_guard.cpp: never the person's Keychain or shell key.
+        QCOMPARE(SecretStore::locationName(), QStringLiteral("test profile settings"));
+        QVERIFY(qEnvironmentVariableIsEmpty("OPENAI_API_KEY"));
     }
 
     void init()
