@@ -384,6 +384,46 @@ private slots:
         QCOMPARE(turn.reply, answer);
     }
 
+    // However a how-to question is phrased, answering it never changes the
+    // workspace; asking Archivist to do it still can.
+    void howToQuestionsNeverChangeTheWorkspace_data()
+    {
+        QTest::addColumn<QString>("message");
+        QTest::addColumn<bool>("workspaceOffered");
+        QTest::newRow("can you show me how") << QStringLiteral("Can you show me how to split the panel and add a terminal?") << false;
+        QTest::newRow("how do I switch layout") << QStringLiteral("How do I switch to Research?") << false;
+        QTest::newRow("where is") << QStringLiteral("Where is the terminal? I want it next to chat") << false;
+        QTest::newRow("walk me through") << QStringLiteral("Please walk me through putting the docs side by side") << false;
+        QTest::newRow("could I") << QStringLiteral("I'm new here, how could I open the sidebar?") << false;
+        QTest::newRow("do it for me") << QStringLiteral("Split the panel and open a terminal for me, then show me how") << true;
+    }
+
+    void howToQuestionsNeverChangeTheWorkspace()
+    {
+        QFETCH(QString, message);
+        QFETCH(bool, workspaceOffered);
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            m_chatId = ChatRepository::createChat(database, {{QStringLiteral("title"), QStringLiteral("Help")}})
+                           .value(QStringLiteral("id")).toString();
+        }
+        FakeWorkspace workspace;
+        workspace.install();
+        const ProviderTurn turn = providerTurn(message, {textTurn(QStringLiteral("resp_text"), QStringLiteral("Here is how."))});
+        if (!workspaceOffered) {
+            QVERIFY(workspace.actions().isEmpty());
+            for (const QJsonObject &request : turn.requests) {
+                for (const QString &tool : toolNames(request)) {
+                    QVERIFY2(!tool.startsWith(QStringLiteral("workspace_")), qPrintable(message + QStringLiteral(": ") + tool));
+                }
+            }
+        } else {
+            QVERIFY(!turn.requests.isEmpty());
+            QVERIFY(toolNames(turn.requests.first()).contains(QStringLiteral("workspace_compose")));
+        }
+    }
+
     void streamsAToolLoopIntoTheAssistantMessage()
     {
         FakeOpenAI openai;

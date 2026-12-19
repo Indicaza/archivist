@@ -1096,12 +1096,21 @@ void ChatRunJob::prepare()
                 lastAssistant = message.value(QStringLiteral("content")).toString();
             }
         }
+        // Asking how to do something is not asking for it to be done: a
+        // guide question gets lessons, never workspace tools, unless the
+        // person also plainly asks Archivist to do it ("... for me", "do it").
         static const QRegularExpression guideRequest(
-            QStringLiteral("^\\s*(?:please\\s+)?(?:how\\s+(?:(?:do|can|would|should)\\s+(?:i|we|you)|to)|"
-                           "show\\s+me\\s+how|teach\\s+me|walk\\s+me\\s+through|guide\\s+me)\\b"),
+            QStringLiteral("\\b(?:how\\s+(?:(?:do|can|could|would|should)\\s+(?:i|we)|to)|"
+                           "(?:show|teach|tell)\\s+me\\s+how|teach\\s+me|walk\\s+me\\s+through|guide\\s+me|"
+                           "where\\s+(?:is|are|do\\s+i\\s+find|can\\s+i\\s+find)|what\\s+(?:is|does)\\s+the)\\b"),
             QRegularExpression::CaseInsensitiveOption
         );
-        m_workspaceToolsOffered = Workspace::Gateway::installed() && !guideRequest.match(userContent).hasMatch();
+        static const QRegularExpression doItForMe(
+            QStringLiteral("\\b(?:for\\s+me|do\\s+it|go\\s+ahead|then\\s+(?:do|set|open|split|arrange)|and\\s+(?:do|set\\s+it\\s+up))\\b"),
+            QRegularExpression::CaseInsensitiveOption
+        );
+        const bool guideOnly = guideRequest.match(userContent).hasMatch() && !doItForMe.match(userContent).hasMatch();
+        m_workspaceToolsOffered = Workspace::Gateway::installed() && !guideOnly;
         if (m_workspaceToolsOffered) {
             // One look at the workspace serves both the routing (layout
             // names) and the model's summary.
