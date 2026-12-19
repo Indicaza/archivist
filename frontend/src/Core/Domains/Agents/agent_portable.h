@@ -1,0 +1,31 @@
+#pragma once
+
+#include "Core/Database/core_database.h"
+
+#include <QString>
+#include <QVariantMap>
+
+// Agent definitions that travel: export to a file, import on another
+// machine, compare for versioning.
+//
+// A portable definition holds only the fields a person designs (name,
+// description, identity, profession, doctrine, outputContract,
+// systemInstructions, generation, context, policy). Ids, timestamps,
+// built-in and archive flags stay behind, and nothing else is copied, so a
+// credential, a Chat or a private path can't ride along. Import goes through
+// the same validation as creating an Agent by hand.
+namespace AgentPortable
+{
+inline const QString format = QStringLiteral("archivist.agent");
+inline constexpr int formatVersion = 1;
+
+[[nodiscard]] QVariantMap definition(const QVariantMap &agent);
+// SHA-256 of the definition's canonical JSON (keys sorted), hex.
+[[nodiscard]] QString definitionHash(const QVariantMap &definition);
+
+// {format, formatVersion, definition}
+[[nodiscard]] QVariantMap exportAgent(CoreDatabase &database, const QString &agentId);
+// Creates a new Agent from an exported document. Refuses another format or
+// a newer formatVersion with a reason; never overwrites an existing Agent.
+QVariantMap importAgent(CoreDatabase &database, const QVariantMap &document, const QString &modelCachePath = {});
+}

@@ -17,7 +17,8 @@ namespace AgentSchemas
 [[nodiscard]] std::optional<QVariantMap> context(const QVariant &value);
 
 // The create/update body: name, description, identity, profession, doctrine,
-// outputContract, systemInstructions, generation, context. Missing keys stay
+// outputContract, systemInstructions, generation, context, policy (partial,
+// see agent_policy.h). Missing keys stay
 // missing; a present null stays null.
 [[nodiscard]] std::optional<QVariantMap> agentInput(const QVariantMap &input);
 

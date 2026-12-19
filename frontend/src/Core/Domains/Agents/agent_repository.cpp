@@ -1,7 +1,9 @@
 #include "agent_repository.h"
 
 #include "agent_defaults.h"
+#include "agent_policy.h"
 #include "agent_schemas.h"
+#include "agent_versions.h"
 #include "context_compiler_catalog.h"
 #include "Core/Domains/Models/model_catalog_cache.h"
 #include "Core/Support/core_values.h"
@@ -18,7 +20,7 @@ namespace
 const QString agentColumns = QStringLiteral(
     "id, name, description, identity_config, profession_config, doctrine, output_contract, "
     "system_instructions, generation_config, context_compiler_id, context_compiler_version, "
-    "context_compiler_config, is_built_in, archived_at, created_at, updated_at"
+    "context_compiler_config, policy_config, is_built_in, archived_at, created_at, updated_at"
 );
 
 const QString nowSql = QStringLiteral("strftime('%Y-%m-%dT%H:%M:%fZ', 'now')");
@@ -84,6 +86,7 @@ QVariantMap mapAgent(const QVariantMap &row)
               }},
              {QStringLiteral("config"), config},
          }},
+        {QStringLiteral("policy"), AgentPolicy::fromStored(row.value(QStringLiteral("policy_config")))},
         {QStringLiteral("isBuiltIn"), row.value(QStringLiteral("is_built_in")).toInt() == 1},
         {QStringLiteral("archivedAt"), nullable(row.value(QStringLiteral("archived_at")))},
         {QStringLiteral("createdAt"), row.value(QStringLiteral("created_at"))},
@@ -225,6 +228,13 @@ QString cachePath(CoreDatabase &database, const QString &modelCachePath)
 
 QVariantMap normalizedInput(const QVariantMap &input)
 {
+    if (input.contains(QStringLiteral("policy"))) {
+        QString reason;
+        if (!AgentPolicy::normalize(input.value(QStringLiteral("policy")), true, &reason)) {
+            throw CoreError(reason);
+        }
+    }
+
     const auto normalized = AgentSchemas::agentInput(input);
 
     if (!normalized) {
@@ -232,6 +242,31 @@ QVariantMap normalizedInput(const QVariantMap &input)
     }
 
     return *normalized;
+}
+
+// The policy to store: `current` with the input's partial policy applied.
+QString policyJson(const QVariantMap &current, const QVariantMap &input)
+{
+    QString reason;
+    const auto policy = AgentPolicy::merged(current, input.value(QStringLiteral("policy")).toMap(), &reason);
+
+    if (!policy) {
+        throw CoreError(reason);
+    }
+
+    return toJson(*policy);
+}
+
+// Work assigned to the Agent that hasn't finished (agent_tasks). Read here,
+// not through Orchestration, so Agents keeps no include on it.
+qlonglong unfinishedTaskCount(CoreDatabase &database, const QString &agentId)
+{
+    return database
+        .prepare(QStringLiteral("SELECT COUNT(*) FROM agent_tasks WHERE agent_id = ? "
+                                "AND status NOT IN ('completed', 'failed', 'cancelled')"))
+        .bind(1, agentId)
+        .scalar()
+        .toLongLong();
 }
 
 // The insert half of createAgent, shared with duplicateAgent (which skips the
@@ -248,8 +283,8 @@ QVariantMap insertAgent(CoreDatabase &database, const QVariantMap &input)
         .prepare(QStringLiteral(
             "INSERT INTO agents (id, name, description, identity_config, profession_config, doctrine, "
             "output_contract, system_instructions, generation_config, context_compiler_id, "
-            "context_compiler_version, context_compiler_config, is_built_in) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)"
+            "context_compiler_version, context_compiler_config, policy_config, is_built_in) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)"
         ))
         .bind(1, agentId)
         .bind(2, textOr(input.value(QStringLiteral("name")), QStringLiteral("New Agent")))
@@ -266,8 +301,10 @@ QVariantMap insertAgent(CoreDatabase &database, const QVariantMap &input)
         .bind(10, compiler.value(QStringLiteral("id")))
         .bind(11, compiler.value(QStringLiteral("version")))
         .bind(12, toJson(context.value(QStringLiteral("config")).toMap()))
+        .bind(13, policyJson(AgentPolicy::defaults(), input))
         .run();
 
+    AgentVersions::pin(database, agentId);
     const auto agent = AgentRepository::agentById(database, agentId);
 
     if (!agent) {
@@ -349,7 +386,7 @@ QVariantMap updateAgent(
             "UPDATE agents SET name = ?, description = ?, identity_config = ?, profession_config = ?, "
             "doctrine = ?, output_contract = ?, system_instructions = ?, generation_config = ?, "
             "context_compiler_id = ?, context_compiler_version = ?, context_compiler_config = ?, "
-            "updated_at = %1 WHERE id = ?"
+            "policy_config = ?, updated_at = %1 WHERE id = ?"
         ).arg(nowSql))
         .bind(1, normalized.value(QStringLiteral("name"), current.value(QStringLiteral("name"))))
         .bind(2, keepOr(QStringLiteral("description")))
@@ -374,9 +411,11 @@ QVariantMap updateAgent(
         .bind(9, compiler.value(QStringLiteral("id")))
         .bind(10, compiler.value(QStringLiteral("version")))
         .bind(11, toJson(context.value(QStringLiteral("config")).toMap()))
-        .bind(12, agentId)
+        .bind(12, policyJson(current.value(QStringLiteral("policy")).toMap(), normalized))
+        .bind(13, agentId)
         .run();
 
+    AgentVersions::pin(database, agentId);
     const auto agent = agentById(database, agentId);
 
     if (!agent) {
@@ -415,6 +454,7 @@ QVariantMap duplicateAgent(CoreDatabase &database, const QString &agentId, const
              QStringLiteral("systemInstructions"),
              QStringLiteral("generation"),
              QStringLiteral("context"),
+             QStringLiteral("policy"),
          }) {
         copy.insert(key, source.value(key));
     }
@@ -443,6 +483,10 @@ QVariantMap archiveAgent(CoreDatabase &database, const QString &agentId)
 
     if (assignedChatCount > 0) {
         throw CoreError(QStringLiteral("This Agent is attached to one or more Chats. Detach it before archiving."));
+    }
+
+    if (unfinishedTaskCount(database, agentId) > 0) {
+        throw CoreError(QStringLiteral("This Agent has unfinished tasks. Cancel or finish them before archiving."));
     }
 
     database.prepare(QStringLiteral("UPDATE agents SET archived_at = %1, updated_at = %1 WHERE id = ?").arg(nowSql))
@@ -487,6 +531,10 @@ int deleteAgent(CoreDatabase &database, const QString &agentId)
 
     if (agent.value(QStringLiteral("isBuiltIn")).toBool() || agentId == AgentDefaults::defaultAgentId) {
         throw CoreError(QStringLiteral("The built-in Archivist Default Agent cannot be deleted."));
+    }
+
+    if (unfinishedTaskCount(database, agentId) > 0) {
+        throw CoreError(QStringLiteral("This Agent has unfinished tasks. Cancel or finish them before deleting."));
     }
 
     database

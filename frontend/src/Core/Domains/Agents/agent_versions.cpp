@@ -1,0 +1,106 @@
+#include "agent_versions.h"
+
+#include "agent_portable.h"
+#include "agent_repository.h"
+#include "Core/Support/core_values.h"
+#include "Core/core_error.h"
+
+#include <QJsonDocument>
+#include <QJsonObject>
+
+using namespace CoreValues;
+
+namespace
+{
+const QString versionColumns =
+    QStringLiteral("id, agent_id, version, definition_json, definition_hash, created_at");
+
+QVariantMap mapVersion(const QVariantMap &row)
+{
+    return {
+        {QStringLiteral("id"), row.value(QStringLiteral("id"))},
+        {QStringLiteral("agentId"), row.value(QStringLiteral("agent_id"))},
+        {QStringLiteral("version"), row.value(QStringLiteral("version")).toInt()},
+        {QStringLiteral("definition"),
+         QJsonDocument::fromJson(row.value(QStringLiteral("definition_json")).toString().toUtf8()).object().toVariantMap()},
+        {QStringLiteral("definitionHash"), row.value(QStringLiteral("definition_hash"))},
+        {QStringLiteral("createdAt"), row.value(QStringLiteral("created_at"))},
+    };
+}
+
+std::optional<QVariantMap> latest(CoreDatabase &database, const QString &agentId)
+{
+    const auto row = database
+                         .prepare(QStringLiteral("SELECT %1 FROM agent_versions WHERE agent_id = ? "
+                                                 "ORDER BY version DESC LIMIT 1")
+                                      .arg(versionColumns))
+                         .bind(1, agentId)
+                         .one();
+    return row ? std::optional<QVariantMap>(mapVersion(*row)) : std::nullopt;
+}
+}
+
+namespace AgentVersions
+{
+QVariantMap pin(CoreDatabase &database, const QString &agentId)
+{
+    const auto agent = AgentRepository::agentById(database, agentId);
+
+    if (!agent) {
+        throw CoreError(QStringLiteral("Agent not found."));
+    }
+
+    const QVariantMap definition = AgentPortable::definition(*agent);
+    const QString hash = AgentPortable::definitionHash(definition);
+    const auto current = latest(database, agentId);
+
+    if (current && current->value(QStringLiteral("definitionHash")).toString() == hash) {
+        return *current;
+    }
+
+    const QString id = newId();
+    const int next = current ? current->value(QStringLiteral("version")).toInt() + 1 : 1;
+
+    database
+        .prepare(QStringLiteral("INSERT INTO agent_versions (id, agent_id, version, definition_json, definition_hash) "
+                                "VALUES (?, ?, ?, ?, ?)"))
+        .bind(1, id)
+        .bind(2, agentId)
+        .bind(3, next)
+        .bind(4, QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(definition)).toJson(QJsonDocument::Compact)))
+        .bind(5, hash)
+        .run();
+
+    const auto recorded = versionById(database, id);
+
+    if (!recorded) {
+        throw CoreError(QStringLiteral("The Agent version could not be loaded."));
+    }
+
+    return *recorded;
+}
+
+std::optional<QVariantMap> versionById(CoreDatabase &database, const QString &versionId)
+{
+    const auto row = database.prepare(QStringLiteral("SELECT %1 FROM agent_versions WHERE id = ?").arg(versionColumns))
+                         .bind(1, versionId)
+                         .one();
+    return row ? std::optional<QVariantMap>(mapVersion(*row)) : std::nullopt;
+}
+
+QVariantList history(CoreDatabase &database, const QString &agentId)
+{
+    QVariantList versions;
+
+    for (const QVariantMap &row :
+         database
+             .prepare(QStringLiteral("SELECT %1 FROM agent_versions WHERE agent_id = ? ORDER BY version DESC")
+                          .arg(versionColumns))
+             .bind(1, agentId)
+             .all()) {
+        versions.append(mapVersion(row));
+    }
+
+    return versions;
+}
+}
