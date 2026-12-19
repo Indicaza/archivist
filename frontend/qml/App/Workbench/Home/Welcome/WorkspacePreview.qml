@@ -29,7 +29,7 @@ Item {
             anchors.margins: 4
             text: parent.label
             color: root.theme.withAlpha(root.theme.appText, 0.45)
-            font.pixelSize: 8
+            font.pixelSize: root.theme.px(8)
             visible: parent.width > 30 && parent.height > 14
         }
     }
@@ -147,7 +147,7 @@ Item {
             anchors.centerIn: parent
             text: "Your layout"
             color: root.theme.withAlpha(root.theme.appText, 0.5)
-            font.pixelSize: 10
+            font.pixelSize: root.theme.typeMicro
         }
     }
 }
