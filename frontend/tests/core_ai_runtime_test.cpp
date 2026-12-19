@@ -1,5 +1,6 @@
 #include "Core/Database/core_database.h"
 #include "Core/Domains/AI/ai_runtime.h"
+#include "Core/Domains/AI/ai_key_check.h"
 #include "Core/Domains/AI/ai_settings.h"
 #include "Core/Support/secret_store.h"
 #include "Core/Domains/Agents/agent_defaults.h"
@@ -11,6 +12,7 @@
 #include "Core/Domains/Observatory/live_events.h"
 #include "Core/Domains/Observatory/live_session.h"
 #include "Core/Domains/Retrieval/embedding_index.h"
+#include "Core/Domains/Tutorials/tutorial_catalog.h"
 #include "Core/Domains/Workspace/workspace_gateway.h"
 #include "Core/Support/core_values.h"
 #include "support/fake_openai.h"
@@ -24,6 +26,7 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
+#include <QScopeGuard>
 #include <QtTest>
 
 #include <functional>
@@ -343,6 +346,42 @@ private slots:
                                       .value(QStringLiteral("library")).toMap().value(QStringLiteral("id")).toString();
         LibraryFiles::scan(database, libraryId);
         m_chatId = ChatRepository::createChat(database, {{QStringLiteral("libraryId"), libraryId}}).value(QStringLiteral("id")).toString();
+    }
+
+    void guideQuestionUsesLessonStepsWithoutChangingTheWorkspace()
+    {
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            m_chatId = ChatRepository::createChat(database, {{QStringLiteral("title"), QStringLiteral("Help")}})
+                           .value(QStringLiteral("id")).toString();
+        }
+        FakeWorkspace workspace;
+        workspace.install();
+        const auto *lesson = Tutorials::builtIn().lesson(QStringLiteral("sidebar-terminal"));
+        QVERIFY(lesson);
+        const QString link = Tutorials::lessonLink(lesson->id);
+        const QString answer = QStringLiteral("Open the sidebar, split the panel and start a terminal. [Show me](%1)").arg(link);
+        const ProviderTurn turn = providerTurn(
+            QStringLiteral("Show me how to open the sidebar and put a terminal beside chat."),
+            {toolTurn(QStringLiteral("resp_help"), QStringLiteral("help_lessons"),
+                      QStringLiteral(R"({"question":"How do I open the sidebar and put a terminal beside chat?"})")),
+             textTurn(QStringLiteral("resp_guide"), answer)}
+        );
+        QCOMPARE(turn.requests.size(), 2);
+        QVERIFY(turn.tools().contains(QStringLiteral("help_lessons")));
+        QVERIFY(!turn.tools().contains(QStringLiteral("search_library")));
+        QVERIFY(!toolNames(turn.requests.first()).contains(QStringLiteral("workspace_compose")));
+        QVERIFY(workspace.actions().isEmpty());
+        const QJsonArray inputs = turn.requests.last().value(QStringLiteral("input")).toArray();
+        QVERIFY(!inputs.isEmpty());
+        const QString output = inputs.first().toObject().value(QStringLiteral("output")).toString();
+        QVERIFY(output.contains(link));
+        for (const auto &step : lesson->steps) {
+            QVERIFY2(output.contains(step.title), qPrintable(step.title));
+        }
+        QCOMPARE(turn.toolExecutions, 1);
+        QCOMPARE(turn.reply, answer);
     }
 
     void streamsAToolLoopIntoTheAssistantMessage()
@@ -983,18 +1022,32 @@ private slots:
 
         AISettings settings;
         settings.setDatabasePath(m_databasePath);
+        // A failure below must not leave the key for later tests.
+        const auto cleanup = qScopeGuard([&settings]() {
+            settings.removeOpenAIKey();
+            qunsetenv("OPENAI_BASE_URL");
+            SecretStore::setBackendForTesting(nullptr);
+        });
         QVERIFY(!settings.openAIKeyConfigured());
         QVERIFY(!settings.saveOpenAIKey(QStringLiteral("  ")));
         QVERIFY(settings.saveOpenAIKey(QStringLiteral("sk-test")));
         QCOMPARE(settings.openAIKeySource(), QStringLiteral("app"));
         QTRY_VERIFY_WITH_TIMEOUT(!settings.busy(), 10000);
+        // The stand-in is a custom address nobody confirmed: no models are
+        // asked for with the key.
+        QVERIFY(openai.authorizations.isEmpty());
+
+        // Once a check there is confirmed, saving lists the models.
+        AIKeyCheck keys(&settings);
+        keys.testCandidateKey(QStringLiteral("sk-test"), QUrl(openai.baseUrl()).toString());
+        QTRY_VERIFY_WITH_TIMEOUT(keys.candidateReady(), 10000);
+        QVERIFY(keys.save());
+        QTRY_VERIFY_WITH_TIMEOUT(!settings.busy(), 10000);
         QCOMPARE(openai.authorizations.last(), QByteArray("Bearer sk-test"));
         QVERIFY(!settings.models(QStringLiteral("openai")).isEmpty());
 
-        settings.removeOpenAIKey();
+        QVERIFY(settings.removeOpenAIKey());
         QVERIFY(!settings.openAIKeyConfigured());
-        qunsetenv("OPENAI_BASE_URL");
-        SecretStore::setBackendForTesting(nullptr);
     }
 
     void failsClearlyWithoutAnApiKey()

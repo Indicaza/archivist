@@ -284,7 +284,7 @@ Item {
         const lessonPrefix = "archivist://lesson/"
         if (lowerTarget.indexOf(lessonPrefix) === 0) {
             const lessonId = target.slice(lessonPrefix.length)
-            if (String(Tutorials.lesson(lessonId).id || "") === lessonId) {
+            if (lessonId.length > 0 && String(Tutorials.lesson(lessonId).id || "") === lessonId) {
                 Tutorials.start(lessonId)
             }
             return

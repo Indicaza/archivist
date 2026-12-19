@@ -51,7 +51,7 @@
           "id": "help",
           "target": "topbar.help",
           "title": "Help is always here",
-          "body": "Press F1 or this button to search lessons, take this tour again, or set up your workspace."
+          "body": "Press F1 (or Option-Cmd-/ on a Mac) or this button to search lessons, take this tour again, or set up your workspace."
         }
       ]
     },
@@ -195,14 +195,14 @@
           "id": "key",
           "target": "settings.ai.keyField",
           "title": "Paste your key",
-          "body": "Paste a key here. Archivist tests it with the provider and saves it only after the test passes and you press Save. This guide never sees what you type.",
+          "body": "Paste a key to test it, or type it and press Test. After it passes, choose Save key or Use for this session. This guide never reads your key.",
           "doneWhen": "ai-connected",
-          "fallback": "If a key is already connected, Replace opens this field. For a local server, choose Local model server and press Test connection."
+          "fallback": "For an existing key, choose Test. Choose Replace to enter a new one. For a local server, choose Local model server and press Test connection."
         },
         {
           "id": "done",
-          "title": "Test, then save",
-          "body": "A pasted key is tested by itself; a typed one waits for Test. When the test passes, press Save. You can test, replace or remove the key here whenever you like."
+          "title": "Check the connection status",
+          "body": "Look for Connected or Reachable before starting a chat. You can return to AI Providers to test or change your connection."
         }
       ]
     },

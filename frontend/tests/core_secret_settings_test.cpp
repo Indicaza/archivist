@@ -123,7 +123,7 @@ private slots:
 
         reloaded.removeOpenAIKey();
         QVERIFY(!reloaded.openAIKeyConfigured());
-        QCOMPARE(reloaded.statusMessage(), QStringLiteral("Removed the key from the test profile settings."));
+        QCOMPARE(reloaded.statusMessage(), QStringLiteral("Removed the key from the test profile settings. Archivist has no OpenAI key now."));
         QVERIFY(!settingsBytes().contains(fakeKey));
         QVERIFY(AIProvider::openAIConfig(m_databasePath).apiKey.isEmpty());
     }
@@ -180,8 +180,10 @@ private slots:
         QCOMPARE(AIProvider::openAIConfig(m_databasePath).apiKey, QLatin1String(fakeKey));
         QVERIFY(!settingsBytes().contains(fakeKey));
 
-        settings.removeOpenAIKey();
-        QCOMPARE(settings.errorMessage(), QStringLiteral("Removed the saved key, but OPENAI_API_KEY is still set in the environment."));
+        QVERIFY(settings.removeOpenAIKey());
+        QVERIFY(settings.errorMessage().isEmpty());
+        QCOMPARE(settings.statusMessage(),
+                 QStringLiteral("No key was saved in Archivist. OPENAI_API_KEY from the environment is still set, so that key stays in use."));
         QVERIFY(!settingsBytes().contains(fakeKey));
     }
 

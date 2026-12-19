@@ -22,7 +22,6 @@ Item {
     // A project is open, so a starting view can be applied (and undone) now.
     property bool projectOpen: false
     property bool aiReady: false
-    // Offers the quick tour on the last step (Help has it too).
     property bool tourAvailable: Tutorials.tourLessonId.length > 0
 
     property string step: "start"
@@ -38,6 +37,12 @@ Item {
     signal tourRequested()
     // Skipped: Home hides the flow.
     signal closed()
+
+    function progressText(page, configured, direct) {
+        if (page === "connect") return direct ? "" : "Step 3 of 3"
+        if (page !== "interests" && page !== "view") return ""
+        return "Step " + (page === "interests" ? 1 : 2) + " of " + (configured ? 2 : 3)
+    }
 
     function go(next) {
         step = next
@@ -144,7 +149,13 @@ Item {
             anchors.margins: 22
             spacing: 14
 
-            // Header: step title and a way out on every step.
+            Text {
+                visible: text.length > 0
+                text: root.progressText(root.step, root.aiReady, root.afterConnect === "conversation")
+                color: root.theme.accentBright
+                font.pixelSize: root.theme.textCaptionSize
+            }
+
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 10
@@ -194,15 +205,15 @@ Item {
 
                     width: parent.width
                     visible: root.step === "start"
-                    columns: width >= 600 ? 3 : 1
+                    columns: width >= 660 ? 3 : 1
                     columnSpacing: 12
                     rowSpacing: 12
 
                     Repeater {
                         model: [
                             { id: "conversation", icon: "chat", title: "Start a conversation", body: "Ask, draft or think out loud. No folder needed." },
-                            { id: "folder", icon: "folder-open", title: "Open a folder", body: "Point Archivist at notes, a manuscript or code, then ask about it." },
-                            { id: "setup", icon: "workspace", title: "Set up my workspace", body: "Tell Archivist what you do and pick a starting view." },
+                            { id: "folder", icon: "folder-open", title: "Open a folder", body: "Explore your files and ask questions about them." },
+                            { id: "setup", icon: "workspace", title: "Set up my workspace", body: "Choose a starting layout for your work." },
                         ]
 
                         delegate: HomeCard {
@@ -213,7 +224,7 @@ Item {
 
                             Layout.fillWidth: true
                             Layout.preferredWidth: 1
-                            Layout.preferredHeight: 128
+                            Layout.preferredHeight: Math.max(128, choiceBody.y + choiceBody.implicitHeight + 16)
                             theme: root.theme
                             emphasized: index === 0
                             Accessible.name: modelData.title
@@ -238,6 +249,7 @@ Item {
                                 }
 
                                 Text {
+                                    id: choiceTitle
                                     x: 18
                                     y: 46
                                     width: parent.width - 36
@@ -245,19 +257,18 @@ Item {
                                     color: root.theme.chatHeadingText
                                     font.family: root.theme.titleFontFamily
                                     font.pixelSize: root.theme.px(16)
-                                    elide: Text.ElideRight
+                                    wrapMode: Text.Wrap
                                 }
 
                                 Text {
                                     x: 18
-                                    y: 72
+                                    id: choiceBody
+                                    y: choiceTitle.y + choiceTitle.implicitHeight + 6
                                     width: parent.width - 36
                                     text: choice.modelData.body
                                     color: root.theme.mutedText
                                     font.pixelSize: root.theme.textCaptionSize + 1
                                     wrapMode: Text.Wrap
-                                    maximumLineCount: 2
-                                    elide: Text.ElideRight
                                 }
                             }
                         }
@@ -274,7 +285,7 @@ Item {
 
                     Text {
                         Layout.fillWidth: true
-                        text: "Pick any. This only changes what Archivist suggests; every feature stays available."
+                        text: "Choose any that fit. You can use every feature regardless of your choices."
                         color: root.theme.mutedText
                         font.pixelSize: root.theme.textCaptionSize + 1
                         wrapMode: Text.Wrap
@@ -313,9 +324,10 @@ Item {
                     }
 
                     Row {
+                        Layout.alignment: Qt.AlignRight
                         spacing: 8
                         DockDialogButton { theme: root.theme; text: "Back"; onClicked: root.go("start") }
-                        DockDialogButton { theme: root.theme; primary: true; text: "Next"; onClicked: root.finishInterests() }
+                        DockDialogButton { theme: root.theme; primary: true; text: "Choose a view"; onClicked: root.finishInterests() }
                     }
                 }
 
@@ -430,6 +442,7 @@ Item {
                     }
 
                     Row {
+                        Layout.alignment: Qt.AlignRight
                         spacing: 8
                         DockDialogButton { theme: root.theme; text: "Back"; onClicked: root.go("interests") }
                         DockDialogButton {
@@ -437,7 +450,7 @@ Item {
                             primary: true
                             text: root.projectOpen && Onboarding.startingViews.length > 0 && root.chosenView !== "chat" && root.chosenView !== "custom"
                                 ? "Apply " + root.viewName(root.chosenView)
-                                : "Next"
+                                : root.aiReady ? "Finish setup" : "Continue"
                             onClicked: root.finishView()
                         }
                     }
@@ -453,7 +466,7 @@ Item {
 
                     Text {
                         Layout.fillWidth: true
-                        text: "Chat and agents need an AI provider: an OpenAI key, or a model server on this computer such as Ollama. "
+                        text: "Use an OpenAI key or a local model server for chat and agents. "
                             + "Offline you can still open folders, read and edit files, search by keyword and arrange your workspace."
                             + (root.afterConnect === "conversation" ? " Anything you've typed stays in the composer." : "")
                         color: root.theme.mutedText
@@ -467,6 +480,7 @@ Item {
                     }
 
                     Row {
+                        Layout.alignment: Qt.AlignRight
                         spacing: 8
                         DockDialogButton {
                             theme: root.theme
@@ -493,7 +507,7 @@ Item {
                     Text {
                         Layout.fillWidth: true
                         text: (root.appliedViewName.length > 0 ? "Applied the " + root.appliedViewName + " view. " : "")
-                            + (root.aiReady ? "AI is connected. " : "You're working offline; connect AI any time in Settings. ")
+                            + (root.aiReady ? "AI is configured. " : "You're working offline. Connect AI any time in Settings. ")
                             + "Setup is always available again from Settings."
                         color: root.theme.mutedText
                         font.pixelSize: root.theme.textCaptionSize + 1
@@ -501,6 +515,7 @@ Item {
                     }
 
                     Row {
+                        Layout.alignment: Qt.AlignRight
                         spacing: 8
 
                         DockDialogButton {

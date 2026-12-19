@@ -195,7 +195,7 @@ Use the Theme's size tokens (`textCaptionSize`, `textMetadataSize`, `typeLabel`,
 | WebEngine won't start as root (containers) | `QTWEBENGINE_DISABLE_SANDBOX=1` |
 | The app opened a different database than expected | `build/frontend-debug/archivist-qt --database-location` prints the choice and why |
 | A lesson can't find a control | The card says so and offers Continue. If a lesson points at a control that was renamed, `npm run check:tutorials` names it |
-| Chat says no API key | Open Settings > AI Providers (Cmd+, or Ctrl+,) and paste a key, or set `OPENAI_API_KEY` in the shell before `npm run dev` |
+| Chat says no API key | Open Settings > AI Providers (Cmd+, or Ctrl+,) and paste a key, then confirm after the check passes. Alternatively, set `OPENAI_API_KEY` in the shell before `npm run dev` |
 | A new key is saved but not used | Settings > AI Providers marks it Overridden: `OPENAI_API_KEY` or a `.env` file wins. Unset the variable and restart, or remove the line from the `.env` file named there |
 | Key check says Offline | No answer within 5 seconds. Check the connection or `OPENAI_BASE_URL`, then Retry; the key in use is unchanged |
 | `npm run dev:stop` didn't stop a second checkout's app | By design: each checkout stops only its own app |

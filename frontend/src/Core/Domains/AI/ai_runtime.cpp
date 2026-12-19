@@ -1096,7 +1096,12 @@ void ChatRunJob::prepare()
                 lastAssistant = message.value(QStringLiteral("content")).toString();
             }
         }
-        m_workspaceToolsOffered = Workspace::Gateway::installed();
+        static const QRegularExpression guideRequest(
+            QStringLiteral("^\\s*(?:please\\s+)?(?:how\\s+(?:(?:do|can|would|should)\\s+(?:i|we|you)|to)|"
+                           "show\\s+me\\s+how|teach\\s+me|walk\\s+me\\s+through|guide\\s+me)\\b"),
+            QRegularExpression::CaseInsensitiveOption
+        );
+        m_workspaceToolsOffered = Workspace::Gateway::installed() && !guideRequest.match(userContent).hasMatch();
         if (m_workspaceToolsOffered) {
             // One look at the workspace serves both the routing (layout
             // names) and the model's summary.

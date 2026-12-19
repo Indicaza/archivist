@@ -78,4 +78,4 @@ not built.
 | `panels-split` | the main window has more than one panel |
 | `terminal-open` | a terminal view exists |
 | `settings-open` / `settings-ai-providers` | Settings is open / showing AI Providers |
-| `ai-connected` | an OpenAI key is configured or the local server answered |
+| `ai-connected` | the active OpenAI connection passed its check or the local server answered |

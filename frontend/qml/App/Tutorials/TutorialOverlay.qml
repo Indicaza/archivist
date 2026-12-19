@@ -68,7 +68,7 @@ Item {
         case "settings-ai-providers":
             return Tutorials.flag("settings-ai-providers")
         case "ai-connected":
-            return AISettings.openAIKeyConfigured || AISettings.health("local").status === "connected"
+            return AISettings.connectionState === "connected" || AISettings.health("local").status === "connected"
         }
         return false
     }
@@ -245,7 +245,7 @@ Item {
             return below + height < root.height - margin ? below : root.hole.y - height - margin
         }
 
-        width: Math.min(340, root.width - 2 * margin)
+        width: Math.min(368, root.width - 2 * margin)
         height: cardColumn.implicitHeight + 28
         x: Math.round(Math.max(margin, Math.min(root.width - width - margin, preferredX)))
         y: Math.round(Math.max(margin, Math.min(root.height - height - margin, preferredY)))
@@ -299,7 +299,7 @@ Item {
                 }
 
                 Text {
-                    text: (Tutorials.stepIndex + 1) + " of " + Tutorials.stepCount
+                    text: "Step " + (Tutorials.stepIndex + 1) + " of " + Tutorials.stepCount
                     color: root.theme.mutedText
                     font.family: root.theme.bodyFontFamily
                     font.pixelSize: root.theme.typeMicro
@@ -307,23 +307,25 @@ Item {
 
                 Item { Layout.preferredWidth: 4 }
 
-                Text {
+                DockDialogButton {
+                    theme: root.theme
                     text: "Exit"
-                    color: exitArea.containsMouse ? root.theme.appText : root.theme.mutedText
-                    font.family: root.theme.bodyFontFamily
-                    font.pixelSize: root.theme.typeMicro
-                    Accessible.role: Accessible.Button
                     Accessible.name: "Exit lesson"
+                    onClicked: Tutorials.exit()
+                }
+            }
 
-                    MouseArea {
-                        id: exitArea
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 3
+                color: root.theme.quietBorder
+                radius: 1.5
 
-                        anchors.fill: parent
-                        anchors.margins: -4
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: Tutorials.exit()
-                    }
+                Rectangle {
+                    width: parent.width * Math.min(1, (Tutorials.stepIndex + 1) / Math.max(1, Tutorials.stepCount))
+                    height: parent.height
+                    radius: parent.radius
+                    color: root.theme.accentBright
                 }
             }
 
@@ -360,7 +362,7 @@ Item {
             Text {
                 Layout.fillWidth: true
                 visible: root.waiting && !root.targetMissing
-                text: root.satisfied ? "Done." : "Waiting for you to do this."
+                text: root.satisfied ? "Done." : "Use the highlighted control to continue."
                 color: root.satisfied ? root.theme.accentBright : root.theme.mutedText
                 font.family: root.theme.bodyFontFamily
                 font.pixelSize: root.theme.typeMicro

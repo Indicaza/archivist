@@ -124,8 +124,9 @@ Rectangle {
     }
 
     Shortcut {
-        // F1, and Cmd+? on macOS where F1 is often a media key.
-        sequences: Qt.platform.os === "osx" ? [StandardKey.HelpContents, "F1"] : ["F1"]
+        // F1, plus Ctrl+Alt+/ (Option-Cmd-/ on macOS, where F1 is often a media key).
+        // Not Cmd+? / Cmd+= / Cmd+-: that key family belongs to UI scaling.
+        sequences: ["F1", "Ctrl+Alt+/"]
         context: Qt.ApplicationShortcut
         onActivated: helpPopup.opened ? helpPopup.close() : helpPopup.open()
     }
@@ -215,7 +216,7 @@ Rectangle {
             theme: root.theme
             iconName: "info"
             iconSize: 14
-            toolTipText: Qt.platform.os === "osx" ? "Help and tutorials (⌘? or F1)" : "Help and tutorials (F1)"
+            toolTipText: Qt.platform.os === "osx" ? "Help and tutorials (⌥⌘/ or F1)" : "Help and tutorials (F1 or Ctrl+Alt+/)"
             checked: helpPopup.opened
             onClicked: helpPopup.opened ? helpPopup.close() : helpPopup.open()
 
