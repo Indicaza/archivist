@@ -1,6 +1,7 @@
 #include <sqlite3.h>
 #include "Core/Domains/AI/ai_run_repository.h"
 #include "Core/Domains/AI/ai_tools.h"
+#include "Core/Domains/Tutorials/tutorial_catalog.h"
 #include "Core/Domains/AI/context_compilers.h"
 #include "Core/Domains/AI/edit_file_system.h"
 #include "Core/Domains/AI/edit_proposals.h"
@@ -456,6 +457,50 @@ private slots:
         const QVariantMap noneOutput = none.value(QStringLiteral("output")).toMap();
         QVERIFY(noneOutput.value(QStringLiteral("lessons")).toList().isEmpty());
         QVERIFY(noneOutput.value(QStringLiteral("note")).toString().contains(QStringLiteral("No lesson")));
+        QCOMPARE(noneOutput.value(QStringLiteral("status")).toString(), QStringLiteral("no_match"));
+        QCOMPARE(found.value(QStringLiteral("output")).toMap().value(QStringLiteral("status")).toString(), QStringLiteral("found"));
+
+        // The self-audit's question: three unrelated lessons used to come
+        // back. Now an honest no_match, with what the tool can't do yet.
+        const QVariantMap custom = AITools::execute(
+            context, QStringLiteral("help_lessons"),
+            QVariantMap{{QStringLiteral("action"), QStringLiteral("search")},
+                        {QStringLiteral("question"), QStringLiteral("Can I create a custom interactive tutorial and save it for reuse?")},
+                        {QStringLiteral("lessonId"), QString()}}
+        ).value(QStringLiteral("output")).toMap();
+        QCOMPARE(custom.value(QStringLiteral("status")).toString(), QStringLiteral("no_match"));
+        QVERIFY(custom.value(QStringLiteral("lessons")).toList().isEmpty());
+        QVERIFY(custom.value(QStringLiteral("capabilities")).toMap().contains(QStringLiteral("canComposeLesson")));
+
+        // list: the whole catalog, without steps.
+        const QVariantMap listed = AITools::execute(
+            context, QStringLiteral("help_lessons"),
+            QVariantMap{{QStringLiteral("action"), QStringLiteral("list")}, {QStringLiteral("question"), QString()}, {QStringLiteral("lessonId"), QString()}}
+        ).value(QStringLiteral("output")).toMap();
+        QCOMPARE(listed.value(QStringLiteral("status")).toString(), QStringLiteral("listed"));
+        QCOMPARE(listed.value(QStringLiteral("lessons")).toList().size(), Tutorials::builtIn().lessons.size());
+        const QVariantMap listedFirst = listed.value(QStringLiteral("lessons")).toList().first().toMap();
+        QVERIFY(!listedFirst.contains(QStringLiteral("steps")));
+        QVERIFY(listedFirst.value(QStringLiteral("stepCount")).toInt() > 0);
+        QVERIFY(listedFirst.value(QStringLiteral("modes")).toMap().value(QStringLiteral("guide")).toBool());
+
+        // get: one lesson's steps by id; a made-up id is not_found.
+        const QVariantMap got = AITools::execute(
+            context, QStringLiteral("help_lessons"),
+            QVariantMap{{QStringLiteral("action"), QStringLiteral("get")}, {QStringLiteral("question"), QString()}, {QStringLiteral("lessonId"), QStringLiteral("sidebar-terminal")}}
+        ).value(QStringLiteral("output")).toMap();
+        QCOMPARE(got.value(QStringLiteral("status")).toString(), QStringLiteral("found"));
+        const QVariantMap gotLesson = got.value(QStringLiteral("lessons")).toList().first().toMap();
+        QVERIFY(gotLesson.value(QStringLiteral("modes")).toMap().value(QStringLiteral("watch")).toBool());
+        QCOMPARE(gotLesson.value(QStringLiteral("watchLink")).toString(), QStringLiteral("archivist://lesson/sidebar-terminal/watch"));
+        const QVariantMap missing = AITools::execute(
+            context, QStringLiteral("help_lessons"),
+            QVariantMap{{QStringLiteral("action"), QStringLiteral("get")}, {QStringLiteral("question"), QString()}, {QStringLiteral("lessonId"), QStringLiteral("made-up")}}
+        ).value(QStringLiteral("output")).toMap();
+        QCOMPARE(missing.value(QStringLiteral("status")).toString(), QStringLiteral("not_found"));
+        QCOMPARE(toolErrorCode(runId, QStringLiteral("help_lessons"),
+                               {{QStringLiteral("action"), QStringLiteral("get")}, {QStringLiteral("question"), QString()}, {QStringLiteral("lessonId"), QString()}}),
+                 QStringLiteral("invalid_input"));
 
         QCOMPARE(toolErrorCode(runId, QStringLiteral("help_lessons"), {{QStringLiteral("question"), QString()}}), QStringLiteral("invalid_input"));
     }

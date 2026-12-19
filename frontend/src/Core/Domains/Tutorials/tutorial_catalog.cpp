@@ -8,6 +8,7 @@
 #include <QSet>
 
 #include <algorithm>
+#include <cmath>
 
 namespace Tutorials
 {
@@ -277,29 +278,61 @@ QList<Lesson> search(const Catalog &catalog, const QString &query)
     return titleMatches + otherMatches;
 }
 
-QList<Lesson> rank(const Catalog &catalog, const QString &question, int limit)
+namespace
 {
-    static const QSet<QString> ignored{
+// Words that say nothing about what a person wants to do.
+const QSet<QString> &ignoredWords()
+{
+    static const QSet<QString> words{
         QStringLiteral("the"), QStringLiteral("and"), QStringLiteral("how"), QStringLiteral("can"), QStringLiteral("you"),
         QStringLiteral("for"), QStringLiteral("with"), QStringLiteral("that"), QStringLiteral("this"), QStringLiteral("what"),
         QStringLiteral("where"), QStringLiteral("does"), QStringLiteral("into"), QStringLiteral("from"), QStringLiteral("want"),
         QStringLiteral("show"), QStringLiteral("use"), QStringLiteral("get"), QStringLiteral("make"), QStringLiteral("archivist"),
-        QStringLiteral("app"), QStringLiteral("please"), QStringLiteral("way"), QStringLiteral("need"),
+        QStringLiteral("app"), QStringLiteral("please"), QStringLiteral("way"), QStringLiteral("need"), QStringLiteral("are"),
+        QStringLiteral("there"), QStringLiteral("your"), QStringLiteral("have"), QStringLiteral("just"), QStringLiteral("like"),
+        QStringLiteral("know"), QStringLiteral("some"), QStringLiteral("any"), QStringLiteral("about"), QStringLiteral("would"),
+        QStringLiteral("could"), QStringLiteral("should"), QStringLiteral("will"), QStringLiteral("when"), QStringLiteral("which"),
+        QStringLiteral("give"), QStringLiteral("tell"), QStringLiteral("them"), QStringLiteral("then"), QStringLiteral("thing"),
+        QStringLiteral("something"), QStringLiteral("able"), QStringLiteral("let"), QStringLiteral("its"), QStringLiteral("it's"),
     };
-    QStringList words;
-    for (const QString &raw : question.toLower().split(QRegularExpression(QStringLiteral("[^\\p{L}\\p{N}]+")), Qt::SkipEmptyParts)) {
-        // A rough stem, so "terminals" finds "terminal" and "split" finds "splitting".
-        if (ignored.contains(raw)) {
+    return words;
+}
+
+// Lower-case words of at least three letters, with a rough stem, so
+// "terminals" finds "terminal".
+QStringList wordsOf(const QString &text, bool dropIgnored)
+{
+    static const QRegularExpression separators(QStringLiteral("[^\\p{L}\\p{N}]+"));
+    QStringList out;
+    for (const QString &raw : text.toLower().split(separators, Qt::SkipEmptyParts)) {
+        if (dropIgnored && ignoredWords().contains(raw)) {
             continue;
         }
         QString word = raw;
         if (word.size() > 3 && word.endsWith(QLatin1Char('s')) && !word.endsWith(QLatin1String("ss"))) {
             word.chop(1);
         }
-        if (word.size() >= 3 && !ignored.contains(word) && !words.contains(word)) {
-            words.append(word);
+        if (word.size() >= 3 && !(dropIgnored && ignoredWords().contains(word)) && !out.contains(word)) {
+            out.append(word);
         }
     }
+    return out;
+}
+
+// Whole words only, so "open" doesn't find "OpenAI". A longer word may
+// extend the question's ("split" finds "splitting", "work" finds
+// "workspace"), but only from four letters up.
+bool mentions(const QStringList &words, const QString &word)
+{
+    return std::any_of(words.cbegin(), words.cend(), [&](const QString &candidate) {
+        return candidate == word || (word.size() >= 4 && candidate.startsWith(word));
+    });
+}
+} // namespace
+
+QList<Ranked> rankScored(const Catalog &catalog, const QString &question, int limit)
+{
+    const QStringList words = wordsOf(question, true);
     if (words.isEmpty() || limit <= 0) {
         return {};
     }
@@ -308,9 +341,10 @@ QList<Lesson> rank(const Catalog &catalog, const QString &question, int limit)
     {
         int score;
         int order;
-        const Lesson *lesson;
+        QStringList matched;
     };
     QList<Scored> scored;
+    int best = 0;
     for (int i = 0; i < catalog.lessons.size(); ++i) {
         const Lesson &lesson = catalog.lessons.at(i);
         QStringList other{lesson.summary, lesson.chapter};
@@ -319,26 +353,52 @@ QList<Lesson> rank(const Catalog &catalog, const QString &question, int limit)
                 other.append(capability.title);
             }
         }
-        const QString title = lesson.title.toLower();
-        const QString keywords = lesson.keywords.join(QLatin1Char(' ')).toLower();
-        const QString rest = other.join(QLatin1Char(' ')).toLower();
-        int score = 0;
-        for (const QString &word : words) {
-            score += title.contains(word) ? 3 : keywords.contains(word) ? 2 : rest.contains(word) ? 1 : 0;
+        for (const Step &step : lesson.steps) {
+            other.append(step.title);
         }
-        if (score > 0) {
-            scored.append({score, i, &lesson});
+        const QStringList title = wordsOf(lesson.title, false);
+        const QStringList keywords = wordsOf(lesson.keywords.join(QLatin1Char(' ')), false);
+        const QStringList rest = wordsOf(other.join(QLatin1Char(' ')), false);
+        Scored entry{0, i, {}};
+        for (const QString &word : words) {
+            const int points = mentions(title, word) ? 3 : mentions(keywords, word) ? 2 : mentions(rest, word) ? 1 : 0;
+            if (points > 0) {
+                entry.score += points;
+                entry.matched.append(word);
+            }
+        }
+        if (entry.score > 0) {
+            best = std::max(best, entry.score);
+            scored.append(entry);
         }
     }
+
+    // A lesson must cover enough of the question to be the answer: one
+    // stray shared word ("save", "open") isn't. Weaker matches than half the
+    // best are left out rather than filling the list.
+    const int wordsNeeded = std::max(1, int((words.size() + 2) / 3));
+    scored.removeIf([&](const Scored &entry) {
+        return entry.score < minimumRelevantScore || entry.matched.size() < wordsNeeded || entry.score * 2 < best;
+    });
     std::stable_sort(scored.begin(), scored.end(), [](const Scored &a, const Scored &b) {
         return a.score != b.score ? a.score > b.score : a.order < b.order;
     });
-    QList<Lesson> out;
+    QList<Ranked> out;
     for (const Scored &entry : scored) {
         if (out.size() == limit) {
             break;
         }
-        out.append(*entry.lesson);
+        const double relevance = double(entry.matched.size()) / double(words.size());
+        out.append({catalog.lessons.at(entry.order), entry.score, std::round(relevance * 100.0) / 100.0, entry.matched});
+    }
+    return out;
+}
+
+QList<Lesson> rank(const Catalog &catalog, const QString &question, int limit)
+{
+    QList<Lesson> out;
+    for (const Ranked &entry : rankScored(catalog, question, limit)) {
+        out.append(entry.lesson);
     }
     return out;
 }

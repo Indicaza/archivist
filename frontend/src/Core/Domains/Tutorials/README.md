@@ -49,10 +49,17 @@ the welcome flow offers the quick tour.
 
 When a message reads like a question about using the app ("how do I ...",
 "where is ...", "walk me through ..."), the run also offers the
-`help_lessons` tool (`frontend/src/Core/Domains/AI/ai_tools_help.cpp`). It
-ranks lessons against the question (`Tutorials::rank`) and returns their
-real steps, so the model explains from them (Explain) and never names a
-control that isn't in a lesson. Each lesson carries a `guideLink`
+`help_lessons` tool (`frontend/src/Core/Domains/AI/ai_tools_help.cpp`). Its
+`action` is `search` (rank lessons against the question with
+`Tutorials::rankScored` and return their real steps), `list` (every lesson,
+without steps) or `get` (one lesson by id). Every answer has a `status`:
+`found`, `listed`, `not_found` or `no_match`. Search returns only relevant
+lessons, never filler: whole-word matches, at least a third of the
+question's words, and at least half the best lesson's score. When nothing
+qualifies it says `no_match` with a reason, so the model says so instead of
+presenting an unrelated lesson. `capabilities` tells the model what it can
+honestly offer beyond the curated lessons. The model explains from the
+returned steps (Explain) and never names a control that isn't in a lesson. Each lesson carries a `guideLink`
 (`archivist://lesson/<id>`), and a lesson with demos a `watchLink`
 (`.../watch`); the model adds them as links, and clicking one opens the
 overlay in Guide or Show me. The chat opens only lesson ids that exist, so a

@@ -230,8 +230,26 @@ private slots:
         QCOMPARE(first(QStringLiteral("give me a tour")), QStringLiteral("quick-tour"));
         QVERIFY(Tutorials::rank(catalog, QStringLiteral("how do I do it"), 3).isEmpty());
         QVERIFY(Tutorials::rank(catalog, QStringLiteral("bake sourdough"), 3).isEmpty());
-        QCOMPARE(Tutorials::rank(catalog, QStringLiteral("key layout terminal chat tour"), 2).size(), 2);
+        QCOMPARE(Tutorials::rank(catalog, QStringLiteral("split the panels and add a terminal or a layout"), 1).size(), 1);
         QCOMPARE(Tutorials::lessonLink(QStringLiteral("chat")), QStringLiteral("archivist://lesson/chat"));
+    }
+
+    // The self-audit's two questions: the right lesson alone, and an honest
+    // nothing instead of three unrelated lessons.
+    void rankingReturnsOnlyRelevantLessons()
+    {
+        const Tutorials::Catalog &catalog = Tutorials::builtIn();
+        const QList<Tutorials::Ranked> terminal = Tutorials::rankScored(catalog, QStringLiteral("How do I open a terminal beside my work?"), 3);
+        QCOMPARE(terminal.size(), 1);
+        QCOMPARE(terminal.first().lesson.id, QStringLiteral("sidebar-terminal"));
+        QVERIFY(terminal.first().relevance > 0.5);
+        QVERIFY(terminal.first().matchedWords.contains(QStringLiteral("terminal")));
+
+        QVERIFY(Tutorials::rankScored(catalog, QStringLiteral("Can I create a custom interactive tutorial and save it for reuse?"), 3).isEmpty());
+        // Whole words: "open" is not "OpenAI".
+        for (const Tutorials::Ranked &entry : Tutorials::rankScored(catalog, QStringLiteral("open something"), 3)) {
+            QVERIFY(entry.lesson.id != QStringLiteral("connect-ai"));
+        }
     }
 
     void aLessonRunsForwardAndBackAndIsRecorded()
