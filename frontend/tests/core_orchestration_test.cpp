@@ -297,6 +297,64 @@ private slots:
         QVERIFY(!errorFrom([&] { AgentPortable::importAgent(m_database, other, m_cachePath); }).isEmpty());
     }
 
+    // What the Agent editor lists: each version says which fields changed.
+    void versionTimelineNamesWhatChanged()
+    {
+        const QVariantMap created = lead();
+        AgentRepository::updateAgent(m_database, id(created), {{QStringLiteral("description"), QStringLiteral("Leads.")}}, m_cachePath);
+        AgentRepository::updateAgent(
+            m_database,
+            id(created),
+            {{QStringLiteral("policy"), QVariantMap{{QStringLiteral("maxAttempts"), 3}}}, {QStringLiteral("doctrine"), QStringLiteral("Ship small.")}},
+            m_cachePath
+        );
+
+        const QVariantList timeline = AgentVersions::timeline(m_database, id(created));
+        QCOMPARE(timeline.size(), 3);
+        QCOMPARE(timeline.at(0).toMap().value(QStringLiteral("version")).toInt(), 3);
+        QCOMPARE(timeline.at(0).toMap().value(QStringLiteral("changed")).toStringList(), (QStringList{QStringLiteral("doctrine"), QStringLiteral("policy")}));
+        QCOMPARE(timeline.at(1).toMap().value(QStringLiteral("changed")).toStringList(), QStringList{QStringLiteral("description")});
+        QVERIFY(timeline.at(2).toMap().value(QStringLiteral("first")).toBool());
+        QVERIFY(timeline.at(2).toMap().value(QStringLiteral("changed")).toStringList().isEmpty());
+        QVERIFY(!timeline.at(0).toMap().contains(QStringLiteral("definition")));
+    }
+
+    void exportFileRoundTripsAndBadFilesAreRefused()
+    {
+        const QVariantMap created = lead();
+        const QString path = m_directory.filePath(newId() + QStringLiteral(".archivist-agent.json"));
+        AgentPortable::writeFile(AgentPortable::exportAgent(m_database, id(created)), path);
+
+        const QVariantMap imported = AgentPortable::importAgent(m_database, AgentPortable::readFile(path), m_cachePath);
+        QCOMPARE(
+            AgentPortable::definitionHash(AgentPortable::definition(imported)),
+            AgentPortable::definitionHash(AgentPortable::definition(created))
+        );
+
+        const QString broken = m_directory.filePath(newId() + QStringLiteral(".json"));
+        QFile file(broken);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("[1, 2]");
+        file.close();
+        QVERIFY(errorFrom([&] { (void)AgentPortable::readFile(broken); }).value(QStringLiteral("message")).toString().contains(QStringLiteral("isn't an exported Agent")));
+
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write(QByteArray(AgentPortable::maximumFileBytes + 1, ' '));
+        file.close();
+        QVERIFY(errorFrom([&] { (void)AgentPortable::readFile(broken); }).value(QStringLiteral("message")).toString().contains(QStringLiteral("too large")));
+        QVERIFY(!errorFrom([&] { (void)AgentPortable::readFile(m_directory.filePath(QStringLiteral("missing.json"))); }).isEmpty());
+    }
+
+    void permissionCatalogHasATitleForEveryPermission()
+    {
+        const QVariantList catalog = AgentPolicy::permissionCatalog();
+        QCOMPARE(catalog.size(), AgentPolicy::permissionIds().size());
+        for (const QVariant &entry : catalog) {
+            QVERIFY(!entry.toMap().value(QStringLiteral("title")).toString().isEmpty());
+            QVERIFY(!entry.toMap().value(QStringLiteral("summary")).toString().isEmpty());
+        }
+    }
+
     // --- Contracts and lifecycle ----------------------------------------
 
     void assignmentsAndResultsAreValidatedWithAReason()

@@ -103,4 +103,47 @@ QVariantList history(CoreDatabase &database, const QString &agentId)
 
     return versions;
 }
+
+QVariantList timeline(CoreDatabase &database, const QString &agentId)
+{
+    const QVariantList versions = history(database, agentId);
+    QVariantList entries;
+
+    for (qsizetype index = 0; index < versions.size(); ++index) {
+        const QVariantMap version = versions.at(index).toMap();
+        const QVariantMap definition = version.value(QStringLiteral("definition")).toMap();
+        QStringList changed;
+
+        if (index + 1 < versions.size()) {
+            const QVariantMap previous = versions.at(index + 1).toMap().value(QStringLiteral("definition")).toMap();
+            QStringList keys = definition.keys();
+            for (const QString &key : previous.keys()) {
+                if (!keys.contains(key)) {
+                    keys.append(key);
+                }
+            }
+            for (const QString &key : keys) {
+                // Compared as JSON so 1 and 1.0, or a list and its copy, match.
+                const auto json = [](const QVariant &value) {
+                    return QJsonDocument::fromVariant(QVariantList{value}).toJson(QJsonDocument::Compact);
+                };
+                if (json(definition.value(key)) != json(previous.value(key))) {
+                    changed.append(key);
+                }
+            }
+            changed.sort();
+        }
+
+        entries.append(QVariantMap{
+            {QStringLiteral("id"), version.value(QStringLiteral("id"))},
+            {QStringLiteral("version"), version.value(QStringLiteral("version"))},
+            {QStringLiteral("definitionHash"), version.value(QStringLiteral("definitionHash"))},
+            {QStringLiteral("createdAt"), version.value(QStringLiteral("createdAt"))},
+            {QStringLiteral("changed"), changed},
+            {QStringLiteral("first"), index + 1 == versions.size()},
+        });
+    }
+
+    return entries;
+}
 }

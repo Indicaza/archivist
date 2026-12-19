@@ -1,13 +1,27 @@
 #include "agent_store.h"
 
+#include "Core/Domains/Agents/agent_policy.h"
+#include "Core/Domains/Agents/agent_portable.h"
 #include "Core/Domains/Agents/agent_repository.h"
+#include "Core/Domains/Agents/agent_versions.h"
 #include "Core/core_runtime.h"
+
+#include <QDir>
+#include <QRegularExpression>
+#include <QStandardPaths>
+#include <QUrl>
 
 namespace
 {
 const QString coreUnavailableMessage = QStringLiteral(
     "Archivist's data layer is not running. Restart the app."
 );
+
+QString localPath(const QString &fileUrl)
+{
+    const QUrl url(fileUrl);
+    return url.isLocalFile() ? url.toLocalFile() : fileUrl;
+}
 
 QVariantList withoutAgent(const QVariantList &agents, const QString &agentId)
 {
@@ -57,6 +71,93 @@ bool AgentStore::mutating() const
 QString AgentStore::errorMessage() const
 {
     return m_errorMessage;
+}
+
+QVariantList AgentStore::versions() const
+{
+    return m_versions;
+}
+
+QString AgentStore::versionsAgentId() const
+{
+    return m_versionsAgentId;
+}
+
+QVariantList AgentStore::permissionCatalog() const
+{
+    return AgentPolicy::permissionCatalog();
+}
+
+void AgentStore::loadVersions(const QString &agentId)
+{
+    CoreRuntime *core = CoreRuntime::active();
+
+    if (!core || agentId.isEmpty()) {
+        m_versions.clear();
+        m_versionsAgentId = agentId;
+        emit versionsChanged();
+        return;
+    }
+
+    core->read(
+        [agentId](CoreDatabase &database) { return QVariant(AgentVersions::timeline(database, agentId)); },
+        this,
+        [this, agentId](const CoreResult &result) {
+            m_versionsAgentId = agentId;
+            m_versions = result.ok ? result.value.toList() : QVariantList();
+            emit versionsChanged();
+        }
+    );
+}
+
+void AgentStore::exportAgent(const QString &agentId, const QString &fileUrl)
+{
+    const QString path = localPath(fileUrl);
+    if (m_mutating || agentId.isEmpty() || path.isEmpty()) {
+        return;
+    }
+
+    // A write job only for ordering against edits in flight; it changes no rows.
+    mutate(
+        [agentId, path](CoreDatabase &database) {
+            AgentPortable::writeFile(AgentPortable::exportAgent(database, agentId), path);
+            return QVariant(path);
+        },
+        [this, agentId](const QVariant &value) { emit agentExported(agentId, value.toString()); }
+    );
+}
+
+QVariantMap AgentStore::suggestedExportFile(const QString &agentName) const
+{
+    static const QRegularExpression unsafe(QStringLiteral("[^A-Za-z0-9 _-]"));
+    QString name = QString(agentName).remove(unsafe).trimmed();
+    if (name.isEmpty()) {
+        name = QStringLiteral("Agent");
+    }
+    const QString folder = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    return {
+        {QStringLiteral("folder"), QUrl::fromLocalFile(folder).toString()},
+        {QStringLiteral("file"), QUrl::fromLocalFile(QDir(folder).filePath(name + QStringLiteral(".archivist-agent.json"))).toString()},
+    };
+}
+
+void AgentStore::importAgent(const QString &fileUrl)
+{
+    const QString path = localPath(fileUrl);
+    if (m_mutating || path.isEmpty()) {
+        return;
+    }
+
+    mutate(
+        [path](CoreDatabase &database) {
+            return QVariant(AgentPortable::importAgent(database, AgentPortable::readFile(path)));
+        },
+        [this](const QVariant &value) {
+            const QVariantMap agent = value.toMap();
+            upsertActiveAgent(agent);
+            emit agentImported(agent);
+        }
+    );
 }
 
 void AgentStore::refresh()

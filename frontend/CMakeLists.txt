@@ -576,6 +576,8 @@ qt_add_qml_module(archivist-qt
         qml/App/Workbench/ChatDock/ChatComposer/ChatComposer.qml
         qml/App/Workbench/ChatDock/ChatEditor/ChatEditor.qml
         qml/App/Workbench/ChatDock/AgentEditor/AgentEditor.qml
+        qml/App/Workbench/ChatDock/AgentEditor/AgentPolicySection.qml
+        qml/App/Workbench/ChatDock/AgentEditor/AgentVersionsSection.qml
         qml/App/Workbench/IdeHost/IdeHost.qml
         qml/App/Workbench/Observatory/ObservatoryView.qml
         qml/App/Workbench/Dock/DockWorkspace.qml

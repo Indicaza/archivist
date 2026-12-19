@@ -18,6 +18,9 @@ class AgentStore final : public QObject
     Q_PROPERTY(bool loadingArchived READ loadingArchived NOTIFY loadingArchivedChanged)
     Q_PROPERTY(bool mutating READ mutating NOTIFY mutatingChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorMessageChanged)
+    // The version timeline of the Agent last passed to loadVersions().
+    Q_PROPERTY(QVariantList versions READ versions NOTIFY versionsChanged)
+    Q_PROPERTY(QString versionsAgentId READ versionsAgentId NOTIFY versionsChanged)
 
 public:
     explicit AgentStore(QObject *parent = nullptr);
@@ -28,6 +31,8 @@ public:
     [[nodiscard]] bool loadingArchived() const;
     [[nodiscard]] bool mutating() const;
     [[nodiscard]] QString errorMessage() const;
+    [[nodiscard]] QVariantList versions() const;
+    [[nodiscard]] QString versionsAgentId() const;
 
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void refreshArchived();
@@ -39,6 +44,14 @@ public:
     Q_INVOKABLE void deleteAgent(const QString &agentId);
     Q_INVOKABLE void clearError();
     Q_INVOKABLE QVariantMap agentById(const QString &agentId) const;
+    // Policy (agent_policy.h): the permissions an Agent can hold, {id, title, summary}.
+    Q_INVOKABLE QVariantList permissionCatalog() const;
+    Q_INVOKABLE void loadVersions(const QString &agentId);
+    // fileUrl: a file: URL from a file dialog, or a local path.
+    Q_INVOKABLE void exportAgent(const QString &agentId, const QString &fileUrl);
+    Q_INVOKABLE void importAgent(const QString &fileUrl);
+    // {folder, file} URLs for the export dialog: Documents/<name>.archivist-agent.json.
+    Q_INVOKABLE QVariantMap suggestedExportFile(const QString &agentName) const;
 
 signals:
     void agentsChanged();
@@ -53,6 +66,9 @@ signals:
     void agentArchived(const QVariantMap &agent);
     void agentRestored(const QVariantMap &agent);
     void agentDeleted(const QString &agentId, int reassignedChatCount);
+    void versionsChanged();
+    void agentExported(const QString &agentId, const QString &path);
+    void agentImported(const QVariantMap &agent);
 
 private:
     using CoreJob = std::function<QVariant(CoreDatabase &)>;
@@ -75,4 +91,6 @@ private:
     bool m_loadingArchived = false;
     bool m_mutating = false;
     QString m_errorMessage;
+    QVariantList m_versions;
+    QString m_versionsAgentId;
 };

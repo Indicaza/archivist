@@ -24,4 +24,9 @@ QVariantMap pin(CoreDatabase &database, const QString &agentId);
 [[nodiscard]] std::optional<QVariantMap> versionById(CoreDatabase &database, const QString &versionId);
 // Newest first.
 [[nodiscard]] QVariantList history(CoreDatabase &database, const QString &agentId);
+// The history as the Agent editor shows it, newest first, without the
+// definitions: {id, version, definitionHash, createdAt, changed[], first}.
+// changed names the definition fields that differ from the version before
+// (empty for the first).
+[[nodiscard]] QVariantList timeline(CoreDatabase &database, const QString &agentId);
 }

@@ -126,7 +126,7 @@ dependencies between Chat-assigned tasks wait for Phase 2: a dependency must be 
   assignment from a Chat is its own root
 ```
 
-Until the Agent editor shows policies (1d), `tasks.delegate` is granted by editing an Agent's stored policy.
+A person grants `tasks.delegate` with **Assign tasks** in the Agent editor's Permissions and budget. Approval rules (`approvalRequired`) are kept as loaded but have no control yet: until the Agent Monitor (Phase 4) gives a person somewhere to approve a held task, the editor doesn't offer a hold nobody could release.
 
 ## Phased plan
 
@@ -139,7 +139,8 @@ Each phase ends with a thin vertical slice a person can try in the app, and each
 | 1a (this change) | Schema 26, policies, versions, portability, contracts, lifecycle and guards | `core-orchestration-test` covers every rule above; `core-agents-test` and `core-database-test` still pass |
 | 1b (done) | Task runner: an `AgentTaskRuntime` on the AI thread that claims queued tasks, runs the pinned Agent through the existing tool loop with assignment-scoped context (not the Chat transcript), reserves and settles money per round, checkpoints, and maps results through Result v1. Chat runs stay as they are | A task created from code runs on a local model, survives closing its Chat, can be cancelled mid-round, and a killed app recovers it |
 | 1c (done) | AI surface: `tasks_*` tools (assign, list, inspect, pause, resume, cancel, answer, accept, request changes) through the tool executor with `tasks.delegate` and approval rules. The `agents.*` and `tasks.*` registry capabilities move to 1d, because a capability must point at a real control | Archivist can assign work from a conversation; nothing bypasses `agent_tasks` |
-| 1d | Agent builder: policy, permissions, budget and version history in the Agent editor, with `agents.*` and `tasks.*` capabilities registered against those controls; conversational drafting ("create a pragmatic senior engineer...") produces a proposed definition the person edits and saves; export/import in the UI | Three specialised Agents created conversationally, edited by hand, exported and re-imported |
+| 1d (done) | Agent builder in the editor: permissions (including Assign tasks), spending cap, attempts and delegation limits; version history with what changed; export and import as `.archivist-agent.json`; `agents.builder` capabilities registered against those controls | An Agent's policy is edited, saved as a new version, exported and re-imported without touching JSON |
+| 1d.2 | Conversational drafting: "create a pragmatic senior engineer..." produces a proposed definition the person reviews in the editor before anything is saved | Three specialised Agents created conversationally, edited by hand, exported and re-imported |
 | 1e | Playground: run an Agent on a sample assignment against a disposable worktree or scratch Library with edits proposal-only and a small cap | A test run can't change real files or spend past its cap, and its transcript and result are inspectable |
 
 ### Phase 2: swarms with enforced relationships

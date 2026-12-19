@@ -32,7 +32,7 @@ inline constexpr int maximumDelegationDepth = 4;
 inline constexpr int maximumDelegatedTasks = 16;
 
 [[nodiscard]] QStringList permissionIds();
-// {id, summary} for each permission, for editors and the AI.
+// {id, title, summary} for each permission, for editors and the AI.
 [[nodiscard]] QVariantList permissionCatalog();
 
 // The policy an Agent has when it never set one: what a chat reply can do
