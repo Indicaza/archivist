@@ -201,6 +201,12 @@ jobs:
         env:
           # Logs the graphics backend and adapter Qt Quick picked.
           QSG_INFO: "1"
+          # The hosted runner's session has only the Basic Render Driver and
+          # its D3D11 flip swapchain never presents, so no frame is ever
+          # swapped there. Desktops with a GPU and a compositor are not
+          # affected. The software scene graph presents through GDI, which
+          # does work in that session, so the smoke can test the app itself.
+          QT_QUICK_BACKEND: software
         run: node scripts/smoke.mjs --repeat 2
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
