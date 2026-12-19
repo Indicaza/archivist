@@ -132,6 +132,22 @@ const QRegularExpression &workspaceRequestPattern()
 }
 
 // A standing preference, not a one-off: only these may be stored.
+// "How do I ...", "where is ...", "walk me through ...": a question about
+// using Archivist may be answered from its own lessons (help_lessons). The
+// tool is only offered; the model decides whether the question is about
+// the app.
+const QRegularExpression &helpQuestionPattern()
+{
+    static const QRegularExpression pattern(
+        QStringLiteral(
+            "\\b(?:how\\s+(?:do|can|would|should)\\s+(?:i|you|we)|how\\s+to|where\\s+(?:is|are|do|can)|"
+            "show\\s+me\\s+how|teach\\s+me|walk\\s+me\\s+through|guide\\s+me|tutorials?|lessons?|tour)\\b"
+        ),
+        QRegularExpression::CaseInsensitiveOption
+    );
+    return pattern;
+}
+
 const QRegularExpression &lastingPreferencePattern()
 {
     static const QRegularExpression pattern(
@@ -1080,7 +1096,21 @@ void ChatRunJob::prepare()
                 lastAssistant = message.value(QStringLiteral("content")).toString();
             }
         }
-        m_workspaceToolsOffered = Workspace::Gateway::installed();
+        // Asking how to do something is not asking for it to be done: a
+        // guide question gets lessons, never workspace tools, unless the
+        // person also plainly asks Archivist to do it ("... for me", "do it").
+        static const QRegularExpression guideRequest(
+            QStringLiteral("\\b(?:how\\s+(?:(?:do|can|could|would|should)\\s+(?:i|we)|to)|"
+                           "(?:show|teach|tell)\\s+me\\s+how|teach\\s+me|walk\\s+me\\s+through|guide\\s+me|"
+                           "where\\s+(?:is|are|do\\s+i\\s+find|can\\s+i\\s+find)|what\\s+(?:is|does)\\s+the)\\b"),
+            QRegularExpression::CaseInsensitiveOption
+        );
+        static const QRegularExpression doItForMe(
+            QStringLiteral("\\b(?:for\\s+me|do\\s+it|go\\s+ahead|then\\s+(?:do|set|open|split|arrange)|and\\s+(?:do|set\\s+it\\s+up))\\b"),
+            QRegularExpression::CaseInsensitiveOption
+        );
+        const bool guideOnly = guideRequest.match(userContent).hasMatch() && !doItForMe.match(userContent).hasMatch();
+        m_workspaceToolsOffered = Workspace::Gateway::installed() && !guideOnly;
         if (m_workspaceToolsOffered) {
             // One look at the workspace serves both the routing (layout
             // names) and the model's summary.
@@ -1789,6 +1819,16 @@ ChatRunJob::ToolPlan ChatRunJob::planTools(int initialRetrievalSourceCount, cons
         workspaceOnly.workspace = true;
         providerTools.append(AITools::providerTools(workspaceOnly));
         m_maximumToolRounds = m_workspaceIntent.layoutOnly ? 4 : std::max(m_maximumToolRounds, m_workspaceRequested ? 8 : 3);
+    }
+
+    if (helpQuestionPattern().match(userContent).hasMatch()) {
+        AITools::Availability helpOnly;
+        helpOnly.discovery = false;
+        helpOnly.fullFileRead = false;
+        helpOnly.verification = false;
+        helpOnly.help = true;
+        providerTools.append(AITools::providerTools(helpOnly));
+        m_maximumToolRounds = std::max(m_maximumToolRounds, 2);
     }
 
     QVariantList toolIds;

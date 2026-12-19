@@ -29,6 +29,20 @@ the welcome flow offers the quick tour.
 - **Kinds.** One `tour` (the quick tour), `chapter` lessons grouped by
   `chapter` (the deep tour), and stand-alone `task` lessons.
 
+## Tutorials from chat
+
+When a message reads like a question about using the app ("how do I ...",
+"where is ...", "walk me through ..."), the run also offers the
+`help_lessons` tool (`frontend/src/Core/Domains/AI/ai_tools_help.cpp`). It
+ranks lessons against the question (`Tutorials::rank`) and returns their
+real steps, so the model explains from them (Explain) and never names a
+control that isn't in a lesson. Each lesson carries a `guideLink`
+(`archivist://lesson/<id>`); the model adds it as a link such as
+**Show me**, and clicking it opens the overlay (Guide). The chat opens only
+lesson ids that exist, so a made-up link does nothing. Nothing in this path
+changes the app or reads the workspace; Demonstrate and Execute modes are
+not built.
+
 ## Adding a lesson
 
 1. Mark each control it points at:
@@ -64,4 +78,4 @@ the welcome flow offers the quick tour.
 | `panels-split` | the main window has more than one panel |
 | `terminal-open` | a terminal view exists |
 | `settings-open` / `settings-ai-providers` | Settings is open / showing AI Providers |
-| `ai-connected` | an OpenAI key is configured or the local server answered |
+| `ai-connected` | the active OpenAI connection passed its check or the local server answered |

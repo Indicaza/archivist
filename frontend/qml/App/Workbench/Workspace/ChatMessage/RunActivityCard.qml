@@ -126,7 +126,7 @@ Rectangle {
         }
 
         if (status === "running") {
-            return "Reading Library"
+            return toolId === "help_lessons" ? "Finding lessons" : "Reading Library"
         }
 
         if (status === "failed" || status === "cancelled") {
@@ -151,6 +151,11 @@ Rectangle {
             return String(output.relativePath || "File range")
                 + " · " + Number(output.startLine || 0)
                 + "-" + Number(output.endLine || 0)
+        }
+
+        if (toolId === "help_lessons") {
+            const lessons = Number(output.lessonCount || 0)
+            return lessons === 0 ? "No lesson found" : lessons + (lessons === 1 ? " lesson" : " lessons")
         }
 
         if (toolId === "read_file") {

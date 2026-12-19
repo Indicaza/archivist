@@ -26,6 +26,10 @@ ColumnLayout {
     property bool showProviderTabs: true
     // Fewer words and no cards when space is tight (the Agent editor).
     property bool compact: false
+    // Key sources and the agent-model note are for people who manage keys
+    // themselves; first-run setup leaves them to Settings unless another
+    // source is actually in play.
+    property bool showAdvanced: true
 
     readonly property bool isLocal: provider === "local"
     readonly property bool replacing: !AISettings.openAIKeyConfigured || entryOpen
@@ -497,7 +501,9 @@ ColumnLayout {
                 Text {
                     Layout.fillWidth: true
                     text: root.keyCheck.state === "accepted" && root.keyCheck.candidateReady
-                        ? "Key accepted. Confirm to use it."
+                        ? (AISettings.persistentStorageAvailable
+                            ? "The key works. " + (AISettings.savedKeyPresent ? "Replace" : "Save") + " it to start using it."
+                            : "The key works. Use it for this session to start.")
                         : root.keyCheck.message
                     color: root.statusColor(root.keyCheck.state)
                     font.family: root.theme.bodyFontFamily
@@ -622,7 +628,7 @@ ColumnLayout {
     // first one present is used; values are never shown. Folded away unless
     // a key outside Archivist is in play.
     DialogSection {
-        visible: !root.isLocal && !root.compact
+        visible: !root.isLocal && !root.compact && (root.showAdvanced || root.sourcesMatter)
         theme: root.theme
 
         Button {
@@ -829,7 +835,7 @@ ColumnLayout {
 
     Text {
         Layout.fillWidth: true
-        visible: !root.compact
+        visible: !root.compact && root.showAdvanced
         text: "Each agent picks its own model in the Agent editor."
         color: root.theme.mutedText
         font.family: root.theme.bodyFontFamily

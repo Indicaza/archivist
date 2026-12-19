@@ -9,6 +9,7 @@
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QSet>
 #include <QtTest>
 
 #include <memory>
@@ -55,6 +56,24 @@ private slots:
         QVERIFY(catalog.lesson(QStringLiteral("quick-tour")));
         QVERIFY(catalog.lesson(QStringLiteral("sidebar-terminal")));
         QVERIFY(catalog.lesson(QStringLiteral("connect-ai")));
+    }
+
+    // Help groups lessons by chapter; a lesson without one falls into "More
+    // lessons", away from the lessons it belongs with.
+    void everyLessonButTheTourSitsInARealChapter()
+    {
+        const Tutorials::Catalog &catalog = Tutorials::builtIn();
+        QSet<QString> chapters;
+        for (const Tutorials::Lesson &lesson : catalog.lessons) {
+            if (lesson.kind == QLatin1String("chapter")) {
+                chapters.insert(lesson.chapter);
+            }
+        }
+        for (const Tutorials::Lesson &lesson : catalog.lessons) {
+            if (lesson.kind != QLatin1String("tour")) {
+                QVERIFY2(chapters.contains(lesson.chapter), qPrintable(lesson.id + QStringLiteral(": ") + lesson.chapter));
+            }
+        }
     }
 
     // The lesson the sprint is built around: folder, sidebar, split,
@@ -121,6 +140,24 @@ private slots:
         QCOMPARE(ids(QStringLiteral("connect")).value(0), QStringLiteral("connect-ai"));
         // Every word must match.
         QVERIFY(ids(QStringLiteral("terminal openai")).isEmpty());
+    }
+
+    // Chat questions in a person's own words find the right lesson.
+    void rankingReadsQuestions()
+    {
+        const Tutorials::Catalog &catalog = Tutorials::builtIn();
+        const auto first = [&](const QString &question) {
+            const QList<Tutorials::Lesson> found = Tutorials::rank(catalog, question, 3);
+            return found.isEmpty() ? QString() : found.first().id;
+        };
+        QCOMPARE(first(QStringLiteral("How do I open a terminal beside my files?")), QStringLiteral("sidebar-terminal"));
+        QCOMPARE(first(QStringLiteral("how can I split the panels")), QStringLiteral("sidebar-terminal"));
+        QCOMPARE(first(QStringLiteral("I want to connect to OpenAI")), QStringLiteral("connect-ai"));
+        QCOMPARE(first(QStringLiteral("give me a tour")), QStringLiteral("quick-tour"));
+        QVERIFY(Tutorials::rank(catalog, QStringLiteral("how do I do it"), 3).isEmpty());
+        QVERIFY(Tutorials::rank(catalog, QStringLiteral("bake sourdough"), 3).isEmpty());
+        QCOMPARE(Tutorials::rank(catalog, QStringLiteral("key layout terminal chat tour"), 2).size(), 2);
+        QCOMPARE(Tutorials::lessonLink(QStringLiteral("chat")), QStringLiteral("archivist://lesson/chat"));
     }
 
     void aLessonRunsForwardAndBackAndIsRecorded()

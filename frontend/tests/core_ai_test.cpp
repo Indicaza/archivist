@@ -405,6 +405,61 @@ private slots:
         QCOMPARE(AITools::providerTools(withEdits).size(), 11);
     }
 
+    // help_lessons answers "how do I ..." from Archivist's own lessons, with
+    // a link that opens the guide. Offered only when asked for, and it needs
+    // no Library.
+    void helpLessonsAnswerFromRealLessons()
+    {
+        AITools::Availability plain;
+        AITools::Availability help;
+        help.discovery = false;
+        help.fullFileRead = false;
+        help.verification = false;
+        help.help = true;
+        const QVariantList offered = AITools::providerTools(help);
+        QCOMPARE(offered.size(), 1);
+        QCOMPARE(offered.first().toMap().value(QStringLiteral("name")).toString(), QStringLiteral("help_lessons"));
+        for (const QVariant &definition : AITools::providerTools(plain)) {
+            QVERIFY(definition.toMap().value(QStringLiteral("name")).toString() != QStringLiteral("help_lessons"));
+        }
+
+        const QString runId = newRun().value(QStringLiteral("id")).toString();
+        AITools::Context context = toolContext(runId);
+        context.libraryId.clear();
+        const QVariantMap found = AITools::execute(
+            context, QStringLiteral("help_lessons"),
+            QVariantMap{{QStringLiteral("question"), QStringLiteral("How do I get a terminal next to my notes?")}}
+        );
+        QCOMPARE(found.value(QStringLiteral("status")).toString(), QStringLiteral("completed"));
+        const QVariantList lessons = found.value(QStringLiteral("output")).toMap().value(QStringLiteral("lessons")).toList();
+        QVERIFY(!lessons.isEmpty());
+        const QVariantMap first = lessons.first().toMap();
+        QCOMPARE(first.value(QStringLiteral("id")).toString(), QStringLiteral("sidebar-terminal"));
+        QCOMPARE(first.value(QStringLiteral("guideLink")).toString(), QStringLiteral("archivist://lesson/sidebar-terminal"));
+        QVERIFY(!first.value(QStringLiteral("steps")).toList().isEmpty());
+        QVERIFY(lessons.size() <= 3);
+
+        const QVariantMap keyed = AITools::execute(
+            context, QStringLiteral("help_lessons"),
+            QVariantMap{{QStringLiteral("question"), QStringLiteral("where do I change my API keys")}}
+        );
+        const QVariantList keyLessons = keyed.value(QStringLiteral("output")).toMap().value(QStringLiteral("lessons")).toList();
+        QVERIFY(!keyLessons.isEmpty());
+        QVERIFY(keyLessons.first().toMap().value(QStringLiteral("id")).toString().contains(QStringLiteral("key"))
+                || keyLessons.first().toMap().value(QStringLiteral("id")).toString() == QStringLiteral("connect-ai"));
+
+        // Nothing matches: no lessons, and a note telling the model not to guess.
+        const QVariantMap none = AITools::execute(
+            context, QStringLiteral("help_lessons"),
+            QVariantMap{{QStringLiteral("question"), QStringLiteral("bake sourdough bread")}}
+        );
+        const QVariantMap noneOutput = none.value(QStringLiteral("output")).toMap();
+        QVERIFY(noneOutput.value(QStringLiteral("lessons")).toList().isEmpty());
+        QVERIFY(noneOutput.value(QStringLiteral("note")).toString().contains(QStringLiteral("No lesson")));
+
+        QCOMPARE(toolErrorCode(runId, QStringLiteral("help_lessons"), {{QStringLiteral("question"), QString()}}), QStringLiteral("invalid_input"));
+    }
+
     void workspaceToolsTalkInPlainTerms()
     {
         // Offered with the workspace; library-only runs don't see them.

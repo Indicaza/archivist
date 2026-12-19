@@ -4,6 +4,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QSet>
 
 #include <algorithm>
@@ -231,6 +232,77 @@ QList<Lesson> search(const Catalog &catalog, const QString &query)
         }
     }
     return titleMatches + otherMatches;
+}
+
+QList<Lesson> rank(const Catalog &catalog, const QString &question, int limit)
+{
+    static const QSet<QString> ignored{
+        QStringLiteral("the"), QStringLiteral("and"), QStringLiteral("how"), QStringLiteral("can"), QStringLiteral("you"),
+        QStringLiteral("for"), QStringLiteral("with"), QStringLiteral("that"), QStringLiteral("this"), QStringLiteral("what"),
+        QStringLiteral("where"), QStringLiteral("does"), QStringLiteral("into"), QStringLiteral("from"), QStringLiteral("want"),
+        QStringLiteral("show"), QStringLiteral("use"), QStringLiteral("get"), QStringLiteral("make"), QStringLiteral("archivist"),
+        QStringLiteral("app"), QStringLiteral("please"), QStringLiteral("way"), QStringLiteral("need"),
+    };
+    QStringList words;
+    for (const QString &raw : question.toLower().split(QRegularExpression(QStringLiteral("[^\\p{L}\\p{N}]+")), Qt::SkipEmptyParts)) {
+        // A rough stem, so "terminals" finds "terminal" and "split" finds "splitting".
+        if (ignored.contains(raw)) {
+            continue;
+        }
+        QString word = raw;
+        if (word.size() > 3 && word.endsWith(QLatin1Char('s')) && !word.endsWith(QLatin1String("ss"))) {
+            word.chop(1);
+        }
+        if (word.size() >= 3 && !ignored.contains(word) && !words.contains(word)) {
+            words.append(word);
+        }
+    }
+    if (words.isEmpty() || limit <= 0) {
+        return {};
+    }
+
+    struct Scored
+    {
+        int score;
+        int order;
+        const Lesson *lesson;
+    };
+    QList<Scored> scored;
+    for (int i = 0; i < catalog.lessons.size(); ++i) {
+        const Lesson &lesson = catalog.lessons.at(i);
+        QStringList other{lesson.summary, lesson.chapter};
+        for (const Capability &capability : catalog.capabilities) {
+            if (lesson.capabilities.contains(capability.id)) {
+                other.append(capability.title);
+            }
+        }
+        const QString title = lesson.title.toLower();
+        const QString keywords = lesson.keywords.join(QLatin1Char(' ')).toLower();
+        const QString rest = other.join(QLatin1Char(' ')).toLower();
+        int score = 0;
+        for (const QString &word : words) {
+            score += title.contains(word) ? 3 : keywords.contains(word) ? 2 : rest.contains(word) ? 1 : 0;
+        }
+        if (score > 0) {
+            scored.append({score, i, &lesson});
+        }
+    }
+    std::stable_sort(scored.begin(), scored.end(), [](const Scored &a, const Scored &b) {
+        return a.score != b.score ? a.score > b.score : a.order < b.order;
+    });
+    QList<Lesson> out;
+    for (const Scored &entry : scored) {
+        if (out.size() == limit) {
+            break;
+        }
+        out.append(*entry.lesson);
+    }
+    return out;
+}
+
+QString lessonLink(const QString &lessonId)
+{
+    return QStringLiteral("archivist://lesson/") + lessonId;
 }
 
 QVariantMap toVariant(const Step &step)

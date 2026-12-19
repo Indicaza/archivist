@@ -477,6 +477,7 @@ Item {
                     AIConnectionPanel {
                         Layout.fillWidth: true
                         theme: root.theme
+                        showAdvanced: false
                     }
 
                     Row {

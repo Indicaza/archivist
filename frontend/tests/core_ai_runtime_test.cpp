@@ -12,6 +12,7 @@
 #include "Core/Domains/Observatory/live_events.h"
 #include "Core/Domains/Observatory/live_session.h"
 #include "Core/Domains/Retrieval/embedding_index.h"
+#include "Core/Domains/Tutorials/tutorial_catalog.h"
 #include "Core/Domains/Workspace/workspace_gateway.h"
 #include "Core/Support/core_values.h"
 #include "support/fake_openai.h"
@@ -345,6 +346,82 @@ private slots:
                                       .value(QStringLiteral("library")).toMap().value(QStringLiteral("id")).toString();
         LibraryFiles::scan(database, libraryId);
         m_chatId = ChatRepository::createChat(database, {{QStringLiteral("libraryId"), libraryId}}).value(QStringLiteral("id")).toString();
+    }
+
+    void guideQuestionUsesLessonStepsWithoutChangingTheWorkspace()
+    {
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            m_chatId = ChatRepository::createChat(database, {{QStringLiteral("title"), QStringLiteral("Help")}})
+                           .value(QStringLiteral("id")).toString();
+        }
+        FakeWorkspace workspace;
+        workspace.install();
+        const auto *lesson = Tutorials::builtIn().lesson(QStringLiteral("sidebar-terminal"));
+        QVERIFY(lesson);
+        const QString link = Tutorials::lessonLink(lesson->id);
+        const QString answer = QStringLiteral("Open the sidebar, split the panel and start a terminal. [Show me](%1)").arg(link);
+        const ProviderTurn turn = providerTurn(
+            QStringLiteral("Show me how to open the sidebar and put a terminal beside chat."),
+            {toolTurn(QStringLiteral("resp_help"), QStringLiteral("help_lessons"),
+                      QStringLiteral(R"({"question":"How do I open the sidebar and put a terminal beside chat?"})")),
+             textTurn(QStringLiteral("resp_guide"), answer)}
+        );
+        QCOMPARE(turn.requests.size(), 2);
+        QVERIFY(turn.tools().contains(QStringLiteral("help_lessons")));
+        QVERIFY(!turn.tools().contains(QStringLiteral("search_library")));
+        QVERIFY(!toolNames(turn.requests.first()).contains(QStringLiteral("workspace_compose")));
+        QVERIFY(workspace.actions().isEmpty());
+        const QJsonArray inputs = turn.requests.last().value(QStringLiteral("input")).toArray();
+        QVERIFY(!inputs.isEmpty());
+        const QString output = inputs.first().toObject().value(QStringLiteral("output")).toString();
+        QVERIFY(output.contains(link));
+        for (const auto &step : lesson->steps) {
+            QVERIFY2(output.contains(step.title), qPrintable(step.title));
+        }
+        QCOMPARE(turn.toolExecutions, 1);
+        QCOMPARE(turn.reply, answer);
+    }
+
+    // However a how-to question is phrased, answering it never changes the
+    // workspace; asking Archivist to do it still can.
+    void howToQuestionsNeverChangeTheWorkspace_data()
+    {
+        QTest::addColumn<QString>("message");
+        QTest::addColumn<bool>("workspaceOffered");
+        QTest::newRow("can you show me how") << QStringLiteral("Can you show me how to split the panel and add a terminal?") << false;
+        QTest::newRow("how do I switch layout") << QStringLiteral("How do I switch to Research?") << false;
+        QTest::newRow("where is") << QStringLiteral("Where is the terminal? I want it next to chat") << false;
+        QTest::newRow("walk me through") << QStringLiteral("Please walk me through putting the docs side by side") << false;
+        QTest::newRow("could I") << QStringLiteral("I'm new here, how could I open the sidebar?") << false;
+        QTest::newRow("do it for me") << QStringLiteral("Split the panel and open a terminal for me, then show me how") << true;
+    }
+
+    void howToQuestionsNeverChangeTheWorkspace()
+    {
+        QFETCH(QString, message);
+        QFETCH(bool, workspaceOffered);
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            m_chatId = ChatRepository::createChat(database, {{QStringLiteral("title"), QStringLiteral("Help")}})
+                           .value(QStringLiteral("id")).toString();
+        }
+        FakeWorkspace workspace;
+        workspace.install();
+        const ProviderTurn turn = providerTurn(message, {textTurn(QStringLiteral("resp_text"), QStringLiteral("Here is how."))});
+        if (!workspaceOffered) {
+            QVERIFY(workspace.actions().isEmpty());
+            for (const QJsonObject &request : turn.requests) {
+                for (const QString &tool : toolNames(request)) {
+                    QVERIFY2(!tool.startsWith(QStringLiteral("workspace_")), qPrintable(message + QStringLiteral(": ") + tool));
+                }
+            }
+        } else {
+            QVERIFY(!turn.requests.isEmpty());
+            QVERIFY(toolNames(turn.requests.first()).contains(QStringLiteral("workspace_compose")));
+        }
     }
 
     void streamsAToolLoopIntoTheAssistantMessage()

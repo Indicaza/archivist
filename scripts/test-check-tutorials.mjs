@@ -94,6 +94,28 @@ test("the connection lesson waits for a verified provider", () => {
   assert.equal(met("ai-connected"), true);
 });
 
+test("Show me opens a catalog lesson and ignores unknown or empty links", () => {
+  const source = fs.readFileSync(path.join(root, "frontend/qml/App/Workbench/Workspace/ChatMessage/RichMessageContent.qml"), "utf8");
+  const code = source.match(/    function openSafeLink\([^]*?\n    \}/)[0];
+  const { lessons } = JSON.parse(fs.readFileSync(path.join(root, PATHS.lessons), "utf8"));
+  const starts = [];
+  const external = [];
+  const open = vm.runInNewContext(code + "\nopenSafeLink", {
+    Tutorials: {
+      lesson: id => lessons.find(row => row.id === id) || {},
+      start: id => starts.push(id),
+    },
+    Qt: { openUrlExternally: url => external.push(url) },
+  });
+  open("archivist://lesson/sidebar-terminal");
+  open("archivist://lesson/");
+  open("archivist://lesson/invented");
+  open("archivist://lesson/sidebar-terminal?run=1");
+  open("https://example.org/");
+  assert.deepEqual(starts, ["sidebar-terminal"]);
+  assert.deepEqual(external, ["https://example.org/"]);
+});
+
 test("waiting for a folder does not promise a nonexistent highlight", () => {
   const source = fs.readFileSync(path.join(root, PATHS.overlay), "utf8");
   const status = source.split('text: root.satisfied ? "Done."')[0].trimEnd().split("\n").pop();

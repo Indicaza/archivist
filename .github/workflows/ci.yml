@@ -192,7 +192,9 @@ jobs:
           xvfb-run -a -s "-screen 0 1440x900x24" node scripts/smoke.mjs --repeat 2
       # The built app on the runner's desktop session, twice (M1 4h.4).
       # On windows-2025 the window never swaps a frame (WARP adapter, both
-      # the threaded and basic render loops), so the smoke cannot pass yet.
+      # the threaded and basic render loops, and the software scene graph
+      # too), so the smoke cannot pass yet: the runner's session never
+      # shows the window at all.
       # It runs and reports without failing the job, so the Windows tests
       # above still gate it; remove continue-on-error once it passes.
       - name: Desktop smoke (Windows, not yet passing)

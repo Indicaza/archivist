@@ -15,6 +15,7 @@ const QList<Definition> &definitions()
         tools.append(libraryReadTools());
         tools.append(libraryMutationTools());
         tools.append(workspaceTools());
+        tools.append(helpTools());
 
         std::sort(tools.begin(), tools.end(), [](const Definition &first, const Definition &second) {
             return first.id < second.id;
@@ -47,6 +48,8 @@ QVariantList providerTools(const Availability &availability)
 
         if (tool.executionMode == workspaceMode) {
             include = availability.workspace;
+        } else if (tool.executionMode == helpMode) {
+            include = availability.help;
         } else if (tool.permission == safeLocalMutationPermission && tool.executionMode == proposalMode) {
             include = availability.mutationProposals;
         } else if (tool.permission == readOnlyPermission) {

@@ -812,6 +812,81 @@
                 ]
             }
         },
+        "help_lessons": {
+            "notAnObject": {
+                "error": {
+                    "code": "invalid_input",
+                    "details": {
+                        "issues": [
+                            {
+                                "code": "custom",
+                                "message": "Expected object.",
+                                "path": [
+                                ]
+                            }
+                        ]
+                    },
+                    "message": "AI tool \"help_lessons\" received invalid input.",
+                    "thrown": true
+                },
+                "events": [
+                    {
+                        "payload": {
+                            "executionMode": "help",
+                            "permission": "read-only",
+                            "toolId": "help_lessons",
+                            "toolName": "Find Archivist Lessons"
+                        },
+                        "type": "tool.requested"
+                    },
+                    {
+                        "payload": {
+                            "errorCode": "invalid_input",
+                            "message": "AI tool \"help_lessons\" received invalid input.",
+                            "toolId": "help_lessons"
+                        },
+                        "type": "tool.failed"
+                    }
+                ]
+            },
+            "unknownKey": {
+                "error": {
+                    "code": "invalid_input",
+                    "details": {
+                        "issues": [
+                            {
+                                "code": "custom",
+                                "message": "Unrecognized key.",
+                                "path": [
+                                    "__unexpected"
+                                ]
+                            }
+                        ]
+                    },
+                    "message": "AI tool \"help_lessons\" received invalid input.",
+                    "thrown": true
+                },
+                "events": [
+                    {
+                        "payload": {
+                            "executionMode": "help",
+                            "permission": "read-only",
+                            "toolId": "help_lessons",
+                            "toolName": "Find Archivist Lessons"
+                        },
+                        "type": "tool.requested"
+                    },
+                    {
+                        "payload": {
+                            "errorCode": "invalid_input",
+                            "message": "AI tool \"help_lessons\" received invalid input.",
+                            "toolId": "help_lessons"
+                        },
+                        "type": "tool.failed"
+                    }
+                ]
+            }
+        },
         "list_directory": {
             "notAnObject": {
                 "error": {
@@ -2022,6 +2097,10 @@
             "mutationProposal": true,
             "workspace": false
         },
+        "help_lessons": {
+            "mutationProposal": false,
+            "workspace": false
+        },
         "list_directory": {
             "mutationProposal": false,
             "workspace": false
@@ -2909,7 +2988,7 @@
                 "status": "completed"
             }
         },
-        "storedExecutionCount": 54,
+        "storedExecutionCount": 56,
         "workspace_arrange": {
             "events": [
                 {
@@ -4208,6 +4287,7 @@
     "toolIds": [
         "create_directory",
         "create_file",
+        "help_lessons",
         "list_directory",
         "move_file",
         "patch_file",

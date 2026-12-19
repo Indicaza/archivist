@@ -78,6 +78,8 @@ struct Availability
     bool mutationProposals = false;
     // workspace_* tools: see, open, arrange and restore the workspace.
     bool workspace = false;
+    // help_lessons: Archivist's own lessons.
+    bool help = false;
 };
 
 // listModelAvailableAITools: [{name, description, parameters}], sorted by id.
