@@ -1,0 +1,485 @@
+#include "Core/Domains/Agents/agent_policy.h"
+#include "Core/Domains/Agents/agent_repository.h"
+#include "Core/Domains/Orchestration/agent_tasks.h"
+#include "Core/Domains/Orchestration/task_lifecycle.h"
+#include "Core/Domains/Orchestration/task_pricing.h"
+#include "Core/Domains/Orchestration/task_prompt.h"
+#include "Core/Domains/Orchestration/task_runner.h"
+#include "Core/Domains/Orchestration/task_service.h"
+#include "Core/Support/core_values.h"
+#include "Core/core_error.h"
+#include "support/fake_openai.h"
+
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QNetworkAccessManager>
+#include <QTemporaryDir>
+#include <QtTest>
+
+using namespace CoreValues;
+
+namespace
+{
+// Records every request; the test answers them when it wants to.
+struct ModelLog
+{
+    struct Sent
+    {
+        QString provider;
+        QJsonObject body;
+        TaskModel::Callback done;
+        bool aborted = false;
+    };
+    QList<std::shared_ptr<Sent>> sent;
+
+    int open() const
+    {
+        int count = 0;
+        for (const auto &request : sent) {
+            count += request->done && !request->aborted ? 1 : 0;
+        }
+        return count;
+    }
+};
+
+class FakeTaskModel final : public TaskModel
+{
+public:
+    explicit FakeTaskModel(std::shared_ptr<ModelLog> log)
+        : m_log(std::move(log))
+    {
+    }
+
+    void send(const QString &provider, const QJsonObject &body, Callback done) override
+    {
+        m_request = std::make_shared<ModelLog::Sent>(ModelLog::Sent{provider, body, std::move(done)});
+        m_log->sent.append(m_request);
+    }
+
+    void abort() override
+    {
+        if (m_request) {
+            m_request->aborted = true;
+        }
+    }
+
+private:
+    std::shared_ptr<ModelLog> m_log;
+    std::shared_ptr<ModelLog::Sent> m_request;
+};
+
+QString resultJson(const QString &criterion = QStringLiteral("It works"), bool met = true)
+{
+    return QStringLiteral("Here is the result:\n```json\n{\"summary\": \"Done {really}.\", \"acceptance\": "
+                          "[{\"criterion\": \"%1\", \"met\": %2, \"evidence\": \"Checked.\"}]}\n```")
+        .arg(criterion, met ? QStringLiteral("true") : QStringLiteral("false"));
+}
+}
+
+// The task runner against a scripted model: claiming, pricing, money,
+// results, retries, cancellation mid-request and recovery (ORCHESTRATION.md).
+class CoreTaskRunnerTest final : public QObject
+{
+    Q_OBJECT
+
+private:
+    QTemporaryDir m_directory;
+    CoreDatabase m_database;
+    QString m_cachePath;
+    std::shared_ptr<ModelLog> m_log;
+    std::unique_ptr<TaskRunner> m_runner;
+
+    void makeRunner(int concurrency = 2)
+    {
+        auto log = m_log;
+        TaskRunner::Policy policy;
+        policy.concurrency = concurrency;
+        policy.pollMs = 20;
+        policy.defaultMaxOutputTokens = 1000;
+        m_runner = std::make_unique<TaskRunner>(
+            m_database,
+            [log]() { return std::make_unique<FakeTaskModel>(log); },
+            m_cachePath,
+            policy
+        );
+    }
+
+    QVariantMap agent(const QString &provider, const QString &model, const QVariantMap &policy = {})
+    {
+        QVariantMap effective = policy;
+        if (!effective.contains(QStringLiteral("permissions"))) {
+            effective.insert(
+                QStringLiteral("permissions"),
+                provider == QStringLiteral("local") ? QVariantList{AgentPolicy::libraryRead}
+                                                    : QVariantList{AgentPolicy::libraryRead, AgentPolicy::modelsPaid}
+            );
+        }
+        return AgentRepository::createAgent(
+            m_database,
+            {{QStringLiteral("name"), QStringLiteral("Worker")},
+             {QStringLiteral("generation"), QVariantMap{{QStringLiteral("provider"), provider}, {QStringLiteral("model"), model}}},
+             {QStringLiteral("policy"), effective}},
+            m_cachePath
+        );
+    }
+
+    QString task(const QVariantMap &agentValue, const QVariantMap &extra = {})
+    {
+        QVariantMap assignment{
+            {QStringLiteral("title"), QStringLiteral("Write the release note")},
+            {QStringLiteral("objective"), QStringLiteral("Summarise the change for users.")},
+            {QStringLiteral("acceptanceCriteria"), QVariantList{QStringLiteral("It works")}},
+        };
+        for (auto entry = extra.constBegin(); entry != extra.constEnd(); ++entry) {
+            assignment.insert(entry.key(), entry.value());
+        }
+        return AgentTasks::createTask(
+                   m_database,
+                   {{QStringLiteral("agentId"), agentValue.value(QStringLiteral("id"))}, {QStringLiteral("assignment"), assignment}}
+        )
+            .value(QStringLiteral("task"))
+            .toMap()
+            .value(QStringLiteral("id"))
+            .toString();
+    }
+
+    QVariantMap load(const QString &taskId) { return AgentTasks::requireTask(m_database, taskId); }
+    QString status(const QString &taskId) { return load(taskId).value(QStringLiteral("status")).toString(); }
+    qint64 budget(const QString &taskId, const QString &key)
+    {
+        return load(taskId).value(QStringLiteral("budget")).toMap().value(key).toLongLong();
+    }
+
+    void answer(int index, const TaskModel::Outcome &outcome)
+    {
+        QVERIFY(index < m_log->sent.size());
+        auto request = m_log->sent.at(index);
+        QVERIFY(request->done);
+        auto done = std::exchange(request->done, nullptr);
+        done(outcome);
+    }
+
+private slots:
+    void init()
+    {
+        QVERIFY(m_directory.isValid());
+        m_database.open(m_directory.filePath(newId() + QStringLiteral(".db")));
+        m_database.runMigrations();
+        m_log = std::make_shared<ModelLog>();
+
+        // gpt-priced costs 2 USD per million input tokens and 8 per million
+        // output; gpt-unpriced has no price.
+        m_cachePath = m_directory.filePath(newId() + QStringLiteral(".json"));
+        QFile cache(m_cachePath);
+        QVERIFY(cache.open(QIODevice::WriteOnly));
+        cache.write(R"({"version":1,"providers":{
+            "openai":{"provider":"openai","models":[
+              {"provider":"openai","modelId":"gpt-priced","supportedControls":["maxOutputTokens"],"maximumOutputTokens":null,
+               "pricing":{"inputMicrosPerMillionTokens":2000000,"outputMicrosPerMillionTokens":8000000}},
+              {"provider":"openai","modelId":"gpt-unpriced","supportedControls":["maxOutputTokens"],"maximumOutputTokens":null}]},
+            "local":{"provider":"local","models":[{"provider":"local","modelId":"local-test","supportedControls":["maxOutputTokens"],"maximumOutputTokens":null}]}
+        }})");
+        cache.close();
+        makeRunner();
+    }
+
+    void cleanup()
+    {
+        m_runner.reset();
+        m_database.close();
+    }
+
+    // --- Prompt and pricing -----------------------------------------------
+
+    void theRequestCarriesTheAssignmentNotAConversation()
+    {
+        const QVariantMap worker = agent(QStringLiteral("local"), QStringLiteral("local-test"));
+        const QString id = task(worker, {{QStringLiteral("constraints"), QVariantList{QStringLiteral("No jargon")}}});
+        const QVariantMap definition = AgentTasks::pinnedAgent(m_database, id).value(QStringLiteral("definition")).toMap();
+
+        const QJsonObject chat = TaskPrompt::requestBody(definition, load(id), true);
+        const QJsonArray messages = chat.value(QStringLiteral("messages")).toArray();
+        QCOMPARE(messages.size(), 2);
+        QVERIFY(messages.at(0).toObject().value(QStringLiteral("content")).toString().contains(QStringLiteral("exactly one JSON object")));
+        const QString user = messages.at(1).toObject().value(QStringLiteral("content")).toString();
+        QVERIFY(user.contains(QStringLiteral("# Task: Write the release note")));
+        QVERIFY(user.contains(QStringLiteral("- No jargon")));
+        QVERIFY(user.contains(QStringLiteral("- It works")));
+        QVERIFY(chat.value(QStringLiteral("stream_options")).toObject().value(QStringLiteral("include_usage")).toBool());
+
+        const QJsonObject responses = TaskPrompt::requestBody(definition, load(id), false);
+        QVERIFY(responses.contains(QStringLiteral("instructions")));
+        QCOMPARE(responses.value(QStringLiteral("store")).toBool(true), false);
+    }
+
+    void resultsAreFoundInTheReplyAndValidated()
+    {
+        const auto parsed = TaskPrompt::parseResult(resultJson());
+        QVERIFY(parsed);
+        QCOMPARE(parsed->value(QStringLiteral("summary")).toString(), QStringLiteral("Done {really}."));
+
+        QString error;
+        QVERIFY(!TaskPrompt::parseResult(QStringLiteral("I finished it."), &error));
+        QVERIFY(error.contains(QStringLiteral("no JSON")));
+        QVERIFY(!TaskPrompt::parseResult(QStringLiteral("{\"decisions\": []}"), &error));
+        QVERIFY(error.startsWith(QStringLiteral("summary")));
+    }
+
+    void pricesRoundUpAndLocalIsFree()
+    {
+        QCOMPARE(TaskPricing::priceFor(QStringLiteral("local"), QStringLiteral("anything"), m_cachePath)->inputMicrosPerMillion, 0);
+        QVERIFY(!TaskPricing::priceFor(QStringLiteral("openai"), QStringLiteral("gpt-unpriced"), m_cachePath));
+        const auto price = TaskPricing::priceFor(QStringLiteral("openai"), QStringLiteral("gpt-priced"), m_cachePath);
+        QVERIFY(price);
+        QCOMPARE(TaskPricing::cost(*price, 1000, 500), 2000 + 4000);
+        QCOMPARE(TaskPricing::cost(*price, 1, 0), 2); // never rounds down to free
+    }
+
+    // The real model adapter reads token usage even when nothing is
+    // tracing (it used to be read only during an Observatory recording).
+    void theProviderModelStreamsTextAndReportsUsage()
+    {
+        FakeOpenAI openai;
+        qputenv("OPENAI_API_KEY", "test-key");
+        qputenv("OPENAI_BASE_URL", openai.baseUrl().toUtf8());
+        const auto event = [](const QString &type, QJsonObject fields) {
+            fields.insert(QStringLiteral("type"), type);
+            return fields;
+        };
+        openai.responses.append(FakeOpenAI::sse({
+            event(QStringLiteral("response.created"), {{QStringLiteral("response"), QJsonObject{{QStringLiteral("id"), QStringLiteral("r1")}}}}),
+            event(QStringLiteral("response.output_text.delta"), {{QStringLiteral("delta"), QStringLiteral("{\"summary\": ")}}),
+            event(QStringLiteral("response.output_text.delta"), {{QStringLiteral("delta"), QStringLiteral("\"ok\"}")}}),
+            event(QStringLiteral("response.completed"), {{QStringLiteral("response"), QJsonObject{
+                {QStringLiteral("id"), QStringLiteral("r1")},
+                {QStringLiteral("usage"), QJsonObject{{QStringLiteral("input_tokens"), 321}, {QStringLiteral("output_tokens"), 7}}},
+            }}}),
+        }));
+
+        QNetworkAccessManager network;
+        ProviderTaskModel model(&network, m_database.path());
+        std::optional<TaskModel::Outcome> outcome;
+        model.send(QStringLiteral("openai"), QJsonObject{{QStringLiteral("model"), QStringLiteral("gpt-priced")}, {QStringLiteral("stream"), true}},
+                   [&](const TaskModel::Outcome &result) { outcome = result; });
+        QTRY_VERIFY(outcome.has_value());
+        qunsetenv("OPENAI_API_KEY");
+        qunsetenv("OPENAI_BASE_URL");
+
+        QVERIFY2(outcome->ok, qPrintable(outcome->message));
+        QCOMPARE(outcome->text, QStringLiteral("{\"summary\": \"ok\"}"));
+        QCOMPARE(outcome->inputTokens, 321);
+        QCOMPARE(outcome->outputTokens, 7);
+        QCOMPARE(openai.paths.value(0), QStringLiteral("/v1/responses"));
+    }
+
+    // --- Running ----------------------------------------------------------
+
+    void runsAQueuedTaskToACompletedResult()
+    {
+        const QString id = task(agent(QStringLiteral("local"), QStringLiteral("local-test")));
+        QSignalSpy changed(m_runner.get(), &TaskRunner::taskChanged);
+
+        m_runner->tick();
+        QCOMPARE(status(id), TaskLifecycle::running);
+        QCOMPARE(m_log->sent.size(), 1);
+        QCOMPARE(m_log->sent.first()->provider, QStringLiteral("local"));
+        // The Agent's own output cap (the default Agent's 4000).
+        QCOMPARE(m_log->sent.first()->body.value(QStringLiteral("max_tokens")).toInt(), 4000);
+
+        answer(0, {true, resultJson(), 120, 40, {}});
+        QTRY_COMPARE(status(id), TaskLifecycle::completed);
+
+        const QVariantMap done = load(id);
+        QCOMPARE(done.value(QStringLiteral("result")).toMap().value(QStringLiteral("summary")).toString(), QStringLiteral("Done {really}."));
+        QCOMPARE(done.value(QStringLiteral("usage")).toMap().value(QStringLiteral("inputTokens")).toLongLong(), 120);
+        QCOMPARE(budget(id, QStringLiteral("chargedMicros")), 0);
+        QCOMPARE(m_runner->activeCount(), 0);
+        QVERIFY(changed.size() >= 2);
+    }
+
+    void aBadReplyIsRetriedWithItsReason()
+    {
+        const QString id = task(agent(QStringLiteral("local"), QStringLiteral("local-test"), {{QStringLiteral("maxAttempts"), 2}}));
+
+        m_runner->tick();
+        answer(0, {true, resultJson(QStringLiteral("Something else")), 10, 10, {}});
+        QTRY_COMPARE(status(id), TaskLifecycle::queued);
+        QVERIFY(load(id).value(QStringLiteral("checkpoint")).toMap().value(QStringLiteral("lastError")).toString().contains(QStringLiteral("It works")));
+
+        m_runner->tick();
+        QTRY_COMPARE(m_log->sent.size(), 2);
+        const QString retryPrompt =
+            m_log->sent.at(1)->body.value(QStringLiteral("messages")).toArray().at(1).toObject().value(QStringLiteral("content")).toString();
+        QVERIFY(retryPrompt.contains(QStringLiteral("previous attempt was not accepted")));
+
+        answer(1, {true, QStringLiteral("no json at all"), 10, 10, {}});
+        QTRY_COMPARE(status(id), TaskLifecycle::failed);
+        QCOMPARE(load(id).value(QStringLiteral("attempt")).toInt(), 2);
+    }
+
+    void providerFailuresUseAttemptsAndUnbilledOnesCostNothing()
+    {
+        const QVariantMap worker = agent(QStringLiteral("openai"), QStringLiteral("gpt-priced"), {{QStringLiteral("maxAttempts"), 1}});
+        const QString id = task(worker, {{QStringLiteral("budget"), QVariantMap{{QStringLiteral("limitMicros"), 1'000'000}}}});
+
+        m_runner->tick();
+        QVERIFY(budget(id, QStringLiteral("reservedMicros")) > 0);
+        answer(0, {false, {}, -1, -1, QStringLiteral("Connection refused")});
+        QTRY_COMPARE(status(id), TaskLifecycle::failed);
+        QCOMPARE(budget(id, QStringLiteral("chargedMicros")), 0);
+        QCOMPARE(budget(id, QStringLiteral("reservedMicros")), 0);
+    }
+
+    void paidRequestsAreReservedAndChargedFromReportedUsage()
+    {
+        // An Agent with no output cap gets the runner's, so the request has
+        // a price ceiling.
+        QVariantMap worker = agent(QStringLiteral("openai"), QStringLiteral("gpt-priced"));
+        worker = AgentRepository::updateAgent(
+            m_database,
+            worker.value(QStringLiteral("id")).toString(),
+            {{QStringLiteral("generation"), QVariantMap{{QStringLiteral("maxOutputTokens"), QVariant::fromValue(nullptr)}}}},
+            m_cachePath
+        );
+        const QString id = task(worker, {{QStringLiteral("budget"), QVariantMap{{QStringLiteral("limitMicros"), 1'000'000}}}});
+
+        m_runner->tick();
+        QCOMPARE(m_log->sent.first()->body.value(QStringLiteral("max_output_tokens")).toInt(), 1000);
+        // Prompt estimate plus the whole output cap at 8 USD per million.
+        QVERIFY(budget(id, QStringLiteral("reservedMicros")) >= 8000);
+
+        answer(0, {true, resultJson(), 1000, 500, {}});
+        QTRY_COMPARE(status(id), TaskLifecycle::completed);
+        QCOMPARE(budget(id, QStringLiteral("chargedMicros")), 6000);
+        QCOMPARE(budget(id, QStringLiteral("confirmedMicros")), 0); // the provider gave tokens, not a bill
+        QCOMPARE(budget(id, QStringLiteral("reservedMicros")), 0);
+    }
+
+    void unknownPricesAndShortBudgetsWaitForAPerson()
+    {
+        const QString unpriced = task(
+            agent(QStringLiteral("openai"), QStringLiteral("gpt-unpriced")),
+            {{QStringLiteral("budget"), QVariantMap{{QStringLiteral("limitMicros"), 1'000'000}}}}
+        );
+        const QString poor = task(
+            agent(QStringLiteral("openai"), QStringLiteral("gpt-priced")),
+            {{QStringLiteral("budget"), QVariantMap{{QStringLiteral("limitMicros"), 100}}}}
+        );
+
+        m_runner->tick();
+        QVERIFY(m_log->sent.isEmpty());
+        QCOMPARE(status(unpriced), TaskLifecycle::waitingInput);
+        QCOMPARE(load(unpriced).value(QStringLiteral("statusReason")).toString(), QStringLiteral("price_unknown"));
+        QCOMPARE(status(poor), TaskLifecycle::waitingInput);
+        QCOMPARE(load(poor).value(QStringLiteral("statusReason")).toString(), QStringLiteral("budget_exhausted"));
+        QCOMPARE(budget(poor, QStringLiteral("chargedMicros")), 0);
+    }
+
+    void concurrencyIsLimited()
+    {
+        makeRunner(1);
+        const QVariantMap worker = agent(QStringLiteral("local"), QStringLiteral("local-test"));
+        const QString first = task(worker);
+        const QString second = task(worker);
+
+        m_runner->tick();
+        m_runner->tick();
+        QCOMPARE(m_log->sent.size(), 1);
+        QCOMPARE(status(second), TaskLifecycle::queued);
+
+        answer(0, {true, resultJson(), 1, 1, {}});
+        QTRY_COMPARE(status(first), TaskLifecycle::completed);
+        QTRY_COMPARE(m_log->sent.size(), 2); // the runner woke itself
+        QCOMPARE(status(second), TaskLifecycle::running);
+    }
+
+    void cancellingMidRequestAbortsItAndChargesTheReservation()
+    {
+        const QVariantMap worker = agent(QStringLiteral("openai"), QStringLiteral("gpt-priced"));
+        const QString id = task(worker, {{QStringLiteral("budget"), QVariantMap{{QStringLiteral("limitMicros"), 1'000'000}}}});
+
+        m_runner->tick();
+        const qint64 reserved = budget(id, QStringLiteral("reservedMicros"));
+        AgentTasks::cancel(m_database, id, QStringLiteral("redirected"));
+
+        m_runner->tick();
+        QVERIFY(m_log->sent.first()->aborted);
+        QCOMPARE(m_runner->activeCount(), 0);
+        QCOMPARE(status(id), TaskLifecycle::cancelled);
+        QCOMPARE(budget(id, QStringLiteral("chargedMicros")), reserved);
+
+        // A late answer from the aborted request changes nothing.
+        answer(0, {true, resultJson(), 1, 1, {}});
+        QTest::qWait(30);
+        QCOMPARE(status(id), TaskLifecycle::cancelled);
+    }
+
+    void pausingMidRequestAbortsAndResumeRunsItAgain()
+    {
+        const QString id = task(agent(QStringLiteral("local"), QStringLiteral("local-test")));
+        m_runner->tick();
+        AgentTasks::pause(m_database, id);
+        m_runner->tick();
+        QVERIFY(m_log->sent.first()->aborted);
+        QCOMPARE(status(id), TaskLifecycle::paused);
+
+        AgentTasks::resume(m_database, id);
+        m_runner->tick();
+        QCOMPARE(m_log->sent.size(), 2);
+        answer(1, {true, resultJson(), 1, 1, {}});
+        QTRY_COMPARE(status(id), TaskLifecycle::completed);
+    }
+
+    void theServiceStartsOnItsOwnThreadAndStopsCleanly()
+    {
+        // A task left running by a "previous process" is recovered on start.
+        const QVariantMap worker = agent(QStringLiteral("local"), QStringLiteral("local-test"));
+        const QString id = task(worker);
+        AgentTasks::start(m_database, id);
+
+        // Nothing listens here, so the retried round fails fast and offline.
+        qputenv("ARCHIVIST_LOCAL_AI_URL", "http://127.0.0.1:9/v1");
+        TaskService service;
+        QVERIFY(service.start(m_database.path()));
+        QVERIFY(service.ready());
+
+        const auto reasons = [&] {
+            QStringList list;
+            for (const QVariant &event : AgentTasks::events(m_database, id)) {
+                list.append(event.toMap().value(QStringLiteral("payload")).toMap().value(QStringLiteral("reason")).toString());
+            }
+            return list;
+        };
+        QVERIFY(reasons().contains(QStringLiteral("interrupted")));
+        // Then the runner claimed it again on its own thread, and the
+        // unreachable server used up its last attempt.
+        QTRY_COMPARE_WITH_TIMEOUT(status(id), TaskLifecycle::failed, 15000);
+        QCOMPARE(load(id).value(QStringLiteral("attempt")).toInt(), 2);
+        service.stop();
+        qunsetenv("ARCHIVIST_LOCAL_AI_URL");
+        QVERIFY(!service.ready());
+    }
+
+    void aRestartRecoversWhatWasRunning()
+    {
+        const QString id = task(agent(QStringLiteral("local"), QStringLiteral("local-test")));
+        m_runner->tick();
+        QCOMPARE(status(id), TaskLifecycle::running);
+
+        // The app quits mid-request: the task stays running in the database.
+        m_runner.reset();
+        QCOMPARE(status(id), TaskLifecycle::running);
+
+        makeRunner();
+        QCOMPARE(m_runner->recover(), 1);
+        QCOMPARE(status(id), TaskLifecycle::queued);
+        m_runner->tick();
+        answer(1, {true, resultJson(), 1, 1, {}});
+        QTRY_COMPARE(status(id), TaskLifecycle::completed);
+    }
+};
+
+QTEST_GUILESS_MAIN(CoreTaskRunnerTest)
+
+#include "core_task_runner_test.moc"

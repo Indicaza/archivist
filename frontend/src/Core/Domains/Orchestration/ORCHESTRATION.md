@@ -44,7 +44,12 @@ Code:
 | `Orchestration/task_contracts.{h,cpp}` | Assignment v1 and Result v1: typed, versioned, errors name the field |
 | `Orchestration/task_lifecycle.{h,cpp}` | The nine statuses and allowed moves |
 | `Orchestration/agent_tasks.{h,cpp}` | Creating, delegating, running, reviewing, pausing, cancelling, recovering and paying for tasks |
-| `tests/core_orchestration_test.cpp` | Every guard below |
+| `Orchestration/task_prompt.{h,cpp}` | The request a task's Agent gets (pinned definition as instructions, the assignment, review feedback, the last failed attempt's reason; never a Chat transcript) and parsing Result v1 out of the reply |
+| `Orchestration/task_pricing.{h,cpp}` | What a request may cost: local is free, a paid model needs a `pricing` entry in its model catalog record, else the price is unknown |
+| `Orchestration/task_model.{h,cpp}` | One model request; `ProviderTaskModel` streams it through `AIProvider` |
+| `Orchestration/task_runner.{h,cpp}` | Claims queued tasks up to a concurrency limit, reserves each request's ceiling, settles from reported usage, submits or retries, and aborts a request the moment its task stops running |
+| `Orchestration/task_service.{h,cpp}` | The runner on its own `ArchivistTasks` thread; `main.cpp` starts it after the AI runtime, and starting recovers interrupted tasks |
+| `tests/core_orchestration_test.cpp`, `tests/core_task_runner_test.cpp` | Every guard below, and the runner against a scripted model and a fake OpenAI server |
 
 ### Rules the runtime enforces
 
@@ -68,9 +73,27 @@ attempts are bounded (maxAttempts, at most 5); a failed attempt requeues until t
 a task can't submit a result while sub-tasks are unfinished; cancel and pause reach the whole subtree
 a result must state, per acceptance criterion, whether it was met
 after a crash, running tasks requeue (or fail when out of attempts) and money in flight is charged as an unconfirmed estimate
+a task that ends (cancelled, failed) with a request in flight is charged that reservation as an unconfirmed estimate
+a capped task with nothing left to spend waits for a person instead of starting
 dependencies live in one tree and are fixed at creation, so the graph is acyclic by construction
 when a dependency fails or is cancelled, tasks waiting on it fail with dependency_failed
 every change is an event with a per-task sequence
+```
+
+### How a round runs (1b)
+
+```text
+claim      the oldest queued task, if fewer than `concurrency` (2) are running; start() is the compare-and-set
+price      local: free; paid: the catalog price, or the task waits for a person (price_unknown)
+cap        the Agent's maxOutputTokens, else the runner's 4096, so every request has a ceiling
+reserve    prompt estimate + full output cap at the price; refused -> waiting_input (budget_exhausted)
+send       instructions + assignment, one round, no tools (nothing it does touches files)
+settle     tokens as reported (else estimated) at the price; a failure with no output is released, not charged
+result     Result v1 parsed and submitted; invalid or unanswered -> failAttempt with the reason saved to the
+           checkpoint, which the next attempt's prompt quotes
+supervise  every tick (1 s, and on wake): a task of ours that is no longer running has its request aborted and
+           its reservation charged as an estimate
+quit       running tasks stay running in the database; the next start recovers them
 ```
 
 Spending precision: provider costs are estimates until a provider reports them, and an in-flight request can overshoot its reservation. The ledger keeps both numbers and never claims more precision than it has. A parent holds a child's whole cap while the child runs, so an overshoot is bounded by one request beyond the child's cap.
@@ -84,7 +107,7 @@ Each phase ends with a thin vertical slice a person can try in the app, and each
 | Step | Content | Done when |
 | --- | --- | --- |
 | 1a (this change) | Schema 26, policies, versions, portability, contracts, lifecycle and guards | `core-orchestration-test` covers every rule above; `core-agents-test` and `core-database-test` still pass |
-| 1b | Task runner: an `AgentTaskRuntime` on the AI thread that claims queued tasks, runs the pinned Agent through the existing tool loop with assignment-scoped context (not the Chat transcript), reserves and settles money per round, checkpoints, and maps results through Result v1. Chat runs stay as they are | A task created from code runs on a local model, survives closing its Chat, can be cancelled mid-round, and a killed app recovers it |
+| 1b (done) | Task runner: an `AgentTaskRuntime` on the AI thread that claims queued tasks, runs the pinned Agent through the existing tool loop with assignment-scoped context (not the Chat transcript), reserves and settles money per round, checkpoints, and maps results through Result v1. Chat runs stay as they are | A task created from code runs on a local model, survives closing its Chat, can be cancelled mid-round, and a killed app recovers it |
 | 1c | AI and capability surface: `tasks_*` tools (create, inspect, redirect, pause, resume, cancel, accept) through the tool executor with `tasks.delegate` and approval rules, plus `agents.*` and `tasks.*` capabilities in the registry | Archivist can assign work from a conversation and every action shows in `help_capabilities`; nothing bypasses `agent_tasks` |
 | 1d | Agent builder: policy, permissions, budget and version history in the Agent editor; conversational drafting ("create a pragmatic senior engineer...") produces a proposed definition the person edits and saves; export/import in the UI | Three specialised Agents created conversationally, edited by hand, exported and re-imported |
 | 1e | Playground: run an Agent on a sample assignment against a disposable worktree or scratch Library with edits proposal-only and a small cap | A test run can't change real files or spend past its cap, and its transcript and result are inspectable |

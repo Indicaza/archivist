@@ -55,6 +55,16 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Orchestration/task_contracts.h
     src/Core/Domains/Orchestration/task_lifecycle.cpp
     src/Core/Domains/Orchestration/task_lifecycle.h
+    src/Core/Domains/Orchestration/task_model.cpp
+    src/Core/Domains/Orchestration/task_model.h
+    src/Core/Domains/Orchestration/task_pricing.cpp
+    src/Core/Domains/Orchestration/task_pricing.h
+    src/Core/Domains/Orchestration/task_prompt.cpp
+    src/Core/Domains/Orchestration/task_prompt.h
+    src/Core/Domains/Orchestration/task_runner.cpp
+    src/Core/Domains/Orchestration/task_runner.h
+    src/Core/Domains/Orchestration/task_service.cpp
+    src/Core/Domains/Orchestration/task_service.h
     src/Core/Domains/Context/budget_ledger.cpp
     src/Core/Domains/Context/budget_ledger.h
     src/Core/Domains/Context/context_assembler.cpp
@@ -830,6 +840,11 @@ if(ARCHIVIST_BUILD_TESTS)
     target_link_libraries(core-orchestration-test PRIVATE archivist-core Qt6::Test)
     set_target_properties(core-orchestration-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-orchestration-test COMMAND core-orchestration-test)
+
+    qt_add_executable(core-task-runner-test tests/core_task_runner_test.cpp)
+    target_link_libraries(core-task-runner-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-task-runner-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-task-runner-test COMMAND core-task-runner-test)
 
     qt_add_executable(core-libraries-test tests/core_libraries_test.cpp)
     target_link_libraries(core-libraries-test PRIVATE archivist-core Qt6::Test)

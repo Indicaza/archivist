@@ -25,7 +25,8 @@
 //                own Agent's; asking for more is refused, never dropped
 //   money        a sub-task's cap is carved out of its parent's available
 //                budget; paid models need a cap; reservations hold money for
-//                requests in flight; unused money returns to the parent
+//                requests in flight (charged as an estimate if the task ends
+//                with one open); unused money returns to the parent
 //   retries      attempts are bounded by maxAttempts
 //   duplicates   an idempotency key returns the existing task; start() is a
 //                compare-and-set, so one task never runs twice at once
@@ -75,9 +76,12 @@ QVariantMap requireTask(CoreDatabase &database, const QString &taskId);
 
 // Lifecycle. Each returns the task as it now is and refuses a move the
 // lifecycle (task_lifecycle.h) doesn't allow.
+// queued -> running, counting an attempt. A capped task with nothing left
+// goes to waiting_input (budget_exhausted) instead; check the status.
 QVariantMap start(CoreDatabase &database, const QString &taskId);
 QVariantMap saveCheckpoint(CoreDatabase &database, const QString &taskId, const QVariantMap &checkpoint);
-QVariantMap requestInput(CoreDatabase &database, const QString &taskId, const QString &question);
+// running or queued -> waiting_input; `reason` defaults to "question".
+QVariantMap requestInput(CoreDatabase &database, const QString &taskId, const QString &question, const QString &reason = {});
 QVariantMap provideInput(CoreDatabase &database, const QString &taskId, const QString &answer);
 // running -> reviewing (reviewRequired) or completed. The result must answer
 // every acceptance criterion, and every sub-task must be finished.

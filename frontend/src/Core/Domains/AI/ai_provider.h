@@ -81,6 +81,7 @@ void setLocalBaseUrl(const QString &url);
 
 // What one streamed round cost on the wire, for the Observatory. Collected
 // only while a LiveEvents recording runs; never content. -1: not seen.
+// The token counts are the exception: they are read on every stream.
 struct StreamStats
 {
     int attempts = 0;          // HTTP requests sent (1 + retries)
