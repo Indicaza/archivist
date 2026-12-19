@@ -2,6 +2,7 @@
 #include "Core/Domains/AI/ai_runtime.h"
 #include "Core/Domains/AI/ai_key_check.h"
 #include "Core/Domains/AI/ai_settings.h"
+#include "Core/Support/secret_store.h"
 #include "Core/Domains/Agents/agent_defaults.h"
 #include "Core/Domains/Agents/agent_repository.h"
 #include "Core/Domains/Chats/chat_repository.h"
@@ -28,6 +29,7 @@
 #include <QtTest>
 
 #include <functional>
+#include <QHash>
 #include <memory>
 #include <mutex>
 
@@ -949,10 +951,34 @@ private slots:
         qunsetenv("ARCHIVIST_LOCAL_AI_URL");
     }
 
-#ifndef Q_OS_MACOS
-    // On macOS this would touch the real login Keychain, so it runs elsewhere.
+    // An in-memory store stands in for the Keychain, Credential Manager or
+    // keyring, so this never touches the person's own credentials.
     void settingsSaveAndRemoveTheOpenAIKey()
     {
+        struct MemoryStore final : SecretStore::Backend
+        {
+            QHash<QString, QString> items;
+            bool available() override { return true; }
+            QString name() override { return QStringLiteral("test store"); }
+            QString read(const QString &account, bool *ok) override
+            {
+                if (ok) {
+                    *ok = true;
+                }
+                return items.value(account);
+            }
+            bool write(const QString &account, const QString &secret, QString *) override
+            {
+                items.insert(account, secret);
+                return true;
+            }
+            bool remove(const QString &account) override
+            {
+                items.remove(account);
+                return true;
+            }
+        };
+        SecretStore::setBackendForTesting(std::make_unique<MemoryStore>());
         FakeOpenAI openai;
         qunsetenv("OPENAI_API_KEY");
         qputenv("OPENAI_BASE_URL", openai.baseUrl().toUtf8());
@@ -963,6 +989,7 @@ private slots:
         const auto cleanup = qScopeGuard([&settings]() {
             settings.removeOpenAIKey();
             qunsetenv("OPENAI_BASE_URL");
+            SecretStore::setBackendForTesting(nullptr);
         });
         QVERIFY(!settings.openAIKeyConfigured());
         QVERIFY(!settings.saveOpenAIKey(QStringLiteral("  ")));
@@ -985,7 +1012,6 @@ private slots:
         QVERIFY(settings.removeOpenAIKey());
         QVERIFY(!settings.openAIKeyConfigured());
     }
-#endif
 
     void failsClearlyWithoutAnApiKey()
     {

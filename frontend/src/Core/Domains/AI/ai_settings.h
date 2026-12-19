@@ -36,6 +36,11 @@ class AISettings final : public QObject
     Q_PROPERTY(QVariantList openAIKeySources READ openAIKeySources NOTIFY changed)
     Q_PROPERTY(QString envFilePath READ envFilePath NOTIFY changed)
     Q_PROPERTY(QString keyLocation READ keyLocation CONSTANT)
+    // False when no protected store can keep a key (Linux without a
+    // keyring): keys can then be used for this session only.
+    Q_PROPERTY(bool persistentStorageAvailable READ persistentStorageAvailable NOTIFY changed)
+    // True when the key in use was given for this session only.
+    Q_PROPERTY(bool sessionOnlyKey READ sessionOnlyKey NOTIFY changed)
     // Where OpenAI requests go, and whether that is a custom destination
     // (OPENAI_BASE_URL) that needs confirming before a key is sent there.
     Q_PROPERTY(QString openAIHost READ openAIHost NOTIFY changed)
@@ -73,6 +78,8 @@ public:
     [[nodiscard]] QVariantList openAIKeySources() const;
     [[nodiscard]] QString envFilePath() const;
     [[nodiscard]] QString keyLocation() const;
+    [[nodiscard]] bool persistentStorageAvailable() const;
+    [[nodiscard]] bool sessionOnlyKey() const;
     [[nodiscard]] QString openAIHost() const;
     [[nodiscard]] bool openAIHostIsCustom() const;
     [[nodiscard]] QString localBaseUrl() const;
@@ -115,6 +122,10 @@ public:
     // Stores a key that `destination` accepted. Returns false and sets
     // `error` when storage fails; nothing changes then.
     bool adoptCheckedKey(const QString &key, const QUrl &destination, QString *error);
+    // Uses a key that `destination` accepted until Archivist quits, without
+    // writing it anywhere: the choice when protected storage is missing or
+    // failed.
+    void adoptCheckedKeyForSession(const QString &key, const QUrl &destination);
 
     // Stores a key without checking it. Settings uses check-then-save; this
     // remains for scripted setups and tests.

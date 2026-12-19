@@ -63,6 +63,9 @@ public:
     // one that accepted it. Returns false, keeping the previous key, when
     // there is no accepted candidate, the URL changed or storage fails.
     Q_INVOKABLE bool save();
+    // Uses the accepted candidate until Archivist quits, writing it nowhere,
+    // under the same rule: only if the URL in use is the one that accepted it.
+    Q_INVOKABLE bool useForSession();
 
 signals:
     void changed();
@@ -73,6 +76,10 @@ private:
     void start(const QString &key, bool candidate, const QString &confirmedDestination);
     void drop();
     void setState(const QString &state, const QString &message);
+    // False (with the state explaining why) when save or session use must
+    // not go ahead.
+    bool readyToAdopt();
+    void forgetCandidate();
 
     QPointer<AISettings> m_settings;
     QString m_state;

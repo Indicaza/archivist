@@ -89,7 +89,9 @@ ColumnLayout {
 
     function save() {
         saveWhenChecked = false
-        if (keyCheck.save()) {
+        // Without a keyring the checked key is used for this session only,
+        // never written in plain text.
+        if (AISettings.persistentStorageAvailable ? keyCheck.save() : keyCheck.useForSession()) {
             keyField.text = ""
             keyField.lastLength = 0
             entryOpen = false
@@ -100,6 +102,9 @@ ColumnLayout {
     function sourcePhrase(source) {
         if (!source) {
             return "a key"
+        }
+        if (source.id === "app" && AISettings.sessionOnlyKey) {
+            return "a key kept for this session only"
         }
         if (source.id === "environment") {
             return "OPENAI_API_KEY from the environment"
@@ -120,6 +125,9 @@ ColumnLayout {
             return source.present
                 ? source.location + (source.active ? ". Edit the file to change the key; Archivist never changes it." : "")
                 : "No file at " + source.location + "."
+        }
+        if (AISettings.sessionOnlyKey) {
+            return "Kept in memory until Archivist quits. Nothing is written to disk."
         }
         return source.present ? "In the " + source.location + "." : "Nothing saved yet."
     }
@@ -473,7 +481,7 @@ ColumnLayout {
                     theme: root.theme
                     visible: root.keyCheck.candidateReady
                     primary: true
-                    text: "Save key"
+                    text: AISettings.persistentStorageAvailable ? "Save key" : "Use for this session"
                     onClicked: root.save()
                 }
 
@@ -512,7 +520,24 @@ ColumnLayout {
 
             Row {
                 spacing: 6
-                visible: !root.keyCheck.activeKey && (root.keyCheck.state === "confirm-destination" || root.retryable)
+                visible: !root.keyCheck.activeKey
+                    && (root.keyCheck.state === "confirm-destination" || root.retryable || root.keyCheck.state === "storage-failed")
+
+                // Saving failed (keyring locked or refused): the checked key
+                // can still be used until Archivist quits.
+                DockDialogButton {
+                    theme: root.theme
+                    visible: root.keyCheck.state === "storage-failed" && root.keyCheck.candidateReady
+                    primary: true
+                    text: "Use for this session only"
+                    onClicked: {
+                        if (root.keyCheck.useForSession()) {
+                            keyField.text = ""
+                            keyField.lastLength = 0
+                            root.entryOpen = false
+                        }
+                    }
+                }
 
                 DockDialogButton {
                     theme: root.theme
@@ -539,8 +564,11 @@ ColumnLayout {
             Text {
                 Layout.fillWidth: true
                 visible: !root.compact && root.keyCheck.message.length === 0
-                text: "Archivist checks the key with " + AISettings.openAIHost + " before saving it to the "
-                    + AISettings.keyLocation + ". Only the key is sent, never your files."
+                text: AISettings.persistentStorageAvailable
+                    ? "Archivist checks the key with " + AISettings.openAIHost + " before saving it to the "
+                        + AISettings.keyLocation + ". Only the key is sent, never your files."
+                    : "No system keyring is available, so a checked key is used until Archivist quits and never saved in plain text. "
+                        + "Only the key is sent to " + AISettings.openAIHost + ", never your files."
                 color: root.theme.mutedText
                 font.family: root.theme.bodyFontFamily
                 font.pixelSize: root.theme.textCaptionSize

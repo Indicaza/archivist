@@ -215,14 +215,14 @@ void AIKeyCheck::cancel()
     setState({}, {});
 }
 
-bool AIKeyCheck::save()
+bool AIKeyCheck::readyToAdopt()
 {
     if (!m_settings) {
         return false;
     }
 
     if (!candidateReady()) {
-        setState(m_state, QStringLiteral("Check the key before saving it."));
+        setState(m_state, QStringLiteral("Check the key before using it."));
         return false;
     }
 
@@ -231,27 +231,52 @@ bool AIKeyCheck::save()
     if (m_settings->openAIBaseUrl() != m_destination) {
         m_candidateAccepted = false;
         setState(QStringLiteral("destination-changed"),
-                 QStringLiteral("The OpenAI address changed to %1 after the check, so the key wasn't saved. Check it again.")
+                 QStringLiteral("The OpenAI address changed to %1 after the check, so the key wasn't used. Check it again.")
                      .arg(m_settings->openAIBaseUrl().toString()));
         return false;
     }
 
-    QString error;
+    return true;
+}
 
-    if (!m_settings->adoptCheckedKey(m_candidate, m_destination, &error)) {
-        // The candidate stays in memory so Save can be retried; the key in
-        // use is untouched.
-        setState(QStringLiteral("storage-failed"),
-                 QStringLiteral("Could not save the key to the %1: %2 Your previous setup is unchanged.").arg(m_settings->keyLocation(), error));
-        return false;
-    }
-
+void AIKeyCheck::forgetCandidate()
+{
     m_candidate.fill(QLatin1Char('\0'));
     m_candidate.clear();
     m_candidateAccepted = false;
     m_destination = QUrl();
     setState({}, {});
     emit saved();
+}
+
+bool AIKeyCheck::save()
+{
+    if (!readyToAdopt()) {
+        return false;
+    }
+
+    QString error;
+
+    if (!m_settings->adoptCheckedKey(m_candidate, m_destination, &error)) {
+        // The candidate stays in memory so Save (or session use) can be
+        // retried; the key in use is untouched.
+        setState(QStringLiteral("storage-failed"),
+                 QStringLiteral("Could not save the key to the %1: %2 Your previous setup is unchanged.").arg(m_settings->keyLocation(), error));
+        return false;
+    }
+
+    forgetCandidate();
+    return true;
+}
+
+bool AIKeyCheck::useForSession()
+{
+    if (!readyToAdopt()) {
+        return false;
+    }
+
+    m_settings->adoptCheckedKeyForSession(m_candidate, m_destination);
+    forgetCandidate();
     return true;
 }
 

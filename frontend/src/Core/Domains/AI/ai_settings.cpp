@@ -51,6 +51,7 @@ QVariantList AISettings::openAIKeySources() const
         {QStringLiteral("environment"), QStringLiteral("OPENAI_API_KEY in the environment")},
         {QStringLiteral("env-file"), QStringLiteral(".env file")},
         {QStringLiteral("app"), QStringLiteral("Saved in Archivist")},
+        {QStringLiteral("session"), QStringLiteral("This session only")},
     };
     QVariantList result;
     bool found = false;
@@ -58,9 +59,10 @@ QVariantList AISettings::openAIKeySources() const
     for (const AIProvider::KeySource &source : AIProvider::openAIKeySources(m_databasePath)) {
         const bool active = source.present && !found;
         found = found || source.present;
+        const bool session = source.id == QLatin1String("app") && sessionOnlyKey();
         result.append(QVariantMap{
             {QStringLiteral("id"), source.id},
-            {QStringLiteral("label"), labels.value(source.id)},
+            {QStringLiteral("label"), labels.value(session ? QStringLiteral("session") : source.id)},
             {QStringLiteral("present"), source.present},
             {QStringLiteral("active"), active},
             {QStringLiteral("location"), source.location},
@@ -78,6 +80,16 @@ QString AISettings::envFilePath() const
 QString AISettings::keyLocation() const
 {
     return SecretStore::locationName();
+}
+
+bool AISettings::persistentStorageAvailable() const
+{
+    return SecretStore::persistentAvailable();
+}
+
+bool AISettings::sessionOnlyKey() const
+{
+    return SecretStore::hasSessionSecret(AIProvider::openAIKeyAccount);
 }
 
 QString AISettings::openAIHost() const
@@ -311,6 +323,23 @@ bool AISettings::adoptCheckedKey(const QString &key, const QUrl &destination, QS
     }
 
     return true;
+}
+
+void AISettings::adoptCheckedKeyForSession(const QString &key, const QUrl &destination)
+{
+    SecretStore::setSessionSecret(AIProvider::openAIKeyAccount, key);
+    reload();
+    const bool inUse = m_keySource == QLatin1String("app");
+
+    if (inUse && openAIBaseUrl() == destination) {
+        finishConnectionCheck(connectionFingerprint(), CredentialCheck::Outcome::Accepted, QStringLiteral("Key accepted."));
+    }
+
+    setMessages(QStringLiteral("Using this key until Archivist quits. It isn't saved anywhere.%1").arg(shadowNotice()), {});
+
+    if (inUse) {
+        refreshModels(AIProvider::openAIProvider);
+    }
 }
 
 bool AISettings::storeKey(const QString &key, QString *error)

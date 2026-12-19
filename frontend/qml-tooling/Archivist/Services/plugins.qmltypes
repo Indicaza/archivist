@@ -16,6 +16,8 @@ Module {
         Property { name: "openAIKeySources"; type: "QVariantList"; isReadonly: true; notify: "changed" }
         Property { name: "envFilePath"; type: "QString"; isReadonly: true; notify: "changed" }
         Property { name: "keyLocation"; type: "QString"; isReadonly: true }
+        Property { name: "persistentStorageAvailable"; type: "bool"; isReadonly: true; notify: "changed" }
+        Property { name: "sessionOnlyKey"; type: "bool"; isReadonly: true; notify: "changed" }
         Property { name: "openAIHost"; type: "QString"; isReadonly: true; notify: "changed" }
         Property { name: "openAIHostIsCustom"; type: "bool"; isReadonly: true; notify: "changed" }
         Property { name: "localBaseUrl"; type: "QString"; isReadonly: true; notify: "changed" }
