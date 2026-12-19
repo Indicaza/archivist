@@ -107,6 +107,8 @@ Module {
         Property { name: "loadingArchived"; type: "bool"; isReadonly: true; notify: "loadingArchivedChanged" }
         Property { name: "mutating"; type: "bool"; isReadonly: true; notify: "mutatingChanged" }
         Property { name: "errorMessage"; type: "QString"; isReadonly: true; notify: "errorMessageChanged" }
+        Property { name: "versions"; type: "QVariantList"; isReadonly: true; notify: "versionsChanged" }
+        Property { name: "versionsAgentId"; type: "QString"; isReadonly: true; notify: "versionsChanged" }
         Signal {
             name: "agentsChanged"
         }
@@ -150,6 +152,18 @@ Module {
             Parameter { name: "agentId"; type: "QString" }
             Parameter { name: "reassignedChatCount"; type: "int" }
         }
+        Signal {
+            name: "versionsChanged"
+        }
+        Signal {
+            name: "agentExported"
+            Parameter { name: "agentId"; type: "QString" }
+            Parameter { name: "path"; type: "QString" }
+        }
+        Signal {
+            name: "agentImported"
+            Parameter { name: "agent"; type: "QVariantMap" }
+        }
         Method {
             name: "refresh"
         }
@@ -188,6 +202,28 @@ Module {
             name: "agentById"
             type: "QVariantMap"
             Parameter { name: "agentId"; type: "QString" }
+        }
+        Method {
+            name: "permissionCatalog"
+            type: "QVariantList"
+        }
+        Method {
+            name: "loadVersions"
+            Parameter { name: "agentId"; type: "QString" }
+        }
+        Method {
+            name: "exportAgent"
+            Parameter { name: "agentId"; type: "QString" }
+            Parameter { name: "fileUrl"; type: "QString" }
+        }
+        Method {
+            name: "importAgent"
+            Parameter { name: "fileUrl"; type: "QString" }
+        }
+        Method {
+            name: "suggestedExportFile"
+            type: "QVariantMap"
+            Parameter { name: "agentName"; type: "QString" }
         }
     }
 
