@@ -8,22 +8,51 @@
 
 namespace AITools
 {
+namespace
+{
+QList<ToolFamily> &registeredFamilies()
+{
+    static QList<ToolFamily> families;
+    return families;
+}
+
+QList<Definition> build()
+{
+    QList<Definition> tools;
+    tools.append(libraryReadTools());
+    tools.append(libraryMutationTools());
+    tools.append(workspaceTools());
+    tools.append(helpTools());
+
+    for (ToolFamily family : registeredFamilies()) {
+        tools.append(family());
+    }
+
+    std::sort(tools.begin(), tools.end(), [](const Definition &first, const Definition &second) {
+        return first.id < second.id;
+    });
+    return tools;
+}
+
+QList<Definition> &catalog()
+{
+    static QList<Definition> list = build();
+    return list;
+}
+}
+
+void registerToolFamily(ToolFamily family)
+{
+    if (!family || registeredFamilies().contains(family)) {
+        return;
+    }
+    registeredFamilies().append(family);
+    catalog() = build();
+}
+
 const QList<Definition> &definitions()
 {
-    static const QList<Definition> list = []() {
-        QList<Definition> tools;
-        tools.append(libraryReadTools());
-        tools.append(libraryMutationTools());
-        tools.append(workspaceTools());
-        tools.append(helpTools());
-
-        std::sort(tools.begin(), tools.end(), [](const Definition &first, const Definition &second) {
-            return first.id < second.id;
-        });
-        return tools;
-    }();
-
-    return list;
+    return catalog();
 }
 
 const Definition *findTool(const QString &toolId)
@@ -50,6 +79,8 @@ QVariantList providerTools(const Availability &availability)
             include = availability.workspace;
         } else if (tool.executionMode == helpMode) {
             include = availability.help;
+        } else if (tool.executionMode == tasksMode) {
+            include = availability.tasks;
         } else if (tool.permission == safeLocalMutationPermission && tool.executionMode == proposalMode) {
             include = availability.mutationProposals;
         } else if (tool.permission == readOnlyPermission) {

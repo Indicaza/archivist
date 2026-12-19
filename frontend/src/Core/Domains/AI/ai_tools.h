@@ -80,6 +80,9 @@ struct Availability
     bool workspace = false;
     // help_lessons: Archivist's own lessons.
     bool help = false;
+    // tasks_*: assign and steer delegated Agent tasks (registered by
+    // Orchestration; empty until it registers).
+    bool tasks = false;
 };
 
 // listModelAvailableAITools: [{name, description, parameters}], sorted by id.

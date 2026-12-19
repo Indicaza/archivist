@@ -573,8 +573,12 @@ QVariantMap createTask(CoreDatabase &database, const QVariantMap &input)
 
         // Permissions: never more than the Agent's or the parent's.
         const QStringList agentPermissions = toStrings(policy.value(QStringLiteral("permissions")));
-        const QStringList parentPermissions =
-            parent ? toStrings(parent->value(QStringLiteral("permissions"))) : AgentPolicy::permissionIds();
+        // A root task assigned on an Agent's behalf (Archivist in a Chat) is
+        // bounded by that Agent's permissions, as if it were the parent.
+        const QVariant ceiling = input.value(QStringLiteral("ceilingPermissions"));
+        const QStringList parentPermissions = parent ? toStrings(parent->value(QStringLiteral("permissions")))
+            : ceiling.isValid()                      ? toStrings(ceiling)
+                                                     : AgentPolicy::permissionIds();
         QStringList permissions;
         const QVariant requested = assignment->value(QStringLiteral("permissions"));
 
@@ -683,13 +687,18 @@ QVariantMap createTask(CoreDatabase &database, const QVariantMap &input)
         }
 
         const QVariantMap version = AgentVersions::pin(database, agentId);
-        const QString status = waiting ? TaskLifecycle::waitingDependencies : TaskLifecycle::queued;
+        // A person approves it before it runs (the assigning Agent's policy
+        // asked for that); otherwise it waits for dependencies or queues.
+        const bool approval = input.value(QStringLiteral("requiresApproval")).toBool();
+        const QString status = approval ? TaskLifecycle::waitingInput
+            : waiting                   ? TaskLifecycle::waitingDependencies
+                                        : TaskLifecycle::queued;
 
         database
             .prepare(QStringLiteral(
                 "INSERT INTO agent_tasks (id, root_task_id, parent_task_id, depth, agent_id, agent_version_id, "
                 "idempotency_key, title, contract_version, assignment_json, permissions_json, status, max_attempts, "
-                "budget_limit_micros, origin_chat_id, library_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                "budget_limit_micros, origin_chat_id, library_id, status_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             ))
             .bind(1, taskId)
             .bind(2, rootId)
@@ -707,6 +716,7 @@ QVariantMap createTask(CoreDatabase &database, const QVariantMap &input)
             .bind(14, limit.typeId() == QMetaType::Nullptr ? QVariant() : QVariant(limit.toLongLong()))
             .bind(15, isNullish(input.value(QStringLiteral("originChatId"))) ? QVariant() : input.value(QStringLiteral("originChatId")))
             .bind(16, isNullish(input.value(QStringLiteral("libraryId"))) ? QVariant() : input.value(QStringLiteral("libraryId")))
+            .bind(17, approval ? QVariant(QStringLiteral("approval_required")) : QVariant())
             .run();
 
         for (const QString &dependencyId : dependsOn) {
@@ -788,6 +798,21 @@ QVariantList childTasks(CoreDatabase &database, const QString &taskId)
             .prepare(QStringLiteral("SELECT %1 FROM agent_tasks WHERE parent_task_id = ? ORDER BY created_at ASC, rowid ASC")
                          .arg(taskColumns))
             .bind(1, taskId)
+            .all()
+    );
+}
+
+QVariantList chatTasks(CoreDatabase &database, const QString &chatId, int limit)
+{
+    return mapTasks(
+        database,
+        database
+            .prepare(QStringLiteral("SELECT %1 FROM agent_tasks WHERE root_task_id IN "
+                                    "(SELECT id FROM agent_tasks WHERE parent_task_id IS NULL AND origin_chat_id = ?) "
+                                    "ORDER BY created_at DESC, rowid DESC LIMIT ?")
+                         .arg(taskColumns))
+            .bind(1, chatId)
+            .bind(2, limit)
             .all()
     );
 }
@@ -889,12 +914,58 @@ QVariantMap requestInput(CoreDatabase &database, const QString &taskId, const QS
     });
 }
 
+QVariantMap approve(CoreDatabase &database, const QString &taskId)
+{
+    return atomically(database, [&] {
+        const QVariantMap task = requireStatus(database, taskId, {TaskLifecycle::waitingInput}, QStringLiteral("approve"));
+        if (task.value(QStringLiteral("statusReason")).toString() != QStringLiteral("approval_required")) {
+            refuse(QStringLiteral("INVALID_TRANSITION"), QStringLiteral("This task isn't waiting for approval."));
+        }
+        appendEvent(database, taskId, QStringLiteral("task.approved"));
+        const QString state = dependencyState(database, taskId);
+        moveTo(database, task, TaskLifecycle::queued, QStringLiteral("approved"));
+        if (state != QStringLiteral("met")) {
+            // Approved, but still waiting for (or broken by) a dependency.
+            const QVariantMap queued = requireTask(database, taskId);
+            moveTo(database, queued, TaskLifecycle::waitingDependencies, QStringLiteral("approved"));
+            if (state == QStringLiteral("broken")) {
+                moveTo(database, requireTask(database, taskId), TaskLifecycle::failed, QStringLiteral("dependency_failed"));
+            }
+        }
+        return requireTask(database, taskId);
+    });
+}
+
 QVariantMap provideInput(CoreDatabase &database, const QString &taskId, const QString &answer)
 {
     return atomically(database, [&] {
         const QVariantMap task = requireStatus(database, taskId, {TaskLifecycle::waitingInput}, QStringLiteral("answer"));
+        if (task.value(QStringLiteral("statusReason")).toString() == QStringLiteral("approval_required")) {
+            // An answer is not an approval: only approve() releases it.
+            refuse(QStringLiteral("INVALID_TRANSITION"), QStringLiteral("This task is waiting for approval, not an answer."));
+        }
         appendEvent(database, taskId, QStringLiteral("task.input_provided"), {{QStringLiteral("answer"), answer}});
-        moveTo(database, task, TaskLifecycle::queued, QStringLiteral("answered"));
+
+        // Keep the answer with the question in the checkpoint, so the next
+        // attempt's prompt carries both (task_prompt.cpp).
+        const QString question = database
+                                     .prepare(QStringLiteral("SELECT payload_json FROM agent_task_events WHERE task_id = ? "
+                                                             "AND event_type = 'task.input_requested' ORDER BY sequence DESC LIMIT 1"))
+                                     .bind(1, taskId)
+                                     .scalar()
+                                     .toString();
+        const QString asked = QJsonDocument::fromJson(question.toUtf8()).object().value(QStringLiteral("question")).toString();
+        QVariantMap checkpoint = task.value(QStringLiteral("checkpoint")).toMap();
+        QVariantList answers = checkpoint.value(QStringLiteral("answers")).toList();
+        answers.append(asked.isEmpty() ? answer : QStringLiteral("You asked: %1\nAnswer: %2").arg(asked, answer));
+        checkpoint.insert(QStringLiteral("answers"), answers);
+        database
+            .prepare(QStringLiteral("UPDATE agent_tasks SET checkpoint_json = ?, updated_at = %1 WHERE id = ?").arg(nowSql))
+            .bind(1, toJson(checkpoint))
+            .bind(2, taskId)
+            .run();
+
+        moveTo(database, requireTask(database, taskId), TaskLifecycle::queued, QStringLiteral("answered"));
         return requireTask(database, taskId);
     });
 }

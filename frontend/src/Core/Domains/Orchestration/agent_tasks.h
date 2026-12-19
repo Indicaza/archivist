@@ -58,7 +58,10 @@ struct Limits
 [[nodiscard]] Limits limits();
 
 // input: agentId, assignment (TaskContracts v1), and optionally
-// parentTaskId, idempotencyKey, originChatId, libraryId.
+// parentTaskId, idempotencyKey, originChatId, libraryId,
+// ceilingPermissions (a root task's permission ceiling: the assigning
+// Agent's permissions) and requiresApproval (start in waiting_input,
+// reason approval_required, until a person calls approve()).
 // -> {task, created}; created is false when idempotencyKey matched a task.
 QVariantMap createTask(CoreDatabase &database, const QVariantMap &input);
 
@@ -67,6 +70,9 @@ QVariantMap requireTask(CoreDatabase &database, const QString &taskId);
 // The tree the task belongs to, root first, then by creation.
 [[nodiscard]] QVariantList taskTree(CoreDatabase &database, const QString &rootTaskId);
 [[nodiscard]] QVariantList childTasks(CoreDatabase &database, const QString &taskId);
+// Every task in the trees assigned from a Chat (root origin_chat_id), newest
+// first, at most `limit`.
+[[nodiscard]] QVariantList chatTasks(CoreDatabase &database, const QString &chatId, int limit = 50);
 // Every unfinished task, oldest first.
 [[nodiscard]] QVariantList unfinishedTasks(CoreDatabase &database);
 // {id, taskId, sequence, eventType, payload, createdAt}
@@ -83,6 +89,9 @@ QVariantMap saveCheckpoint(CoreDatabase &database, const QString &taskId, const 
 // running or queued -> waiting_input; `reason` defaults to "question".
 QVariantMap requestInput(CoreDatabase &database, const QString &taskId, const QString &question, const QString &reason = {});
 QVariantMap provideInput(CoreDatabase &database, const QString &taskId, const QString &answer);
+// A person's approval of a task held with approval_required. Never offered
+// to a model.
+QVariantMap approve(CoreDatabase &database, const QString &taskId);
 // running -> reviewing (reviewRequired) or completed. The result must answer
 // every acceptance criterion, and every sub-task must be finished.
 QVariantMap submitResult(CoreDatabase &database, const QString &taskId, const QVariantMap &result);

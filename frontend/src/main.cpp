@@ -56,6 +56,7 @@
 #include "Core/Domains/AI/ai_settings.h"
 #include "Core/Domains/Knowledge/knowledge_service.h"
 #include "Core/Domains/Orchestration/task_service.h"
+#include "Core/Domains/Orchestration/task_tools.h"
 #include "Core/Domains/Retrieval/semantic_index_service.h"
 #include "Core/Domains/Ide/ide_server.h"
 #include "Core/Domains/Themes/code_theme_library.h"
@@ -225,6 +226,8 @@ int main(int argc, char *argv[])
 
     // Chat runs, the model tool loop and AI edit review run in process on
     // their own thread, against the same database.
+    // Tool families from domains AI doesn't include, before it starts.
+    TaskTools::registerTaskTools();
     AIRuntime aiRuntime;
 
     {

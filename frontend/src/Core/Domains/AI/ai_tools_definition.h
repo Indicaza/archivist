@@ -5,7 +5,9 @@
 #include <QList>
 
 // Internal contract shared by the AI tool modules. Not for use outside
-// Core/Domains/AI/ai_tools_*.cpp: the rest of the app goes through ai_tools.h.
+// Core/Domains/AI/ai_tools_*.cpp, except by a family registered through
+// registerToolFamily (Orchestration/task_tools.cpp): the rest of the app goes
+// through ai_tools.h.
 //
 // One tool = one Definition. Each tool family builds its own list next to its
 // handlers, and ai_tools_catalog.cpp combines the families:
@@ -31,6 +33,9 @@ inline const QString workspaceMode = QStringLiteral("workspace");
 // Archivist's own lessons (help_lessons): offered when a message asks how
 // to do something in the app, with or without a Library.
 inline const QString helpMode = QStringLiteral("help");
+// Assigning and steering delegated Agent tasks (Orchestration/task_tools):
+// offered only when the run's Agent holds tasks.delegate.
+inline const QString tasksMode = QStringLiteral("tasks");
 
 struct Definition
 {
@@ -55,6 +60,12 @@ struct Definition
 [[nodiscard]] QList<Definition> libraryMutationTools();
 [[nodiscard]] QList<Definition> workspaceTools();
 [[nodiscard]] QList<Definition> helpTools();
+
+// A family from another domain, so AI needs no include on it (the domain
+// includes AI instead). Register before the AI runtime starts: the catalog
+// is rebuilt on registration. Registering the same factory twice is a no-op.
+using ToolFamily = QList<Definition> (*)();
+void registerToolFamily(ToolFamily family);
 
 // Every tool, sorted by id (ai_tools_catalog.cpp).
 [[nodiscard]] const QList<Definition> &definitions();

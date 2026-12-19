@@ -181,7 +181,10 @@ QVariantMap execute(Context context, const QString &toolId, const QVariant &inpu
     // files, and the workspace can undo them.
     const bool permitted = tool.permission == AITools::readOnlyPermission
         || (tool.permission == AITools::safeLocalMutationPermission && tool.executionMode == AITools::proposalMode)
-        || (tool.permission == AITools::safeLocalMutationPermission && tool.executionMode == AITools::workspaceMode);
+        || (tool.permission == AITools::safeLocalMutationPermission && tool.executionMode == AITools::workspaceMode)
+        // Task tools record and steer work in Archivist's own database; the
+        // task runtime enforces the Agent's permissions and budget.
+        || (tool.permission == AITools::safeLocalMutationPermission && tool.executionMode == AITools::tasksMode);
 
     if (!permitted) {
         const ToolError error(
