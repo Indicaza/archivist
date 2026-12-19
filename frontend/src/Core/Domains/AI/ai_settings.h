@@ -12,6 +12,7 @@
 #include <QVariantMap>
 
 class QNetworkAccessManager;
+class QTimer;
 class OpenAIModelList;
 
 // Backs the AI Providers settings (QML singleton "AISettings"), shared by
@@ -137,6 +138,16 @@ public:
     Q_INVOKABLE void setLocalBaseUrl(const QString &url);
     // Re-reads the key source and asks the provider for its models.
     Q_INVOKABLE void refreshModels(const QString &provider);
+    // The same, quietly (no status or error line), and only when nothing is
+    // loading and the last answer is older than `maxAgeSeconds`. For
+    // surfaces that show models, such as the Agent editor when it opens.
+    Q_INVOKABLE void refreshModelsIfStale(const QString &provider, int maxAgeSeconds = 300);
+    // Keeps the model lists current: a quiet refresh now, then every
+    // `intervalMs`. The app calls this once at startup.
+    void startAutomaticRefresh(int intervalMs);
+    // {retired, replacement, retiredOn, message} when the provider has shut
+    // `model` down; empty otherwise. See ModelRetirements.
+    Q_INVOKABLE QVariantMap modelRetirement(const QString &provider, const QString &model) const;
     Q_INVOKABLE void reload();
 
 signals:
@@ -148,6 +159,8 @@ signals:
 
 private:
     void setMessages(const QString &status, const QString &error);
+    void startRefresh(const QString &provider, bool quiet);
+    void refreshKnownProviders(int maxAgeSeconds);
     void setBusy(bool busy);
     void setConnection(const QString &state, const QString &message);
     void refreshConnectionFingerprint();
@@ -172,4 +185,5 @@ private:
     bool m_busy = false;
     QNetworkAccessManager *m_network = nullptr;
     QPointer<OpenAIModelList> m_request;
+    QTimer *m_refreshTimer = nullptr;
 };

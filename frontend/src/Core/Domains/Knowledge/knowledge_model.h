@@ -17,7 +17,7 @@ namespace Knowledge
 {
 struct ModelRequest
 {
-    QString model;          // e.g. "gpt-5-mini"
+    QString model;          // e.g. "gpt-6.1-terra"
     QString instructions;   // system text
     QString input;          // the user message: task, evidence, existing page
     QString schemaName;

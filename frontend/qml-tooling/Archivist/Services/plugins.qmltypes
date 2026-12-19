@@ -74,6 +74,22 @@ Module {
             Parameter { name: "provider"; type: "QString" }
         }
         Method {
+            name: "refreshModelsIfStale"
+            Parameter { name: "provider"; type: "QString" }
+            Parameter { name: "maxAgeSeconds"; type: "int" }
+        }
+        Method {
+            name: "refreshModelsIfStale"
+            isCloned: true
+            Parameter { name: "provider"; type: "QString" }
+        }
+        Method {
+            name: "modelRetirement"
+            type: "QVariantMap"
+            Parameter { name: "provider"; type: "QString" }
+            Parameter { name: "model"; type: "QString" }
+        }
+        Method {
             name: "reload"
         }
     }

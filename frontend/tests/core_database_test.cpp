@@ -348,6 +348,36 @@ private slots:
             "SELECT checked_at FROM knowledge_claims WHERE id = 'claim-1'")).scalar().isNull());
     }
 
+    // Version 25: OpenAI retired gpt-5-mini, so the built-in agent moves to
+    // its replacement. An agent a person made keeps its model.
+    void theBuiltInAgentLeavesTheRetiredModel()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString v24 = directory.filePath(QStringLiteral("migrations-v24"));
+        QVERIFY(QDir().mkpath(v24));
+        QVERIFY(copyMigrationsUpTo(24, v24));
+
+        CoreDatabase database;
+        database.open(directory.filePath(QStringLiteral("upgraded.db")));
+        QCOMPARE(database.runMigrations(v24), 24);
+        database.exec(QStringLiteral(
+            "INSERT INTO agents (id, name, generation_config) VALUES "
+            "('agent-mine', 'Mine', '{\"provider\":\"openai\",\"model\":\"gpt-5-mini\"}')"));
+        const QString builtIn = QStringLiteral(
+            "SELECT generation_config FROM agents WHERE id = '00000000-0000-4000-8000-000000000001'");
+        QVERIFY(database.prepare(builtIn).scalar().toString().contains(QStringLiteral("\"model\":\"gpt-5-mini\"")));
+
+        database.runMigrations();
+
+        const QString config = database.prepare(builtIn).scalar().toString();
+        QVERIFY2(config.contains(QStringLiteral("\"model\":\"gpt-6.1-terra\"")), qPrintable(config));
+        QVERIFY2(config.contains(QStringLiteral("\"maxOutputTokens\":4000")), qPrintable(config));
+        QCOMPARE(database.prepare(QStringLiteral(
+            "SELECT generation_config FROM agents WHERE id = 'agent-mine'")).scalar().toString(),
+                 QStringLiteral("{\"provider\":\"openai\",\"model\":\"gpt-5-mini\"}"));
+    }
+
     // M1 6b: every broken migration set is refused before a database is
     // written, with a message that says what is wrong.
     void brokenMigrationSetsAreRefusedBeforeWriting_data()

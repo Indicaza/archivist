@@ -26,7 +26,7 @@ Popup {
     // Model section. The agent's generation provider and model; the
     // originals are kept so an unchanged model is not re-sent on update.
     property string generationProvider: "openai"
-    property string generationModel: "gpt-5-mini"
+    property string generationModel: "gpt-6.1-terra"
     property string originalProvider: ""
     property string originalModel: ""
     readonly property bool isLocalProvider: generationProvider === "local"
@@ -35,6 +35,13 @@ Popup {
         generationProvider,
         generationModel
     )
+    // Set when the provider has shut the chosen model down; the editor then
+    // offers the provider's replacement.
+    readonly property var modelRetirement: AISettings.modelRetirement(generationProvider, generationModel)
+    readonly property bool modelRetired: Boolean(modelRetirement && modelRetirement.retired)
+
+    // Models come and go, so the list is checked whenever it is shown.
+    onAboutToShow: AISettings.refreshModelsIfStale(generationProvider, 60)
 
     parent: Overlay.overlay
     x: parent ? Math.round((parent.width - width) / 2) : 0
@@ -277,7 +284,11 @@ Popup {
         }
 
         if (!found && current.length > 0) {
-            choices.unshift({ modelId: current, label: current + "  ·  not found" })
+            var retired = AISettings.modelRetirement(provider, current)
+            choices.unshift({
+                modelId: current,
+                label: current + (retired && retired.retired ? "  ·  retired" : "  ·  not found")
+            })
         }
 
         return choices
@@ -372,7 +383,7 @@ Popup {
     function loadGeneration(generation) {
         var value = generation || ({})
         generationProvider = stringValue(value.provider) || "openai"
-        generationModel = stringValue(value.model) || (generationProvider === "openai" ? "gpt-5-mini" : "")
+        generationModel = stringValue(value.model) || (generationProvider === "openai" ? "gpt-6.1-terra" : "")
         originalProvider = editing ? generationProvider : ""
         originalModel = editing ? generationModel : ""
         if (agentConnectionPanel) {
@@ -1404,6 +1415,42 @@ Popup {
                                         text: AISettings.busy ? "Loading…" : "Refresh"
                                         enabled: editorRoot.formEnabled && !AISettings.busy
                                         onClicked: AISettings.refreshModels(editorRoot.generationProvider)
+                                    }
+
+                                    Connections {
+                                        target: modelField.popup
+
+                                        function onAboutToShow() {
+                                            AISettings.refreshModelsIfStale(editorRoot.generationProvider, 60)
+                                        }
+                                    }
+                                }
+
+                                // A retired model: say so, and offer the
+                                // provider's replacement in one click.
+                                RowLayout {
+                                    objectName: "agentEditorRetiredModel"
+                                    Layout.fillWidth: true
+                                    Layout.topMargin: 2
+                                    visible: editorRoot.modelRetired
+                                    spacing: 8
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: editorRoot.modelRetired ? String(editorRoot.modelRetirement.notice) : ""
+                                        color: editorRoot.theme.warning
+                                        font.pixelSize: editorRoot.theme.textCaptionSize
+                                        wrapMode: Text.WordWrap
+                                    }
+
+                                    Button {
+                                        objectName: "agentEditorUseReplacement"
+                                        Layout.preferredHeight: 28
+                                        text: editorRoot.modelRetired
+                                            ? "Use " + String(editorRoot.modelRetirement.replacement)
+                                            : ""
+                                        enabled: editorRoot.formEnabled
+                                        onClicked: editorRoot.generationModel = String(editorRoot.modelRetirement.replacement)
                                     }
                                 }
                             }

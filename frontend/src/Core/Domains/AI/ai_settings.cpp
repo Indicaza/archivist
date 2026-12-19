@@ -3,6 +3,7 @@
 #include "Core/Domains/AI/ai_provider.h"
 #include "Core/Domains/AI/credential_check.h"
 #include "Core/Domains/Models/model_catalog_cache.h"
+#include "Core/Domains/Models/model_retirements.h"
 #include "Core/Support/secret_store.h"
 
 #include <QCryptographicHash>
@@ -10,6 +11,7 @@
 #include <QHash>
 #include <QNetworkAccessManager>
 #include <QSettings>
+#include <QTimer>
 #include <QUrl>
 
 AISettings::AISettings(QObject *parent)
@@ -476,6 +478,69 @@ void AISettings::setLocalBaseUrl(const QString &url)
 
 void AISettings::refreshModels(const QString &provider)
 {
+    startRefresh(provider, false);
+}
+
+void AISettings::refreshModelsIfStale(const QString &provider, int maxAgeSeconds)
+{
+    // Never interrupts a load, least of all one the person asked for.
+    if (!AIProvider::isKnownProvider(provider) || m_databasePath.isEmpty() || m_request) {
+        return;
+    }
+
+    const QDateTime checkedAt = QDateTime::fromString(
+        ModelCatalogCache::health(cachePath(), provider).value(QStringLiteral("checkedAt")).toString(), Qt::ISODateWithMs);
+
+    if (checkedAt.isValid() && checkedAt.secsTo(QDateTime::currentDateTimeUtc()) < maxAgeSeconds) {
+        return;
+    }
+
+    startRefresh(provider, true);
+}
+
+void AISettings::startAutomaticRefresh(int intervalMs)
+{
+    if (!m_refreshTimer) {
+        m_refreshTimer = new QTimer(this);
+        connect(m_refreshTimer, &QTimer::timeout, this, [this, intervalMs] {
+            refreshKnownProviders(intervalMs / 1000 - 60);
+        });
+    }
+
+    m_refreshTimer->start(intervalMs);
+    // After the event loop starts, so startup isn't held up by the network.
+    QTimer::singleShot(0, this, [this] { refreshKnownProviders(0); });
+}
+
+void AISettings::refreshKnownProviders(int maxAgeSeconds)
+{
+    if (!m_request) {
+        refreshModelsIfStale(AIProvider::openAIProvider, maxAgeSeconds);
+    }
+
+    // A local server is asked only once the person has used one, and only
+    // after OpenAI's answer, since one load runs at a time.
+    if (!ModelCatalogCache::health(cachePath(), AIProvider::localProvider).isEmpty()) {
+        if (m_request) {
+            QPointer<OpenAIModelList> pending = m_request;
+            connect(pending, &QObject::destroyed, this, [this, maxAgeSeconds] {
+                QTimer::singleShot(0, this, [this, maxAgeSeconds] {
+                    refreshModelsIfStale(AIProvider::localProvider, maxAgeSeconds);
+                });
+            });
+        } else {
+            refreshModelsIfStale(AIProvider::localProvider, maxAgeSeconds);
+        }
+    }
+}
+
+QVariantMap AISettings::modelRetirement(const QString &provider, const QString &model) const
+{
+    return ModelRetirements::toVariant(provider, model);
+}
+
+void AISettings::startRefresh(const QString &provider, bool quiet)
+{
     if (!AIProvider::isKnownProvider(provider) || m_databasePath.isEmpty()) {
         return;
     }
@@ -489,9 +554,15 @@ void AISettings::refreshModels(const QString &provider)
     refreshConnectionFingerprint();
     emit changed();
     const AIProvider::OpenAIConfig config = AIProvider::configFor(provider, m_databasePath);
+    // A quiet refresh never replaces what Settings is showing.
+    const auto say = [this, quiet](const QString &status, const QString &error) {
+        if (!quiet) {
+            setMessages(status, error);
+        }
+    };
 
     if (provider == AIProvider::openAIProvider && config.apiKey.isEmpty()) {
-        setMessages({}, QStringLiteral("Add an OpenAI API key to load OpenAI models."));
+        say({}, QStringLiteral("Add an OpenAI API key to load OpenAI models."));
         return;
     }
 
@@ -499,13 +570,13 @@ void AISettings::refreshModels(const QString &provider)
     // the official API, or a custom address the person confirmed.
     if (provider == AIProvider::openAIProvider) {
         if (CredentialCheck::isInsecureRemoteUrl(config.baseUrl)) {
-            setMessages({}, QStringLiteral("OPENAI_BASE_URL points to %1 without https, so Archivist won't send a key there.").arg(hostOf(config.baseUrl)));
+            say({}, QStringLiteral("OPENAI_BASE_URL points to %1 without https, so Archivist won't send a key there.").arg(hostOf(config.baseUrl)));
             return;
         }
 
         if (!CredentialCheck::isOfficialOpenAIUrl(config.baseUrl) && !isTrustedDestination(config.baseUrl)) {
-            setMessages({}, QStringLiteral("Test the key with %1 first; Archivist sends it to a custom address only after you confirm it.")
-                                .arg(hostOf(config.baseUrl)));
+            say({}, QStringLiteral("Test the key with %1 first; Archivist sends it to a custom address only after you confirm it.")
+                        .arg(hostOf(config.baseUrl)));
             return;
         }
     }
@@ -515,10 +586,13 @@ void AISettings::refreshModels(const QString &provider)
     auto *request = new OpenAIModelList(m_network, config, this);
     m_request = request;
     setBusy(true);
-    setMessages(QStringLiteral("Loading models..."), {});
+    say(QStringLiteral("Loading models..."), {});
 
-    connect(request, &OpenAIModelList::finished, this, [this, request, provider, path, local](const QVariantList &models) {
+    connect(request, &OpenAIModelList::finished, this, [this, request, provider, path, local, say](const QVariantList &models) {
         request->deleteLater();
+        if (m_request == request) {
+            m_request = nullptr;
+        }
         ModelCatalogCache::applyDiscovery(path, provider, models);
         ++m_modelRevision;
         emit modelsChanged();
@@ -526,22 +600,25 @@ void AISettings::refreshModels(const QString &provider)
         const int count = ModelCatalogCache::models(path, provider).size();
 
         if (local && count == 0) {
-            setMessages({}, QStringLiteral("The server is running but has no models. Pull one first, for example: ollama pull llama3.2"));
+            say({}, QStringLiteral("The server is running but has no models. Pull one first, for example: ollama pull llama3.2"));
         } else {
-            setMessages(count == 1 ? QStringLiteral("1 model available.") : QStringLiteral("%1 models available.").arg(count), {});
+            say(count == 1 ? QStringLiteral("1 model available.") : QStringLiteral("%1 models available.").arg(count), {});
         }
     });
-    connect(request, &OpenAIModelList::failed, this, [this, request, provider, path, local](const QString &message) {
+    connect(request, &OpenAIModelList::failed, this, [this, request, provider, path, local, say](const QString &message) {
         request->deleteLater();
+        if (m_request == request) {
+            m_request = nullptr;
+        }
         ModelCatalogCache::recordDiscoveryFailure(path, provider, message);
         ++m_modelRevision;
         emit modelsChanged();
         setBusy(false);
 
         if (local) {
-            setMessages({}, QStringLiteral("No model server answered at %1. Start Ollama or LM Studio, or change the address.").arg(AIProvider::localBaseUrl()));
+            say({}, QStringLiteral("No model server answered at %1. Start Ollama or LM Studio, or change the address.").arg(AIProvider::localBaseUrl()));
         } else {
-            setMessages({}, message);
+            say({}, message);
         }
     });
     request->start();

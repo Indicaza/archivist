@@ -1,6 +1,6 @@
 {
   "owner": "Archivist core. Add a version here and in tests/fixtures/migrations-baseline.json; see README.md.",
-  "latestVersion": 24,
+  "latestVersion": 25,
   "migrations": [
     {
       "version": 1,
@@ -143,6 +143,12 @@
     {
       "version": 24,
       "file": "0024.sql",
+      "foreignKeysDisabled": false,
+      "checkForeignKeys": false
+    },
+    {
+      "version": 25,
+      "file": "0025.sql",
       "foreignKeysDisabled": false,
       "checkForeignKeys": false
     }

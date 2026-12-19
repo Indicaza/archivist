@@ -80,7 +80,7 @@ inline QVariantMap generation()
 {
     return {
         {QStringLiteral("provider"), QStringLiteral("openai")},
-        {QStringLiteral("model"), QStringLiteral("gpt-5-mini")},
+        {QStringLiteral("model"), QStringLiteral("gpt-6.1-terra")},
         {QStringLiteral("temperature"), null()},
         {QStringLiteral("maxOutputTokens"), 4000},
         {QStringLiteral("topP"), null()},

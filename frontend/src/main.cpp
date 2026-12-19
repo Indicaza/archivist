@@ -263,6 +263,9 @@ int main(int argc, char *argv[])
 
     if (coreRuntime.ready()) {
         aiSettings.setDatabasePath(coreRuntime.databasePath());
+        // Providers add and retire models, so the lists are fetched at
+        // startup and kept current while Archivist runs.
+        aiSettings.startAutomaticRefresh(30 * 60 * 1000);
     }
 
     // The Observatory's live flight recorder. It belongs to the app (not to

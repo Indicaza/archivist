@@ -486,7 +486,7 @@ private slots:
     void settingsAreOptInValidatedAndConsentIsExplicit()
     {
         Fixture fixture;
-        QCOMPARE(fixture.database.userVersion(), 24);
+        QCOMPARE(fixture.database.userVersion(), CoreDatabase::latestBundledVersion());
 
         for (const QString &table : {QStringLiteral("knowledge_librarian_settings"), QStringLiteral("knowledge_librarian_runs"), QStringLiteral("knowledge_librarian_topics"),
                                      QStringLiteral("knowledge_librarian_findings"), QStringLiteral("knowledge_librarian_usage"), QStringLiteral("knowledge_librarian_snapshots")}) {
