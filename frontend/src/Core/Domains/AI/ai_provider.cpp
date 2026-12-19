@@ -518,7 +518,11 @@ void OpenAIResponseStream::handleBlock(const QByteArray &block)
             delta = content.isString() && !content.toString().isEmpty();
         }
         noteEvent(delta);
-        // Token usage, only as the provider reports it.
+    }
+
+    // Token usage, only as the provider reports it. Read on every stream:
+    // delegated tasks pay for their rounds with it (Orchestration).
+    {
         const QJsonObject usage = m_config.chatCompletions
             ? event.value(QStringLiteral("usage")).toObject()
             : event.value(QStringLiteral("response")).toObject().value(QStringLiteral("usage")).toObject();

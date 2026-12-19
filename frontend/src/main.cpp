@@ -55,6 +55,7 @@
 #include "Core/Domains/AI/ai_runtime.h"
 #include "Core/Domains/AI/ai_settings.h"
 #include "Core/Domains/Knowledge/knowledge_service.h"
+#include "Core/Domains/Orchestration/task_service.h"
 #include "Core/Domains/Retrieval/semantic_index_service.h"
 #include "Core/Domains/Ide/ide_server.h"
 #include "Core/Domains/Themes/code_theme_library.h"
@@ -231,6 +232,18 @@ int main(int argc, char *argv[])
         if (coreRuntime.ready() && !aiRuntime.start(coreRuntime.databasePath())) {
             live.setOk(false);
             qWarning().noquote() << "[AI] Native AI runtime unavailable.";
+        }
+    }
+
+    // Delegated Agent tasks run on their own thread, independent of any Chat
+    // or window. Starting settles tasks a previous process left running.
+    TaskService taskService;
+
+    {
+        LiveEvents::Scope live(QStringLiteral("startup"), QStringLiteral("task-runner"));
+        if (coreRuntime.ready() && !taskService.start(coreRuntime.databasePath())) {
+            live.setOk(false);
+            qWarning().noquote() << "[Tasks] Agent task runner unavailable.";
         }
     }
 

@@ -239,30 +239,38 @@ QString dependencyState(CoreDatabase &database, const QString &taskId)
 
 void moveTo(CoreDatabase &database, const QVariantMap &task, const QString &to, const QString &reason);
 
-// What finishing a task sets off: money held for it is released, what it
-// didn't spend goes back to its parent, and tasks waiting on it move on.
+// What finishing a task sets off: money still held for it is charged, what
+// it didn't spend goes back to its parent, and tasks waiting on it move on.
 void finished(CoreDatabase &database, const QString &taskId)
 {
     const QVariantMap task = AgentTasks::requireTask(database, taskId);
 
-    const qint64 released =
+    // Money still held means a request was in flight when the task ended
+    // (cancelled or failed mid-request). The provider may have billed for
+    // it, so it is charged as an unconfirmed estimate rather than released.
+    const qint64 inFlight =
         database
             .prepare(QStringLiteral("SELECT COALESCE(SUM(amount_micros), 0) FROM agent_task_reservations "
                                     "WHERE task_id = ? AND status = 'open'"))
             .bind(1, taskId)
             .scalar()
             .toLongLong();
-    if (released > 0) {
+    if (inFlight > 0) {
         database
-            .prepare(QStringLiteral("UPDATE agent_task_reservations SET status = 'released', closed_at = %1 "
+            .prepare(QStringLiteral("UPDATE agent_task_reservations SET status = 'settled', closed_at = %1 "
                                     "WHERE task_id = ? AND status = 'open'")
                          .arg(nowSql))
             .bind(1, taskId)
             .run();
-        database.prepare(QStringLiteral("UPDATE agent_tasks SET budget_reserved_micros = 0 WHERE id = ?"))
-            .bind(1, taskId)
+        database
+            .prepare(QStringLiteral("UPDATE agent_tasks SET budget_reserved_micros = 0, "
+                                    "spent_charged_micros = spent_charged_micros + ?, "
+                                    "spent_estimated_micros = spent_estimated_micros + ? WHERE id = ?"))
+            .bind(1, inFlight)
+            .bind(2, inFlight)
+            .bind(3, taskId)
             .run();
-        appendEvent(database, taskId, QStringLiteral("budget.released"), {{QStringLiteral("amountMicros"), released}});
+        appendEvent(database, taskId, QStringLiteral("budget.charged_in_flight"), {{QStringLiteral("amountMicros"), inFlight}});
     }
 
     const QVariant parentId = task.value(QStringLiteral("parentTaskId"));
@@ -833,12 +841,16 @@ QVariantMap start(CoreDatabase &database, const QString &taskId)
     return atomically(database, [&] {
         const QVariantMap task = requireStatus(database, taskId, {TaskLifecycle::queued}, QStringLiteral("start"));
 
+        // Nothing left to spend: a person decides (raise the cap, cancel).
         if (hasLimit(task) && availableOf(task) <= 0 && budgetOf(task).value(QStringLiteral("limitMicros")).toLongLong() > 0) {
-            refuse(
-                QStringLiteral("BUDGET_EXHAUSTED"),
-                QStringLiteral("The task has no budget left."),
-                {{QStringLiteral("taskId"), taskId}}
+            appendEvent(
+                database,
+                taskId,
+                QStringLiteral("task.input_requested"),
+                {{QStringLiteral("question"), QStringLiteral("This task has no budget left. Raise its cap or cancel it.")}}
             );
+            moveTo(database, task, TaskLifecycle::waitingInput, QStringLiteral("budget_exhausted"));
+            return requireTask(database, taskId);
         }
 
         moveTo(database, task, TaskLifecycle::running, {});
@@ -866,12 +878,13 @@ QVariantMap saveCheckpoint(CoreDatabase &database, const QString &taskId, const 
     });
 }
 
-QVariantMap requestInput(CoreDatabase &database, const QString &taskId, const QString &question)
+QVariantMap requestInput(CoreDatabase &database, const QString &taskId, const QString &question, const QString &reason)
 {
     return atomically(database, [&] {
-        const QVariantMap task = requireStatus(database, taskId, {TaskLifecycle::running}, QStringLiteral("ask about"));
+        const QVariantMap task =
+            requireStatus(database, taskId, {TaskLifecycle::running, TaskLifecycle::queued}, QStringLiteral("ask about"));
         appendEvent(database, taskId, QStringLiteral("task.input_requested"), {{QStringLiteral("question"), question}});
-        moveTo(database, task, TaskLifecycle::waitingInput, QStringLiteral("question"));
+        moveTo(database, task, TaskLifecycle::waitingInput, reason.isEmpty() ? QStringLiteral("question") : reason);
         return requireTask(database, taskId);
     });
 }

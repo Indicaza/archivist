@@ -22,8 +22,9 @@ bool isTerminal(const QString &status)
 QStringList nextStatuses(const QString &from)
 {
     static const QHash<QString, QStringList> moves{
-        // started, held back, or stopped before it ran
-        {queued, {running, waitingDependencies, paused, cancelled}},
+        // started, held back, stopped before it ran, or held for a person
+        // because it can't start (no budget left, no known price)
+        {queued, {running, waitingDependencies, waitingInput, paused, cancelled}},
         // a dependency completed (queued) or failed (failed)
         {waitingDependencies, {queued, paused, failed, cancelled}},
         // queued again: a retry, a recovery after a crash, or a redirect

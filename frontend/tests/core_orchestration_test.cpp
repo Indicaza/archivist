@@ -348,6 +348,7 @@ private slots:
         }
         QVERIFY(TaskLifecycle::canMove(TaskLifecycle::running, TaskLifecycle::reviewing));
         QVERIFY(!TaskLifecycle::canMove(TaskLifecycle::queued, TaskLifecycle::completed));
+        QVERIFY(TaskLifecycle::canMove(TaskLifecycle::queued, TaskLifecycle::waitingInput));
         QCOMPARE(TaskLifecycle::statuses().size(), 9);
     }
 
@@ -748,11 +749,13 @@ private slots:
         QCOMPARE(over.value(QStringLiteral("statusReason")).toString(), QStringLiteral("budget_exhausted"));
         QCOMPARE(budget(over, QStringLiteral("availableMicros")), -50);
 
+        // Answering without raising the cap doesn't let it spend more: it
+        // goes straight back to waiting for a person.
         AgentTasks::provideInput(m_database, id(task), QStringLiteral("Carry on"));
-        QCOMPARE(
-            codeFrom(errorFrom([&] { AgentTasks::start(m_database, id(task)); })),
-            QStringLiteral("BUDGET_EXHAUSTED")
-        );
+        const QVariantMap held2 = AgentTasks::start(m_database, id(task));
+        QCOMPARE(status(held2), TaskLifecycle::waitingInput);
+        QCOMPARE(held2.value(QStringLiteral("statusReason")).toString(), QStringLiteral("budget_exhausted"));
+        QCOMPARE(held2.value(QStringLiteral("attempt")).toInt(), 1);
     }
 
     void recoveryChargesMoneyInFlightAndRequeues()
