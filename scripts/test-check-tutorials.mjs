@@ -1,3 +1,4 @@
+import vm from "node:vm";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -65,4 +66,30 @@ test("a removed rail item breaks lessons that point at it", (t) => {
   const rail = copyOf(t, "rail");
   fs.writeFileSync(rail, fs.readFileSync(rail, "utf8").replace('QStringLiteral("navigation.navigator")', 'QStringLiteral("navigation.files")'));
   assert.match(checkTutorials({ rail }).join("\n"), /points at "rail\.navigation\.navigator"/);
+});
+
+test("Help lists the quick tour once and preserves it in search", () => {
+  const source = fs.readFileSync(path.join(root, "frontend/qml/App/Tutorials/HelpPopup.qml"), "utf8");
+  const code = source.match(/    function visibleLessons\([^]*?\n    \}/)?.[0];
+  assert.ok(code);
+  const visibleLessons = vm.runInNewContext(code + "\nvisibleLessons");
+  const rows = [{ id: "tour" }, { id: "terminal" }];
+  assert.deepEqual(visibleLessons(rows, "tour", " "), rows.slice(1));
+  assert.deepEqual(visibleLessons(rows, "tour", "quick"), rows);
+});
+
+test("the connection lesson waits for a verified provider", () => {
+  const source = fs.readFileSync(path.join(root, PATHS.overlay), "utf8");
+  const code = source.match(/    function conditionMet\([^]*?\n    \}/)[0];
+  const AISettings = { openAIKeyConfigured: true, health: () => ({ status: "offline" }) };
+  const met = vm.runInNewContext(code + "\nconditionMet", { AISettings });
+  for (const state of ["configured", "checking", "invalid", "restricted", "unreachable", "none"]) {
+    AISettings.connectionState = state;
+    assert.equal(met("ai-connected"), false, state);
+  }
+  AISettings.connectionState = "connected";
+  assert.equal(met("ai-connected"), true);
+  AISettings.connectionState = "none";
+  AISettings.health = () => ({ status: "connected" });
+  assert.equal(met("ai-connected"), true);
 });

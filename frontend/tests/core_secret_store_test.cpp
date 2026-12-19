@@ -4,6 +4,7 @@
 // person's own Keychain, Credential Manager or keyring. Fake keys only.
 
 #include "Core/Domains/AI/ai_provider.h"
+#include "Core/Domains/AI/ai_key_check.h"
 #include "Core/Domains/AI/ai_settings.h"
 #include "Core/Support/app_profile.h"
 #include "Core/Support/secret_store.h"
@@ -248,13 +249,15 @@ private slots:
         settings.setDatabasePath(m_databasePath);
         QVERIFY(!settings.persistentStorageAvailable());
 
-        settings.testCandidateKey(QLatin1String(fakeKey), true);
-        QTRY_COMPARE(settings.checkState(), QStringLiteral("accepted"));
-        QVERIFY(!settings.saveCandidateKey());
-        QCOMPARE(settings.checkState(), QStringLiteral("storage-failed"));
-        QVERIFY(settings.candidateReady());
+        AIKeyCheck keys(&settings);
+        keys.testCandidateKey(QLatin1String(fakeKey), QUrl(server.baseUrl()).toString());
+        QTRY_COMPARE(keys.state(), QStringLiteral("accepted"));
+        QVERIFY(!keys.save());
+        QCOMPARE(keys.state(), QStringLiteral("storage-failed"));
+        QVERIFY(keys.candidateReady());
 
-        QVERIFY(settings.useCandidateForSession());
+        QVERIFY(keys.useForSession());
+        QCOMPARE(settings.connectionState(), QStringLiteral("connected"));
         QVERIFY(settings.sessionOnlyKey());
         QCOMPARE(settings.openAIKeySource(), QStringLiteral("app"));
         QCOMPARE(AIProvider::openAIConfig(m_databasePath).apiKey, QLatin1String(fakeKey));
