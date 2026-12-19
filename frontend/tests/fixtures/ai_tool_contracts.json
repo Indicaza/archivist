@@ -887,6 +887,81 @@
                 ]
             }
         },
+        "help_compose": {
+            "notAnObject": {
+                "error": {
+                    "code": "invalid_input",
+                    "details": {
+                        "issues": [
+                            {
+                                "code": "custom",
+                                "message": "Expected object.",
+                                "path": [
+                                ]
+                            }
+                        ]
+                    },
+                    "message": "AI tool \"help_compose\" received invalid input.",
+                    "thrown": true
+                },
+                "events": [
+                    {
+                        "payload": {
+                            "executionMode": "help",
+                            "permission": "read-only",
+                            "toolId": "help_compose",
+                            "toolName": "Compose an Archivist Lesson"
+                        },
+                        "type": "tool.requested"
+                    },
+                    {
+                        "payload": {
+                            "errorCode": "invalid_input",
+                            "message": "AI tool \"help_compose\" received invalid input.",
+                            "toolId": "help_compose"
+                        },
+                        "type": "tool.failed"
+                    }
+                ]
+            },
+            "unknownKey": {
+                "error": {
+                    "code": "invalid_input",
+                    "details": {
+                        "issues": [
+                            {
+                                "code": "custom",
+                                "message": "Unrecognized key.",
+                                "path": [
+                                    "__unexpected"
+                                ]
+                            }
+                        ]
+                    },
+                    "message": "AI tool \"help_compose\" received invalid input.",
+                    "thrown": true
+                },
+                "events": [
+                    {
+                        "payload": {
+                            "executionMode": "help",
+                            "permission": "read-only",
+                            "toolId": "help_compose",
+                            "toolName": "Compose an Archivist Lesson"
+                        },
+                        "type": "tool.requested"
+                    },
+                    {
+                        "payload": {
+                            "errorCode": "invalid_input",
+                            "message": "AI tool \"help_compose\" received invalid input.",
+                            "toolId": "help_compose"
+                        },
+                        "type": "tool.failed"
+                    }
+                ]
+            }
+        },
         "help_lessons": {
             "notAnObject": {
                 "error": {
@@ -956,6 +1031,81 @@
                             "errorCode": "invalid_input",
                             "message": "AI tool \"help_lessons\" received invalid input.",
                             "toolId": "help_lessons"
+                        },
+                        "type": "tool.failed"
+                    }
+                ]
+            }
+        },
+        "help_session": {
+            "notAnObject": {
+                "error": {
+                    "code": "invalid_input",
+                    "details": {
+                        "issues": [
+                            {
+                                "code": "custom",
+                                "message": "Expected object.",
+                                "path": [
+                                ]
+                            }
+                        ]
+                    },
+                    "message": "AI tool \"help_session\" received invalid input.",
+                    "thrown": true
+                },
+                "events": [
+                    {
+                        "payload": {
+                            "executionMode": "help",
+                            "permission": "read-only",
+                            "toolId": "help_session",
+                            "toolName": "Current Archivist Lesson"
+                        },
+                        "type": "tool.requested"
+                    },
+                    {
+                        "payload": {
+                            "errorCode": "invalid_input",
+                            "message": "AI tool \"help_session\" received invalid input.",
+                            "toolId": "help_session"
+                        },
+                        "type": "tool.failed"
+                    }
+                ]
+            },
+            "unknownKey": {
+                "error": {
+                    "code": "invalid_input",
+                    "details": {
+                        "issues": [
+                            {
+                                "code": "custom",
+                                "message": "Unrecognized key.",
+                                "path": [
+                                    "__unexpected"
+                                ]
+                            }
+                        ]
+                    },
+                    "message": "AI tool \"help_session\" received invalid input.",
+                    "thrown": true
+                },
+                "events": [
+                    {
+                        "payload": {
+                            "executionMode": "help",
+                            "permission": "read-only",
+                            "toolId": "help_session",
+                            "toolName": "Current Archivist Lesson"
+                        },
+                        "type": "tool.requested"
+                    },
+                    {
+                        "payload": {
+                            "errorCode": "invalid_input",
+                            "message": "AI tool \"help_session\" received invalid input.",
+                            "toolId": "help_session"
                         },
                         "type": "tool.failed"
                     }
@@ -2176,7 +2326,15 @@
             "mutationProposal": false,
             "workspace": false
         },
+        "help_compose": {
+            "mutationProposal": false,
+            "workspace": false
+        },
         "help_lessons": {
+            "mutationProposal": false,
+            "workspace": false
+        },
+        "help_session": {
             "mutationProposal": false,
             "workspace": false
         },
@@ -3067,7 +3225,7 @@
                 "status": "completed"
             }
         },
-        "storedExecutionCount": 58,
+        "storedExecutionCount": 62,
         "workspace_arrange": {
             "events": [
                 {
@@ -4367,7 +4525,9 @@
         "create_directory",
         "create_file",
         "help_capabilities",
+        "help_compose",
         "help_lessons",
+        "help_session",
         "list_directory",
         "move_file",
         "patch_file",

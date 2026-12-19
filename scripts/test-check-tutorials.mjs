@@ -158,6 +158,27 @@ test("Show me opens a catalog lesson and ignores unknown or empty links", () => 
   assert.deepEqual(external, ["https://example.org/"]);
 });
 
+test("a /do link only asks first, and only for a lesson that exists", () => {
+  const source = fs.readFileSync(path.join(root, "frontend/qml/App/Workbench/Workspace/ChatMessage/RichMessageContent.qml"), "utf8");
+  const code = source.match(/    function openSafeLink\([^]*?\n    \}/)[0];
+  const calls = [];
+  const open = vm.runInNewContext(code + "\nopenSafeLink", {
+    Tutorials: {
+      lesson: (id) => (id === "composed-1" || id === "plain" ? { id } : {}),
+      start: (id) => calls.push(["guide", id]),
+      startIn: (id, mode) => (calls.push([mode, id]), true),
+      // A lesson Archivist can't do anything in refuses Execute.
+      startToExecute: (id) => (id === "composed-1" ? (calls.push(["confirm", id]), true) : false),
+    },
+    Qt: { openUrlExternally: () => calls.push(["external"]) },
+  });
+  open("archivist://lesson/composed-1/do");
+  open("archivist://lesson/plain/do");
+  open("archivist://lesson/invented/do");
+  open("archivist://lesson/composed-1/do/now");
+  assert.deepEqual(calls, [["confirm", "composed-1"], ["guide", "plain"]]);
+});
+
 test("waiting for a folder does not promise a nonexistent highlight", () => {
   const source = fs.readFileSync(path.join(root, PATHS.overlay), "utf8");
   // The card no longer tells people to use "the highlighted control" at all:

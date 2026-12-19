@@ -2,6 +2,7 @@
 #include "Core/Domains/AI/ai_run_repository.h"
 #include "Core/Domains/AI/ai_tools.h"
 #include "Core/Domains/Capabilities/capability_registry.h"
+#include "Core/Domains/Tutorials/lesson_composer.h"
 #include "Core/Domains/Tutorials/tutorial_catalog.h"
 #include "Core/Domains/AI/context_compilers.h"
 #include "Core/Domains/AI/edit_file_system.h"
@@ -423,7 +424,8 @@ private slots:
         for (const QVariant &definition : offered) {
             offeredNames.append(definition.toMap().value(QStringLiteral("name")).toString());
         }
-        QCOMPARE(offeredNames, (QStringList{QStringLiteral("help_capabilities"), QStringLiteral("help_lessons")}));
+        QCOMPARE(offeredNames, (QStringList{QStringLiteral("help_capabilities"), QStringLiteral("help_compose"),
+                                            QStringLiteral("help_lessons"), QStringLiteral("help_session")}));
         for (const QVariant &definition : AITools::providerTools(plain)) {
             QVERIFY(!definition.toMap().value(QStringLiteral("name")).toString().startsWith(QStringLiteral("help_")));
         }
@@ -550,6 +552,66 @@ private slots:
         QCOMPARE(ask(QStringLiteral("bake sourdough")).value(QStringLiteral("status")).toString(), QStringLiteral("no_match"));
         QVERIFY(ask(QString()).value(QStringLiteral("capabilities")).toList().size() >= 6);
         Capabilities::LiveState::clear();
+    }
+
+    // help_compose: the self-audit's "code review workspace" lesson, built
+    // only from registered actions and validated before it exists.
+    void helpComposeBuildsOnlyValidatedLessons()
+    {
+        const QString runId = newRun().value(QStringLiteral("id")).toString();
+        AITools::Context context = toolContext(runId);
+        context.libraryId.clear();
+        const auto step = [](const QString &action, const QString &title = {}) {
+            return QVariantMap{{QStringLiteral("action"), action}, {QStringLiteral("arguments"), QVariantList{}},
+                               {QStringLiteral("title"), title}, {QStringLiteral("explanation"), QString()}};
+        };
+        const auto compose = [&](const QVariantList &steps) {
+            return AITools::execute(context, QStringLiteral("help_compose"),
+                                    QVariantMap{{QStringLiteral("title"), QStringLiteral("Build a code review workspace")},
+                                                {QStringLiteral("summary"), QString()},
+                                                {QStringLiteral("steps"), steps}})
+                .value(QStringLiteral("output")).toMap();
+        };
+
+        // An invented action: refused, with real alternatives, and nothing made.
+        const QVariantMap refused = compose({step(QStringLiteral("workspace.split_bottom")), step(QStringLiteral("workspace.terminal.open"))});
+        QCOMPARE(refused.value(QStringLiteral("status")).toString(), QStringLiteral("validation_failed"));
+        const QVariantMap error = refused.value(QStringLiteral("errors")).toList().first().toMap();
+        QCOMPARE(error.value(QStringLiteral("step")).toInt(), 1);
+        QVERIFY(error.value(QStringLiteral("alternatives")).toStringList().contains(QStringLiteral("workspace.panels.split")));
+        QVERIFY(!refused.contains(QStringLiteral("guideLink")));
+
+        // The live app: workspace showing, folder open, one panel.
+        Capabilities::LiveState::report({{QStringLiteral("workspace-active"), true}, {QStringLiteral("folder-open"), true}});
+        const QVariantMap made = compose({step(QStringLiteral("workspace.panels.split"), QStringLiteral("Make room")),
+                                          step(QStringLiteral("workspace.terminal.open"))});
+        QCOMPARE(made.value(QStringLiteral("status")).toString(), QStringLiteral("created"));
+        QCOMPARE(made.value(QStringLiteral("stepCount")).toInt(), 2);
+        QVERIFY(made.value(QStringLiteral("addedSteps")).toList().isEmpty());
+        QCOMPARE(made.value(QStringLiteral("persistence")).toString(), QStringLiteral("temporary"));
+        const QString lessonId = made.value(QStringLiteral("lessonId")).toString();
+        QCOMPARE(made.value(QStringLiteral("guideLink")).toString(), Tutorials::lessonLink(lessonId));
+        QCOMPARE(made.value(QStringLiteral("doLink")).toString(), Tutorials::doLink(lessonId));
+
+        // help_lessons get finds it by id, like a built-in lesson.
+        const QVariantMap got = AITools::execute(
+            context, QStringLiteral("help_lessons"),
+            QVariantMap{{QStringLiteral("action"), QStringLiteral("get")}, {QStringLiteral("question"), QString()},
+                        {QStringLiteral("lessonId"), lessonId}, {QStringLiteral("level"), QStringLiteral("experienced")}}
+        ).value(QStringLiteral("output")).toMap();
+        QCOMPARE(got.value(QStringLiteral("status")).toString(), QStringLiteral("found"));
+        const QVariantMap first = got.value(QStringLiteral("lessons")).toList().first().toMap().value(QStringLiteral("steps")).toList().first().toMap();
+        // Experienced: the title and the quick way, not the full instruction.
+        QVERIFY(first.contains(QStringLiteral("otherWay")));
+        QVERIFY(!first.contains(QStringLiteral("instruction")));
+
+        // help_session: idle until a lesson runs.
+        Tutorials::Session::clear();
+        const QVariantMap session = AITools::execute(context, QStringLiteral("help_session"), QVariantMap{})
+                                        .value(QStringLiteral("output")).toMap();
+        QCOMPARE(session.value(QStringLiteral("status")).toString(), QStringLiteral("idle"));
+        Capabilities::LiveState::clear();
+        Tutorials::Composed::clear();
     }
 
     void workspaceToolsTalkInPlainTerms()

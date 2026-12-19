@@ -69,6 +69,39 @@ this path changes the app until the person clicks. Asking the chat to do
 something ("set it up for me") goes through the workspace tools and their
 approvals instead.
 
+## Lessons the AI composes
+
+When no built-in lesson fits, the model can build one with `help_compose`
+from the [capability registry](../Capabilities/README.md)'s action ids
+(`help_capabilities` lists them). `Tutorials::Compose::compose()`
+(`lesson_composer.h`) turns the request into an ordinary `Lesson`, or
+refuses it with every problem and registered alternatives. Nothing is
+half-built, and the result passes the same `validate()` as `lessons.json`.
+
+- **Live state.** A precondition that doesn't hold, and that no earlier step
+  makes true, gets the registered action that produces it inserted first
+  (`addedSteps`: a folder before a terminal). A step whose success state
+  already holds is reported in `alreadyDone`; the overlay skips it while it
+  still holds.
+- **The person's steps stay theirs.** An action with permission `person`
+  becomes a step Archivist describes (`simulate`) and waits on.
+- **Temporary until saved.** A composed lesson lives in memory
+  (`Tutorials::Composed`) and works with the usual links. The card's Save
+  lesson keeps it in the profile's settings (`tutorials/savedLessons`); Help
+  lists saved lessons under Your lessons, with Remove.
+- **Links.** `guideLink` and, when Archivist can show or do a step,
+  `watchLink` and `doLink` (`archivist://lesson/<id>/do`). `/do` opens the
+  lesson with "Do it for me" asking first (`Tutorials.startToExecute`);
+  only the card's Do it acts.
+- **Sessions.** `TutorialStore` reports the running lesson to
+  `Tutorials::Session`: the step, what it waits for, and whether its control
+  is missing or a demonstration failed, with why. `help_session` reads it so
+  the model can help someone who is stuck. Moving, pausing and exiting stay
+  the person's.
+- **Levels.** `help_lessons` takes `level`: `experienced` gets step titles
+  and the quick way, and `beginner` also gets what each capability is for.
+  It is one lesson at three depths, not three lessons.
+
 ## Adding a lesson
 
 1. Mark each control it points at:

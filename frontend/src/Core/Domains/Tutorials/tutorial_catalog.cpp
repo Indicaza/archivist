@@ -71,6 +71,48 @@ bool containsAll(const QString &haystack, const QStringList &words)
 }
 } // namespace
 
+Lesson lessonFromJson(const QJsonObject &object)
+{
+    return readLesson(object);
+}
+
+QJsonObject lessonToJson(const Lesson &lesson)
+{
+    QJsonArray steps;
+    for (const Step &step : lesson.steps) {
+        QJsonObject row{
+            {QStringLiteral("id"), step.id},
+            {QStringLiteral("title"), step.title},
+            {QStringLiteral("body"), step.body},
+            {QStringLiteral("doneWhen"), step.doneWhen},
+        };
+        if (!step.target.isEmpty()) {
+            row.insert(QStringLiteral("target"), step.target);
+        }
+        if (!step.fallback.isEmpty()) {
+            row.insert(QStringLiteral("fallback"), step.fallback);
+        }
+        if (!step.demo.isEmpty()) {
+            QJsonObject demo{{QStringLiteral("action"), step.demo.action}, {QStringLiteral("narration"), step.demo.narration}};
+            if (!step.demo.argument.isEmpty()) {
+                demo.insert(QStringLiteral("argument"), step.demo.argument);
+            }
+            row.insert(QStringLiteral("demo"), demo);
+        }
+        steps.append(row);
+    }
+    return {
+        {QStringLiteral("id"), lesson.id},
+        {QStringLiteral("kind"), lesson.kind},
+        {QStringLiteral("chapter"), lesson.chapter},
+        {QStringLiteral("title"), lesson.title},
+        {QStringLiteral("summary"), lesson.summary},
+        {QStringLiteral("capabilities"), QJsonArray::fromStringList(lesson.capabilities)},
+        {QStringLiteral("keywords"), QJsonArray::fromStringList(lesson.keywords)},
+        {QStringLiteral("steps"), steps},
+    };
+}
+
 const Lesson *Catalog::lesson(const QString &id) const
 {
     for (const Lesson &item : lessons) {
@@ -417,6 +459,11 @@ QString lessonLink(const QString &lessonId)
 QString watchLink(const QString &lessonId)
 {
     return lessonLink(lessonId) + QStringLiteral("/watch");
+}
+
+QString doLink(const QString &lessonId)
+{
+    return lessonLink(lessonId) + QStringLiteral("/do");
 }
 
 QVariantMap toVariant(const Step &step)

@@ -357,7 +357,7 @@ private slots:
         QStringList sorted = AITools::toolIds();
         std::sort(sorted.begin(), sorted.end());
         QCOMPARE(AITools::toolIds(), sorted);
-        QCOMPARE(AITools::toolIds().size(), 20);
+        QCOMPARE(AITools::toolIds().size(), 22);
     }
 };
 
