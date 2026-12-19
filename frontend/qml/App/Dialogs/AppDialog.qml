@@ -29,8 +29,10 @@ Popup {
     parent: Overlay.overlay
     x: parent ? Math.round((parent.width - width) / 2) : 0
     y: parent ? Math.round((parent.height - height) / 2) : 0
-    width: Math.min(preferredWidth, parent ? parent.width - 48 : preferredWidth)
-    height: Math.min(preferredHeight, parent ? parent.height - 48 : preferredHeight)
+    // Sizes are at 100% interface size; the dialog grows with its text
+    // (Theme.px) and never past the window.
+    width: Math.min(theme.px(preferredWidth), parent ? parent.width - 48 : theme.px(preferredWidth))
+    height: Math.min(theme.px(preferredHeight), parent ? parent.height - 48 : theme.px(preferredHeight))
     modal: true
     focus: true
     padding: 0
