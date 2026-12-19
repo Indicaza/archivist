@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { PATHS, checkTutorials, declaredTargets } from "./check-tutorials.mjs";
+import { PATHS, checkTutorials, declaredTargets, withoutComments } from "./check-tutorials.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -45,6 +45,20 @@ test("a lesson pointing at a removed control is reported", (t) => {
     catalog.lessons.find((lesson) => lesson.id === "sidebar-terminal").steps[3].target = "dock.splitButtonOld";
   });
   assert.match(checkTutorials({ lessons }).join("\n"), /sidebar-terminal step 4 \(split\) points at "dock\.splitButtonOld"/);
+});
+
+test("a target that only appears in a comment doesn't count as declared", (t) => {
+  const qml = fs.mkdtempSync(path.join(os.tmpdir(), "archivist-tutorials-qml-"));
+  t.after(() => fs.rmSync(qml, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(qml, "Example.qml"), [
+    "// Usage:",
+    '//     TutorialTarget { targetId: "dock.split" }',
+    "/* TutorialTarget { targetId: \"dock.blocked\" } */",
+    'Item { property string link: "https://example.invalid/x"; TutorialTarget { targetId: "dock.real" } }',
+  ].join("\n"));
+  const { ids } = declaredTargets({ qml, rail: path.join(root, PATHS.rail), settings: path.join(root, PATHS.settings) });
+  assert.deepEqual([...ids], ["dock.real"]);
+  assert.equal(withoutComments('a: "http://x" // note'), 'a: "http://x" ');
 });
 
 test("a lesson waiting for an unknown condition is reported", (t) => {

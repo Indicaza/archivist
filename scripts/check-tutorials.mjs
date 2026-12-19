@@ -62,12 +62,18 @@ const FAMILIES = {
   },
 };
 
+// A usage example in a comment declares nothing: only live QML counts.
+// Strings are kept whole, so "http://…" in a string isn't cut.
+export function withoutComments(source) {
+  return source.replace(/("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (match, string) => string ?? "");
+}
+
 export function declaredTargets(paths) {
   const literal = new Set();
   const families = new Set();
   const problems = [];
   for (const file of qmlFiles(paths.qml)) {
-    const text = fs.readFileSync(file, "utf8");
+    const text = withoutComments(fs.readFileSync(file, "utf8"));
     for (const match of text.matchAll(/TutorialTarget\s*\{([^}]*)\}/g)) {
       const body = match[1];
       const dynamic = body.match(/targetId:\s*"([^"]+)"\s*\+/);
