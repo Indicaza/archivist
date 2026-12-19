@@ -1,5 +1,7 @@
 #include "model_catalog_cache.h"
 
+#include "Core/Support/secret_redaction.h"
+
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -288,7 +290,8 @@ void recordDiscoveryFailure(const QString &cachePath, const QString &provider, c
              {QStringLiteral("provider"), provider},
              {QStringLiteral("status"), QStringLiteral("unavailable")},
              {QStringLiteral("checkedAt"), isoNow()},
-             {QStringLiteral("message"), message},
+             // Written to disk, so never a provider's raw words about a key.
+             {QStringLiteral("message"), SecretRedaction::redact(message)},
          }},
         {QStringLiteral("models"), previous.value(QStringLiteral("models")).isArray() ? previous.value(QStringLiteral("models")) : QJsonArray()},
     });
