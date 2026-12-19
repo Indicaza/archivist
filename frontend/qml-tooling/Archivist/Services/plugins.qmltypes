@@ -2724,6 +2724,7 @@ Module {
         Property { name: "enteredForward"; type: "bool"; isReadonly: true; notify: "lessonChanged" }
         Property { name: "targetRevision"; type: "int"; isReadonly: true; notify: "targetsChanged" }
         Property { name: "flags"; type: "QVariantMap"; isReadonly: true; notify: "flagsChanged" }
+        Property { name: "mode"; type: "QString"; isReadonly: true; notify: "modeChanged" }
         Signal {
             name: "lessonChanged"
         }
@@ -2735,6 +2736,9 @@ Module {
         }
         Signal {
             name: "flagsChanged"
+        }
+        Signal {
+            name: "modeChanged"
         }
         Signal {
             name: "lessonFinished"
@@ -2751,9 +2755,25 @@ Module {
             Parameter { name: "lessonId"; type: "QString" }
         }
         Method {
+            name: "steps"
+            type: "QVariantList"
+            Parameter { name: "lessonId"; type: "QString" }
+        }
+        Method {
             name: "start"
             type: "bool"
             Parameter { name: "lessonId"; type: "QString" }
+        }
+        Method {
+            name: "startIn"
+            type: "bool"
+            Parameter { name: "lessonId"; type: "QString" }
+            Parameter { name: "mode"; type: "QString" }
+        }
+        Method {
+            name: "setMode"
+            type: "bool"
+            Parameter { name: "mode"; type: "QString" }
         }
         Method {
             name: "resume"

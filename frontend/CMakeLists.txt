@@ -464,6 +464,8 @@ qt_add_qml_module(archivist-qt
         qml/App/Settings/SettingsDialog.qml
         qml/App/Tutorials/HelpPopup.qml
         qml/App/Tutorials/TutorialOverlay.qml
+        qml/App/Tutorials/TutorialPlayer.qml
+        qml/App/Tutorials/TutorialLink.qml
         qml/App/Tutorials/TutorialTarget.qml
         qml/App/Settings/AIProviders/AIConnectionPanel.qml
         qml/App/Workbench/WorkbenchShell/WorkbenchShell.qml

@@ -11,13 +11,29 @@ the welcome flow offers the quick tour.
 | Runner | `frontend/src/App/Domains/Tutorials/tutorial_store.h` (QML `Tutorials`) | One lesson at a time; progress and a paused lesson per profile (`tutorials/` in QSettings); target and flag registry |
 | Targets | `frontend/qml/App/Tutorials/TutorialTarget.qml` | Marks a control a lesson can point at |
 | Overlay | `frontend/qml/App/Tutorials/TutorialOverlay.qml` | Dim, ring and instruction card; evaluates conditions |
+| Player | `frontend/qml/App/Tutorials/TutorialPlayer.qml` | Show me and Do it for me: performs step demos, puts a demonstration back |
 | Help | `frontend/qml/App/Tutorials/HelpPopup.qml` | Search, quick tour, resume, set up again, reset progress |
 
 ## Rules
 
-- **A lesson never acts for the person.** It points and waits. Moving on is
+- **Guide never acts for the person.** It points and waits. Moving on is
   the person's click, Next, or a condition becoming true because they did
-  the step.
+  the step. Guide is the default everywhere, including chat links.
+- **Show me (Demonstrate) is practice.** Archivist does each step's `demo`
+  and narrates it, on the real window but as a temporary arrangement:
+  however the demonstration ends, the workspace, Home and the sidebar are
+  put back, unless the person presses Keep this layout. It never touches
+  files, never runs a command and never starts a terminal (terminals stay
+  open, so it describes that step). When a change couldn't be put back (no
+  project open, or an earlier arrangement still waiting for Keep or Put
+  back) it describes the step instead. Pause, Back (undoes the previous
+  step and waits for Play), Let me try (puts it back and starts the lesson
+  in Guide) and Exit work at any point.
+- **Do it for me (Execute) asks first.** The card lists what will change,
+  and only Do it starts it. Workspace changes then get the usual "Arranged
+  for this task · Keep · Put back" line; a terminal opens idle. Steps that
+  are the person's (choosing a folder, anything on a key field) wait for
+  them. Exit stops at once and says what already happened.
 - **Nothing traps.** The dim and ring take no input, so every control stays
   usable. Exit and Pause are always on the card. A missing control shows
   the step's `fallback` and Continue.
@@ -37,11 +53,13 @@ When a message reads like a question about using the app ("how do I ...",
 ranks lessons against the question (`Tutorials::rank`) and returns their
 real steps, so the model explains from them (Explain) and never names a
 control that isn't in a lesson. Each lesson carries a `guideLink`
-(`archivist://lesson/<id>`); the model adds it as a link such as
-**Show me**, and clicking it opens the overlay (Guide). The chat opens only
-lesson ids that exist, so a made-up link does nothing. Nothing in this path
-changes the app or reads the workspace; Demonstrate and Execute modes are
-not built.
+(`archivist://lesson/<id>`), and a lesson with demos a `watchLink`
+(`.../watch`); the model adds them as links, and clicking one opens the
+overlay in Guide or Show me. The chat opens only lesson ids that exist, so a
+made-up link does nothing, and a link never starts Do it for me. Nothing in
+this path changes the app until the person clicks. Asking the chat to do
+something ("set it up for me") goes through the workspace tools and their
+approvals instead.
 
 ## Adding a lesson
 
@@ -58,7 +76,13 @@ not built.
    `scripts/check-tutorials.mjs`.
 2. Add the lesson to `lessons.json`. Each step has an `id`, a `title`, a
    `body`, and optionally a `target`, a `doneWhen` condition and a
-   `fallback`. A step that waits on a control needs a fallback.
+   `fallback`. A step that waits on a control needs a fallback. A step may
+   carry a `demo`, `{"action", "argument", "narration"}`, with an action
+   from `demoActions()` (`home`, `workspace`, `panel <id>`, `split`,
+   `terminal`, `simulate`); a lesson with any demo offers Show me and Do it
+   for me. A step on a `settings.ai.*` target can't have one but `simulate`.
+   A new action goes in `demoActions()` and in `perform()` in
+   `TutorialPlayer.qml`.
 3. A new condition goes in `conditionIds()` in `tutorial_catalog.cpp` and in
    `conditionMet()` in `TutorialOverlay.qml`. A surface without a store of
    its own reports state with `Tutorials.setFlag(name, value)` (Settings

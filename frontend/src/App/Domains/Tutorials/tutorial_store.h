@@ -45,6 +45,11 @@ class TutorialStore final : public QObject
     Q_PROPERTY(bool enteredForward READ enteredForward NOTIFY lessonChanged)
     Q_PROPERTY(int targetRevision READ targetRevision NOTIFY targetsChanged)
     Q_PROPERTY(QVariantMap flags READ flags NOTIFY flagsChanged)
+    // How the running lesson plays: "guide" (the person does each step),
+    // "demonstrate" (Archivist shows it on a practice arrangement that is
+    // put back afterwards) or "execute" (Archivist does the steps for real,
+    // after the person asked). Back to "guide" whenever no lesson runs.
+    Q_PROPERTY(QString mode READ mode NOTIFY modeChanged)
 
 public:
     // catalog: the lessons to offer; null uses Tutorials::builtIn(). Not
@@ -67,15 +72,24 @@ public:
     [[nodiscard]] bool enteredForward() const;
     [[nodiscard]] int targetRevision() const;
     [[nodiscard]] QVariantMap flags() const;
+    [[nodiscard]] QString mode() const;
 
     // Lessons matching the query (see Tutorials::search), each with
     // `completed`.
     [[nodiscard]] Q_INVOKABLE QVariantList search(const QString &query) const;
     [[nodiscard]] Q_INVOKABLE QVariantMap lesson(const QString &lessonId) const;
+    // The lesson's steps, as `step` gives each.
+    [[nodiscard]] Q_INVOKABLE QVariantList steps(const QString &lessonId) const;
 
     // Starts a lesson at its first step, replacing any lesson running.
     // Returns false for an unknown id.
     Q_INVOKABLE bool start(const QString &lessonId);
+    // Starts a lesson in a mode (see `mode`). Demonstrate and Execute need a
+    // lesson with demos (Tutorials::demonstrable); false otherwise.
+    Q_INVOKABLE bool startIn(const QString &lessonId, const QString &mode);
+    // Switches the running lesson's mode at the current step: "Try it
+    // yourself" (guide), "Show me" (demonstrate), "Do it for me" (execute).
+    Q_INVOKABLE bool setMode(const QString &mode);
     // Picks up the paused lesson where it stopped.
     Q_INVOKABLE bool resume();
     // Next step; past the last step the lesson is finished and recorded.
@@ -101,10 +115,12 @@ signals:
     void progressChanged();
     void targetsChanged();
     void flagsChanged();
+    void modeChanged();
     void lessonFinished(const QString &lessonId);
 
 private:
     void goTo(int index, bool forward);
+    [[nodiscard]] bool modeAllowed(const QString &lessonId, const QString &mode) const;
     void stop();
     [[nodiscard]] QVariant value(const QString &key) const;
     void setValue(const QString &key, const QVariant &value);
@@ -114,6 +130,7 @@ private:
     QString m_lessonId;
     int m_stepIndex = -1;
     bool m_enteredForward = true;
+    QString m_mode = QStringLiteral("guide");
     QHash<QString, QList<QPointer<QObject>>> m_targets;
     int m_targetRevision = 0;
     QVariantMap m_flags;

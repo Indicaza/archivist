@@ -37,6 +37,10 @@ Step readStep(const QJsonObject &object)
         step.doneWhen = doneWhen;
     }
     step.fallback = object.value(QStringLiteral("fallback")).toString().trimmed();
+    const QJsonObject demo = object.value(QStringLiteral("demo")).toObject();
+    step.demo.action = demo.value(QStringLiteral("action")).toString().trimmed();
+    step.demo.argument = demo.value(QStringLiteral("argument")).toString().trimmed();
+    step.demo.narration = demo.value(QStringLiteral("narration")).toString().trimmed();
     return step;
 }
 
@@ -93,6 +97,30 @@ QStringList conditionIds()
 QStringList lessonKinds()
 {
     return {QStringLiteral("tour"), QStringLiteral("chapter"), QStringLiteral("task")};
+}
+
+QStringList demoActions()
+{
+    return {
+        QStringLiteral("home"),
+        QStringLiteral("workspace"),
+        QStringLiteral("panel"),
+        QStringLiteral("split"),
+        QStringLiteral("terminal"),
+        QStringLiteral("simulate"),
+    };
+}
+
+QStringList modes()
+{
+    return {QStringLiteral("guide"), QStringLiteral("demonstrate"), QStringLiteral("execute")};
+}
+
+bool demonstrable(const Lesson &lesson)
+{
+    return std::any_of(lesson.steps.cbegin(), lesson.steps.cend(), [](const Step &step) {
+        return !step.demo.isEmpty();
+    });
 }
 
 Catalog parse(const QByteArray &json)
@@ -184,6 +212,21 @@ QStringList validate(const Catalog &catalog)
             // way through when that control isn't there.
             if (!step.target.isEmpty() && step.doneWhen != QLatin1String("always") && step.fallback.isEmpty()) {
                 errors.append(QStringLiteral("%1 waits on %2 but has no fallback.").arg(where, step.target));
+            }
+            if (!step.demo.isEmpty()) {
+                if (!demoActions().contains(step.demo.action)) {
+                    errors.append(QStringLiteral("%1 has unknown demo action \"%2\".").arg(where, step.demo.action));
+                }
+                if (step.demo.action == QLatin1String("panel") && step.demo.argument.isEmpty()) {
+                    errors.append(QStringLiteral("%1 opens a panel but doesn't name it.").arg(where));
+                }
+                if (step.demo.narration.isEmpty()) {
+                    errors.append(QStringLiteral("%1 has a demo with nothing to say.").arg(where));
+                }
+                // Only the person enters credentials.
+                if (step.target.startsWith(QLatin1String("settings.ai.")) && step.demo.action != QLatin1String("simulate")) {
+                    errors.append(QStringLiteral("%1 points at a credential control, so it can't be done for the person.").arg(where));
+                }
             }
         }
     }
@@ -305,6 +348,11 @@ QString lessonLink(const QString &lessonId)
     return QStringLiteral("archivist://lesson/") + lessonId;
 }
 
+QString watchLink(const QString &lessonId)
+{
+    return lessonLink(lessonId) + QStringLiteral("/watch");
+}
+
 QVariantMap toVariant(const Step &step)
 {
     return {
@@ -314,6 +362,11 @@ QVariantMap toVariant(const Step &step)
         {QStringLiteral("body"), step.body},
         {QStringLiteral("doneWhen"), step.doneWhen},
         {QStringLiteral("fallback"), step.fallback},
+        {QStringLiteral("demo"), step.demo.isEmpty() ? QVariantMap{} : QVariantMap{
+            {QStringLiteral("action"), step.demo.action},
+            {QStringLiteral("argument"), step.demo.argument},
+            {QStringLiteral("narration"), step.demo.narration},
+        }},
     };
 }
 
@@ -328,6 +381,7 @@ QVariantMap toVariant(const Lesson &lesson)
         {QStringLiteral("capabilities"), lesson.capabilities},
         {QStringLiteral("keywords"), lesson.keywords},
         {QStringLiteral("stepCount"), lesson.steps.size()},
+        {QStringLiteral("demonstrable"), demonstrable(lesson)},
     };
 }
 } // namespace Tutorials

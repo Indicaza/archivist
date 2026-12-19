@@ -11,7 +11,9 @@
 //     (targetId: "rail." + id, resolved from the rail's ids);
 //   - every condition a lesson waits for is listed in conditionIds() in
 //     tutorial_catalog.cpp, and TutorialOverlay.qml evaluates exactly the
-//     conditions conditionIds() lists.
+//     conditions conditionIds() lists;
+//   - every demo a step carries is listed in demoActions(), and
+//     TutorialPlayer.qml performs exactly the actions demoActions() lists.
 //
 // Rename or remove a control and its lessons fail here, not in front of a
 // person.
@@ -28,6 +30,7 @@ export const PATHS = {
   lessons: "frontend/src/Core/Domains/Tutorials/lessons.json",
   catalog: "frontend/src/Core/Domains/Tutorials/tutorial_catalog.cpp",
   overlay: "frontend/qml/App/Tutorials/TutorialOverlay.qml",
+  player: "frontend/qml/App/Tutorials/TutorialPlayer.qml",
   qml: "frontend/qml",
   rail: "frontend/src/Core/Domains/Shell/shell_navigation.h",
   settings: "frontend/qml/App/Settings/SettingsDialog.qml",
@@ -102,6 +105,18 @@ export function catalogConditions(paths) {
   return block ? [...block[1].matchAll(/QStringLiteral\("([^"]+)"\)/g)].map((match) => match[1]) : [];
 }
 
+export function catalogDemoActions(paths) {
+  const source = fs.readFileSync(paths.catalog, "utf8");
+  const block = source.match(/QStringList demoActions\(\)\s*\{([\s\S]*?)\n\}/);
+  return block ? [...block[1].matchAll(/QStringLiteral\("([^"]+)"\)/g)].map((match) => match[1]) : [];
+}
+
+export function playerDemoActions(paths) {
+  const source = withoutComments(fs.readFileSync(paths.player, "utf8"));
+  const block = source.match(/function perform\(\)\s*\{([\s\S]*?)\n    \}/);
+  return block ? [...block[1].matchAll(/case "([^"]+)":/g)].map((match) => match[1]) : [];
+}
+
 export function overlayConditions(paths) {
   const source = fs.readFileSync(paths.overlay, "utf8");
   const block = source.match(/function conditionMet\(id\)\s*\{([\s\S]*?)\n    \}/);
@@ -130,6 +145,16 @@ export function checkTutorials(overrides = {}) {
     if (!conditions.includes(id)) problems.push(`TutorialOverlay.qml evaluates "${id}", which conditionIds() doesn't list`);
   }
 
+  const actions = catalogDemoActions(paths);
+  const performed = playerDemoActions(paths);
+  if (actions.length === 0) problems.push("demoActions() in tutorial_catalog.cpp lists no actions (or moved)");
+  for (const id of actions) {
+    if (!performed.includes(id)) problems.push(`demo action "${id}" is listed in demoActions() but TutorialPlayer.qml doesn't perform it`);
+  }
+  for (const id of performed) {
+    if (!actions.includes(id)) problems.push(`TutorialPlayer.qml performs "${id}", which demoActions() doesn't list`);
+  }
+
   const targets = declaredTargets(paths);
   problems.push(...targets.problems);
 
@@ -138,6 +163,9 @@ export function checkTutorials(overrides = {}) {
       const where = `lesson ${lesson.id} step ${index + 1} (${step.id ?? "no id"})`;
       if (step.target && !targets.ids.has(step.target)) {
         problems.push(`${where} points at "${step.target}", which no TutorialTarget declares`);
+      }
+      if (step.demo && !actions.includes(step.demo.action)) {
+        problems.push(`${where} has demo action "${step.demo.action}", which TutorialPlayer.qml can't perform`);
       }
       const doneWhen = step.doneWhen ?? "always";
       if (!conditions.includes(doneWhen)) {

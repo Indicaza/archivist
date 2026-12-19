@@ -154,14 +154,62 @@ QVariantMap TutorialStore::lesson(const QString &lessonId) const
     return row;
 }
 
+QVariantList TutorialStore::steps(const QString &lessonId) const
+{
+    QVariantList out;
+    if (const Tutorials::Lesson *lesson = m_catalog->lesson(lessonId)) {
+        for (const Tutorials::Step &step : lesson->steps) {
+            out.append(Tutorials::toVariant(step));
+        }
+    }
+    return out;
+}
+
 bool TutorialStore::start(const QString &lessonId)
 {
+    return startIn(lessonId, QStringLiteral("guide"));
+}
+
+QString TutorialStore::mode() const
+{
+    return m_mode;
+}
+
+bool TutorialStore::modeAllowed(const QString &lessonId, const QString &mode) const
+{
     const Tutorials::Lesson *lesson = m_catalog->lesson(lessonId);
-    if (!lesson || lesson->steps.isEmpty()) {
+    if (!lesson || lesson->steps.isEmpty() || !Tutorials::modes().contains(mode)) {
         return false;
     }
+    return mode == QLatin1String("guide") || Tutorials::demonstrable(*lesson);
+}
+
+bool TutorialStore::startIn(const QString &lessonId, const QString &mode)
+{
+    if (!modeAllowed(lessonId, mode)) {
+        return false;
+    }
+    // A lesson already running ends first, so whatever it was doing (a
+    // demonstration's practice arrangement) is wound up before this starts.
+    stop();
     m_lessonId = lessonId;
+    if (m_mode != mode) {
+        m_mode = mode;
+        emit modeChanged();
+    }
     goTo(0, true);
+    return true;
+}
+
+bool TutorialStore::setMode(const QString &mode)
+{
+    if (!active() || !modeAllowed(m_lessonId, mode)) {
+        return false;
+    }
+    if (m_mode != mode) {
+        m_mode = mode;
+        emit modeChanged();
+    }
     return true;
 }
 
@@ -173,6 +221,8 @@ bool TutorialStore::resume()
         return false;
     }
     const int saved = qBound(0, value(resumeStepKey).toInt(), int(lesson->steps.size()) - 1);
+    // A paused lesson always resumes in Guide.
+    stop();
     m_lessonId = id;
     setValue(resumeLessonKey, {});
     setValue(resumeStepKey, {});
@@ -244,6 +294,10 @@ void TutorialStore::stop()
     m_stepIndex = -1;
     m_enteredForward = true;
     emit lessonChanged();
+    if (m_mode != QLatin1String("guide")) {
+        m_mode = QStringLiteral("guide");
+        emit modeChanged();
+    }
 }
 
 void TutorialStore::resetProgress()

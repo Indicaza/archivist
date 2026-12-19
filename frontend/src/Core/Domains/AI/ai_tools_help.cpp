@@ -33,21 +33,27 @@ QVariantMap lessons(const QVariantMap &input, Context &)
             }
             steps.append(row);
         }
-        found.append(QVariantMap{
+        QVariantMap entry{
             {QStringLiteral("id"), lesson.id},
             {QStringLiteral("title"), lesson.title},
             {QStringLiteral("summary"), lesson.summary},
             {QStringLiteral("guideLink"), Tutorials::lessonLink(lesson.id)},
             {QStringLiteral("steps"), steps},
-        });
+        };
+        if (Tutorials::demonstrable(lesson)) {
+            entry.insert(QStringLiteral("watchLink"), Tutorials::watchLink(lesson.id));
+        }
+        found.append(entry);
     }
     return {
         {QStringLiteral("lessons"), found},
         {QStringLiteral("note"),
          found.isEmpty()
              ? QStringLiteral("No lesson covers this. Say so plainly and suggest Help (F1). Don't describe controls you can't see here.")
-             : QStringLiteral("Explain using these steps only. To offer the guided version, add a Markdown link to guideLink, "
-                              "for example [Show me](archivist://lesson/<id>). The guide points at each control and waits for the person.")},
+             : QStringLiteral("Explain using these steps only. Offer the guided version with a Markdown link to guideLink, "
+                              "for example [Walk me through it](archivist://lesson/<id>): it points at each control and waits for the person. "
+                              "When a lesson has a watchLink, you may also offer [Show me](archivist://lesson/<id>/watch): Archivist does the "
+                              "steps on a practice arrangement and puts everything back. Neither changes anything until the person clicks it.")},
     };
 }
 } // namespace

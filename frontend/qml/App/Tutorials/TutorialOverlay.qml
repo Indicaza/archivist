@@ -16,6 +16,9 @@ import "../Workbench/Dock"
 // the card says so, shows the step's fallback and offers Continue, so a
 // lesson can't get stuck on a missing control.
 //
+// Asked to Show me or Do it for me, the same card narrates what Archivist
+// does (TutorialPlayer.qml); Guide is the default and never acts.
+//
 // Lives in Overlay.overlay so it can point into dialogs such as Settings.
 Item {
     id: root
@@ -28,6 +31,11 @@ Item {
     readonly property string doneWhen: String(step.doneWhen || "always")
     readonly property bool waiting: doneWhen !== "always"
     readonly property bool isLast: Tutorials.stepIndex === Tutorials.stepCount - 1
+    readonly property bool playing: player.playing
+    readonly property bool demonstrating: playing && Tutorials.mode === "demonstrate"
+    readonly property bool lessonDemonstrable: running && Boolean(Tutorials.lesson(Tutorials.lessonId).demonstrable)
+    // "Do it for me" was pressed: the card asks before anything happens.
+    property bool confirmingExecute: false
 
     // The control the step points at, and its rectangle in this item.
     property Item target: null
@@ -41,7 +49,7 @@ Item {
     parent: Overlay.overlay
     anchors.fill: parent
     z: 10000
-    visible: running
+    visible: running || player.report.length > 0
 
     // Every condition a lesson step can wait for. Tutorials::conditionIds()
     // lists the same ids; scripts/check-tutorials.mjs keeps them in step.
@@ -128,6 +136,7 @@ Item {
 
     onStepChanged: Qt.callLater(enterStep)
     onRunningChanged: {
+        confirmingExecute = false
         if (running) {
             focusBefore = root.Window.window ? root.Window.window.activeFocusItem : null
             card.forceActiveFocus()
@@ -154,20 +163,30 @@ Item {
         onTriggered: root.refresh()
     }
 
-    // A moment to see the step was done before the next one appears.
+    TutorialPlayer {
+        id: player
+
+        theme: root.theme
+        stepSatisfied: root.satisfied
+        stepWaits: root.waiting
+    }
+
+    // A moment to see the step was done before the next one appears; longer
+    // while Archivist is showing it, so the narration can be read.
     Timer {
         id: advanceTimer
 
-        interval: root.theme.reducedMotion ? 250 : 700
-        onTriggered: if (root.running && root.satisfied) Tutorials.next()
+        interval: root.theme.reducedMotion ? 250 : (root.playing ? 1500 : 700)
+        onTriggered: if (root.running && root.satisfied && !player.held) Tutorials.next()
     }
 
     // ---- Dim, with a gap for the target -----------------------------------
 
     readonly property color dimColor: "#5c0a0910"
-    readonly property bool hasHole: target !== null
+    readonly property bool hasHole: running && target !== null
 
     Rectangle {
+        visible: root.running
         x: 0; y: 0
         width: parent.width
         height: root.hasHole ? Math.max(0, root.hole.y) : parent.height
@@ -209,7 +228,7 @@ Item {
         border.color: root.theme.accentBright
 
         SequentialAnimation on opacity {
-            running: ring.visible && !root.theme.reducedMotion && !root.satisfied
+            running: ring.visible && !root.theme.reducedMotion && !root.satisfied && player.phase !== "done"
             loops: Animation.Infinite
             NumberAnimation { from: 1.0; to: 0.45; duration: 900; easing.type: Easing.InOutSine }
             NumberAnimation { from: 0.45; to: 1.0; duration: 900; easing.type: Easing.InOutSine }
@@ -221,6 +240,8 @@ Item {
 
     FocusScope {
         id: card
+
+        visible: root.running
 
         readonly property int margin: 14
         readonly property real preferredX: {
@@ -259,8 +280,9 @@ Item {
         Accessible.description: String(root.step.body || "")
 
         Keys.onEscapePressed: Tutorials.exit()
-        Keys.onLeftPressed: Tutorials.back()
-        Keys.onRightPressed: Tutorials.next()
+        Keys.onLeftPressed: root.playing ? player.stepBack() : Tutorials.back()
+        Keys.onRightPressed: root.playing && root.isLast ? player.finish() : Tutorials.next()
+        Keys.onSpacePressed: if (root.playing) player.togglePause()
 
         // Clicks on the card stay on the card.
         MouseArea {
@@ -291,11 +313,22 @@ Item {
 
                 Text {
                     Layout.fillWidth: true
+                    // Gives way to the step count and Exit on a narrow card.
+                    Layout.preferredWidth: 0
                     text: Tutorials.lessonTitle
                     color: root.theme.mutedText
                     font.family: root.theme.bodyFontFamily
                     font.pixelSize: root.theme.typeMicro
                     wrapMode: Text.Wrap
+                }
+
+                Text {
+                    visible: root.playing
+                    text: root.demonstrating ? "Showing you" : "Doing it for you"
+                    color: root.theme.accentBright
+                    font.family: root.theme.bodyFontFamily
+                    font.pixelSize: root.theme.typeMicro
+                    font.weight: Font.DemiBold
                 }
 
                 Text {
@@ -361,16 +394,117 @@ Item {
 
             Text {
                 Layout.fillWidth: true
-                visible: root.waiting && root.hasHole
+                visible: root.playing && text.length > 0
+                text: {
+                    switch (player.phase) {
+                    case "watch": return "Watch: " + player.note
+                    case "done": return player.note
+                    case "described": return player.note
+                    case "failed": return player.note
+                    case "held": return "Paused. Press Play to carry on."
+                    case "end": return player.arranged
+                        ? "That's the lesson. Keep this layout, or put the workspace back the way it was."
+                        : "That's the lesson. Nothing was changed."
+                    case "yours": return (player.note.length > 0 ? player.note + " " : "")
+                        + "This step is yours: Archivist waits for you, or Skip step to go on."
+                    }
+                    return ""
+                }
+                color: player.phase === "failed" ? root.theme.danger
+                    : player.phase === "done" ? root.theme.accentBright
+                    : root.theme.mutedText
+                font.family: root.theme.bodyFontFamily
+                font.pixelSize: root.theme.textCaptionSize
+                wrapMode: Text.Wrap
+            }
+
+            Text {
+                Layout.fillWidth: true
+                visible: !root.playing && !root.confirmingExecute && root.waiting && root.hasHole
                 text: root.satisfied ? "Done." : "Use the highlighted control to continue."
                 color: root.satisfied ? root.theme.accentBright : root.theme.mutedText
                 font.family: root.theme.bodyFontFamily
                 font.pixelSize: root.theme.typeMicro
             }
 
+            // Guide: Archivist can show this lesson, or do it, when asked.
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: 2
+                visible: !root.playing && root.lessonDemonstrable && !root.confirmingExecute
+                spacing: 14
+
+                TutorialLink {
+                    theme: root.theme
+                    text: "Show me"
+                    toolTip: "Archivist does each step on a practice arrangement, then puts everything back"
+                    onActivated: Tutorials.startIn(Tutorials.lessonId, "demonstrate")
+                }
+
+                TutorialLink {
+                    theme: root.theme
+                    text: "Do it for me"
+                    toolTip: "Archivist does the steps in your workspace, after you confirm"
+                    onActivated: root.confirmingExecute = true
+                }
+
+                Item { Layout.fillWidth: true }
+            }
+
+            // Before anything real happens: what will change, and how back.
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: 4
+                visible: root.confirmingExecute && root.running
+                spacing: 8
+
+                Text {
+                    Layout.fillWidth: true
+                    text: {
+                        const planned = root.confirmingExecute ? player.plannedSteps() : []
+                        return (planned.length > 0
+                                ? "Archivist will " + planned.join(", then ") + " in your workspace."
+                                : "Nothing is left for Archivist to do here.")
+                            + " A terminal opens idle and runs nothing, and choosing a folder stays yours."
+                            + " Put back, in the line above the panels, undoes the arrangement."
+                    }
+                    color: root.theme.appText
+                    font.family: root.theme.bodyFontFamily
+                    font.pixelSize: root.theme.textCaptionSize
+                    lineHeight: 1.2
+                    wrapMode: Text.Wrap
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+
+                    Item { Layout.fillWidth: true }
+
+                    DockDialogButton {
+                        theme: root.theme
+                        text: "Cancel"
+                        implicitWidth: 72
+                        onClicked: root.confirmingExecute = false
+                    }
+
+                    DockDialogButton {
+                        theme: root.theme
+                        primary: true
+                        text: "Do it"
+                        implicitWidth: 72
+                        onClicked: {
+                            root.confirmingExecute = false
+                            player.doItForMe()
+                        }
+                    }
+                }
+            }
+
             RowLayout {
                 Layout.fillWidth: true
                 Layout.topMargin: 6
+                visible: !root.confirmingExecute
                 spacing: 6
 
                 DockDialogButton {
@@ -378,11 +512,12 @@ Item {
                     visible: Tutorials.stepIndex > 0
                     text: "Back"
                     implicitWidth: 64
-                    onClicked: Tutorials.back()
+                    onClicked: root.playing ? player.stepBack() : Tutorials.back()
                 }
 
                 DockDialogButton {
                     theme: root.theme
+                    visible: !root.playing
                     text: "Pause"
                     implicitWidth: 64
                     ToolTip.visible: hovered
@@ -391,16 +526,87 @@ Item {
                     onClicked: Tutorials.pause()
                 }
 
+                DockDialogButton {
+                    theme: root.theme
+                    visible: root.playing && player.phase !== "end"
+                    text: player.held ? "Play" : "Pause"
+                    implicitWidth: 64
+                    Accessible.name: player.held ? "Play the demonstration" : "Pause the demonstration"
+                    onClicked: player.togglePause()
+                }
+
                 Item { Layout.fillWidth: true }
 
                 DockDialogButton {
                     theme: root.theme
-                    primary: !root.waiting || root.targetMissing
-                    text: root.waiting
-                        ? (root.targetMissing ? "Continue" : "Skip step")
-                        : (root.isLast ? "Finish" : "Next")
-                    onClicked: Tutorials.next()
+                    visible: root.demonstrating && !root.isLast
+                    text: "Let me try"
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 500
+                    ToolTip.text: "Puts everything back and starts the lesson for you to do"
+                    onClicked: player.tryItYourself()
                 }
+
+                DockDialogButton {
+                    theme: root.theme
+                    visible: root.demonstrating && root.isLast && player.arranged
+                    text: "Keep this layout"
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 500
+                    ToolTip.text: "Keep the arrangement you see now instead of putting it back"
+                    onClicked: player.keepLayout()
+                }
+
+                DockDialogButton {
+                    theme: root.theme
+                    primary: root.playing || !root.waiting || root.targetMissing
+                    text: root.demonstrating && root.isLast
+                        ? (player.arranged ? "Put it back" : "Finish")
+                        : root.playing
+                            ? (root.isLast ? "Finish" : player.phase === "yours" ? "Skip step" : "Next")
+                            : root.waiting
+                                ? (root.targetMissing ? "Continue" : "Skip step")
+                                : (root.isLast ? "Finish" : "Next")
+                    onClicked: root.playing && root.isLast ? player.finish() : Tutorials.next()
+                }
+            }
+        }
+    }
+
+    // After "Do it for me" was stopped: what already happened.
+    Rectangle {
+        visible: !root.running && player.report.length > 0
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 96
+        width: Math.min(420, parent.width - 28)
+        height: reportRow.implicitHeight + 24
+        radius: root.theme.radiusPanel
+        color: root.theme.surfaceBg
+        border.width: 1
+        border.color: root.theme.panelBorder
+
+        RowLayout {
+            id: reportRow
+
+            anchors.fill: parent
+            anchors.margins: 12
+            spacing: 10
+
+            Text {
+                Layout.fillWidth: true
+                text: player.report
+                color: root.theme.appText
+                font.family: root.theme.bodyFontFamily
+                font.pixelSize: root.theme.textCaptionSize
+                wrapMode: Text.Wrap
+            }
+
+            DockDialogButton {
+                theme: root.theme
+                text: "OK"
+                implicitWidth: 56
+                onClicked: player.report = ""
             }
         }
     }

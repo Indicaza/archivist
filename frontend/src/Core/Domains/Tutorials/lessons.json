@@ -68,7 +68,8 @@
           "id": "folder",
           "title": "Open a folder first",
           "body": "A terminal starts in one of your folders. On Home, choose Open a folder, or Set up a project in the sidebar. This step finishes by itself once a folder is open.",
-          "doneWhen": "folder-open"
+          "doneWhen": "folder-open",
+          "demo": { "action": "simulate", "narration": "Choosing a folder is always yours: Archivist never opens one for you." }
         },
         {
           "id": "workspace",
@@ -76,7 +77,8 @@
           "title": "Go to your workspace",
           "body": "Panels live in the workspace. Click Home to leave Home for your workspace.",
           "doneWhen": "workspace-active",
-          "fallback": "Open a project or a conversation from Home and the workspace appears."
+          "fallback": "Open a project or a conversation from Home and the workspace appears.",
+          "demo": { "action": "workspace", "narration": "Leaving Home for the workspace." }
         },
         {
           "id": "sidebar",
@@ -84,7 +86,8 @@
           "title": "Open the sidebar",
           "body": "Click the Workspace Navigator to open the sidebar with your libraries, files and chats.",
           "doneWhen": "sidebar-open",
-          "fallback": "The Workspace Navigator is the second button on the left edge of the window."
+          "fallback": "The Workspace Navigator is the second button on the left edge of the window.",
+          "demo": { "action": "panel", "argument": "navigation.navigator", "narration": "Opening the Workspace Navigator." }
         },
         {
           "id": "split",
@@ -92,7 +95,8 @@
           "title": "Split the panel",
           "body": "Click Split right in the panel's header. The panel divides and the new half starts empty.",
           "doneWhen": "panels-split",
-          "fallback": "Press Ctrl+\\ in a panel, or choose Split Right from the panel's menu."
+          "fallback": "Press Ctrl+\\ in a panel, or choose Split Right from the panel's menu.",
+          "demo": { "action": "split", "narration": "Splitting the panel. The new half on the right starts empty." }
         },
         {
           "id": "terminal",
@@ -100,7 +104,8 @@
           "title": "Start a terminal",
           "body": "In the new, empty half, click New terminal.",
           "doneWhen": "terminal-open",
-          "fallback": "An empty panel offers New terminal in its middle. Drag an existing terminal tab here instead if you have one."
+          "fallback": "An empty panel offers New terminal in its middle. Drag an existing terminal tab here instead if you have one.",
+          "demo": { "action": "terminal", "narration": "Starting a terminal in the new half. It opens idle and runs nothing." }
         },
         {
           "id": "done",

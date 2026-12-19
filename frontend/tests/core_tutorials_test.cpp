@@ -122,6 +122,80 @@ private slots:
             QStringLiteral("unknown capability nope")));
     }
 
+    // Demos are the only actions a lesson can take, and only known ones;
+    // a step on a credential control can never be done for the person.
+    void demosAreCheckedAndNeverTouchCredentials()
+    {
+        const auto step = [](const QString &target, const QString &demo) {
+            return QStringLiteral("{\"id\": \"a\", \"title\": \"A\", \"body\": \"B\"%1, \"demo\": %2}")
+                .arg(target.isEmpty() ? QString() : QStringLiteral(", \"target\": \"%1\"").arg(target), demo);
+        };
+        const Tutorials::Catalog good = Tutorials::parse(lessonJson(step({}, QStringLiteral("{\"action\": \"split\", \"narration\": \"Splitting.\"}"))));
+        QVERIFY2(good.errors.isEmpty(), qPrintable(good.errors.join(u'\n')));
+        QVERIFY(Tutorials::demonstrable(good.lessons.first()));
+        QCOMPARE(Tutorials::toVariant(good.lessons.first().steps.first()).value(QStringLiteral("demo")).toMap().value(QStringLiteral("action")).toString(),
+                 QStringLiteral("split"));
+
+        QVERIFY(anyErrorContains(Tutorials::parse(lessonJson(step({}, QStringLiteral("{\"action\": \"teleport\", \"narration\": \"Off.\"}")))).errors,
+                                 QStringLiteral("unknown demo action \"teleport\"")));
+        QVERIFY(anyErrorContains(Tutorials::parse(lessonJson(step({}, QStringLiteral("{\"action\": \"panel\", \"narration\": \"Opening.\"}")))).errors,
+                                 QStringLiteral("doesn't name it")));
+        QVERIFY(anyErrorContains(Tutorials::parse(lessonJson(step({}, QStringLiteral("{\"action\": \"split\"}")))).errors,
+                                 QStringLiteral("nothing to say")));
+        QVERIFY(anyErrorContains(
+            Tutorials::parse(lessonJson(step(QStringLiteral("settings.ai.keyField"), QStringLiteral("{\"action\": \"panel\", \"argument\": \"x\", \"narration\": \"Typing.\"}")))).errors,
+            QStringLiteral("credential control")));
+
+        // In the built-in lessons, no step that points at a credential
+        // control has anything but a description.
+        for (const Tutorials::Lesson &lesson : Tutorials::builtIn().lessons) {
+            for (const Tutorials::Step &item : lesson.steps) {
+                if (item.target.startsWith(QLatin1String("settings.ai."))) {
+                    QVERIFY2(item.demo.isEmpty() || item.demo.action == QLatin1String("simulate"), qPrintable(lesson.id + u'/' + item.id));
+                }
+            }
+        }
+        QVERIFY(Tutorials::demonstrable(*Tutorials::builtIn().lesson(QStringLiteral("sidebar-terminal"))));
+        QVERIFY(!Tutorials::demonstrable(*Tutorials::builtIn().lesson(QStringLiteral("connect-ai"))));
+    }
+
+    // Show me and Do it for me run only lessons that have demos; Guide is
+    // where every lesson ends up again.
+    void modesStartOnlyWhereTheyCanAndEndInGuide()
+    {
+        auto settings = freshSettings(QStringLiteral("modes"));
+        TutorialStore store(nullptr, settings.get());
+        QSignalSpy modes(&store, &TutorialStore::modeChanged);
+
+        QCOMPARE(store.mode(), QStringLiteral("guide"));
+        QVERIFY(!store.startIn(QStringLiteral("connect-ai"), QStringLiteral("demonstrate")));
+        QVERIFY(!store.startIn(QStringLiteral("connect-ai"), QStringLiteral("execute")));
+        QVERIFY(!store.startIn(QStringLiteral("sidebar-terminal"), QStringLiteral("teleport")));
+        QVERIFY(!store.active());
+        QVERIFY(!store.setMode(QStringLiteral("demonstrate")));
+
+        QVERIFY(store.startIn(QStringLiteral("sidebar-terminal"), QStringLiteral("demonstrate")));
+        QCOMPARE(store.mode(), QStringLiteral("demonstrate"));
+        store.next();
+        QVERIFY(store.setMode(QStringLiteral("execute")));
+        QCOMPARE(store.mode(), QStringLiteral("execute"));
+        QCOMPARE(store.stepIndex(), 1);
+
+        // Ending in any way returns to Guide; so does starting another lesson.
+        store.pause();
+        QCOMPARE(store.mode(), QStringLiteral("guide"));
+        QVERIFY(store.resume());
+        QCOMPARE(store.mode(), QStringLiteral("guide"));
+        QCOMPARE(store.stepIndex(), 1);
+        QVERIFY(store.startIn(QStringLiteral("sidebar-terminal"), QStringLiteral("demonstrate")));
+        QVERIFY(store.start(QStringLiteral("connect-ai")));
+        QCOMPARE(store.mode(), QStringLiteral("guide"));
+        QVERIFY(!store.setMode(QStringLiteral("demonstrate")));
+        store.exit();
+        QCOMPARE(store.mode(), QStringLiteral("guide"));
+        QVERIFY(modes.count() >= 4);
+    }
+
     void searchFindsLessonsByWhatPeopleSay()
     {
         const Tutorials::Catalog &catalog = Tutorials::builtIn();
