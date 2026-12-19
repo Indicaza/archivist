@@ -31,6 +31,7 @@
 #include "App/Domains/Files/document_preview_service.h"
 #include "App/Domains/Library/library_store.h"
 #include "App/Domains/Home/home_store.h"
+#include "App/Domains/Onboarding/onboarding_store.h"
 #include "App/Domains/Shell/shell_store.h"
 #include "App/Domains/Worktree/worktree_store.h"
 #include "App/Domains/Documents/document_store.h"
@@ -304,6 +305,7 @@ int main(int argc, char *argv[])
     // Home or the workspace, the rail, recent items and the Home draft.
     ShellStore shellStore;
     HomeStore homeStore;
+    OnboardingStore onboardingStore;
     documentStore.setSaver([&libraryStore](const QString &libraryId, const QString &fileId, const QString &text, const QString &expectedModifiedAt) {
         libraryStore.saveDocumentContent(libraryId, fileId, text, expectedModifiedAt);
     });
@@ -405,6 +407,7 @@ int main(int argc, char *argv[])
     registerQmlService(&dockingStore);
     registerQmlService(&shellStore);
     registerQmlService(&homeStore);
+    registerQmlService(&onboardingStore);
 
     const QString qmlSourceDir = qEnvironmentVariable("ARCHIVIST_QML_SOURCE_DIR");
     std::unique_ptr<SourceQmlInterceptor> sourceInterceptor;

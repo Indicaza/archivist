@@ -159,6 +159,25 @@ AppDialog {
                     }
                 }
 
+                // Setup again: the welcome flow on Home.
+                DialogSection {
+                    Layout.leftMargin: 20
+                    Layout.rightMargin: 20
+                    visible: root.section === "appearance"
+                    theme: root.theme
+                    title: "Welcome and starting view"
+                    description: "Run setup again to pick a different starting view or connect AI. Your projects and layouts are kept."
+
+                    DockDialogButton {
+                        theme: root.theme
+                        text: "Run setup again"
+                        onClicked: {
+                            root.close()
+                            Onboarding.restart()
+                        }
+                    }
+                }
+
                 // AI Providers.
                 AIConnectionPanel {
                     id: aiPanel

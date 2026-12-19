@@ -11,6 +11,7 @@
 #include "App/Domains/Files/document_preview_service.h"
 #include "App/Domains/Files/markdown_document_bridge.h"
 #include "App/Domains/Home/home_store.h"
+#include "App/Domains/Onboarding/onboarding_store.h"
 #include "App/Domains/Library/library_store.h"
 #include "App/Domains/Shell/shell_store.h"
 #include "App/Domains/Workspace/workspace_store.h"
@@ -192,6 +193,7 @@ const QList<QmlService> &all()
             singleton<LiveRecorder>("LiveRecorder"),
             singleton<MarkdownDocumentBridge>("MarkdownDocumentBridge"),
             singleton<MessageBlockParser>("MessageBlocks"),
+            singleton<OnboardingStore>("Onboarding"),
             singleton<RuntimeTraceStore>("RuntimeTrace"),
             singleton<Retrieval::SemanticIndexService>("SemanticIndex"),
             singleton<ShellStore>("Shell"),

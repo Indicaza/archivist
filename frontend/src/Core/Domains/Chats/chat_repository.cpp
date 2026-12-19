@@ -310,22 +310,30 @@ QVariantMap requireActiveChat(CoreDatabase &database, const QString &chatId)
 QVariantMap createChat(CoreDatabase &database, const QVariantMap &input)
 {
     const QString invalid = QStringLiteral("Invalid Chat data.");
-    const QString libraryId = input.value(QStringLiteral("libraryId")).toString();
+    const QVariant libraryValue = input.value(QStringLiteral("libraryId"));
+    // No library (absent or null): a conversation that isn't about any
+    // folder, the way a new person starts before adding one. It has no
+    // retrieval and no file tools until a folder is attached.
+    const bool folderless = isNullish(libraryValue);
+    const QString libraryId = folderless ? QString() : libraryValue.toString();
 
-    if (input.value(QStringLiteral("libraryId")).typeId() != QMetaType::QString || !isUuid(libraryId)) {
+    if (!folderless && (libraryValue.typeId() != QMetaType::QString || !isUuid(libraryId))) {
         throw CoreError(invalid);
     }
 
     const QString title = optionalTitle(input, invalid).value_or(QStringLiteral("New Chat"));
     const QString agentId = optionalUuid(input, QStringLiteral("agentId"), invalid).value_or(defaultAgentId());
-    const auto library = LibraryRepository::libraryById(database, libraryId);
 
-    if (!library) {
-        throw CoreError(QStringLiteral("Library not found."));
-    }
+    if (!folderless) {
+        const auto library = LibraryRepository::libraryById(database, libraryId);
 
-    if (!isNullish(library->value(QStringLiteral("archivedAt")))) {
-        throw CoreError(QStringLiteral("Chats cannot be created in an archived Library."));
+        if (!library) {
+            throw CoreError(QStringLiteral("Library not found."));
+        }
+
+        if (!isNullish(library->value(QStringLiteral("archivedAt")))) {
+            throw CoreError(QStringLiteral("Chats cannot be created in an archived Library."));
+        }
     }
 
     requireActiveAgent(database, agentId);
@@ -334,7 +342,7 @@ QVariantMap createChat(CoreDatabase &database, const QVariantMap &input)
     database
         .prepare(QStringLiteral("INSERT INTO chats (id, library_id, title, type, agent_id) VALUES (?, ?, ?, 'standard', ?)"))
         .bind(1, chatId)
-        .bind(2, libraryId)
+        .bind(2, folderless ? QVariant() : QVariant(libraryId))
         .bind(3, title)
         .bind(4, agentId)
         .run();

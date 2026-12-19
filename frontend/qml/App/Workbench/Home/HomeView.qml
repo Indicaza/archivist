@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Archivist.Services 1.0
 import "../../Icons"
+import "Welcome"
 
 // Home: the personal layer above every project. A conversation up front;
 // under it, the modules the person chose (Resume work, Pinned, Activity,
@@ -44,6 +45,16 @@ Rectangle {
     property string diveCollectionId: ""
 
     readonly property bool firstRun: (CollectionStore.collections || []).length === 0
+    // An AI provider is set up: an OpenAI key from any source, or a local
+    // model server that answered.
+    readonly property bool aiReady: {
+        AISettings.modelRevision
+        return AISettings.openAIKeyConfigured || AISettings.health("local").status === "connected"
+    }
+    // The welcome flow is open: on a first run until it's finished or
+    // skipped, or when asked for (setup again, Connect AI).
+    property bool setupOpen: false
+    readonly property bool welcomeShown: setupOpen || (firstRun && !Onboarding.finished)
     readonly property bool hasProject: String(CollectionStore.selectedCollectionId || "").length > 0
     readonly property string projectName: projectLabel(CollectionStore.selectedCollection)
     readonly property var scopedLibraries: computeScopedLibraries()
@@ -78,14 +89,13 @@ Rectangle {
         return agents.length > 0 ? String(agents[0].id) : ""
     }
     readonly property bool projectHasChats: chatsForProject(String(CollectionStore.selectedCollectionId || ""), 1).length > 0
+    // Without a project a conversation starts with no folder, so only an
+    // open project that has no folder yet, or no AI, holds sending back.
     readonly property string blockedReason: {
-        if (firstRun) {
-            return "Set up a project to start a conversation"
+        if (!aiReady) {
+            return "Connect AI to send. What you type stays here."
         }
-        if (!hasProject) {
-            return "Pick a project to start a conversation"
-        }
-        if (scopedLibraries.length === 0) {
+        if (hasProject && scopedLibraries.length === 0) {
             return "Add a folder to " + projectName + " to start a conversation"
         }
         if (ChatStore.responding) {
@@ -109,6 +119,17 @@ Rectangle {
 
     function focusComposer() {
         composer.focusInput()
+    }
+
+    // Help or Settings asked for setup again.
+    Connections {
+        target: Onboarding
+
+        function onSetupRequested() {
+            welcome.step = "start"
+            root.setupOpen = true
+            Shell.goHome()
+        }
     }
 
     function projectLabel(collection) {
@@ -589,7 +610,7 @@ Rectangle {
                             Layout.topMargin: 10
                             visible: text.length > 0
                             text: root.firstRun
-                                ? "A librarian for your own files. Point it at a few folders, then ask, draft and build with them."
+                                ? "A librarian for your own files. Start a conversation, or point it at a few folders and ask, draft and build with them."
                                 : !root.projectHasChats && root.hasProject
                                     ? "Start the first conversation in " + root.projectName + ". Answers come with the sources they used."
                                     : ""
@@ -674,6 +695,21 @@ Rectangle {
                             }
                         }
 
+                        // No AI yet: one step that keeps the draft.
+                        HomeChip {
+                            Layout.alignment: Qt.AlignHCenter
+                            Layout.topMargin: 16
+                            visible: !root.aiReady && !root.welcomeShown
+                            theme: root.theme
+                            iconName: "plugin"
+                            label: "Connect AI"
+                            selected: true
+                            onClicked: {
+                                welcome.openConnect()
+                                root.setupOpen = true
+                            }
+                        }
+
                         // A project with no folders: one clear next step.
                         HomeChip {
                             Layout.alignment: Qt.AlignHCenter
@@ -687,12 +723,82 @@ Rectangle {
                         }
                     }
 
-                    // ---- first run: how Archivist works -----------------------
+                    // ---- welcome and setup ------------------------------------
+
+                    WelcomeFlow {
+                        id: welcome
+
+                        Layout.fillWidth: true
+                        Layout.topMargin: 40
+                        visible: root.welcomeShown
+                        theme: root.theme
+                        projectOpen: root.hasProject
+                        aiReady: root.aiReady
+                        onAddFolderRequested: {
+                            root.setupOpen = false
+                            root.addFolderRequested()
+                        }
+                        onComposerRequested: {
+                            root.setupOpen = false
+                            root.focusComposer()
+                        }
+                        onClosed: root.setupOpen = false
+                    }
+
+                    // Someone who already works here: setup is offered, never
+                    // forced, and nothing changes unless they open it.
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.topMargin: 32
+                        visible: !root.firstRun && !Onboarding.finished && !root.welcomeShown
+                        implicitHeight: bannerRow.implicitHeight + 24
+                        radius: root.theme.homeCardRadius
+                        color: "transparent"
+                        border.width: 1
+                        border.color: root.theme.homeCardBorder
+
+                        RowLayout {
+                            id: bannerRow
+
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.leftMargin: 16
+                            anchors.rightMargin: 12
+                            spacing: 10
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: "New: set Archivist up for how you work, connect AI, or pick a starting view. Your layouts and projects stay as they are."
+                                color: root.theme.mutedText
+                                font.pixelSize: root.theme.textCaptionSize + 1
+                                wrapMode: Text.Wrap
+                            }
+
+                            HomeChip {
+                                theme: root.theme
+                                label: "Set up"
+                                selected: true
+                                onClicked: {
+                                    welcome.step = "start"
+                                    root.setupOpen = true
+                                }
+                            }
+
+                            HomeChip {
+                                theme: root.theme
+                                label: "Not now"
+                                onClicked: Onboarding.dismiss()
+                            }
+                        }
+                    }
+
+                    // ---- first run after setup: how Archivist works ---------
 
                     HomeFirstRun {
                         Layout.fillWidth: true
                         Layout.topMargin: 48
-                        visible: root.firstRun
+                        visible: root.firstRun && !root.welcomeShown
                         theme: root.theme
                         onSetupProjectRequested: root.setupProjectRequested()
                     }

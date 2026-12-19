@@ -1662,9 +1662,9 @@ void ChatStore::createChatWithMessage(
     const QString &firstMessage
 )
 {
+    // An empty libraryId starts a conversation with no folder.
     if (
-        libraryId.isEmpty()
-        || m_mutating
+        m_mutating
         || m_mutatingAttachment
         || m_responding
         || m_assigningAgent
@@ -1682,7 +1682,11 @@ void ChatStore::createChatWithMessage(
     clearError();
     setMutating(true);
 
-    QVariantMap input{{QStringLiteral("libraryId"), libraryId}};
+    QVariantMap input;
+
+    if (!libraryId.isEmpty()) {
+        input.insert(QStringLiteral("libraryId"), libraryId);
+    }
 
     if (!agentId.isEmpty()) {
         input.insert(QStringLiteral("agentId"), agentId);
