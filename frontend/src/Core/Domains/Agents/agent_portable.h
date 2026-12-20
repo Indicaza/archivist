@@ -28,4 +28,11 @@ inline constexpr int formatVersion = 1;
 // Creates a new Agent from an exported document. Refuses another format or
 // a newer formatVersion with a reason; never overwrites an existing Agent.
 QVariantMap importAgent(CoreDatabase &database, const QVariantMap &document, const QString &modelCachePath = {});
+
+// Files (.archivist-agent.json). writeFile replaces the file only once the
+// whole document is written. readFile refuses a file over maximumFileBytes
+// or one that isn't a JSON object, with a reason a person can act on.
+inline constexpr qint64 maximumFileBytes = 1024 * 1024;
+void writeFile(const QVariantMap &document, const QString &path);
+[[nodiscard]] QVariantMap readFile(const QString &path);
 }

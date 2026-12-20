@@ -12,17 +12,20 @@ namespace
 struct Permission
 {
     QString id;
+    QString title;
     QString summary;
 };
 
 const QList<Permission> &permissions()
 {
     static const QList<Permission> list{
-        {AgentPolicy::libraryRead, QStringLiteral("Read files in the task's Library.")},
-        {AgentPolicy::libraryProposeEdits, QStringLiteral("Propose file edits for a person to approve.")},
-        {AgentPolicy::workspaceArrange, QStringLiteral("Arrange panels and layouts.")},
-        {AgentPolicy::tasksDelegate, QStringLiteral("Assign parts of its task to other Agents.")},
-        {AgentPolicy::modelsPaid, QStringLiteral("Send requests to a provider that bills for them.")},
+        {AgentPolicy::libraryRead, QStringLiteral("Read the Library"), QStringLiteral("Read files in the task's Library.")},
+        {AgentPolicy::libraryProposeEdits, QStringLiteral("Propose edits"), QStringLiteral("Propose file edits for a person to approve.")},
+        {AgentPolicy::workspaceArrange, QStringLiteral("Arrange the workspace"), QStringLiteral("Arrange panels and layouts.")},
+        {AgentPolicy::tasksDelegate,
+         QStringLiteral("Assign tasks"),
+         QStringLiteral("Assign tasks to other Agents, from a conversation or from its own task.")},
+        {AgentPolicy::modelsPaid, QStringLiteral("Use paid models"), QStringLiteral("Send requests to a provider that bills for them.")},
     };
     return list;
 }
@@ -128,6 +131,7 @@ QVariantList permissionCatalog()
     for (const Permission &permission : permissions()) {
         catalog.append(QVariantMap{
             {QStringLiteral("id"), permission.id},
+            {QStringLiteral("title"), permission.title},
             {QStringLiteral("summary"), permission.summary},
         });
     }

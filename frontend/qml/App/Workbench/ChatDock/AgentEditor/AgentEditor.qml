@@ -1,8 +1,10 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs
 import QtQuick.Layouts
 import Archivist.Services 1.0
 import "../../../Settings/AIProviders"
+import "../../../Tutorials"
 
 Popup {
     id: editorRoot
@@ -16,6 +18,8 @@ Popup {
     property bool originalAssembly: false
     property bool confirmingArchive: false
     property bool confirmingDelete: false
+    // A short note in the footer (an export's file), cleared on the next open.
+    property string noticeMessage: ""
 
     readonly property bool archived: editing
         && Boolean(editingAgent && editingAgent.archivedAt)
@@ -402,6 +406,7 @@ Popup {
     function resetConfirmations() {
         confirmingArchive = false
         confirmingDelete = false
+        noticeMessage = ""
     }
 
     function resetFields() {
@@ -435,6 +440,7 @@ Popup {
         resetFields()
         loadGeneration(null)
         loadContext()
+        policySection.load(null)
         nameField.text = "New Agent"
         open()
         Qt.callLater(function() {
@@ -480,6 +486,8 @@ Popup {
         systemInstructionsField.text = stringValue(editingAgent.systemInstructions)
         loadGeneration(editingAgent.generation)
         loadContext()
+        policySection.load(editingAgent.policy)
+        AgentStore.loadVersions(String(editingAgent.id || ""))
 
         open()
     }
@@ -582,6 +590,8 @@ Popup {
             input.context = contextPayload()
         }
 
+        input.policy = policySection.payload()
+
         return input
     }
 
@@ -612,7 +622,8 @@ Popup {
                 citationRequirements: nullableText(citationField.text),
                 followUpBehavior: nullableText(followUpField.text)
             },
-            systemInstructions: nullableText(systemInstructionsField.text)
+            systemInstructions: nullableText(systemInstructionsField.text),
+            policy: policySection.payload()
         }
 
         if (generationProvider !== originalProvider || generationModel !== originalModel) {
@@ -642,6 +653,18 @@ Popup {
         }
 
         AgentStore.createAgent(createPayload())
+    }
+
+    function exportCurrent() {
+        if (!editing || AgentStore.mutating) {
+            return
+        }
+
+        resetConfirmations()
+        var suggested = AgentStore.suggestedExportFile(String(editingAgent.name || ""))
+        exportDialog.currentFolder = suggested.folder
+        exportDialog.currentFile = suggested.file
+        exportDialog.open()
     }
 
     function duplicateCurrent() {
@@ -710,6 +733,18 @@ Popup {
         function onAgentCreated(agent) {
             if (editorRoot.visible && !editorRoot.editing) {
                 editorRoot.close()
+            }
+        }
+
+        function onAgentExported(agentId, path) {
+            if (editorRoot.visible && String(agentId) === String(editorRoot.editingAgent.id)) {
+                editorRoot.noticeMessage = "Exported to " + path
+            }
+        }
+
+        function onAgentImported(agent) {
+            if (editorRoot.visible && !editorRoot.editing) {
+                editorRoot.openForEdit(agent)
             }
         }
 
@@ -815,6 +850,76 @@ Popup {
                 anchors.rightMargin: 8
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 6
+
+                Button {
+                    width: 72
+                    height: 30
+                    visible: !editorRoot.editing
+                    text: "Import…"
+                    enabled: !AgentStore.mutating
+                    hoverEnabled: true
+                    onClicked: importDialog.open()
+
+                    TutorialTarget { targetId: "agentEditor.import" }
+
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 600
+                    ToolTip.text: "Create an Agent from an exported file"
+
+                    contentItem: Text {
+                        text: parent.text
+                        color: parent.enabled
+                            ? editorRoot.theme.appText
+                            : editorRoot.theme.mutedText
+                        font.pixelSize: editorRoot.theme.textCaptionSize
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+
+                    background: Rectangle {
+                        color: parent.hovered
+                            ? editorRoot.theme.hoverBg
+                            : editorRoot.theme.controlSurfaceBg
+                        border.width: 1
+                        border.color: editorRoot.theme.quietBorder
+                        radius: 4
+                    }
+                }
+
+                Button {
+                    width: 72
+                    height: 30
+                    visible: editorRoot.editing
+                    text: "Export…"
+                    enabled: !AgentStore.mutating
+                    hoverEnabled: true
+                    onClicked: editorRoot.exportCurrent()
+
+                    TutorialTarget { targetId: "agentEditor.export" }
+
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 600
+                    ToolTip.text: "Save this Agent's definition to a file (no chats, keys or paths)"
+
+                    contentItem: Text {
+                        text: parent.text
+                        color: parent.enabled
+                            ? editorRoot.theme.appText
+                            : editorRoot.theme.mutedText
+                        font.pixelSize: editorRoot.theme.textCaptionSize
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+
+                    background: Rectangle {
+                        color: parent.hovered
+                            ? editorRoot.theme.hoverBg
+                            : editorRoot.theme.controlSurfaceBg
+                        border.width: 1
+                        border.color: editorRoot.theme.quietBorder
+                        radius: 4
+                    }
+                }
 
                 Button {
                     width: 72
@@ -1563,6 +1668,20 @@ Popup {
                     }
                 }
 
+                AgentPolicySection {
+                    id: policySection
+
+                    theme: editorRoot.theme
+                    formEnabled: editorRoot.formEnabled
+                    paidProvider: !editorRoot.isLocalProvider
+                }
+
+                AgentVersionsSection {
+                    visible: editorRoot.editing
+                    theme: editorRoot.theme
+                    agentId: editorRoot.editing ? String(editorRoot.editingAgent.id || "") : ""
+                }
+
                 Item {
                     Layout.preferredHeight: 4
                 }
@@ -1587,9 +1706,9 @@ Popup {
                 anchors.leftMargin: 16
                 anchors.verticalCenter: parent.verticalCenter
                 width: parent.width - 240
-                visible: AgentStore.errorMessage.length > 0
-                text: AgentStore.errorMessage
-                color: editorRoot.theme.danger
+                visible: AgentStore.errorMessage.length > 0 || editorRoot.noticeMessage.length > 0
+                text: AgentStore.errorMessage.length > 0 ? AgentStore.errorMessage : editorRoot.noticeMessage
+                color: AgentStore.errorMessage.length > 0 ? editorRoot.theme.danger : editorRoot.theme.mutedText
                 font.pixelSize: editorRoot.theme.textCaptionSize
                 elide: Text.ElideRight
             }
@@ -1666,5 +1785,24 @@ Popup {
                 }
             }
         }
+    }
+
+    FileDialog {
+        id: exportDialog
+
+        title: "Export Agent"
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "json"
+        nameFilters: ["Archivist Agents (*.archivist-agent.json *.json)", "All files (*)"]
+        onAccepted: AgentStore.exportAgent(String(editorRoot.editingAgent.id), String(selectedFile))
+    }
+
+    FileDialog {
+        id: importDialog
+
+        title: "Import Agent"
+        fileMode: FileDialog.OpenFile
+        nameFilters: ["Archivist Agents (*.archivist-agent.json *.json)", "All files (*)"]
+        onAccepted: AgentStore.importAgent(String(selectedFile))
     }
 }

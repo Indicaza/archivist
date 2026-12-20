@@ -259,6 +259,59 @@
           "sideEffects": "Opens a dialog."
         }
       ]
+    },
+    {
+      "id": "agents.builder",
+      "title": "Agents",
+      "summary": "Design an Agent, decide what it may do on a task, see its versions, and move it between machines as a file.",
+      "owner": "Agents",
+      "keywords": ["agent", "permissions", "budget", "delegate", "assign tasks", "version", "export", "import"],
+      "actions": [
+        {
+          "id": "agents.policy.edit",
+          "title": "Set what an Agent may do",
+          "summary": "Choose its permissions (including assigning tasks to other Agents), a spending cap per task and how many attempts a task gets.",
+          "instruction": "Open the Agent from the chat roster, change Permissions and budget, then click Save Agent.",
+          "target": "agentEditor.policy",
+          "fallback": "In the chat roster, click an Agent to open its editor; Permissions and budget is near the end.",
+          "permission": "person",
+          "reversibility": "persistent",
+          "sideEffects": "Changes what the Agent's new tasks may do and records a new version. Tasks already assigned keep the version they started with."
+        },
+        {
+          "id": "agents.versions.view",
+          "title": "See an Agent's versions",
+          "summary": "Each save that changes the Agent is a version; the list says what changed and when.",
+          "instruction": "Open the Agent from the chat roster and scroll to Versions.",
+          "target": "agentEditor.versions",
+          "fallback": "Versions is the last section of the Agent editor.",
+          "permission": "person",
+          "reversibility": "undoable",
+          "sideEffects": "None. It only shows the history."
+        },
+        {
+          "id": "agents.export",
+          "title": "Export an Agent",
+          "summary": "Save the Agent's definition to a file to share or keep. Chats, keys and paths are never included.",
+          "instruction": "Open the Agent, click Export… and choose where to save it.",
+          "target": "agentEditor.export",
+          "fallback": "Export… is at the top of the Agent editor.",
+          "permission": "person",
+          "reversibility": "persistent",
+          "sideEffects": "Writes one file where the person chooses."
+        },
+        {
+          "id": "agents.import",
+          "title": "Import an Agent",
+          "summary": "Create a new Agent from an exported file. It never replaces an existing Agent.",
+          "instruction": "Click Create a new Agent in the chat roster, then Import… and choose the file.",
+          "target": "agentEditor.import",
+          "fallback": "Import… is at the top of the Create Agent editor.",
+          "permission": "person",
+          "reversibility": "persistent",
+          "sideEffects": "Creates a new Agent from the file."
+        }
+      ]
     }
   ]
 }

@@ -4,6 +4,9 @@
 #include "Core/core_error.h"
 
 #include <QCryptographicHash>
+#include <QFile>
+#include <QFileInfo>
+#include <QSaveFile>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QStringList>
@@ -89,5 +92,35 @@ QVariantMap importAgent(CoreDatabase &database, const QVariantMap &document, con
 
     // Only the portable keys, and createAgent validates each of them.
     return AgentRepository::createAgent(database, definition(body.toMap()), modelCachePath);
+}
+
+void writeFile(const QVariantMap &document, const QString &path)
+{
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) {
+        throw CoreError(QStringLiteral("Couldn't write %1: %2").arg(QFileInfo(path).fileName(), file.errorString()));
+    }
+    file.write(QJsonDocument(QJsonObject::fromVariantMap(document)).toJson(QJsonDocument::Indented));
+    if (!file.commit()) {
+        throw CoreError(QStringLiteral("Couldn't write %1: %2").arg(QFileInfo(path).fileName(), file.errorString()));
+    }
+}
+
+QVariantMap readFile(const QString &path)
+{
+    QFile file(path);
+    const QString name = QFileInfo(path).fileName();
+    if (!file.open(QIODevice::ReadOnly)) {
+        throw CoreError(QStringLiteral("Couldn't open %1: %2").arg(name, file.errorString()));
+    }
+    if (file.size() > maximumFileBytes) {
+        throw CoreError(QStringLiteral("%1 is too large to be an exported Agent.").arg(name));
+    }
+    QJsonParseError error;
+    const QJsonDocument document = QJsonDocument::fromJson(file.readAll(), &error);
+    if (error.error != QJsonParseError::NoError || !document.isObject()) {
+        throw CoreError(QStringLiteral("%1 isn't an exported Agent (not a JSON object).").arg(name));
+    }
+    return document.object().toVariantMap();
 }
 }
