@@ -140,6 +140,7 @@ QString input(const QVariantMap &task)
     addList(lines, QStringLiteral("## Acceptance criteria"), assignment.value(QStringLiteral("acceptanceCriteria")));
 
     const QVariantMap checkpoint = task.value(QStringLiteral("checkpoint")).toMap();
+    addList(lines, QStringLiteral("## Answers to your questions"), checkpoint.value(QStringLiteral("answers")));
     addList(lines, QStringLiteral("## Review feedback on your previous result"), checkpoint.value(QStringLiteral("reviewFeedback")));
     addText(
         lines,

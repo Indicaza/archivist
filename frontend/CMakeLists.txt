@@ -65,6 +65,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Orchestration/task_runner.h
     src/Core/Domains/Orchestration/task_service.cpp
     src/Core/Domains/Orchestration/task_service.h
+    src/Core/Domains/Orchestration/task_tools.cpp
+    src/Core/Domains/Orchestration/task_tools.h
     src/Core/Domains/Context/budget_ledger.cpp
     src/Core/Domains/Context/budget_ledger.h
     src/Core/Domains/Context/context_assembler.cpp
@@ -845,6 +847,11 @@ if(ARCHIVIST_BUILD_TESTS)
     target_link_libraries(core-task-runner-test PRIVATE archivist-core Qt6::Test)
     set_target_properties(core-task-runner-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-task-runner-test COMMAND core-task-runner-test)
+
+    qt_add_executable(core-task-tools-test tests/core_task_tools_test.cpp)
+    target_link_libraries(core-task-tools-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-task-tools-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-task-tools-test COMMAND core-task-tools-test)
 
     qt_add_executable(core-libraries-test tests/core_libraries_test.cpp)
     target_link_libraries(core-libraries-test PRIVATE archivist-core Qt6::Test)

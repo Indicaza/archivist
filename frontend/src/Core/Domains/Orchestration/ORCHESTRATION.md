@@ -49,7 +49,8 @@ Code:
 | `Orchestration/task_model.{h,cpp}` | One model request; `ProviderTaskModel` streams it through `AIProvider` |
 | `Orchestration/task_runner.{h,cpp}` | Claims queued tasks up to a concurrency limit, reserves each request's ceiling, settles from reported usage, submits or retries, and aborts a request the moment its task stops running |
 | `Orchestration/task_service.{h,cpp}` | The runner on its own `ArchivistTasks` thread; `main.cpp` starts it after the AI runtime, and starting recovers interrupted tasks |
-| `tests/core_orchestration_test.cpp`, `tests/core_task_runner_test.cpp` | Every guard below, and the runner against a scripted model and a fake OpenAI server |
+| `Orchestration/task_tools.{h,cpp}` | The `tasks_*` AI tools a Chat uses to assign and steer tasks; registered with the AI tool catalog from `main.cpp` |
+| `tests/core_orchestration_test.cpp`, `tests/core_task_runner_test.cpp`, `tests/core_task_tools_test.cpp` | Every guard below, and the runner against a scripted model and a fake OpenAI server |
 
 ### Rules the runtime enforces
 
@@ -98,6 +99,35 @@ quit       running tasks stay running in the database; the next start recovers t
 
 Spending precision: provider costs are estimates until a provider reports them, and an in-flight request can overshoot its reservation. The ledger keeps both numbers and never claims more precision than it has. A parent holds a child's whole cap while the child runs, so an overshoot is bounded by one request beyond the child's cap.
 
+### Assigning from a Chat (1c)
+
+A Chat's Agent that holds `tasks.delegate` is offered four tools. Without it they are never offered, and each tool checks again: the assigning Agent is read from the run (`ai_runs.agent_id`), never from the model's input.
+
+```text
+tasks_assign   a root task for another Agent, from a self-contained assignment (the assignee never sees the
+               conversation). Its permissions are capped by the assigning Agent's, as if that Agent were its
+               parent. A budget in cents becomes the cap; a paid assignee still needs one. The same call twice in
+               one run is one task (idempotency key from the run and the input)
+tasks_list     this Chat's tasks and their sub-tasks, plus the Agents that can take one
+tasks_get      one task: assignment, result, sub-tasks, its question, recent events
+tasks_steer    pause, resume, cancel, answer, accept, request_changes
+```
+
+Rules:
+
+```text
+a Chat sees and steers only the tasks assigned from it (by the root task's originChatId)
+approvalRequired with tasks.delegate (or models.paid, for an assignee that may spend) holds a new task in
+  waiting_input (approval_required) until a person approves it; answering never releases it, in the tool or in Core
+budget, price and approval holds are a person's: the tool refuses to answer them
+cancel and accept need a turn the person sent; an automated run can only pause, resume, answer or ask for changes
+an answer is kept in the checkpoint with its question, and the next attempt's prompt quotes both
+dependencies between Chat-assigned tasks wait for Phase 2: a dependency must be in the same tree, and each
+  assignment from a Chat is its own root
+```
+
+Until the Agent editor shows policies (1d), `tasks.delegate` is granted by editing an Agent's stored policy.
+
 ## Phased plan
 
 Each phase ends with a thin vertical slice a person can try in the app, and each item is its own PR that builds and passes on its own.
@@ -108,8 +138,8 @@ Each phase ends with a thin vertical slice a person can try in the app, and each
 | --- | --- | --- |
 | 1a (this change) | Schema 26, policies, versions, portability, contracts, lifecycle and guards | `core-orchestration-test` covers every rule above; `core-agents-test` and `core-database-test` still pass |
 | 1b (done) | Task runner: an `AgentTaskRuntime` on the AI thread that claims queued tasks, runs the pinned Agent through the existing tool loop with assignment-scoped context (not the Chat transcript), reserves and settles money per round, checkpoints, and maps results through Result v1. Chat runs stay as they are | A task created from code runs on a local model, survives closing its Chat, can be cancelled mid-round, and a killed app recovers it |
-| 1c | AI and capability surface: `tasks_*` tools (create, inspect, redirect, pause, resume, cancel, accept) through the tool executor with `tasks.delegate` and approval rules, plus `agents.*` and `tasks.*` capabilities in the registry | Archivist can assign work from a conversation and every action shows in `help_capabilities`; nothing bypasses `agent_tasks` |
-| 1d | Agent builder: policy, permissions, budget and version history in the Agent editor; conversational drafting ("create a pragmatic senior engineer...") produces a proposed definition the person edits and saves; export/import in the UI | Three specialised Agents created conversationally, edited by hand, exported and re-imported |
+| 1c (done) | AI surface: `tasks_*` tools (assign, list, inspect, pause, resume, cancel, answer, accept, request changes) through the tool executor with `tasks.delegate` and approval rules. The `agents.*` and `tasks.*` registry capabilities move to 1d, because a capability must point at a real control | Archivist can assign work from a conversation; nothing bypasses `agent_tasks` |
+| 1d | Agent builder: policy, permissions, budget and version history in the Agent editor, with `agents.*` and `tasks.*` capabilities registered against those controls; conversational drafting ("create a pragmatic senior engineer...") produces a proposed definition the person edits and saves; export/import in the UI | Three specialised Agents created conversationally, edited by hand, exported and re-imported |
 | 1e | Playground: run an Agent on a sample assignment against a disposable worktree or scratch Library with edits proposal-only and a small cap | A test run can't change real files or spend past its cap, and its transcript and result are inspectable |
 
 ### Phase 2: swarms with enforced relationships
@@ -153,4 +183,4 @@ Each phase ends with a thin vertical slice a person can try in the app, and each
 
 ## Testing
 
-`core-orchestration-test` covers policies, versions, portability, contracts, lifecycle, delegation, permissions, money, retries, recovery, dependencies, pause/resume/cancel and events. Run it with `npm run test:native -- -R core-orchestration`.
+`core-orchestration-test` covers policies, versions, portability, contracts, lifecycle, delegation, permissions, money, retries, recovery, dependencies, pause/resume/cancel and events. Run it with `npm run test:native -- -R core-orchestration`. `core-task-runner-test` covers the runner and `core-task-tools-test` the Chat tools.

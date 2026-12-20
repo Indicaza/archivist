@@ -11,6 +11,8 @@
 #include "Core/Domains/Models/model_catalog_cache.h"
 #include "Core/Domains/Observatory/live_events.h"
 #include "Core/Domains/Observatory/live_session.h"
+#include "Core/Domains/Orchestration/agent_tasks.h"
+#include "Core/Domains/Orchestration/task_tools.h"
 #include "Core/Domains/Retrieval/embedding_index.h"
 #include "Core/Domains/Tutorials/tutorial_catalog.h"
 #include "Core/Domains/Workspace/workspace_gateway.h"
@@ -328,6 +330,8 @@ private slots:
         // test_profile_guard.cpp: never the person's Keychain or shell key.
         QCOMPARE(SecretStore::locationName(), QStringLiteral("test profile settings"));
         QVERIFY(qEnvironmentVariableIsEmpty("OPENAI_API_KEY"));
+        // As main.cpp does: offered only to an Agent holding tasks.delegate.
+        TaskTools::registerTaskTools();
     }
 
     void init()
@@ -385,6 +389,64 @@ private slots:
         }
         QCOMPARE(turn.toolExecutions, 1);
         QCOMPARE(turn.reply, answer);
+    }
+
+    // An Agent a person allowed to delegate is offered the task tools and
+    // can assign a task from the conversation; the task outlives the run.
+    // Without tasks.delegate the tools are never offered.
+    void delegatingAgentAssignsATaskFromChat()
+    {
+        QString workerId;
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            const QString cachePath = ModelCatalogCache::cachePathForDatabase(m_databasePath);
+            ModelCatalogCache::applyDiscovery(cachePath, QStringLiteral("local"), {QVariantMap{{QStringLiteral("modelId"), QStringLiteral("llama3.2")}}});
+            workerId = AgentRepository::createAgent(
+                           database,
+                           {{QStringLiteral("name"), QStringLiteral("Researcher")},
+                            {QStringLiteral("generation"), QVariantMap{{QStringLiteral("provider"), QStringLiteral("local")}, {QStringLiteral("model"), QStringLiteral("llama3.2")}}},
+                            {QStringLiteral("policy"), QVariantMap{{QStringLiteral("permissions"), QVariantList{QStringLiteral("library.read")}}}}},
+                           cachePath
+            )
+                           .value(QStringLiteral("id"))
+                           .toString();
+        }
+
+        const ProviderTurn plain = providerTurn(QStringLiteral("Hello there."), {textTurn(QStringLiteral("resp_plain"), QStringLiteral("Hi."))});
+        for (const QString &name : toolNames(plain.requests.first())) {
+            QVERIFY2(!name.startsWith(QStringLiteral("tasks_")), qPrintable(name));
+        }
+
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            const QString agentId = ChatRepository::chatById(database, m_chatId)->value(QStringLiteral("agentId")).toString();
+            AgentRepository::updateAgent(database, agentId, {{QStringLiteral("policy"), QVariantMap{{QStringLiteral("permissions"), QVariantList{
+                QStringLiteral("library.read"), QStringLiteral("library.propose_edits"), QStringLiteral("workspace.arrange"),
+                QStringLiteral("models.paid"), QStringLiteral("tasks.delegate"),
+            }}}}});
+        }
+
+        const ProviderTurn turn = providerTurn(
+            QStringLiteral("Ask the Researcher to summarise the harbour notes."),
+            {toolTurn(QStringLiteral("resp_assign"), QStringLiteral("tasks_assign"),
+                      QStringLiteral(R"({"agent":"Researcher","title":"Summarise the harbour notes","objective":"A short summary of notes.txt.",)"
+                                     R"("acceptanceCriteria":["Names the colour of the lights"],"context":[],"constraints":[],"budgetCents":0,"reviewRequired":false})")),
+             textTurn(QStringLiteral("resp_done"), QStringLiteral("I've asked the Researcher."))}
+        );
+        QVERIFY(toolNames(turn.requests.first()).contains(QStringLiteral("tasks_assign")));
+        QVERIFY(toolNames(turn.requests.first()).contains(QStringLiteral("tasks_steer")));
+        QCOMPARE(turn.toolExecutions, 1);
+
+        CoreDatabase database;
+        database.open(m_databasePath);
+        const QVariantList tasks = AgentTasks::chatTasks(database, m_chatId);
+        QCOMPARE(tasks.size(), 1);
+        const QVariantMap task = tasks.first().toMap();
+        QCOMPARE(task.value(QStringLiteral("agentId")).toString(), workerId);
+        QCOMPARE(task.value(QStringLiteral("status")).toString(), QStringLiteral("queued"));
+        QCOMPARE(task.value(QStringLiteral("permissions")).toStringList(), QStringList{QStringLiteral("library.read")});
     }
 
     // However a how-to question is phrased, answering it never changes the

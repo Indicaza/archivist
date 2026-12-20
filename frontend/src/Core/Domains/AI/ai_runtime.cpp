@@ -1827,6 +1827,19 @@ ChatRunJob::ToolPlan ChatRunJob::planTools(int initialRetrievalSourceCount, cons
         m_maximumToolRounds = m_workspaceIntent.layoutOnly ? 4 : std::max(m_maximumToolRounds, m_workspaceRequested ? 8 : 3);
     }
 
+    // Assigning and steering Agent tasks, only for an Agent a person allowed
+    // to delegate (its policy holds tasks.delegate). The task runtime still
+    // checks every assignment against that policy.
+    if (m_agent.value(QStringLiteral("policy")).toMap().value(QStringLiteral("permissions")).toStringList().contains(QStringLiteral("tasks.delegate"))) {
+        AITools::Availability tasksOnly;
+        tasksOnly.discovery = false;
+        tasksOnly.fullFileRead = false;
+        tasksOnly.verification = false;
+        tasksOnly.tasks = true;
+        providerTools.append(AITools::providerTools(tasksOnly));
+        m_maximumToolRounds = std::max(m_maximumToolRounds, 4);
+    }
+
     if (helpQuestionPattern().match(userContent).hasMatch()) {
         AITools::Availability helpOnly;
         helpOnly.discovery = false;
