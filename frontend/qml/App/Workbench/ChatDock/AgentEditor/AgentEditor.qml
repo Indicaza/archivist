@@ -1695,6 +1695,13 @@ Popup {
                     paidProvider: !editorRoot.isLocalProvider
                 }
 
+                AgentPlaygroundSection {
+                    visible: editorRoot.editing && !editorRoot.archived
+                    theme: editorRoot.theme
+                    agentId: editorRoot.editing ? String(editorRoot.editingAgent.id || "") : ""
+                    formEnabled: editorRoot.formEnabled
+                }
+
                 AgentVersionsSection {
                     visible: editorRoot.editing
                     theme: editorRoot.theme
