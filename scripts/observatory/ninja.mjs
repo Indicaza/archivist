@@ -63,7 +63,7 @@ export function isBookkeepingDescription(description) {
 // One line per output: start, end, restat mtime, output path, command hash.
 export function parseNinjaLogLines(text) {
   const entries = [];
-  for (const line of text.split("\n")) {
+  for (const line of text.split(/\r?\n/)) {
     if (!line || line.startsWith("#")) {
       continue;
     }

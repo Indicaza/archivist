@@ -14,11 +14,14 @@ export function observatoryRoot(env = process.env, platform = process.platform, 
   if (env[DIR_ENV]) {
     return path.resolve(env[DIR_ENV]);
   }
+  // Join with the named platform's rules, so a caller (or a test) asking
+  // about another platform gets that platform's path.
+  const paths = platform === "win32" ? path.win32 : path.posix;
   if (platform === "darwin") {
-    return path.join(home, "Library", "Application Support", "Archivist", "Observatory");
+    return paths.join(home, "Library", "Application Support", "Archivist", "Observatory");
   }
-  const dataHome = env.XDG_DATA_HOME || path.join(home, ".local", "share");
-  return path.join(dataHome, "archivist", "observatory");
+  const dataHome = env.XDG_DATA_HOME || paths.join(home, ".local", "share");
+  return paths.join(dataHome, "archivist", "observatory");
 }
 
 export function runsDir(root) {

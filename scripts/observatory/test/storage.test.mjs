@@ -6,7 +6,7 @@ import { createRunDir, listRunIds, makeRunId, observatoryRoot, readSummary, writ
 import { tempDir } from "./helpers.mjs";
 
 test("the environment variable overrides the default location", () => {
-  assert.equal(observatoryRoot({ ARCHIVIST_OBSERVATORY_DIR: "/tmp/obs" }, "darwin", "/Users/x"), "/tmp/obs");
+  assert.equal(observatoryRoot({ ARCHIVIST_OBSERVATORY_DIR: "/tmp/obs" }, "darwin", "/Users/x"), path.resolve("/tmp/obs"));
   assert.equal(observatoryRoot({}, "darwin", "/Users/x"), "/Users/x/Library/Application Support/Archivist/Observatory");
   assert.equal(observatoryRoot({}, "linux", "/home/x"), "/home/x/.local/share/archivist/observatory");
 });

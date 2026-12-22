@@ -77,9 +77,11 @@ export function selectCompileJobs(compdb, sourceRoot, names) {
     const matches = compdb.filter((job) => {
       if (typeof job.file !== "string" || typeof job.command !== "string") return false;
       const file = path.resolve(job.directory ?? sourceRoot, job.file);
-      const relative = path.relative(sourceRoot, file);
+      // Selectors and the comparison use forward slashes on every platform.
+      const relative = path.relative(sourceRoot, file).replaceAll("\\", "/");
       if (relative.startsWith("..") || path.isAbsolute(relative) || !relative.endsWith(".cpp")) return false;
-      return name.includes("/") ? relative === name.replace(/^(?:frontend\/src\/|src\/)/, "") : path.basename(file) === name;
+      const selector = name.replaceAll("\\", "/");
+      return selector.includes("/") ? relative === selector.replace(/^(?:frontend\/src\/|src\/)/, "") : path.basename(file) === selector;
     });
     if (matches.length !== 1) {
       throw new Error(`Expected one compilation entry for ${name}; found ${matches.length}. Use a path relative to frontend/src for ambiguous names.`);
@@ -125,7 +127,7 @@ export function isolatedCompile(job, objectFile, depFile) {
 
 export function readableHeader(file, root) {
   const normalized = file.replaceAll("\\", "/");
-  const relative = path.relative(root, normalized);
+  const relative = path.relative(root, normalized).replaceAll("\\", "/");
   if (!relative.startsWith("..") && !path.isAbsolute(relative)) return relative;
   const marker = "/include/";
   const at = normalized.lastIndexOf(marker);
