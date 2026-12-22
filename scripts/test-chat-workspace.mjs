@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { bashCommand } from "./bash-command.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -618,7 +619,7 @@ assert.doesNotMatch(
     );
     fs.writeFileSync(frontendLog, "synthetic warning\n");
 
-    execFileSync("bash", [diagnoseChatViewportPath], {
+    execFileSync(bashCommand(), [diagnoseChatViewportPath], {
       cwd: root,
       env: {
         ...process.env,

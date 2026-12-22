@@ -258,7 +258,7 @@ test("the developer profile covers each platform's locations", () => {
   assert.ok(linux.includes("/home/a/.local/share/Archivist"));
   assert.ok(linux.includes("/home/a/.config/Archivist"));
   const win = developerProfilePaths({ root, platform: "win32", home: "C:/Users/a", env: { APPDATA: "C:/R", LOCALAPPDATA: "C:/L" } }).map((entry) => entry.path);
-  assert.ok(win.includes(path.join("C:/R", "Archivist")));
+  assert.ok(win.includes(path.win32.join("C:/R", "Archivist")));
 });
 
 test("only smoke profiles are ever removed", (t) => {

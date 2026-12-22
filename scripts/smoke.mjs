@@ -127,26 +127,29 @@ export function smokeEnvironment(base, { profileDir, port, scenarioFile, eventsF
 // every one of them as it was.
 export function developerProfilePaths({ root = defaultRoot, platform = process.platform, home = os.homedir(), env = process.env } = {}) {
   const paths = [{ path: path.join(root, "backend", "data"), exclude: ["runtime"] }];
+  // The named platform's path rules, not the host's: tests ask for every
+  // platform's locations from any machine.
+  const join = (platform === "win32" ? path.win32 : path.posix).join;
   if (platform === "darwin") {
-    const library = path.join(home, "Library");
+    const library = join(home, "Library");
     paths.push(
-      { path: path.join(library, "Application Support", "Archivist") },
-      { path: path.join(library, "Preferences", "local.archivist.Archivist.plist") },
-      { path: path.join(library, "Caches", "Archivist") },
+      { path: join(library, "Application Support", "Archivist") },
+      { path: join(library, "Preferences", "local.archivist.Archivist.plist") },
+      { path: join(library, "Caches", "Archivist") },
     );
   } else if (platform === "win32") {
-    const roaming = env.APPDATA || path.join(home, "AppData", "Roaming");
-    const local = env.LOCALAPPDATA || path.join(home, "AppData", "Local");
-    paths.push({ path: path.join(roaming, "Archivist") }, { path: path.join(local, "Archivist") });
+    const roaming = env.APPDATA || join(home, "AppData", "Roaming");
+    const local = env.LOCALAPPDATA || join(home, "AppData", "Local");
+    paths.push({ path: join(roaming, "Archivist") }, { path: join(local, "Archivist") });
   } else {
-    const data = env.XDG_DATA_HOME || path.join(home, ".local", "share");
-    const config = env.XDG_CONFIG_HOME || path.join(home, ".config");
-    const cache = env.XDG_CACHE_HOME || path.join(home, ".cache");
+    const data = env.XDG_DATA_HOME || join(home, ".local", "share");
+    const config = env.XDG_CONFIG_HOME || join(home, ".config");
+    const cache = env.XDG_CACHE_HOME || join(home, ".cache");
     paths.push(
-      { path: path.join(data, "Archivist") },
-      { path: path.join(data, "archivist", "observatory") },
-      { path: path.join(config, "Archivist") },
-      { path: path.join(cache, "Archivist") },
+      { path: join(data, "Archivist") },
+      { path: join(data, "archivist", "observatory") },
+      { path: join(config, "Archivist") },
+      { path: join(cache, "Archivist") },
     );
   }
   return paths;
