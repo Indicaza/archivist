@@ -55,7 +55,7 @@ The native core owns the database schema, and shipped migrations are frozen.
 
 ## Review
 
-- A PR needs green required checks (Portable, macOS and Ubuntu; the Windows job is diagnostic for now) and a review before it merges.
+- A PR needs all six required checks green (portable and native, on macOS, Ubuntu and Windows; see [Platforms](docs/platforms.md#required-checks)) and a review before it merges.
 - Reviewers check that the change stays in scope, the test would catch a regression, and the evidence matches the claims.
 - Only maintainers merge to `main`, delete branches or change repository settings.
 
