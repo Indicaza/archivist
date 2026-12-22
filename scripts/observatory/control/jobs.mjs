@@ -13,7 +13,7 @@ import { execFile, spawn } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { makeRunId, writeJsonAtomic } from "../storage.mjs";
+import { makeRunId, readTextFile, writeJsonAtomic } from "../storage.mjs";
 
 export const JOB_SCHEMA = "archivist.observatory.job";
 export const JOB_SCHEMA_VERSION = 1;
@@ -47,7 +47,7 @@ export async function readJob(root, jobId) {
   if (!JOB_ID.test(String(jobId))) return null;
   let text;
   try {
-    text = await readFile(jobFile(root, jobId), "utf8");
+    text = await readTextFile(jobFile(root, jobId));
   } catch (error) {
     if (error.code === "ENOENT") return null;
     return { error: `job.json can't be read: ${error.message}` };
@@ -163,7 +163,7 @@ const TAKEOVER_MARKER_STALE_MS = 30000;
 
 async function readLock(root) {
   try {
-    return JSON.parse(await readFile(lockFile(root), "utf8"));
+    return JSON.parse(await readTextFile(lockFile(root)));
   } catch {
     return null;
   }

@@ -56,10 +56,30 @@ export async function createRunDir(root, kind) {
 
 // Write to a temporary file, then rename over the target: readers see the
 // old summary or the new one, never half of one.
+// On Windows, replacing a file that another process has open for a moment
+// (a reader, or a second writer) fails with EPERM, EACCES or EBUSY, and so
+// does reading one mid-replace. Those are retried briefly; anything else, and
+// every error elsewhere, is thrown at once.
+const TRANSIENT = new Set(["EPERM", "EACCES", "EBUSY"]);
+export async function retryTransient(operation, { platform = process.platform, attempts = 12, delayMs = 25 } = {}) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await operation();
+    } catch (error) {
+      if (platform !== "win32" || !TRANSIENT.has(error.code) || attempt >= attempts) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delayMs * attempt));
+    }
+  }
+}
+
+export function readTextFile(file) {
+  return retryTransient(() => readFile(file, "utf8"));
+}
+
 export async function writeJsonAtomic(file, value) {
   const temporary = `${file}.${process.pid}.${randomBytes(3).toString("hex")}.tmp`;
   await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, "utf8");
-  await rename(temporary, file);
+  await retryTransient(() => rename(temporary, file));
 }
 
 export function openLog(file) {
@@ -84,5 +104,5 @@ export async function listRunIds(root) {
 
 export async function readSummary(root, runId) {
   const file = path.join(runsDir(root), runId, "summary.json");
-  return { file, summary: JSON.parse(await readFile(file, "utf8")) };
+  return { file, summary: JSON.parse(await readTextFile(file)) };
 }
