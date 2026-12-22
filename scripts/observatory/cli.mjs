@@ -9,6 +9,7 @@
 //   node scripts/observatory/cli.mjs check [--no-collect] [--strict] [--repeat <n>]
 //   node scripts/observatory/cli.mjs capabilities | scenarios | tests | runs | report | export | control
 //   (see USAGE; --json gives the versioned envelopes in control/operations.mjs)
+import { existsSync } from "node:fs";
 import { copyFile, readFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -29,7 +30,7 @@ import { spawn } from "node:child_process";
 import { createDashboardServer } from "./dashboard/server.mjs";
 import { baselineCommand, checkReport, compareAfterRun, loadBudgets } from "./comparisons.mjs";
 import { formatUiSummary } from "./ui-report.mjs";
-import { acquireLock, readJob, releaseLock, setStatus, writeJob, ACTIVE } from "./control/jobs.mjs";
+import { acquireLock, cancelRequestFile, readJob, releaseLock, setStatus, writeJob, ACTIVE } from "./control/jobs.mjs";
 import { dispatch, exitCodeFor as responseExitCode, scenarioDefinitions } from "./control/operations.mjs";
 import { writeAuditRecord } from "./control/audit.mjs";
 import { formatResponse } from "./control/human.mjs";
@@ -810,6 +811,11 @@ async function jobRunCommand(jobId) {
   };
   const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
   signals.forEach((name) => process.on(name, onSignal));
+  // On Windows a cancel arrives as a file (see cancelJob); raise it as the
+  // SIGINT it stands for, so this runner and the app runner stop the same way.
+  const cancelWatch = process.platform === "win32" ? setInterval(() => {
+    if (!cancelled && existsSync(cancelRequestFile(root, jobId))) process.emit("SIGINT", "SIGINT");
+  }, 200) : null;
   const save = () => writeJob(root, job);
   setStatus(job, "running", { pid: process.pid, startedAt: new Date().toISOString() });
   await save();
@@ -881,6 +887,7 @@ async function jobRunCommand(jobId) {
   setStatus(job, status, { exitCode: JOB_EXIT[status] });
   await save();
   await releaseLock(root, { jobId });
+  if (cancelWatch) clearInterval(cancelWatch);
   signals.forEach((name) => process.off(name, onSignal));
   return JOB_EXIT[status];
 }

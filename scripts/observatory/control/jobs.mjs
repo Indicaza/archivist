@@ -32,6 +32,12 @@ function jobFile(root, jobId) {
   return path.join(jobsDir(root), jobId, "job.json");
 }
 
+// Windows has no SIGINT for another process (process.kill terminates it at
+// once), so there a cancel is this file, which the runner polls for.
+export function cancelRequestFile(root, jobId) {
+  return path.join(jobsDir(root), jobId, "cancel-requested");
+}
+
 export function lockFile(root) {
   return path.join(jobsDir(root), "ui-lock.json");
 }
@@ -91,6 +97,16 @@ export function isAlive(pid) {
 }
 
 export function processCommand(pid) {
+  if (process.platform === "win32") {
+    // Windows has no ps; ask CIM for the process's command line.
+    return new Promise((resolve) => {
+      if (!Number.isInteger(pid) || pid <= 0) return resolve(null);
+      const query = `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`;
+      execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", query], { timeout: 10000, windowsHide: true }, (error, stdout) => {
+        resolve(error ? null : stdout.trim() || null);
+      });
+    });
+  }
   return new Promise((resolve) => {
     // -ww: never cut the command line short (macOS ps otherwise trims it to
     // the terminal width, which would hide the job id).
@@ -323,7 +339,8 @@ export async function cancelJob(root, jobId) {
   job.cancelRequestedAt ??= new Date().toISOString();
   await writeJob(root, job);
   if (job.pid && (await ownsProcess(job.pid, job.jobId))) {
-    process.kill(job.pid, "SIGINT");
+    if (process.platform === "win32") await writeFile(cancelRequestFile(root, job.jobId), job.cancelRequestedAt);
+    else process.kill(job.pid, "SIGINT");
   }
   return { job };
 }
