@@ -468,6 +468,8 @@ qt_add_executable(archivist-qt
     src/App/Services/live_recorder.h
     src/App/Services/ui_lab.cpp
     src/App/Services/ui_lab.h
+    src/App/Services/windows_frame.cpp
+    src/App/Services/windows_frame.h
 )
 
 set_source_files_properties(
@@ -624,6 +626,11 @@ qt_add_qml_module(archivist-qt
         qml/App/Icons/THIRD_PARTY_ICONS.md
         ${ARCHIVIST_ICON_ASSETS}
 )
+
+# The dark native title bar and border (DwmSetWindowAttribute).
+if(WIN32)
+    target_link_libraries(archivist-qt PRIVATE dwmapi)
+endif()
 
 if(APPLE)
     target_sources(archivist-qt PRIVATE src/App/Services/ui_lab_mac.mm src/App/Services/ui_lab_mac.h)
@@ -821,6 +828,21 @@ if(ARCHIVIST_BUILD_TESTS)
     set_target_properties(ui-lab-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME ui-lab-test COMMAND ui-lab-test)
     set_tests_properties(ui-lab-test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+
+    # The dark Windows frame: which colours each window's caption takes.
+    qt_add_executable(windows-frame-test
+        tests/windows_frame_test.cpp
+        src/App/Services/windows_frame.cpp
+        src/App/Services/windows_frame.h
+    )
+    target_include_directories(windows-frame-test PRIVATE src)
+    target_link_libraries(windows-frame-test PRIVATE Qt6::Gui Qt6::Quick Qt6::Test)
+    if(WIN32)
+        target_link_libraries(windows-frame-test PRIVATE dwmapi)
+    endif()
+    set_target_properties(windows-frame-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME windows-frame-test COMMAND windows-frame-test)
+    set_tests_properties(windows-frame-test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
 
     qt_add_executable(core-database-test tests/core_database_test.cpp)
     target_link_libraries(core-database-test PRIVATE archivist-core Qt6::Test)
