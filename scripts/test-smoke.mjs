@@ -8,6 +8,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   PROFILE_PREFIX,
+  appSpawnOptions,
   compareFingerprints,
   developerProfilePaths,
   fingerprint,
@@ -59,6 +60,15 @@ const environment = (extra = {}) => ({
 });
 
 const byName = (result) => Object.fromEntries(result.checks.map((entry) => [entry.name, entry]));
+
+test("the app's window is not hidden at startup", () => {
+  // windowsHide: true kept the first window hidden on Windows, so no frame
+  // was ever drawn and the smoke timed out.
+  const options = appSpawnOptions("/profile", { A: "1" });
+  assert.equal(options.windowsHide, false);
+  assert.equal(options.cwd, "/profile");
+  assert.deepEqual(options.env, { A: "1" });
+});
 
 test("credentials and Archivist overrides never reach the app", () => {
   const { env, removed } = scrubEnvironment({
@@ -248,7 +258,7 @@ test("the developer profile covers each platform's locations", () => {
   assert.ok(linux.includes("/home/a/.local/share/Archivist"));
   assert.ok(linux.includes("/home/a/.config/Archivist"));
   const win = developerProfilePaths({ root, platform: "win32", home: "C:/Users/a", env: { APPDATA: "C:/R", LOCALAPPDATA: "C:/L" } }).map((entry) => entry.path);
-  assert.ok(win.includes(path.join("C:/R", "Archivist")));
+  assert.ok(win.includes(path.win32.join("C:/R", "Archivist")));
 });
 
 test("only smoke profiles are ever removed", (t) => {

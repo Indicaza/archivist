@@ -102,7 +102,9 @@ private slots:
         QCOMPARE(errorCode(recorder.mark(QStringLiteral("felt slow"))), QString());
         QTimer::singleShot(0, this, []() { QThread::msleep(120); });
         QTest::qWait(600);
-        QVERIFY(QFile::exists(QDir(m_root.path()).filePath(QStringLiteral("runs/%1/live-stream.ndjson").arg(runId))));
+        // The stream is appended on a writer thread every flush interval; on
+        // a loaded machine the first append can land after the wait above.
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(QDir(m_root.path()).filePath(QStringLiteral("runs/%1/live-stream.ndjson").arg(runId))), 5000);
 
         // Slow or virtual displays present fewer frames per second (12-13 in
         // 0.8 s on a GitHub macOS runner); wait until enough have been

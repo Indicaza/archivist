@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { appExecutableCandidates } from "./app-launcher.mjs";
+import { appEnvironment, appExecutableCandidates, runStep } from "./app-launcher.mjs";
 
 const launcher = path.join(path.dirname(fileURLToPath(import.meta.url)), "app-launcher.mjs");
 const posix = process.platform !== "win32";
@@ -87,6 +87,28 @@ function startLauncher(checkout, args = [], env = {}) {
 
 const readState = (checkout) => JSON.parse(fs.readFileSync(checkout.state, "utf8"));
 const stateReady = (checkout) => fs.existsSync(checkout.state) && fs.statSync(checkout.state).size > 0;
+
+// Runs on every platform: `npm run dev` on Windows once failed here with
+// "'C:\Program' is not recognized" because build steps went through a shell.
+describe("app launcher build steps", () => {
+  test("a Node build step runs from a folder whose path has spaces", () => {
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), "archivist launcher "));
+    temporaryRoots.push(parent);
+    const root = path.join(parent, "step checkout");
+    const script = path.join(root, "scripts", "a step.mjs");
+    const marker = path.join(parent, "step ran.txt");
+    fs.mkdirSync(path.dirname(script), { recursive: true });
+    fs.writeFileSync(script, "import fs from 'node:fs'; fs.writeFileSync(process.argv[2], 'ok'); process.exit(3);\n");
+    assert.equal(runStep(process.execPath, [script, marker], root), 3);
+    assert.equal(fs.readFileSync(marker, "utf8"), "ok");
+  });
+
+  test("on Windows the app logs to stderr, so the terminal and frontend.log get its lines", () => {
+    assert.equal(appEnvironment({ PATH: "x" }, "win32").QT_FORCE_STDERR_LOGGING, "1");
+    assert.equal(appEnvironment({ QT_FORCE_STDERR_LOGGING: "0" }, "win32").QT_FORCE_STDERR_LOGGING, "0");
+    assert.equal(appEnvironment({ PATH: "x" }, "darwin").QT_FORCE_STDERR_LOGGING, undefined);
+  });
+});
 
 describe("app launcher", { skip: posix ? false : "the stand-in app is a POSIX script" }, () => {
   test("finds the app in each platform's build layout", () => {

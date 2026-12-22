@@ -46,7 +46,15 @@ function makeCheckout(label = "checkout") {
 function run(checkout, args, env = {}) {
   const result = spawnSync(process.execPath, [script, ...args, "--root", checkout.root, "--source", checkout.source], {
     encoding: "utf8",
-    env: { ...process.env, ARCHIVIST_NO_HOMEBREW: "1", CMAKE_PREFIX_PATH: "", CXX: "", ...env },
+    env: {
+      ...process.env,
+      ARCHIVIST_NO_HOMEBREW: "1",
+      CMAKE_PREFIX_PATH: "",
+      CXX: "",
+      CMAKE_TOOLCHAIN_FILE: "",
+      ARCHIVIST_CMAKE_TOOLCHAIN_FILE: "",
+      ...env,
+    },
   });
   return { status: result.status, output: result.stdout + result.stderr };
 }
@@ -69,6 +77,20 @@ describe("native-config", { skip: nativeTools }, () => {
     const incremental = run(checkout, ["build", "debug"]);
     assert.equal(incremental.status, 0, incremental.output);
     assert.match(incremental.output, /Building CXX object/);
+  });
+
+  test("a toolchain file keeps the cache across builds", () => {
+    // CMake stores the toolchain as C:/...; comparing it to C:\... reset
+    // the cache, and rebuilt everything, on every Windows build.
+    const checkout = makeCheckout();
+    const toolchain = path.join(checkout.root, "tool chain.cmake");
+    fs.writeFileSync(toolchain, "# empty toolchain\n");
+    const first = run(checkout, ["build", "debug"], { CMAKE_TOOLCHAIN_FILE: toolchain });
+    assert.equal(first.status, 0, first.output);
+    const again = run(checkout, ["build", "debug"], { CMAKE_TOOLCHAIN_FILE: toolchain });
+    assert.equal(again.status, 0, again.output);
+    assert.match(again.output, /CMake cache compatible/);
+    assert.doesNotMatch(again.output, /toolchain file changed/);
   });
 
   test("each configuration gets its own build directory under build/", () => {
