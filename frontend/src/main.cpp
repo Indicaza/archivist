@@ -47,6 +47,7 @@
 #include "App/Services/library_updates.h"
 #include "App/Services/live_recorder.h"
 #include "App/Services/ui_lab.h"
+#include "App/Services/windows_frame.h"
 #include "Core/Support/database_location.h"
 #include "App/Services/web_engine_bootstrap.h"
 #if defined(Q_OS_MACOS)
@@ -178,6 +179,8 @@ int main(int argc, char *argv[])
     setApplicationIdentity();
 
     QQuickStyle::setStyle("Basic");
+    // Dark native title bars and borders on Windows, in the app's colours.
+    WindowsFrame::install();
 
     // A disposable test profile (ARCHIVIST_PROFILE_DIR) keeps settings,
     // the database and recovery files out of the person's own profile.

@@ -17,6 +17,9 @@ ApplicationWindow {
     visible: true
     title: ArchivistDiagnostics.uiLab === true ? "Archivist — Observatory Test" : "Archivist"
     color: theme.appBg
+    // The native title bar on Windows takes this colour, so it runs straight
+    // into the top bar (see App/Services/windows_frame.h).
+    property color frameColor: theme.topbarBg
 
     Theme {
         id: theme
