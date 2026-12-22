@@ -210,7 +210,9 @@ export function checkTutorials(overrides = {}) {
   return problems;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Run as a program, also through a symlinked path (Node resolves its own
+// path, so compare real paths; macOS temp folders are symlinks).
+if (process.argv[1] && fs.realpathSync(path.resolve(process.argv[1])) === fs.realpathSync(fileURLToPath(import.meta.url))) {
   const problems = checkTutorials();
   if (problems.length > 0) {
     console.error(`Tutorials: ${problems.length} stale or broken lesson reference(s)`);
