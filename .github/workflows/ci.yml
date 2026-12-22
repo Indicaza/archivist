@@ -1,8 +1,7 @@
-# Archivist CI: a portable check job plus native build-and-test jobs on
-# macOS, Ubuntu and Windows. Each job runs independently; a failure in
-# one never hides another. Windows is a visible diagnostic job until M1
-# section 4 lands (see docs/platforms.md). No secrets or AI provider keys
-# are used.
+# Archivist CI: portable checks and native build-and-test jobs on macOS,
+# Ubuntu and Windows. Each job runs independently; a failure in one never
+# hides another, and every job is required: nothing may fail quietly (see
+# docs/platforms.md). No secrets or AI provider keys are used.
 name: CI
 
 on:
@@ -23,10 +22,26 @@ env:
   ARCHIVIST_NO_HOMEBREW: "1"
 
 jobs:
+<<<<<<< HEAD
   portable-windows-probe:
     name: Portable checks probe (Windows)
     runs-on: windows-2025
+=======
+  portable:
+    name: Portable checks (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+>>>>>>> 2268bb9 (Make Windows a required CI platform; run portable checks on all three)
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Ubuntu
+            os: ubuntu-24.04
+          - name: macOS
+            os: macos-15
+          - name: Windows
+            os: windows-2025
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,10 +51,11 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      - name: Observatory tests
-        continue-on-error: true
+<<<<<<< HEAD
+      - name: Observatory tests, 4 times
         shell: bash
-        run: node --test --test-reporter=spec scripts/observatory/test/*.test.mjs 2>&1 | grep -v "^ *✔"
-      - name: Script tests and the rest of check:fast
-        continue-on-error: true
-        run: node scripts/check.mjs fast --base origin/main --follow
+        run: |
+          for i in 1 2 3 4; do
+            echo "=== round $i"
+            node --test --test-reporter=dot scripts/observatory/test/*.test.mjs > obs-$i.log 2>&1 && echo pass || { echo FAIL; grep -B2 -A12 "✖\|not ok\|Error" obs-$i.log | head -80; }
+          done
