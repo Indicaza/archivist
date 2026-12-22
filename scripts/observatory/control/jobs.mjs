@@ -13,7 +13,7 @@ import { execFile, spawn } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { makeRunId, writeJsonAtomic } from "../storage.mjs";
+import { makeRunId, readTextFile, writeJsonAtomic } from "../storage.mjs";
 
 export const JOB_SCHEMA = "archivist.observatory.job";
 export const JOB_SCHEMA_VERSION = 1;
@@ -47,7 +47,7 @@ export async function readJob(root, jobId) {
   if (!JOB_ID.test(String(jobId))) return null;
   let text;
   try {
-    text = await readFile(jobFile(root, jobId), "utf8");
+    text = await readTextFile(jobFile(root, jobId));
   } catch (error) {
     if (error.code === "ENOENT") return null;
     return { error: `job.json can't be read: ${error.message}` };
@@ -101,8 +101,10 @@ export function processCommand(pid) {
     // Windows has no ps; ask CIM for the process's command line.
     return new Promise((resolve) => {
       if (!Number.isInteger(pid) || pid <= 0) return resolve(null);
-      const query = `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`;
-      execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", query], { timeout: 10000, windowsHide: true }, (error, stdout) => {
+      // Progress output off, and the command line written bare, so nothing
+      // but the command line (or nothing at all) reaches stdout.
+      const query = `$ProgressPreference = 'SilentlyContinue'; $p = Get-CimInstance Win32_Process -Filter "ProcessId=${pid}"; if ($p -and $p.CommandLine) { [Console]::Out.Write($p.CommandLine) }`;
+      execFile("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", query], { timeout: 15000, windowsHide: true }, (error, stdout) => {
         resolve(error ? null : stdout.trim() || null);
       });
     });
@@ -125,9 +127,18 @@ export async function ownsProcess(pid, jobId) {
 // on a busy machine). Only "gone" and "other" prove the runner has stopped.
 export async function processOwnership(pid, jobId) {
   if (!isAlive(pid)) return "gone";
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  // On Windows the command line comes from a PowerShell query, which a busy
+  // runner can answer badly; "other" marks a running job interrupted, so
+  // there it must be read the same way twice.
+  const readingsForOther = process.platform === "win32" ? 2 : 1;
+  let others = 0;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
     const command = await processCommand(pid);
-    if (command) return command.includes("job-run") && command.includes(jobId) ? "owned" : "other";
+    if (command) {
+      if (command.includes("job-run") && command.includes(jobId)) return "owned";
+      others += 1;
+      if (others >= readingsForOther) return "other";
+    }
     if (!isAlive(pid)) return "gone";
   }
   return "unknown";
@@ -152,7 +163,7 @@ const TAKEOVER_MARKER_STALE_MS = 30000;
 
 async function readLock(root) {
   try {
-    return JSON.parse(await readFile(lockFile(root), "utf8"));
+    return JSON.parse(await readTextFile(lockFile(root)));
   } catch {
     return null;
   }

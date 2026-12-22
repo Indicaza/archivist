@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
-import { createRunDir, listRunIds, makeRunId, observatoryRoot, readSummary, writeJsonAtomic } from "../storage.mjs";
+import { createRunDir, listRunIds, makeRunId, observatoryRoot, readSummary, retryTransient, writeJsonAtomic } from "../storage.mjs";
 import { tempDir } from "./helpers.mjs";
 
 test("the environment variable overrides the default location", () => {
@@ -40,4 +40,26 @@ test("summaries are written atomically and leave no temporary files", async () =
 
 test("listing an observatory that does not exist yet is empty", async () => {
   assert.deepEqual(await listRunIds(path.join(await tempDir(), "missing")), []);
+});
+
+test("a Windows sharing error is retried, other errors and other platforms are not", async () => {
+  const busy = (code) => Object.assign(new Error(code), { code });
+  let calls = 0;
+  const value = await retryTransient(async () => {
+    calls += 1;
+    if (calls < 3) throw busy("EPERM");
+    return "ok";
+  }, { platform: "win32", delayMs: 1 });
+  assert.equal(value, "ok");
+  assert.equal(calls, 3);
+
+  calls = 0;
+  await assert.rejects(retryTransient(async () => { calls += 1; throw busy("EPERM"); }, { platform: "darwin", delayMs: 1 }), /EPERM/);
+  assert.equal(calls, 1, "only Windows retries");
+  calls = 0;
+  await assert.rejects(retryTransient(async () => { calls += 1; throw busy("ENOENT"); }, { platform: "win32", delayMs: 1 }), /ENOENT/);
+  assert.equal(calls, 1, "a missing file is not transient");
+  calls = 0;
+  await assert.rejects(retryTransient(async () => { calls += 1; throw busy("EBUSY"); }, { platform: "win32", attempts: 4, delayMs: 1 }), /EBUSY/);
+  assert.equal(calls, 4, "gives up after its attempts");
 });
