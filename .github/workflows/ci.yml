@@ -36,7 +36,7 @@ jobs:
       - name: Observatory tests, 4 times
         shell: bash
         run: |
-          for i in 1 2 3 4; do
+          for i in 1 2 3 4 5 6; do
             echo "=== round $i"
             node --test --test-reporter=dot scripts/observatory/test/*.test.mjs > obs-$i.log 2>&1 && echo pass || { echo FAIL; grep -A14 "not ok\|✖" obs-$i.log | head -60; }
           done
