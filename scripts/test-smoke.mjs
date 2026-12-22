@@ -102,7 +102,10 @@ test("a healthy start passes every check and cleans up", async (t) => {
   assert.equal(fs.existsSync(result.profileDir), false, "the profile is removed");
   const log = fs.readFileSync(result.logFile, "utf8");
   assert.match(log, /credentials=none/);
-  assert.match(log, new RegExp(`cwd=${result.profileDir.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}`));
+  // The app reports its real working directory (on macOS the temp folder is
+  // a symlink, /var -> /private/var); the profile itself is gone by now.
+  const realProfile = path.join(fs.realpathSync(path.dirname(result.profileDir)), path.basename(result.profileDir));
+  assert.match(log, new RegExp(`cwd=${realProfile.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}`));
   assert.doesNotMatch(log, /ARCHIVIST_LEGACY_WORKSPACE/);
   assert.ok(result.removedVariables.includes("OPENAI_API_KEY"));
   assert.doesNotMatch(formatResult(result), /sk-not-for-tests/);

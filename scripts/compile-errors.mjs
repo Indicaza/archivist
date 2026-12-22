@@ -102,6 +102,7 @@ function main() {
   process.stdout.write(markdown ? formatMarkdown(groups) : formatText(groups));
 }
 
-if (path.resolve(process.argv[1] ?? "") === fileURLToPath(import.meta.url)) {
+// Real paths, so a symlinked checkout path still runs (see check.mjs).
+if (process.argv[1] && fs.realpathSync(path.resolve(process.argv[1])) === fs.realpathSync(fileURLToPath(import.meta.url))) {
   main();
 }

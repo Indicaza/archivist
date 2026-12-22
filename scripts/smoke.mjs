@@ -795,6 +795,7 @@ async function main() {
   process.exit(ok ? 0 : 1);
 }
 
-if (path.resolve(process.argv[1] ?? "") === scriptPath) {
+// Real paths, so a symlinked checkout path still runs (see check.mjs).
+if (process.argv[1] && fs.realpathSync(path.resolve(process.argv[1])) === fs.realpathSync(scriptPath)) {
   main();
 }

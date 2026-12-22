@@ -104,7 +104,9 @@ export function checkMigrations({ directory = path.join(root, MIGRATIONS_DIR), b
   return problems;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Run as a program, also through a symlinked path (Node resolves its own
+// path, so compare real paths; macOS temp folders are symlinks).
+if (process.argv[1] && fs.realpathSync(path.resolve(process.argv[1])) === fs.realpathSync(fileURLToPath(import.meta.url))) {
   const problems = checkMigrations();
   if (problems.length > 0) {
     console.error(`Migrations: ${problems.length} problem(s)`);
