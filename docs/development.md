@@ -1,6 +1,6 @@
 # Developing Archivist
 
-Run commands from the repository root. [Platforms](platforms.md) has the tested systems, per-OS packages and CI status.
+Run commands from the repository root. [Platforms](platforms.md) has the tested systems, per-OS packages and CI status; [Known gaps](tech-debt.md) lists the manual checks CI can't do and the debt left on purpose.
 
 ## Quick start
 

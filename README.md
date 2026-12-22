@@ -73,4 +73,5 @@ Your files stay on disk. AI chat sends your request and selected context to Open
 - [Architecture](docs/ARCHITECTURE.md): the layers, the domains and where each behaviour lives.
 - [Contributing](CONTRIBUTING.md): how to make a change and what a pull request records.
 - [Agent guide](AGENTS.md): the rules coding agents follow in this repository.
+- [Known gaps](docs/tech-debt.md): owner decisions, manual checks and deferred technical debt.
 - [How search works](frontend/src/Core/Domains/Retrieval/RETRIEVAL.md) and the [Living Wiki](frontend/src/Core/Domains/Knowledge/KNOWLEDGE.md).

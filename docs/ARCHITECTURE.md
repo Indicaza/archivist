@@ -160,6 +160,8 @@ Two groups include each other. They are recorded in `knownLoops` in `scripts/tes
 - **AI, Context, Knowledge, Retrieval.** What remains is the shared OpenAI configuration (Retrieval → AI) and the Context Compiler helpers (Context → AI). 10c moved Library keyword search out of AI; see "Boundaries" in [RETRIEVAL.md](../frontend/src/Core/Domains/Retrieval/RETRIEVAL.md) for why the rest stays for now.
 - **Libraries ↔ Worktrees.** A worktree is a Library, and a Library scan skips nested worktrees.
 
+Why both wait, and how to break them when the time comes, is in [Known gaps and technical debt](tech-debt.md).
+
 ## Domain guides
 
 | Domain | Guide |
