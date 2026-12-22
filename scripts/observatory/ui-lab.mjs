@@ -112,7 +112,18 @@ export function runApp({ command, args = [], env, logFile, timeoutMs, killGraceM
     let interruptedBy = null;
     let killTimer = null;
 
-    const child = spawn(command, args, { env, stdio: ["ignore", "pipe", "pipe"] });
+    // A script stand-in (the tests' fake app) runs through this Node, since
+    // Windows can only start executables directly.
+    const [program, programArgs] = /\.[cm]?js$/i.test(command) ? [process.execPath, [command, ...args]] : [command, args];
+    let child;
+    try {
+      child = spawn(program, programArgs, { env, stdio: ["ignore", "pipe", "pipe"] });
+    } catch (error) {
+      // Some start failures throw instead of emitting "error"; report them
+      // as a run that couldn't start, not a runner crash.
+      log.end(() => resolve({ exitCode: null, signal: null, timedOut: false, interruptedBy: null, spawnError: error.message, durationMs: 0 }));
+      return;
+    }
     child.stdout.pipe(log, { end: false });
     child.stderr.pipe(log, { end: false });
 
