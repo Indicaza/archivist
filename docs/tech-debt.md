@@ -76,6 +76,8 @@ Split one when a feature already needs to change it, following the AI tools spli
 
 **App stores without tests.** `agent_store.cpp`, `collection_store.cpp` and `worktree_store.cpp` aren't linked into any native test. Their Core domains are tested, and the stores mostly forward to them. Add a store test with the next change to one of them, as `chat_store` and `library_store` got.
 
+**Cancelling an Observatory job while its runner is still starting (macOS, Linux).** The cancel is recorded, but the `SIGINT` can reach the runner before it can be identified as that job's runner, and then nothing is sent, so the job runs on. Cancelling once the scenario is running works, which is what the dashboard offers. On Windows the cancel is a file the runner picks up whenever it starts. Fix by having the runner check `cancelRequestedAt` when it starts.
+
 **README banner size.** `assets/Mnemosyne.png` is 3.2 MB in every clone. Re-encode it smaller when the artwork next changes.
 
 **Windows test stand-ins.** Five script tests skip on Windows because their stand-ins are POSIX shell scripts, and the two Clang trace tests skip where Clang can't compile the standard library. The Windows code paths they cover run in the native job and the smoke. Port a stand-in to Node when its script next changes.
