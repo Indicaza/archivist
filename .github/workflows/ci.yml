@@ -39,7 +39,7 @@ jobs:
       - name: Observatory tests
         continue-on-error: true
         shell: bash
-        run: node --test --test-reporter=spec scripts/observatory/test/*.test.mjs
+        run: node --test --test-reporter=spec scripts/observatory/test/*.test.mjs 2>&1 | grep -v "^ *✔"
       - name: Script tests and the rest of check:fast
         continue-on-error: true
         run: node scripts/check.mjs fast --base origin/main --follow
