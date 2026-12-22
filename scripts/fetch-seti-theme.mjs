@@ -97,7 +97,9 @@ async function main() {
   console.log(`Fetched the pinned Seti theme (VS Code ${pin.tag}) into ${options.directory}`);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Run as a program, also through a symlinked path (Node resolves its own
+// path, so compare real paths; macOS temp folders are symlinks).
+if (process.argv[1] && fs.realpathSync(path.resolve(process.argv[1])) === fs.realpathSync(fileURLToPath(import.meta.url))) {
   main().catch((error) => {
     console.error(`fetch-seti-theme: ${error.message}`);
     process.exitCode = 1;

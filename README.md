@@ -23,7 +23,7 @@ Archivist is in active development, and there is no packaged release yet: you bu
 | --- | --- |
 | macOS (Apple silicon) | Used day to day. Builds, native tests and the desktop smoke check pass in CI |
 | Ubuntu 24.04 | Builds, native tests and the smoke check pass in CI under Xvfb. Not yet tried on a physical desktop |
-| Windows 11 | Builds and native tests pass in CI. The smoke check still fails there, and nobody has run it on a Windows desktop yet |
+| Windows 11 | Builds, native tests and the smoke check pass in CI and on a Windows 11 desktop |
 
 [Platforms](docs/platforms.md) has the details and what each system needs.
 

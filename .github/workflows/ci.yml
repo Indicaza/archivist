@@ -1,8 +1,7 @@
-# Archivist CI: a portable check job plus native build-and-test jobs on
-# macOS, Ubuntu and Windows. Each job runs independently; a failure in
-# one never hides another. Windows is a visible diagnostic job until M1
-# section 4 lands (see docs/platforms.md). No secrets or AI provider keys
-# are used.
+# Archivist CI: portable checks and native build-and-test jobs on macOS,
+# Ubuntu and Windows. Each job runs independently; a failure in one never
+# hides another, and every job is required: nothing may fail quietly (see
+# docs/platforms.md). No secrets or AI provider keys are used.
 name: CI
 
 on:
@@ -28,9 +27,19 @@ env:
 
 jobs:
   portable:
-    name: Portable checks (Ubuntu)
-    runs-on: ubuntu-24.04
+    name: Portable checks (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Ubuntu
+            os: ubuntu-24.04
+          - name: macOS
+            os: macos-15
+          - name: Windows
+            os: windows-2025
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,7 +54,7 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: portable-logs
+          name: portable-logs-${{ matrix.name }}
           path: runtime/logs/
           if-no-files-found: ignore
 
@@ -53,9 +62,6 @@ jobs:
     name: Native build and tests (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
-    # Windows is diagnostic until M1 section 4: its result stays visible
-    # in the checks list but does not block the PR.
-    continue-on-error: ${{ matrix.diagnostic }}
     strategy:
       fail-fast: false
       matrix:
@@ -64,17 +70,14 @@ jobs:
             os: macos-15
             qt-arch: clang_64
             qt-host: mac
-            diagnostic: false
           - name: Ubuntu
             os: ubuntu-24.04
             qt-arch: linux_gcc_64
             qt-host: linux
-            diagnostic: false
-          - name: Windows (diagnostic)
+          - name: Windows
             os: windows-2025
             qt-arch: win64_msvc2022_64
             qt-host: windows
-            diagnostic: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -130,7 +133,7 @@ jobs:
       - name: Build (IDE bundle and desktop app)
         run: npm run build
       # Ninja stops at the first failure; keep going once so the job summary
-      # lists every source file that still fails on Windows (M1 4a).
+      # lists every source file that fails on Windows.
       - name: List remaining compile errors (Windows)
         if: failure() && runner.os == 'Windows'
         shell: bash
@@ -146,9 +149,9 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: node scripts/native-test.mjs
-      # CTest showed no output at all for the Windows failures (M1 4h.2), so
-      # run each failed test once more on its own and print its report and
-      # exit code (a Windows status such as 0xC0000135 names a missing DLL).
+      # CTest shows no output for a failing Windows test, so run each failed
+      # test once more on its own and print its report and exit code (a
+      # Windows status such as 0xC0000135 names a missing DLL).
       - name: Show failing tests (Windows)
         if: failure() && runner.os == 'Windows'
         shell: pwsh
@@ -190,16 +193,11 @@ jobs:
           # turning the sandbox off.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           xvfb-run -a -s "-screen 0 1440x900x24" node scripts/smoke.mjs --repeat 2
-      # The built app on the runner's desktop session, twice (M1 4h.4).
-      # On windows-2025 the window never swaps a frame (WARP adapter, both
-      # the threaded and basic render loops, and the software scene graph
-      # too), so the smoke cannot pass yet: the runner's session never
-      # shows the window at all.
-      # It runs and reports without failing the job, so the Windows tests
-      # above still gate it; remove continue-on-error once it passes.
-      - name: Desktop smoke (Windows, not yet passing)
+      # The built app on the runner's desktop session, twice. It used to
+      # draw no frame because the smoke started the app hidden (fixed in
+      # PR 199); it now gates the job like the other platforms.
+      - name: Desktop smoke (Windows)
         if: runner.os == 'Windows'
-        continue-on-error: true
         env:
           # Logs the graphics backend and adapter Qt Quick picked.
           QSG_INFO: "1"

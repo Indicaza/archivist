@@ -365,7 +365,9 @@ function main() {
   return 0;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === scriptPath) {
+// Run as a program, also through a symlinked path (Node resolves its own
+// path, so compare real paths; macOS temp folders are symlinks).
+if (process.argv[1] && fs.realpathSync(path.resolve(process.argv[1])) === fs.realpathSync(scriptPath)) {
   try {
     process.exitCode = main();
   } catch (error) {

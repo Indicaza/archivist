@@ -14,11 +14,14 @@ export function observatoryRoot(env = process.env, platform = process.platform, 
   if (env[DIR_ENV]) {
     return path.resolve(env[DIR_ENV]);
   }
+  // Join with the named platform's rules, so a caller (or a test) asking
+  // about another platform gets that platform's path.
+  const paths = platform === "win32" ? path.win32 : path.posix;
   if (platform === "darwin") {
-    return path.join(home, "Library", "Application Support", "Archivist", "Observatory");
+    return paths.join(home, "Library", "Application Support", "Archivist", "Observatory");
   }
-  const dataHome = env.XDG_DATA_HOME || path.join(home, ".local", "share");
-  return path.join(dataHome, "archivist", "observatory");
+  const dataHome = env.XDG_DATA_HOME || paths.join(home, ".local", "share");
+  return paths.join(dataHome, "archivist", "observatory");
 }
 
 export function runsDir(root) {
@@ -53,10 +56,30 @@ export async function createRunDir(root, kind) {
 
 // Write to a temporary file, then rename over the target: readers see the
 // old summary or the new one, never half of one.
+// On Windows, replacing a file that another process has open for a moment
+// (a reader, or a second writer) fails with EPERM, EACCES or EBUSY, and so
+// does reading one mid-replace. Those are retried briefly; anything else, and
+// every error elsewhere, is thrown at once.
+const TRANSIENT = new Set(["EPERM", "EACCES", "EBUSY"]);
+export async function retryTransient(operation, { platform = process.platform, attempts = 12, delayMs = 25 } = {}) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await operation();
+    } catch (error) {
+      if (platform !== "win32" || !TRANSIENT.has(error.code) || attempt >= attempts) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delayMs * attempt));
+    }
+  }
+}
+
+export function readTextFile(file) {
+  return retryTransient(() => readFile(file, "utf8"));
+}
+
 export async function writeJsonAtomic(file, value) {
   const temporary = `${file}.${process.pid}.${randomBytes(3).toString("hex")}.tmp`;
   await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, "utf8");
-  await rename(temporary, file);
+  await retryTransient(() => rename(temporary, file));
 }
 
 export function openLog(file) {
@@ -81,5 +104,5 @@ export async function listRunIds(root) {
 
 export async function readSummary(root, runId) {
   const file = path.join(runsDir(root), runId, "summary.json");
-  return { file, summary: JSON.parse(await readFile(file, "utf8")) };
+  return { file, summary: JSON.parse(await readTextFile(file)) };
 }

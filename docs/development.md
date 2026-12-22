@@ -10,9 +10,9 @@ Every platform uses the same three commands once the prerequisites are installed
 | --- | --- | --- |
 | macOS (Apple silicon) | Xcode Command Line Tools, Homebrew, Node 24: `brew install qt cmake ninja` | `npm ci && npm run doctor && npm run dev` |
 | Ubuntu 24.04 | Node 24, `build-essential cmake ninja-build libsqlite3-dev`, Qt 6.8+ from the Qt Online Installer or `aqt`, and the runtime packages listed under [Linux desktop](platforms.md#linux-desktop). Set `ARCHIVIST_QT_PREFIX` to the Qt kit | `npm ci && npm run doctor && npm run dev` |
-| Windows 11 | Node 24, Visual Studio 2022 (C++), CMake, Ninja, Qt 6.8+ (`msvc2022_64`), SQLite with FTS5 from vcpkg. Run from a Developer PowerShell and set `ARCHIVIST_QT_PREFIX` | `npm ci; npm run doctor; npm run dev` |
+| Windows 11 | Node 24, Visual Studio 2022 (C++), CMake, Ninja, Qt 6.8+ (`msvc2022_64`), SQLite with FTS5 from vcpkg. Run from a Developer PowerShell; the exact steps are under [Windows desktop](platforms.md#windows-desktop) | `npm ci; npm run doctor; npm run dev` |
 
-**Exceptions today.** macOS is the platform people use day to day. Ubuntu builds, passes the native tests and the desktop smoke check in CI and in a container under Xvfb. Windows builds and passes the native tests in CI, but its smoke check still fails there because the window draws no frame on the runner (see [Platforms](platforms.md#required-checks)). Nobody has run it on a Windows desktop yet.
+**Exceptions today.** macOS is the platform people use day to day. Ubuntu builds and passes `check:fast`, the native tests and the desktop smoke check in CI under Xvfb, but nobody has used it on a physical desktop yet. Windows passes all of them in CI, and the build, native tests, smoke and `npm run dev` were checked on a Windows 11 desktop. A few script tests skip on Windows because their stand-ins are POSIX shell scripts (see [Platforms](platforms.md#required-checks)).
 
 ## What starts when you run the app
 

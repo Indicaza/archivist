@@ -112,7 +112,7 @@ test("the lab environment isolates the profile and drops Archivist switches", ()
   const env = labEnvironment({ PATH: "/bin", ARCHIVIST_DB_PATH: "/real.db", ARCHIVIST_LEGACY_WORKSPACE: "1", QT_LOGGING_RULES: "x" },
     { profileDir: "/tmp/archivist-ui-lab-1", scenarioFile: "/r/scenario.json", eventsFile: "/r/ui-events.json" });
   assert.equal(env.PATH, "/bin");
-  assert.equal(env.ARCHIVIST_DB_PATH, "/tmp/archivist-ui-lab-1/archivist.db");
+  assert.equal(env.ARCHIVIST_DB_PATH, path.join("/tmp/archivist-ui-lab-1", "archivist.db"));
   assert.equal(env.ARCHIVIST_LEGACY_WORKSPACE, undefined);
   assert.equal(env.QT_LOGGING_RULES, "archivist.wells.timing=true");
 });
