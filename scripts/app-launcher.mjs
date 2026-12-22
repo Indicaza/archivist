@@ -230,8 +230,13 @@ export async function stopOwned(root, { executable, log = console.log } = {}) {
   return stopped;
 }
 
-function runStep(command, args, root) {
-  const result = spawnSync(command, args, { cwd: root, stdio: "inherit", shell: windows });
+// Runs a build step. Steps are Node scripts started with process.execPath,
+// so no shell is needed. On Windows a shell would split
+// C:\Program Files\nodejs\node.exe at the space and fail with
+// "'C:\Program' is not recognized". Only .cmd shims need one.
+export function runStep(command, args, root) {
+  const shell = windows && /\.(cmd|bat)$/i.test(command);
+  const result = spawnSync(command, args, { cwd: root, stdio: "inherit", shell });
   if (result.error) {
     throw new Error(`${command} could not start: ${result.error.message}`);
   }
@@ -257,6 +262,16 @@ function tailFile(file, lines) {
   }
 }
 
+// The environment the app starts with. A Windows GUI app with no console
+// sends Qt's log to the debugger instead of stderr, which would leave the
+// terminal and runtime/logs/frontend.log without the app's own lines.
+export function appEnvironment(env = process.env, platform = process.platform) {
+  if (platform !== "win32" || env.QT_FORCE_STDERR_LOGGING !== undefined) {
+    return env;
+  }
+  return { ...env, QT_FORCE_STDERR_LOGGING: "1" };
+}
+
 export async function launch(root, { executable, args = [], env = process.env, startupMilliseconds = 750 } = {}) {
   const paths = runtimePaths(root);
   if (!executable) {
@@ -270,7 +285,7 @@ export async function launch(root, { executable, args = [], env = process.env, s
   const logStream = fs.createWriteStream(paths.log, { flags: "w" });
   const child = spawn(executable, args, {
     cwd: root,
-    env,
+    env: appEnvironment(env),
     stdio: ["ignore", "pipe", "pipe"],
     detached: !windows,
     windowsHide: false,

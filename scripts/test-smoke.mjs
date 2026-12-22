@@ -8,6 +8,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   PROFILE_PREFIX,
+  appSpawnOptions,
   compareFingerprints,
   developerProfilePaths,
   fingerprint,
@@ -59,6 +60,15 @@ const environment = (extra = {}) => ({
 });
 
 const byName = (result) => Object.fromEntries(result.checks.map((entry) => [entry.name, entry]));
+
+test("the app's window is not hidden at startup", () => {
+  // windowsHide: true kept the first window hidden on Windows, so no frame
+  // was ever drawn and the smoke timed out.
+  const options = appSpawnOptions("/profile", { A: "1" });
+  assert.equal(options.windowsHide, false);
+  assert.equal(options.cwd, "/profile");
+  assert.deepEqual(options.env, { A: "1" });
+});
 
 test("credentials and Archivist overrides never reach the app", () => {
   const { env, removed } = scrubEnvironment({

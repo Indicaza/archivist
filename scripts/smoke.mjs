@@ -90,6 +90,13 @@ export function scrubEnvironment(base) {
   return { env, removed: removed.sort() };
 }
 
+// How the app is started. windowsHide must stay false: on Windows it puts
+// SW_HIDE in the app's startup info, the first window Qt shows stays hidden,
+// and the smoke waits for a frame that is never drawn.
+export function appSpawnOptions(profileDir, env) {
+  return { cwd: profileDir, env, stdio: ["ignore", "pipe", "pipe"], detached: !windows, windowsHide: false };
+}
+
 export function databasePath(profileDir) {
   return path.join(profileDir, "data", "archivist.db");
 }
@@ -536,7 +543,7 @@ export async function runSmoke({
   const log = fs.createWriteStream(logFile);
   let logText = "";
   const { command, args } = appCommand(app);
-  const child = spawn(command, args, { cwd: profileDir, env: appEnv, stdio: ["ignore", "pipe", "pipe"], detached: !windows, windowsHide: true });
+  const child = spawn(command, args, appSpawnOptions(profileDir, appEnv));
 
   let probe = null;
   let pending = "";
