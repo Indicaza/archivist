@@ -50,7 +50,6 @@ QUrl authorizeUrl(const AuthConfig &config, const AuthorizeRequest &request)
     }
     if (request.forceLogin) {
         query.addQueryItem(QStringLiteral("prompt"), QStringLiteral("login"));
-        query.addQueryItem(QStringLiteral("max_age"), QStringLiteral("0"));
     }
     // Encode everything that isn't unreserved, so a + or & in a value can't
     // change the request.

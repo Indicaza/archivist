@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -162,18 +164,20 @@ ColumnLayout {
 
             Repeater {
                 model: [
-                    { id: "google", label: "Link Google" },
-                    { id: "github", label: "Link GitHub" },
-                    { id: "email", label: "Link email" },
+                    { id: "google", provider: "Google", label: "Link Google" },
+                    { id: "github", provider: "GitHub", label: "Link GitHub" },
+                    { id: "email", provider: "Email", label: "Link email" },
                 ]
 
                 DockDialogButton {
+                    id: methodButton
+
                     required property var modelData
 
                     theme: root.theme
-                    text: modelData.label
-                    visible: root.account.provider !== (modelData.id === "email" ? "Email" : modelData.id === "github" ? "GitHub" : "Google")
-                    onClicked: Account.linkMethod(modelData.id)
+                    text: methodButton.modelData.label
+                    visible: root.account.provider !== methodButton.modelData.provider
+                    onClicked: Account.linkMethod(methodButton.modelData.id)
                 }
             }
         }
@@ -188,6 +192,8 @@ ColumnLayout {
             model: Account.profiles
 
             RowLayout {
+                id: profileRow
+
                 required property var modelData
 
                 Layout.fillWidth: true
@@ -198,19 +204,19 @@ ColumnLayout {
                     spacing: 1
 
                     Strong {
-                        text: modelData.name + (modelData.current ? "  (this window)" : "")
-                        font.weight: modelData.current ? root.theme.textWeightEmphasis : root.theme.textWeightRegular
+                        text: profileRow.modelData.name + (profileRow.modelData.current ? "  (this window)" : "")
+                        font.weight: profileRow.modelData.current ? root.theme.textWeightEmphasis : root.theme.textWeightRegular
                     }
                     Line {
-                        text: modelData.hasAccount ? "Has an account" : "Local only"
+                        text: profileRow.modelData.hasAccount ? "Has an account" : "Local only"
                     }
                 }
 
                 DockDialogButton {
                     theme: root.theme
-                    visible: !modelData.current
+                    visible: !profileRow.modelData.current
                     text: "Switch"
-                    onClicked: Account.switchProfile(modelData.id)
+                    onClicked: Account.switchProfile(profileRow.modelData.id)
                 }
             }
         }
@@ -224,10 +230,22 @@ ColumnLayout {
                 id: profileName
 
                 Layout.fillWidth: true
+                Layout.preferredHeight: 34
                 placeholderText: "Profile name"
-                font.family: root.theme.bodyFontFamily
+                placeholderTextColor: root.theme.composerPlaceholder
+                color: root.theme.appText
                 font.pixelSize: root.theme.typeLabel
+                leftPadding: 12
+                rightPadding: 12
+                Accessible.name: "New profile name"
                 onAccepted: createButton.clicked()
+
+                background: Rectangle {
+                    color: root.theme.surfaceBg
+                    border.width: 1
+                    border.color: profileName.activeFocus ? root.theme.accentBright : root.theme.panelBorder
+                    radius: root.theme.radiusSmall
+                }
             }
             DockDialogButton {
                 id: createButton
