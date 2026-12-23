@@ -85,6 +85,10 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Orchestration/task_tools.h
     src/Core/Domains/Studio/studio_document.cpp
     src/Core/Domains/Studio/studio_document.h
+    src/Core/Domains/Studio/studio_lab.cpp
+    src/Core/Domains/Studio/studio_lab.h
+    src/Core/Domains/Studio/studio_repository.cpp
+    src/Core/Domains/Studio/studio_repository.h
     src/Core/Domains/Studio/studio_yaml.cpp
     src/Core/Domains/Studio/studio_yaml.h
     src/Core/Domains/Context/budget_ledger.cpp
@@ -975,6 +979,12 @@ if(ARCHIVIST_BUILD_TESTS)
     target_compile_definitions(core-studio-test PRIVATE ARCHIVIST_TEST_REPOSITORY_ROOT="${ARCHIVIST_REPOSITORY_ROOT}")
     set_target_properties(core-studio-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-studio-test COMMAND core-studio-test)
+
+    # Studio drafts, versions and the disposable lab that runs them.
+    qt_add_executable(core-studio-lab-test tests/core_studio_lab_test.cpp)
+    target_link_libraries(core-studio-lab-test PRIVATE archivist-core Qt6::Test Qt6::Network)
+    set_target_properties(core-studio-lab-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-studio-lab-test COMMAND core-studio-lab-test)
 
     qt_add_executable(core-agent-security-test tests/core_agent_security_test.cpp)
     target_link_libraries(core-agent-security-test PRIVATE archivist-core Qt6::Test)
