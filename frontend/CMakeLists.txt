@@ -83,6 +83,10 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Orchestration/agent_playground.h
     src/Core/Domains/Orchestration/task_tools.cpp
     src/Core/Domains/Orchestration/task_tools.h
+    src/Core/Domains/Studio/studio_document.cpp
+    src/Core/Domains/Studio/studio_document.h
+    src/Core/Domains/Studio/studio_yaml.cpp
+    src/Core/Domains/Studio/studio_yaml.h
     src/Core/Domains/Context/budget_ledger.cpp
     src/Core/Domains/Context/budget_ledger.h
     src/Core/Domains/Context/context_assembler.cpp
@@ -964,6 +968,13 @@ if(ARCHIVIST_BUILD_TESTS)
     target_compile_definitions(core-agent-harness-test PRIVATE ARCHIVIST_TEST_REPOSITORY_ROOT="${ARCHIVIST_REPOSITORY_ROOT}")
     set_target_properties(core-agent-harness-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-agent-harness-test COMMAND core-agent-harness-test)
+
+    # The Studio draft: YAML, commands, validation, variants (Studio/STUDIO.md).
+    qt_add_executable(core-studio-test tests/core_studio_test.cpp)
+    target_link_libraries(core-studio-test PRIVATE archivist-core Qt6::Test)
+    target_compile_definitions(core-studio-test PRIVATE ARCHIVIST_TEST_REPOSITORY_ROOT="${ARCHIVIST_REPOSITORY_ROOT}")
+    set_target_properties(core-studio-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-studio-test COMMAND core-studio-test)
 
     qt_add_executable(core-agent-security-test tests/core_agent_security_test.cpp)
     target_link_libraries(core-agent-security-test PRIVATE archivist-core Qt6::Test)
