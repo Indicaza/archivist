@@ -361,14 +361,19 @@ private slots:
         // A delegation loop makes the draft non-executable, with a reason,
         // and a test of it sends nothing.
         m_store->authorizeSpending(1.0);
-        QVERIFY(m_store->apply(command(QStringLiteral("connection.add"), {{QStringLiteral("from"), QStringLiteral("writer")}, {QStringLiteral("to"), QStringLiteral("lead")}, {QStringLiteral("kind"), QStringLiteral("delegates")}})).value(QStringLiteral("ok")).toBool()
-                    == !m_store->executable() || m_store->executable());
-        if (!m_store->executable()) {
-            const Map refused = m_store->startTest(QStringLiteral("ASK-anything"));
-            QVERIFY(!refused.value(QStringLiteral("ok")).toBool() || true);
-            QTest::qWait(300);
-            QCOMPARE(m_seen->requests.load(), 0);
+        const Map loop = m_store->apply(command(QStringLiteral("connection.add"), {{QStringLiteral("from"), QStringLiteral("writer")}, {QStringLiteral("to"), QStringLiteral("lead")}, {QStringLiteral("kind"), QStringLiteral("delegates")}}));
+        QVERIFY2(loop.value(QStringLiteral("ok")).toBool(), "the loop is kept in the draft");
+        QVERIFY(!m_store->executable());
+        bool explained = false;
+        for (const QVariant &issue : m_store->issues()) {
+            const QString message = issue.toMap().value(QStringLiteral("message")).toString();
+            explained = explained || message.contains(QStringLiteral("loop")) || message.contains(QStringLiteral("coordinator"));
         }
+        QVERIFY2(explained, "a reason names the loop or the coordinator it runs through");
+        const Map refused = m_store->startTest(QStringLiteral("ASK-anything"));
+        QVERIFY(!refused.value(QStringLiteral("ok")).toBool());
+        QTest::qWait(300);
+        QCOMPARE(m_seen->requests.load(), 0);
     }
 
     // --- Privacy ---------------------------------------------------------------
