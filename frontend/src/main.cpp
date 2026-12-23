@@ -4,6 +4,8 @@
 #include <QJsonObject>
 #include <QFileInfo>
 #include <QDir>
+#include <QDesktopServices>
+#include <QProcess>
 #include <QUrl>
 #include <QGuiApplication>
 #include <QQmlAbstractUrlInterceptor>
@@ -20,6 +22,7 @@
 #include <memory>
 #include <qqml.h>
 
+#include "App/Domains/Account/account_store.h"
 #include "App/Domains/Agent/agent_store.h"
 #include "App/Domains/Chat/chat_draft_store.h"
 #include "App/Domains/Chat/chat_store.h"
@@ -60,6 +63,8 @@
 #include "Core/Domains/Orchestration/task_tools.h"
 #include "Core/Domains/Retrieval/semantic_index_service.h"
 #include "Core/Domains/Ide/ide_server.h"
+#include "Core/Domains/Identity/auth_backend.h"
+#include "Core/Domains/Identity/local_profiles.h"
 #include "Core/Domains/Themes/code_theme_library.h"
 #include "Core/Domains/Observatory/live_events.h"
 #include "Core/Support/app_profile.h"
@@ -157,6 +162,7 @@ int main(int argc, char *argv[])
     if (databaseLocationRequested(argc, argv)) {
         QCoreApplication app(argc, argv);
         setApplicationIdentity();
+        LocalProfiles::selectActiveAtStartup();
         const DatabaseLocation location = DatabaseLocations::resolve(DatabaseLocations::current());
         const QByteArray json = QJsonDocument(QJsonObject::fromVariantMap(location.toMap())).toJson(QJsonDocument::Indented);
         fputs(json.constData(), stdout);
@@ -181,6 +187,17 @@ int main(int argc, char *argv[])
     QQuickStyle::setStyle("Basic");
     // Dark native title bars and borders on Windows, in the app's colours.
     WindowsFrame::install();
+
+    // The local profile this run opens: its database, settings, caches and
+    // secrets (see Core/Domains/Identity/IDENTITY.md). Chosen once, here;
+    // switching profiles restarts the app.
+    {
+        QString profileError;
+        if (!LocalProfiles::selectActiveAtStartup(&profileError)) {
+            qWarning().noquote() << "[Profile]" << profileError << "Opening the default profile.";
+        }
+        qInfo().noquote() << "[Profile] Local profile:" << AppProfile::localProfileId();
+    }
 
     // A disposable test profile (ARCHIVIST_PROFILE_DIR) keeps settings,
     // the database and recovery files out of the person's own profile.
@@ -363,6 +380,23 @@ int main(int argc, char *argv[])
     QObject::connect(&chatStore, &ChatStore::chatDeleted, &dockingStore, &WorkspaceStore::forgetComposerConversation);
     InterfaceScale interfaceScale;
 
+    // Sign-in and local profiles. Archivist works without an account; an
+    // account is associated with a local profile only when the person says so.
+    AccountStore accountStore(AuthBackend::create(), AppProfile::profilesRoot(), AppProfile::localProfileId());
+    accountStore.setUrlOpener([](const QUrl &url) {
+        QDesktopServices::openUrl(url);
+    });
+    // Another profile opens in a fresh process, so this one's data is never
+    // loaded beside it. Quitting flushes unsaved edits and drafts as usual.
+    accountStore.setRestartHandler([&app]() {
+        if (QProcess::startDetached(QCoreApplication::applicationFilePath(), QCoreApplication::arguments().mid(1))) {
+            app.quit();
+        } else {
+            qWarning().noquote() << "[Profile] Could not restart Archivist; the other profile opens on the next start.";
+        }
+    });
+    accountStore.start();
+
     // The worktree selector follows the selected Library.
     QObject::connect(
         &libraryStore,
@@ -417,6 +451,7 @@ int main(int argc, char *argv[])
     registerQmlService(&aiSettings);
     registerQmlService(&semanticIndex);
     registerQmlService(&wiki);
+    registerQmlService(&accountStore);
     registerQmlService(&agentStore);
     registerQmlService(&collectionStore);
     registerQmlService(&libraryStore);

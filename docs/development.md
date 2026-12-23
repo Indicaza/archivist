@@ -62,6 +62,20 @@ ARCHIVIST_PROFILE_DIR=/tmp/archivist-try npm run dev
 
 `npm run smoke` and the UI Lab create a throwaway profile this way on every run. Delete the folder to start over. To point only the database somewhere else, use `ARCHIVIST_DB_PATH` (see below); to move only logs, use `ARCHIVIST_RUNTIME_DIR`.
 
+### Developer profiles and synthetic users
+
+`npm run dev:profile` keeps named disposable profiles in `runtime/dev-profiles/` for trying sign-in and profile switching without touching your own data or Auth0. In a development build, a profile made this way signs in with synthetic users instead of Auth0, and you choose the outcome:
+
+```sh
+npm run dev:profile -- create team                 # synthetic users alice, bob and carol
+npm run dev:profile -- seed team                   # one local profile per user, already associated
+npm run dev:profile -- auth team expired --as bob  # signed-in, expired, denied or offline
+npm run dev:profile -- run team                    # npm run dev inside the profile
+npm run dev:profile -- reset team                  # wipe it and start over
+```
+
+Run another profile to switch between them; switch the local profiles inside one in Settings > Account. Release builds contain none of the simulated sign-in code. See [Identity](../frontend/src/Core/Domains/Identity/IDENTITY.md) for accounts, local profiles and the Auth0 setup.
+
 ## Fonts
 
 The app bundles one font, the Seti icon font (`frontend/qml/App/Icons/Assets/fonts/seti.ttf`), generated with the icons (see [Vendored icons](#vendored-icons)). Text uses system fonts chosen in [Theme.qml](../frontend/qml/App/Theme/Theme.qml): SF on macOS, Segoe UI Variable on Windows and Noto Sans on Linux, with Menlo or the system `monospace` for code. On a minimal Linux install, add `fonts-noto-core` so chat text doesn't fall back to a bitmap face. Use the Theme's size tokens, never pixel sizes (see [Typography](#typography)).
@@ -94,6 +108,7 @@ The old Express server is gone; [legacy-backend.md](legacy-backend.md) says wher
 | UI state and actions | [App stores](../frontend/src/App/Domains) |
 | AI requests and evidence selection | [Context assembly](../frontend/src/Core/Domains/Context/CONTEXT_ASSEMBLY.md), [retrieval](../frontend/src/Core/Domains/Retrieval/RETRIEVAL.md), and [AI tools](../frontend/src/Core/Domains/AI/AI_TOOLS.md) |
 | Wiki claims and background maintenance | [Knowledge](../frontend/src/Core/Domains/Knowledge/KNOWLEDGE.md) and [Librarians](../frontend/src/Core/Domains/Knowledge/LIBRARIAN.md) |
+| Sign-in, accounts and local profiles | [Identity](../frontend/src/Core/Domains/Identity/IDENTITY.md) |
 | Editor and terminal | [Web UI](../frontend/qml/App/Workbench/IdeHost/Web) and [native IDE host](../frontend/src/Core/Domains/Ide) |
 | Database and migrations | [Native database](../frontend/src/Core/Database) and its [migrations](../frontend/src/Core/Database/Migrations/README.md) |
 
@@ -104,9 +119,10 @@ The native core owns the schema; the old server's migrations are frozen at versi
 The first match wins ([database_location.h](../frontend/src/Core/Support/database_location.h)):
 
 1. `ARCHIVIST_DB_PATH`, when set.
-2. `archivist.db` inside the test profile, when `ARCHIVIST_PROFILE_DIR` is set. A profile never falls back to your own database.
-3. `backend/data/archivist.db` in this checkout, in a development build, and only if that file already exists. This keeps the database an older setup created there.
-4. `archivist.db` in the operating system's app data folder (`~/Library/Application Support/Archivist/Archivist` on macOS, `~/.local/share/Archivist/Archivist` on Linux, `%APPDATA%\Archivist\Archivist` on Windows). A fresh checkout uses this one.
+2. `archivist.db` in the active local profile's folder, when a profile other than the default one is active (Settings > Account; see [Identity](../frontend/src/Core/Domains/Identity/IDENTITY.md)).
+3. `archivist.db` inside the test profile, when `ARCHIVIST_PROFILE_DIR` is set. A profile never falls back to your own database.
+4. `backend/data/archivist.db` in this checkout, in a development build, and only if that file already exists. This keeps the database an older setup created there.
+5. `archivist.db` in the operating system's app data folder (`~/Library/Application Support/Archivist/Archivist` on macOS, `~/.local/share/Archivist/Archivist` on Linux, `%APPDATA%\Archivist\Archivist` on Windows). A fresh checkout uses this one.
 
 The app never moves, copies or deletes a database to follow this rule, and never copies keys. When another Archivist database exists that the rule passed over, or `ARCHIVIST_DB_PATH` points outside a test profile, the app log says so at startup. Run `archivist-qt --database-location` (for example `build/frontend-debug/archivist-qt --database-location`, or `…/archivist-qt.app/Contents/MacOS/archivist-qt --database-location` on macOS) to print the choice, the reason and any unused databases, without opening anything.
 

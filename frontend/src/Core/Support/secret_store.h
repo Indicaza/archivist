@@ -21,6 +21,11 @@
 // protected storage when it can: the new copy is written and read back
 // before the old one is removed.
 //
+// Each local profile has its own secrets (AppProfile::secretAccount): the
+// default profile files them under the account name as it always did, any
+// other profile under "profile/<id>/<account>", so one profile never reads
+// another's keys or sign-in.
+//
 // In a disposable test profile (ARCHIVIST_PROFILE_DIR) secrets always go to
 // the profile's settings file and never reach the OS stores.
 // OPENAI_API_KEY in the environment needs no storage at all (see
