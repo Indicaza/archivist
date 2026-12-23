@@ -118,6 +118,7 @@ WebSocket server in the app.
 | Agents | `agents`, `agent_versions` | Agents |
 | Delegated tasks, their tool calls and harness runs | `agent_tasks`, `agent_task_events`, `agent_task_reservations`, `agent_task_dependencies`, `agent_task_tool_calls`, `agent_harness_runs`, `agent_harness_members` | Orchestration (see `frontend/src/Core/Domains/Orchestration/AGENT_FOUNDATION.md`) |
 | Personality and harness files | `agents/` in the repository | edited by people; read by Orchestration |
+| Studio drafts, their saved versions, private agent conversations and test runs | `studio_drafts`, `studio_versions`, `studio_conversations`, `studio_messages`, `studio_runs` | Studio (see `frontend/src/Core/Domains/Studio/STUDIO.md`) |
 | AI runs, tools and edits | `ai_runs`, `ai_run_events`, `ai_tool_executions`, `context_runs`, `ai_edit_proposals`, `ai_edit_operations` | AI |
 | Semantic index | `embedding_vectors`, `embedding_sources`, `embedding_jobs`, `embedding_usage`, `semantic_library_settings` | Retrieval |
 | Living Wiki and Librarians | `knowledge_*` tables | Knowledge |
@@ -178,6 +179,7 @@ Why both wait, and how to break them when the time comes, is in [Known gaps and 
 | Living Wiki and Librarians | [Knowledge](../frontend/src/Core/Domains/Knowledge/KNOWLEDGE.md), [Librarian](../frontend/src/Core/Domains/Knowledge/LIBRARIAN.md) |
 | Git worktrees and the change journal | [Worktrees](../frontend/src/Core/Domains/Worktrees/WORKTREES.md) |
 | Agent policies and versions, delegated tasks, budgets, and the agent/swarm plan | [Orchestration](../frontend/src/Core/Domains/Orchestration/ORCHESTRATION.md) |
+| Designing agents and swarms: the draft document, YAML, commands, tests | [Studio](../frontend/src/Core/Domains/Studio/STUDIO.md) |
 | Database and migrations | [Migrations README](../frontend/src/Core/Database/Migrations/README.md) |
 | Build timing, UI Lab and the dashboard | [Observatory](../scripts/observatory/README.md) |
 | Platforms and CI | [platforms.md](platforms.md) |
