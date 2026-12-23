@@ -213,7 +213,7 @@ The runtime doesn't know any provider by name. A member's engine is `{provider, 
 | --- | --- | --- |
 | price | dated list prices, by exact model id or its dated snapshot; the catalog can override; no price, no request | `Models/model_prices`, `task_pricing` |
 | reservation | the most the request can cost, before it is sent | `task_runner` |
-| lost requests | one that reached a paid provider and was never answered is charged its reservation and isn't resent by the transport; an HTTP refusal costs nothing | `task_model`, `task_runner` |
+| lost requests | one that reached a paid provider and was never answered is charged its reservation and isn't resent, by Archivist or by Qt (whose HTTP layer does so by itself in 6.8); an HTTP refusal costs nothing | `task_model`, `task_runner` |
 | free work under a cap | a free member without `models.paid` gets a cap of 0, so nothing below it can spend | `harness_runs` |
 | reasoning | with `store: false`, OpenAI reasoning items come back encrypted and are sent again unchanged with the tool results; they are never recorded | `task_prompt`, `task_runner` |
 | runs outside the app | `--allow-paid` and `--max-spend` at least the harness's budget, decided before any key is read | `harness_connections` |

@@ -20,6 +20,7 @@
 #include <QRegularExpression>
 #include <QSettings>
 #include <QTimer>
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -419,6 +420,41 @@ void OpenAIResponseStream::abort()
     }
 }
 
+namespace
+{
+// A request body that can be sent once. When a connection drops before the
+// answer starts, Qt (6.8 at least) resends the request by itself, up to two
+// more times and without a word. It has to rewind the body to do that, so
+// this one doesn't rewind. A plain QIODevice, because Qt takes the bytes
+// straight out of a QBuffer.
+class SingleUseBody final : public QIODevice
+{
+public:
+    explicit SingleUseBody(QByteArray bytes)
+        : m_bytes(std::move(bytes))
+    {
+        open(QIODevice::ReadOnly | QIODevice::Unbuffered);
+    }
+    qint64 size() const override { return m_bytes.size(); }
+    bool reset() override { return !m_started && QIODevice::reset(); }
+    bool seek(qint64 position) override { return !m_started && QIODevice::seek(position); }
+
+protected:
+    qint64 readData(char *data, qint64 maximum) override
+    {
+        m_started = true;
+        const qint64 count = std::min(maximum, m_bytes.size() - pos());
+        std::copy_n(m_bytes.constData() + pos(), count, data);
+        return count;
+    }
+    qint64 writeData(const char *, qint64) override { return -1; }
+
+private:
+    QByteArray m_bytes;
+    bool m_started = false;
+};
+}
+
 void OpenAIResponseStream::send()
 {
     m_buffer.clear();
@@ -442,7 +478,13 @@ void OpenAIResponseStream::send()
             {QStringLiteral("bytesSent"), payload.size()},
         }, m_traceParent);
     }
-    m_reply = m_network->post(request, payload);
+    if (m_config.resendUnanswered) {
+        m_reply = m_network->post(request, payload);
+    } else {
+        auto *body = new SingleUseBody(payload);
+        m_reply = m_network->post(request, body);
+        body->setParent(m_reply);
+    }
     connect(m_reply, &QNetworkReply::readyRead, this, &OpenAIResponseStream::handleData);
     connect(m_reply, &QNetworkReply::finished, this, &OpenAIResponseStream::handleFinished);
 }
