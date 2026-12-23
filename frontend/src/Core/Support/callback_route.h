@@ -23,7 +23,12 @@ public:
     {
         CallbackRoute route;
         if (context) {
-            route.m_target = std::shared_ptr<QObject>(new QObject, [](QObject *target) { target->deleteLater(); });
+            // Deleted by whoever lets go last, on that thread. That is safe
+            // here: a queued call holds the route, so nothing is queued or
+            // running for the target by then, and it has no children, timers
+            // or connections. Not deleteLater(): the last route can go while
+            // the process exits, and on Windows it then never finished.
+            route.m_target = std::make_shared<QObject>();
             route.m_target->moveToThread(context->thread());
             route.m_context = context;
         }
