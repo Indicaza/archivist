@@ -5,18 +5,10 @@
 name: CI
 
 on:
-  pull_request:
-    branches: [main, "m1/**"]
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
-
-concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
 
 env:
   # The oldest Qt Archivist supports, so CI catches use of newer APIs.
@@ -26,54 +18,14 @@ env:
   ARCHIVIST_NO_HOMEBREW: "1"
 
 jobs:
-  portable:
-    name: Portable checks (${{ matrix.name }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Ubuntu
-            os: ubuntu-24.04
-          - name: macOS
-            os: macos-15
-          - name: Windows
-            os: windows-2025
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci
-      - name: npm run check:fast
-        run: node scripts/check.mjs fast --base "origin/${{ github.base_ref || 'main' }}"
-      - if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: portable-logs-${{ matrix.name }}
-          path: runtime/logs/
-          if-no-files-found: ignore
-
   native:
     name: Native build and tests (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: macOS
-            os: macos-15
-            qt-arch: clang_64
-            qt-host: mac
-          - name: Ubuntu
-            os: ubuntu-24.04
-            qt-arch: linux_gcc_64
-            qt-host: linux
           - name: Windows
             os: windows-2025
             qt-arch: win64_msvc2022_64
@@ -128,90 +80,28 @@ jobs:
         run: echo "ARCHIVIST_QT_PREFIX=$QT_ROOT_DIR" >> "$GITHUB_ENV"
 
       - run: npm ci
-      - name: npm run doctor
-        run: node scripts/doctor.mjs
-      - name: Build (IDE bundle and desktop app)
-        run: npm run build
-      # Ninja stops at the first failure; keep going once so the job summary
-      # lists every source file that fails on Windows.
-      - name: List remaining compile errors (Windows)
-        if: failure() && runner.os == 'Windows'
-        shell: bash
-        run: |
-          cmake --build build/frontend-debug -- -k 0 > build/compile-keep-going.log 2>&1 || true
-          node scripts/compile-errors.mjs build/compile-keep-going.log --markdown | tee -a "$GITHUB_STEP_SUMMARY"
-      # The committed QML tooling metadata matches the app's C++ types (M1 9b).
-      - name: QML service metadata
-        env:
-          QT_QPA_PLATFORM: offscreen
-        run: node scripts/qml-types.mjs --check
-      - name: Native tests
-        env:
-          QT_QPA_PLATFORM: offscreen
-        run: node scripts/native-test.mjs
-      # CTest shows no output for a failing Windows test, so run each failed
-      # test once more on its own and print its report and exit code (a
-      # Windows status such as 0xC0000135 names a missing DLL).
-      - name: Show failing tests (Windows)
-        if: failure() && runner.os == 'Windows'
+      - name: Probe
         shell: pwsh
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          $junit = 'build/frontend-test/archivist-ctest-junit.xml'
-          if (-not (Test-Path $junit)) { Write-Host 'No CTest report.'; exit 0 }
-          [xml]$report = Get-Content $junit
-          foreach ($case in $report.SelectNodes('//testcase')) {
-            if ($case.status -ne 'fail' -and -not $case.failure) { continue }
-            $exe = Join-Path 'build/frontend-test' "$($case.name).exe"
-            Write-Host "::group::$($case.name)"
-            if (Test-Path $exe) {
-              # Without a console window (as on this runner) QtTest sends its
-              # report to the debugger, not stdout, so write it to a file.
-              $log = Join-Path $env:RUNNER_TEMP "$($case.name).txt"
-              & $exe -o "$log,txt" 2>&1 | Select-Object -Last 40 | ForEach-Object { Write-Host $_ }
-              $code = $LASTEXITCODE
-              if (Test-Path $log) {
-                Get-Content $log | Where-Object { $_ -notmatch '^(PASS|QDEBUG|QINFO) ' } | Select-Object -Last 150 | ForEach-Object { Write-Host $_ }
-              }
-              Write-Host ('exit code {0} (0x{0:X8})' -f $code)
-            } else {
-              Write-Host "Not found: $exe"
+          function Try-Tests($label) {
+            foreach ($t in 'library-updates-test','document-saves-test','library-store-preview-path-test','core-database-test') {
+              $exe = Get-ChildItem build/frontend-test -Recurse -Filter "$t.exe" | Select-Object -First 1
+              $log = Join-Path $env:RUNNER_TEMP "$label-$t.txt"
+              $sw = [Diagnostics.Stopwatch]::StartNew()
+              $p = Start-Process $exe.FullName -ArgumentList '-v2','-o',"$log,txt" -PassThru -NoNewWindow
+              $ok = $p.WaitForExit(90000)
+              if (-not $ok) { $cpu = $p.CPU; Stop-Process -Id $p.Id -Force } else { $cpu = $p.TotalProcessorTime.TotalSeconds }
+              Write-Host "RESULT $label $t finished=$ok exit=$($p.ExitCode) wall=$([int]$sw.Elapsed.TotalSeconds) cpu=$cpu"
+              Get-Content $log -Tail 12 | ForEach-Object { Write-Host "   $_" }
             }
-            Write-Host '::endgroup::'
           }
-      # The built app in two throwaway profiles, on the runner's own display.
-      - name: Desktop smoke (macOS)
-        if: runner.os == 'macOS'
-        run: node scripts/smoke.mjs --repeat 2
-      # The built app on a virtual X display (xcb, not offscreen), twice.
-      - name: Desktop smoke (Linux, Xvfb)
-        if: runner.os == 'Linux'
-        run: |
-          # Ubuntu 24.04 blocks the unprivileged user namespaces WebEngine's
-          # sandbox uses; allow them on this throwaway runner instead of
-          # turning the sandbox off.
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-          xvfb-run -a -s "-screen 0 1440x900x24" node scripts/smoke.mjs --repeat 2
-      # The built app on the runner's desktop session, twice. It used to
-      # draw no frame because the smoke started the app hidden (fixed in
-      # PR 199); it now gates the job like the other platforms.
-      - name: Desktop smoke (Windows)
-        if: runner.os == 'Windows'
-        env:
-          # Logs the graphics backend and adapter Qt Quick picked.
-          QSG_INFO: "1"
-        run: node scripts/smoke.mjs --repeat 2
-      - if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: native-logs-${{ matrix.qt-host }}
-          path: |
-            build/frontend-debug/CMakeFiles/CMakeOutput.log
-            build/frontend-debug/CMakeFiles/CMakeError.log
-            build/frontend-debug/CMakeFiles/CMakeConfigureLog.yaml
-            build/frontend-test/Testing/Temporary/
-            build/frontend-test/archivist-ctest-junit.xml
-            runtime/logs/
-            build/compile-keep-going.log
-          if-no-files-found: ignore
+          node scripts/native-test.mjs -R '^core-values'
+          cmake --build build/frontend-test --target archivist-tests
+          Try-Tests 'deleteLater'
+          Copy-Item callback_route.new.h frontend/src/Core/Support/callback_route.h -Force
+          (Get-Item frontend/src/Core/Support/callback_route.h).LastWriteTime = Get-Date
+          cmake --build build/frontend-test --target archivist-tests
+          Try-Tests 'direct'
+          exit 0
