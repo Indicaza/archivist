@@ -178,6 +178,7 @@ private:
             }},
             {QStringLiteral("workspace_restore"), {{QStringLiteral("scope"), QStringLiteral("last_change")}, {QStringLiteral("layout"), QString()}}},
             {QStringLiteral("workspace_layout"), {{QStringLiteral("action"), QStringLiteral("list")}, {QStringLiteral("name"), QString()}, {QStringLiteral("new_name"), QString()}, {QStringLiteral("replace"), false}}},
+            {QStringLiteral("workspace_template"), {{QStringLiteral("action"), QStringLiteral("list")}, {QStringLiteral("name"), QString()}, {QStringLiteral("description"), QString()}, {QStringLiteral("recipe"), QString()}}},
             {QStringLiteral("workspace_preference"), {{QStringLiteral("action"), QStringLiteral("set")}, {QStringLiteral("preference"), QStringLiteral("chat_location")}, {QStringLiteral("value"), QStringLiteral("bottom")}, {QStringLiteral("area"), QString()}, {QStringLiteral("duration"), QStringLiteral("always")}}},
         };
 
@@ -357,7 +358,7 @@ private slots:
         QStringList sorted = AITools::toolIds();
         std::sort(sorted.begin(), sorted.end());
         QCOMPARE(AITools::toolIds(), sorted);
-        QCOMPARE(AITools::toolIds().size(), 22);
+        QCOMPARE(AITools::toolIds().size(), 23);
     }
 };
 

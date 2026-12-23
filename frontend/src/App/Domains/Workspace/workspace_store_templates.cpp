@@ -274,7 +274,7 @@ QVariantMap WorkspaceStore::templateForAgent(const QVariantMap &request)
         if (!name.isEmpty()) {
             recipe.insert(QStringLiteral("name"), name);
         }
-        if (request.contains(QStringLiteral("description"))) {
+        if (!request.value(QStringLiteral("description")).toString().trimmed().isEmpty()) {
             recipe.insert(QStringLiteral("description"), request.value(QStringLiteral("description")));
         }
         return defineTemplate(recipe, QStringLiteral("assistant"));

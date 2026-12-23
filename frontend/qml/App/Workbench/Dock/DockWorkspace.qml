@@ -734,6 +734,17 @@ Item {
         return Docking.applyTemplate("studio_" + layout, String(ChatStore.selectedChatId || ""))
     }
 
+    // The conversation asked for the Studio (a new team, a saved draft, or
+    // a change of layout). Only the main window answers.
+    Connections {
+        target: Studio
+        enabled: root.surfaceId === Docking.primarySurfaceId
+
+        function onStudioRequested(mode) {
+            root.enterStudio(mode)
+        }
+    }
+
     function leaveStudio() {
         Studio.talkTo("")
         Docking.putBackArrangement()

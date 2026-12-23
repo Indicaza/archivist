@@ -137,6 +137,24 @@ QVariantMap withObjective(const QVariantMap &document, const QVariantMap &object
         merged.remove(QStringLiteral("contract"));
         merged.remove(QStringLiteral("version"));
     }
+    // The first task goes to the lead, and the runtime refuses a task above
+    // its Agent's own per-task budget. So the objective asks for the smaller
+    // of the two caps; everything handed on is paid out of it.
+    const QString lead = harness.value(QStringLiteral("coordinator")).toString();
+    qint64 cap = harness.value(kLimits).toMap().value(kBudget).toLongLong();
+    for (const QVariant &item : harness.value(kMembers).toList()) {
+        const Map member = item.toMap();
+        const qint64 own = member.value(kBudget).toLongLong();
+        if (member.value(QStringLiteral("id")).toString() == lead && own > 0) {
+            cap = cap > 0 ? qMin(cap, own) : own;
+        }
+    }
+    Map budget = merged.value(QStringLiteral("budget")).toMap();
+    const qint64 asked = budget.value(QStringLiteral("limitMicros")).toLongLong();
+    if (cap > 0 && (asked <= 0 || asked > cap)) {
+        budget.insert(QStringLiteral("limitMicros"), cap);
+        merged.insert(QStringLiteral("budget"), budget);
+    }
     harness.insert(QStringLiteral("objective"), merged);
     return withHarness(document, harness);
 }

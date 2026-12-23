@@ -90,6 +90,7 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Studio/studio_lab.cpp
     src/Core/Domains/Studio/studio_lab.h
     src/Core/Domains/Studio/studio_repository.cpp
+    src/Core/Domains/Studio/studio_tools.cpp
     src/Core/Domains/Studio/studio_repository.h
     src/Core/Domains/Studio/studio_yaml.cpp
     src/Core/Domains/Studio/studio_yaml.h
@@ -1012,6 +1013,22 @@ if(ARCHIVIST_BUILD_TESTS)
     target_link_libraries(core-studio-lab-test PRIVATE archivist-core Qt6::Test Qt6::Network)
     set_target_properties(core-studio-lab-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-studio-lab-test COMMAND core-studio-lab-test)
+
+    # The Studio store over the real core and lab with a scripted model:
+    # one draft for every surface, stale edits, privacy, spending, runs.
+    qt_add_executable(studio-store-test
+        tests/studio_store_test.cpp
+        tests/support/scripted_agents.h
+        src/App/Domains/Studio/studio_store.cpp
+        src/App/Domains/Studio/studio_store.h
+        src/App/Domains/Studio/studio_store_agent.cpp
+        src/App/Domains/Studio/studio_store_lab.cpp
+    )
+    target_include_directories(studio-store-test PRIVATE src)
+    target_link_libraries(studio-store-test PRIVATE archivist-core Qt6::Network Qt6::Test)
+    set_target_properties(studio-store-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME studio-store-test COMMAND studio-store-test)
+    set_tests_properties(studio-store-test PROPERTIES TIMEOUT 180)
 
     qt_add_executable(core-agent-security-test tests/core_agent_security_test.cpp)
     target_link_libraries(core-agent-security-test PRIVATE archivist-core Qt6::Test)

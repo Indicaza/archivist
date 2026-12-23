@@ -1543,8 +1543,60 @@ Result layoutView(const Map &document, const Map &command)
 }
 
 // The envelope's shape: which keys exist and what kind of value each is.
+// A definition never carries a credential: a provider's key lives in the
+// app's settings, and a definition is something people export and share.
+// Anything that names one (a key called apiKey, token, secret, ...) or looks
+// like one (sk-..., a bearer token) is refused wherever it appears, in YAML
+// and in every command, so it can't be stored by accident or on request.
+std::optional<QString> credentialProblem(const QVariant &value, const QString &path = {})
+{
+    static const QSet<QString> names{
+        QStringLiteral("apikey"), QStringLiteral("key"), QStringLiteral("token"), QStringLiteral("accesstoken"), QStringLiteral("authtoken"),
+        QStringLiteral("secret"), QStringLiteral("clientsecret"), QStringLiteral("secretkey"), QStringLiteral("accesskey"), QStringLiteral("privatekey"),
+        QStringLiteral("password"), QStringLiteral("passwd"), QStringLiteral("authorization"), QStringLiteral("bearer"),
+        QStringLiteral("credential"), QStringLiteral("credentials"), QStringLiteral("openaiapikey"), QStringLiteral("anthropicapikey"),
+    };
+    static const QRegularExpression looksLikeOne(
+        QStringLiteral("\\b(?:sk|pk|rk)-[A-Za-z0-9_-]{20,}|\\bBearer\\s+[A-Za-z0-9._~+/-]{20,}|\\bgh[pousr]_[A-Za-z0-9]{30,}|\\bAKIA[0-9A-Z]{16}\\b|-----BEGIN [A-Z ]*PRIVATE KEY-----"));
+    static const QString advice = QStringLiteral("Keys and credentials are never part of a definition. Set the provider's key in Settings; the definition only names the provider and the model.");
+    if (isMap(value)) {
+        const Map map = value.toMap();
+        for (auto entry = map.constBegin(); entry != map.constEnd(); ++entry) {
+            QString name = entry.key().toLower();
+            name.remove(QRegularExpression(QStringLiteral("[^a-z0-9]")));
+            const QString here = path.isEmpty() ? entry.key() : path + QLatin1Char('.') + entry.key();
+            // Agents and variants are keyed by names people choose; only
+            // the fields inside them are checked by name.
+            const bool chosen = path.endsWith(kPersonalities) || path.endsWith(kVariants) || path.endsWith(QStringLiteral("libraries")) || path.endsWith(QStringLiteral("positions"));
+            if (!chosen && names.contains(name)) {
+                return QStringLiteral("\"%1\" looks like a credential. %2").arg(here, advice);
+            }
+            if (const auto inner = credentialProblem(entry.value(), here)) {
+                return inner;
+            }
+        }
+        return std::nullopt;
+    }
+    if (isList(value)) {
+        int index = 0;
+        for (const QVariant &item : value.toList()) {
+            if (const auto inner = credentialProblem(item, QStringLiteral("%1[%2]").arg(path).arg(index++))) {
+                return inner;
+            }
+        }
+        return std::nullopt;
+    }
+    if (value.typeId() == QMetaType::QString && looksLikeOne.match(value.toString()).hasMatch()) {
+        return QStringLiteral("%1 contains what looks like a key or token. %2").arg(path.isEmpty() ? QStringLiteral("The text") : path, advice);
+    }
+    return std::nullopt;
+}
+
 std::optional<QString> shapeProblem(const Map &document)
 {
+    if (const auto credential = credentialProblem(document)) {
+        return credential;
+    }
     static const QStringList known{QStringLiteral("contract"), QStringLiteral("version"), kHarness, kPersonalities, kSketch, kVariants, kPresentation};
     for (auto key = document.constBegin(); key != document.constEnd(); ++key) {
         if (!known.contains(key.key())) {
@@ -2303,7 +2355,25 @@ QVariantList diff(const QVariantMap &before, const QVariantMap &after)
 
 namespace StudioCommands
 {
+namespace
+{
+Result dispatch(const QVariantMap &input, const QVariantMap &command);
+}
+
 Result apply(const QVariantMap &input, const QVariantMap &command)
+{
+    const Result result = dispatch(input, command);
+    if (result.ok) {
+        if (const auto credential = credentialProblem(result.document)) {
+            return refused(QStringLiteral("CREDENTIAL_REFUSED"), *credential);
+        }
+    }
+    return result;
+}
+
+namespace
+{
+Result dispatch(const QVariantMap &input, const QVariantMap &command)
 {
     if (const auto problem = shapeProblem(input)) {
         return refused(QStringLiteral("INVALID_COMMAND"), *problem);
@@ -2331,6 +2401,7 @@ Result apply(const QVariantMap &input, const QVariantMap &command)
     if (op == QStringLiteral("layout.view")) return layoutView(document, command);
     if (op == QStringLiteral("document.replace")) return documentReplace(document, command);
     return refused(QStringLiteral("INVALID_COMMAND"), QStringLiteral("Studio has no command \"%1\".").arg(op));
+}
 }
 
 QVariantList catalog()

@@ -105,10 +105,13 @@ void StudioStore::refreshRuns()
         return;
     }
     const QString id = m_draftId;
-    core->read([id](CoreDatabase &database) { return QVariant(StudioRepository::runs(database, id, QStringLiteral("test"))); }, this, [this](const CoreResult &result) {
-        m_runs = result.ok ? result.value.toList() : List();
-        emit runsChanged();
-    }, "studio.runs");
+    // Read now: a result delivered later would replace runs started in between.
+    try {
+        m_runs = StudioRepository::runs(core->reader(), id, QStringLiteral("test"));
+    } catch (const std::exception &) {
+        m_runs.clear();
+    }
+    emit runsChanged();
 }
 
 QVariantMap StudioStore::run(const QString &runId) const
@@ -439,16 +442,17 @@ void StudioStore::loadConversation()
         const QString draftId = m_draftId;
         const QString member = m_talkTarget;
         if (core) {
-            core->read([draftId, member](CoreDatabase &database) {
-                const List found = StudioRepository::conversations(database, draftId, member);
-                if (found.isEmpty()) {
-                    return QVariant();
+            // Read now, on the UI thread's own connection: CoreRuntime::read
+            // delivers its result later, after this function has returned.
+            try {
+                const List found = StudioRepository::conversations(core->reader(), draftId, member);
+                if (!found.isEmpty()) {
+                    const QString id = found.first().toMap().value(QStringLiteral("id")).toString();
+                    cached = Map{{QStringLiteral("conversationId"), id}, {QStringLiteral("messages"), StudioRepository::messages(core->reader(), id)}};
                 }
-                const QString id = found.first().toMap().value(QStringLiteral("id")).toString();
-                return QVariant(Map{{QStringLiteral("conversationId"), id}, {QStringLiteral("messages"), StudioRepository::messages(database, id)}});
-            }, this, [&cached](const CoreResult &result) {
-                cached = result.ok ? result.value.toMap() : Map();
-            }, "studio.conversation");
+            } catch (const std::exception &) {
+                cached.clear();
+            }
         }
         if (cached.isEmpty()) {
             const QString id = CoreValues::newId();

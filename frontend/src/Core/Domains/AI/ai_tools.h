@@ -86,6 +86,9 @@ struct Availability
     // agents_draft: propose an Agent definition for the person to review
     // (registered by Orchestration; empty until it registers).
     bool agentDrafts = false;
+    // studio_*: build and edit the open Studio draft (registered by Studio;
+    // empty until it registers).
+    bool studio = false;
 };
 
 // listModelAvailableAITools: [{name, description, parameters}], sorted by id.

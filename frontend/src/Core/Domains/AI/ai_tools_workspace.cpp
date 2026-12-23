@@ -14,6 +14,7 @@
 #include "Core/Support/js_compat.h"
 
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 
 using namespace AITools::Input;
@@ -325,6 +326,32 @@ QVariantMap workspaceLayoutTool(const QVariantMap &input, Context &context)
         {QStringLiteral("newName"), input.value(QStringLiteral("new_name"))},
         {QStringLiteral("replace"), input.value(QStringLiteral("replace"))},
     });
+}
+
+const QStringList &templateOps()
+{
+    static const QStringList values{QStringLiteral("list"), QStringLiteral("apply"), QStringLiteral("save"), QStringLiteral("define"), QStringLiteral("delete")};
+    return values;
+}
+
+QVariantMap workspaceTemplateTool(const QVariantMap &input, Context &context)
+{
+    QVariantMap request{
+        {QStringLiteral("action"), QStringLiteral("template")},
+        {QStringLiteral("op"), input.value(QStringLiteral("action"))},
+        {QStringLiteral("name"), input.value(QStringLiteral("name"))},
+        {QStringLiteral("description"), input.value(QStringLiteral("description"))},
+    };
+    const QString recipe = input.value(QStringLiteral("recipe")).toString().trimmed();
+    if (!recipe.isEmpty()) {
+        QJsonParseError error;
+        const QJsonDocument parsed = QJsonDocument::fromJson(recipe.toUtf8(), &error);
+        if (error.error != QJsonParseError::NoError || !parsed.isObject()) {
+            throw ToolError(QStringLiteral("invalid_input"), QStringLiteral("recipe must be a JSON object: {\"name\", \"slots\": [{\"name\", \"holds\": [...]}], \"tree\": {\"row\"|\"column\": [{\"slot\", \"weight\"} | nested]}}."));
+        }
+        request.insert(QStringLiteral("recipe"), parsed.object().toVariantMap());
+    }
+    return callWorkspace(context, request);
 }
 
 QVariantMap workspacePreferenceTool(const QVariantMap &input, Context &context)
@@ -666,6 +693,36 @@ QList<Definition> workspaceTools()
             };
         },
         workspaceLayoutTool,
+        [](const QVariantMap &input) {
+            return QVariantMap{{QStringLiteral("action"), input.value(QStringLiteral("action"))}, {QStringLiteral("name"), input.value(QStringLiteral("name"))}};
+        },
+        workspaceOutputSummary,
+    });
+
+    tools.append({
+        QStringLiteral("workspace_template"),
+        QStringLiteral("Workspace Templates"),
+        QStringLiteral("Workspace templates: named recipes that say what each panel is for (its slots) and how the panels are laid out, without naming any particular file, conversation, agent or swarm. Applying one binds its slots to what is open now, so the same template works for any draft. list shows the built-in, saved and assistant-made ones. apply arranges the workspace by one (undoable, and the person can put the workspace back); the Agent and Swarm Studio's are studio_workbench and studio_immersive. save stores the current arrangement as a template under name (the person's panels become its slots). define creates one from recipe, a JSON object {slots: [{name, holds: [chat|file|terminal|diff|studio-graph|studio-yaml|studio-inspector|studio-runs|observatory]}], tree: {row|column: [{slot, weight} or a nested row/column]}}. delete removes a saved one, only when the person asks. Templates are files the person can edit; a template never changes saved layouts or preferences."),
+        mutation, workspaceMode,
+        objectSchema(
+            {
+                {QStringLiteral("action"), enumSchema(templateOps())},
+                {QStringLiteral("name"), stringSchema(0, 80, QStringLiteral("The template's name or id; \"\" for list."))},
+                {QStringLiteral("description"), stringSchema(0, 300, QStringLiteral("save and define: one line on what it is for; else \"\"."))},
+                {QStringLiteral("recipe"), stringSchema(0, 8000, QStringLiteral("define only: the recipe as JSON; else \"\"."))},
+            },
+            {QStringLiteral("action"), QStringLiteral("name"), QStringLiteral("description"), QStringLiteral("recipe")}
+        ),
+        [](const QVariant &input) {
+            const QVariantMap map = strictObject(input, {QStringLiteral("action"), QStringLiteral("name"), QStringLiteral("description"), QStringLiteral("recipe")});
+            return QVariantMap{
+                {QStringLiteral("action"), enumField(map, QStringLiteral("action"), templateOps())},
+                {QStringLiteral("name"), stringField(map, QStringLiteral("name"), 0, 80, true, QString())},
+                {QStringLiteral("description"), stringField(map, QStringLiteral("description"), 0, 300, true, QString())},
+                {QStringLiteral("recipe"), stringField(map, QStringLiteral("recipe"), 0, 8000, false, QString())},
+            };
+        },
+        workspaceTemplateTool,
         [](const QVariantMap &input) {
             return QVariantMap{{QStringLiteral("action"), input.value(QStringLiteral("action"))}, {QStringLiteral("name"), input.value(QStringLiteral("name"))}};
         },

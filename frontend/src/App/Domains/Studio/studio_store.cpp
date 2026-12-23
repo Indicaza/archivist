@@ -369,16 +369,17 @@ bool StudioStore::openDraft(const QString &draftId)
         return false;
     }
     closeDraft();
+    // Read now, on the UI thread's own connection: CoreRuntime::read delivers
+    // its result later, after this function has returned.
     bool opened = false;
-    core->read([draftId](CoreDatabase &database) {
-        const auto draft = StudioRepository::draft(database, draftId);
-        return draft ? QVariant(*draft) : QVariant();
-    }, this, [this, &opened](const CoreResult &result) {
-        if (result.ok && result.value.isValid()) {
-            loadDraft(result.value.toMap());
+    try {
+        if (const auto draft = StudioRepository::draft(core->reader(), draftId)) {
+            loadDraft(*draft);
             opened = true;
         }
-    }, "studio.open");
+    } catch (const std::exception &) {
+        opened = false;
+    }
     if (!opened) {
         setError(QStringLiteral("That Studio draft couldn't be opened."));
         return false;
@@ -765,7 +766,10 @@ void StudioStore::refreshVersions()
         return;
     }
     const QString id = m_draftId;
-    core->read([id](CoreDatabase &database) { return QVariant(StudioRepository::versions(database, id)); }, this, [this](const CoreResult &result) {
+    core->read([id](CoreDatabase &database) { return QVariant(StudioRepository::versions(database, id)); }, this, [this, id](const CoreResult &result) {
+        if (id != m_draftId) {
+            return;
+        }
         m_versions = result.ok ? result.value.toList() : List();
         emit versionsChanged();
     }, "studio.versions");
@@ -824,12 +828,15 @@ QVariantMap StudioStore::restoreVersion(int version)
     }
     Map found;
     const QString id = m_draftId;
-    core->read([id, version](CoreDatabase &database) {
-        const auto saved = StudioRepository::version(database, id, version);
-        return saved ? QVariant(*saved) : QVariant();
-    }, this, [&found](const CoreResult &result) {
-        found = result.ok ? result.value.toMap() : Map();
-    }, "studio.version");
+    // Read now, on the UI thread's own connection: CoreRuntime::read delivers
+    // its result later, after this function has returned.
+    try {
+        if (const auto saved = StudioRepository::version(core->reader(), id, version)) {
+            found = *saved;
+        }
+    } catch (const std::exception &) {
+        found.clear();
+    }
     if (found.isEmpty()) {
         return reply(false, QStringLiteral("NOT_FOUND"), QStringLiteral("There is no version %1.").arg(version));
     }
@@ -855,12 +862,13 @@ QVariantList StudioStore::changesSince(int version) const
     List changes;
     const QString id = m_draftId;
     const Map current = m_document;
-    core->read([id, wanted, current](CoreDatabase &database) {
-        const auto saved = StudioRepository::version(database, id, wanted);
-        return saved ? QVariant(StudioDocument::diff(saved->value(QStringLiteral("document")).toMap(), current)) : QVariant(List());
-    }, const_cast<StudioStore *>(this), [&changes](const CoreResult &result) {
-        changes = result.ok ? result.value.toList() : List();
-    }, "studio.diff");
+    try {
+        if (const auto saved = StudioRepository::version(core->reader(), id, wanted)) {
+            changes = StudioDocument::diff(saved->value(QStringLiteral("document")).toMap(), current);
+        }
+    } catch (const std::exception &) {
+        changes.clear();
+    }
     return changes;
 }
 

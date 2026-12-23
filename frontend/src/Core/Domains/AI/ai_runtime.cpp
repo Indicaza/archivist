@@ -10,6 +10,8 @@
 #include "Core/Domains/Observatory/live_events.h"
 #include "Core/Domains/Retrieval/embedding_client.h"
 #include "Core/Domains/Retrieval/hybrid_retrieval.h"
+#include "Core/Domains/Studio/studio_gateway.h"
+#include "Core/Domains/Studio/studio_tools.h"
 #include "Core/Domains/Workspace/workspace_gateway.h"
 #include "Core/Domains/Worktrees/worktree_repository.h"
 #include "Core/Support/callback_route.h"
@@ -532,6 +534,8 @@ struct InstructionFlags
     bool workspaceToolsAvailable = false;
     bool workspaceRequested = false;
     QString workspaceSnapshot; // compact JSON of the workspace as the turn began
+    bool studioToolsAvailable = false;
+    QString studioSnapshot; // the open Studio draft as the turn began ("" when none is open)
     bool referenceEnvelope = false; // Context Assembly v3 sends reference material as quoted user-role data
 };
 
@@ -570,6 +574,17 @@ QString toolAwareInstructions(const QString &base, const InstructionFlags &input
         }
         if (!input.workspaceSnapshot.isEmpty()) {
             lines << QStringLiteral("<workspace>\n%1\n</workspace>").arg(input.workspaceSnapshot);
+        }
+    }
+
+    if (input.studioToolsAvailable) {
+        lines << QStringLiteral("The studio_* tools build and edit agents and swarms in the Agent and Swarm Studio. The person sees every change on the canvas as you make it, and can undo it. Make the change they asked for with studio_edit (or studio_session create for a new team) rather than describing YAML for them to paste.")
+              << QStringLiteral("Say a change was made only when its tool result says so. When the Studio refuses something (an unsupported relationship, a stale revision, a paid test without a spending limit), say what it refused and why in a sentence; never describe refused or sketch-only behaviour as working.")
+              << QStringLiteral("References such as @reviewer or @reviewer.personality name parts of the draft. \"This\", \"it\" and \"the selected one\" mean the selection below. A reference is not access to an agent's private conversation; those are never available to you.");
+        if (!input.studioSnapshot.isEmpty()) {
+            lines << QStringLiteral("<studio-draft>\n%1\n</studio-draft>").arg(input.studioSnapshot);
+        } else {
+            lines << QStringLiteral("No Studio draft is open. studio_session create starts one and opens the Studio.");
         }
     }
 
@@ -941,6 +956,8 @@ private:
     bool m_mutationProposalRequested = false;
     bool m_workspaceRequested = false;   // the message asked for a workspace change
     bool m_workspaceToolsOffered = false; // the tools are there either way
+    bool m_studioToolsOffered = false;    // a draft is open, or the message asks for a team
+    QString m_studioSnapshot;
     WorkspaceIntent m_workspaceIntent;
     QVariantMap m_workspaceDescribed;
     QElapsedTimer m_prepareTimer;
@@ -1851,9 +1868,26 @@ ChatRunJob::ToolPlan ChatRunJob::planTools(int initialRetrievalSourceCount, cons
         m_maximumToolRounds = std::max(m_maximumToolRounds, 4);
     }
 
+    // The Studio: while a draft is open this conversation is its Designer,
+    // and a message asking for a team of agents opens one. The tools edit
+    // the draft through the Studio's own commands; they cannot read private
+    // agent conversations or allow spending.
+    m_studioSnapshot = StudioTools::snapshot();
+    m_studioToolsOffered = Studio::Gateway::installed() && (!m_studioSnapshot.isEmpty() || StudioTools::asksForStudio(userContent));
+    if (m_studioToolsOffered) {
+        AITools::Availability studioOnly;
+        studioOnly.discovery = false;
+        studioOnly.fullFileRead = false;
+        studioOnly.verification = false;
+        studioOnly.studio = true;
+        providerTools.append(AITools::providerTools(studioOnly));
+        m_maximumToolRounds = std::max(m_maximumToolRounds, 8);
+    }
+
     // Drafting an Agent: the tool proposes, the person creates it in the
-    // editor. It saves nothing, so any Agent may offer it.
-    if (agentDraftPattern().match(userContent).hasMatch()) {
+    // editor. It saves nothing, so any Agent may offer it. A team is the
+    // Studio's job, so the two are never offered for the same message.
+    if (!m_studioToolsOffered && agentDraftPattern().match(userContent).hasMatch()) {
         AITools::Availability draftsOnly;
         draftsOnly.discovery = false;
         draftsOnly.fullFileRead = false;
@@ -1904,6 +1938,8 @@ ChatRunJob::ToolPlan ChatRunJob::planTools(int initialRetrievalSourceCount, cons
             flags.workspaceSnapshot = snapshot.size() <= 4000 ? snapshot : snapshot.left(4000) + QStringLiteral("\n…");
         }
     }
+    flags.studioToolsAvailable = m_studioToolsOffered;
+    flags.studioSnapshot = m_studioSnapshot;
     flags.referenceEnvelope = referenceEnvelope;
     m_instructions = toolAwareInstructions(AgentInstructions::build(m_agent), flags);
 
