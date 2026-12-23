@@ -383,7 +383,7 @@ private slots:
         const qint64 reserved = budget(id, QStringLiteral("reservedMicros"));
         QVERIFY(reserved > 0);
         TaskModel::Outcome lost{false, {}, -1, -1, QStringLiteral("Timed out")};
-        lost.mayBeBilled = true;
+        lost->mayBeBilled = true;
         answer(0, lost);
         QTRY_COMPARE(status(id), TaskLifecycle::failed);
         QCOMPARE(budget(id, QStringLiteral("chargedMicros")), reserved);
@@ -416,25 +416,30 @@ private slots:
             std::optional<TaskModel::Outcome> outcome;
             model.send(QStringLiteral("openai"), QJsonObject{{QStringLiteral("model"), QStringLiteral("gpt-priced")}, {QStringLiteral("stream"), true}},
                        [&](const TaskModel::Outcome &result) { outcome = result; });
-            (void)QTest::qWaitFor([&] { return outcome.has_value(); }, 10000);
-            return outcome.value_or(TaskModel::Outcome{true});
+            // Windows takes about 2 s to report each refused connection, and
+            // both Qt and the transport try again before giving up.
+            (void)QTest::qWaitFor([&] { return outcome.has_value(); }, 60000);
+            return outcome;
         };
 
-        const TaskModel::Outcome refused = send(refusing.baseUrl());
-        QVERIFY(!refused.ok);
-        QVERIFY(!refused.mayBeBilled);
+        const auto refused = send(refusing.baseUrl());
+        QVERIFY2(refused, "no answer in time");
+        QVERIFY(!refused->ok);
+        QVERIFY(!refused->mayBeBilled);
 
-        const TaskModel::Outcome lost = send(QStringLiteral("http://127.0.0.1:%1/v1").arg(vanishing.serverPort()));
-        QVERIFY(!lost.ok);
-        QVERIFY(lost.mayBeBilled);
+        const auto lost = send(QStringLiteral("http://127.0.0.1:%1/v1").arg(vanishing.serverPort()));
+        QVERIFY2(lost, "no answer in time");
+        QVERIFY(!lost->ok);
+        QVERIFY(lost->mayBeBilled);
         QTest::qWait(1500); // longer than the first retry's delay
         QCOMPARE(received, 1);
 
         const quint16 port = vanishing.serverPort();
         vanishing.close();
-        const TaskModel::Outcome unreached = send(QStringLiteral("http://127.0.0.1:%1/v1").arg(port));
-        QVERIFY(!unreached.ok);
-        QVERIFY2(!unreached.mayBeBilled, qPrintable(unreached.message));
+        const auto unreached = send(QStringLiteral("http://127.0.0.1:%1/v1").arg(port));
+        QVERIFY2(unreached, "no answer in time");
+        QVERIFY(!unreached->ok);
+        QVERIFY2(!unreached->mayBeBilled, qPrintable(unreached->message));
     }
 
     // A reasoning model's thinking goes back with its tool calls, exactly as
