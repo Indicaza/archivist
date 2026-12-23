@@ -132,6 +132,22 @@ private:
         return m_store->handleRequest(request(QStringLiteral("state"), {{QStringLiteral("includeYaml"), yaml}}));
     }
 
+    // Waits for every write queued so far to reach the database: writes run
+    // in order on one thread, so a marker queued now lands after them. A real
+    // restart gets this from the runtime stopping; a store recreated in one
+    // process has to wait for it.
+    bool writesLanded()
+    {
+        CoreRuntime *core = CoreRuntime::active();
+        if (!core) {
+            return false;
+        }
+        QObject context;
+        bool landed = false;
+        core->write([](CoreDatabase &) { return QVariant(); }, &context, [&landed](const CoreResult &) { landed = true; });
+        return QTest::qWaitFor([&landed] { return landed; }, 10000);
+    }
+
     int rows(const QString &table)
     {
         CoreDatabase database;
@@ -576,6 +592,7 @@ private slots:
         QVERIFY(m_store->dirty());
         m_store->shutdown();
         m_store.reset();
+        QVERIFY(writesLanded());
 
         m_store = newStore();
         QTRY_VERIFY_WITH_TIMEOUT(!m_store->drafts().isEmpty(), 5000);
