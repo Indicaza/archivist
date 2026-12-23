@@ -221,8 +221,8 @@
     {
       "version": 28,
       "file": "0028.sql",
-      "bytes": 5841,
-      "sha256": "709f25e158699fbd9f50ffe8cd4ad1ad034d46fc5431a38debd966124f6cea61",
+      "bytes": 5188,
+      "sha256": "369a0a3c3ff88a8b161a415a1828dbe5699be65b5350a5c9e41dcd3c8b11543a",
       "foreignKeysDisabled": false,
       "checkForeignKeys": false
     }

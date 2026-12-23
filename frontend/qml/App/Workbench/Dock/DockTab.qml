@@ -62,6 +62,14 @@ Item {
             return "workspace"
         case "archivist.observatory":
             return "history"
+        case "archivist.studio.graph":
+            return "graph"
+        case "archivist.studio.yaml":
+            return "code"
+        case "archivist.studio.inspector":
+            return "sliders"
+        case "archivist.studio.runs":
+            return "play"
         default:
             break
         }

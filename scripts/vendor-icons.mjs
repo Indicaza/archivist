@@ -60,6 +60,9 @@ const handDrawnUiIcons = new Set([
   "git-branch", "lock", "home", "send", "stop-square", "pin", "bell", "sliders",
   "grip", "eye", "eye-off", "history", "arrow-right", "grid", "agent",
   "span-full", "span-half",
+  // The graph workspace's tools (Agent and Swarm Studio).
+  "cursor", "connect", "trash", "origin", "magnet", "undo", "redo", "graph",
+  "recenter", "code", "variants", "immersive", "workbench",
 ]);
 // Also hand-drawn only: the "ink" tone (dark, for light controls) of send
 // and stop-square.

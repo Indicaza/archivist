@@ -92,5 +92,12 @@ inline const QString Preview = QStringLiteral("archivist.preview");
 inline const QString Diff = QStringLiteral("archivist.diff");
 inline const QString Welcome = QStringLiteral("archivist.welcome");
 inline const QString Observatory = QStringLiteral("archivist.observatory");
+// The Agent and Swarm Studio's surfaces. Each shows the open Studio draft
+// (never a fixed one), so a layout or template that holds them binds to
+// whatever agent or swarm is being worked on.
+inline const QString StudioGraph = QStringLiteral("archivist.studio.graph");
+inline const QString StudioYaml = QStringLiteral("archivist.studio.yaml");
+inline const QString StudioInspector = QStringLiteral("archivist.studio.inspector");
+inline const QString StudioRuns = QStringLiteral("archivist.studio.runs");
 } // namespace ViewTypes
 } // namespace Workspace

@@ -245,17 +245,6 @@ private slots:
         QCOMPARE(StudioRepository::conversationFor(m_database, id, QStringLiteral("critic")).value(QStringLiteral("id")), reviewer.value(QStringLiteral("id")));
     }
 
-    void templatesAreVersioned()
-    {
-        const Map first = StudioRepository::saveTemplate(m_database, QStringLiteral("my_review_desk"), QStringLiteral("Review desk"), QStringLiteral("user"), {{QStringLiteral("slots"), List{}}});
-        QCOMPARE(first.value(QStringLiteral("version")).toInt(), 1);
-        const Map second = StudioRepository::saveTemplate(m_database, QStringLiteral("my_review_desk"), QStringLiteral("Review desk"), QStringLiteral("user"), {{QStringLiteral("slots"), List{1}}});
-        QCOMPARE(second.value(QStringLiteral("version")).toInt(), 2);
-        QCOMPARE(StudioRepository::templates(m_database).size(), 1);
-        QVERIFY(StudioRepository::removeTemplate(m_database, QStringLiteral("my_review_desk")));
-        QCOMPARE(codeOf([&] { StudioRepository::saveTemplate(m_database, QString(), QStringLiteral("x"), QStringLiteral("user"), {}); }), QStringLiteral("INVALID_TEMPLATE"));
-    }
-
     void aRunKeepsTheDocumentItStartedWith()
     {
         const Map created = StudioRepository::createDraft(m_database, department());

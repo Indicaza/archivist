@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Archivist.Services 1.0
+import "../Studio"
 import "../../Files/FileIdentity.js" as FileIdentity
 import "../Workspace/ChatSurface"
 
@@ -34,7 +35,15 @@ Item {
     // in a floating window has no frame here.
     readonly property var chatFrame: {
         if (!chatSurface.visible || !chatSurface.placed || chatSurface.surfaceArea !== area) {
-            return null
+            // In the Studio with no conversation yet, the composer still
+            // belongs to the Chat panel, not over the canvas.
+            var empty = root.inStudio ? root.studioChatPanel() : null
+            return empty === null ? null : {
+                x: area.x + empty.x + 1,
+                y: area.y + empty.y + root.theme.editorTabHeight,
+                width: Math.max(0, empty.width - 2),
+                height: Math.max(0, empty.height - root.theme.editorTabHeight - 1)
+            }
         }
         return {
             x: area.x + chatSurface.x,
@@ -276,6 +285,9 @@ Item {
         }
         if (typeId === "archivist.observatory") {
             return "history"
+        }
+        if (typeId.indexOf("archivist.studio.") === 0) {
+            return ({ graph: "graph", yaml: "code", inspector: "sliders", runs: "play" })[typeId.slice(17)] || "graph"
         }
         var details = ((info || {}).resource || {}).details || ({})
         var identity = FileIdentity.resolve({
@@ -666,6 +678,88 @@ Item {
             "Observatory",
             { anchorId: String(anchorId || ""), reveal: true }
         )
+    }
+
+    // ---- studio ----------------------------------------------------------
+
+    // The Agent and Swarm Studio is a workspace template, not a mode: going
+    // in arranges the panels around the open draft as a temporary
+    // arrangement, and leaving puts back exactly what was there. Locks,
+    // preferences and undo apply as they do to any arrangement.
+    property var studioRunsView: null
+    property string studioPendingCompare: ""
+
+    function registerStudioRuns(view) {
+        studioRunsView = view
+        if (studioPendingCompare.length > 0) {
+            view.compare(studioPendingCompare)
+            studioPendingCompare = ""
+        }
+    }
+
+    function unregisterStudioRuns(view) {
+        if (studioRunsView === view) {
+            studioRunsView = null
+        }
+    }
+
+    readonly property bool inStudio: {
+        void Docking.revision
+        return Docking.viewIdsOfType("archivist.studio.graph").length > 0
+    }
+
+    // The panel the Studio templates name "Chat", when it is on this surface.
+    function studioChatPanel() {
+        void Docking.revision
+        for (var anchorId in root.anchorItems) {
+            var item = root.anchorItems[anchorId]
+            if (item && item.parent === area && Docking.anchorDisplayName(anchorId) === "Chat") {
+                return item
+            }
+        }
+        return null
+    }
+
+    function enterStudio(mode) {
+        var layout = mode === "immersive" ? "immersive" : "workbench"
+        if (!Studio.open) {
+            var recent = Studio.recentDraftId()
+            if (recent.length > 0) {
+                Studio.openDraft(recent)
+            }
+        }
+        Studio.layoutMode = layout
+        // The Studio lives in the workspace: leave Home for it.
+        Shell.returnToWorkspace()
+        return Docking.applyTemplate("studio_" + layout, String(ChatStore.selectedChatId || ""))
+    }
+
+    function leaveStudio() {
+        Studio.talkTo("")
+        Docking.putBackArrangement()
+    }
+
+    function openStudioView(part) {
+        var titles = { graph: "Canvas", yaml: "YAML", inspector: "Selection", runs: "Tests" }
+        Docking.openView(
+            "archivist.studio." + part,
+            { kind: "studio", id: "studio-" + part },
+            titles[part] || "Studio",
+            { anchorId: "", reveal: true }
+        )
+    }
+
+    function testInStudio(target) {
+        if (studioRunsView !== null) {
+            studioRunsView.compare(target)
+        } else {
+            studioPendingCompare = target
+        }
+        openStudioView("runs")
+    }
+
+    function saveStudioTemplate() {
+        return Docking.saveTemplate("", "", "user")
     }
 
     // ---- terminals -------------------------------------------------------
@@ -2486,6 +2580,33 @@ Item {
             }
         }
 
+            // The Studio's recipient bar and, while one is open, the private
+            // conversation with a drafted agent, over the same chat view.
+            StudioContextChips {
+                id: studioChips
+
+                parent: chatSurface.parent
+                z: 3
+                x: chatSurface.frameX
+                y: chatSurface.frameY
+                width: chatSurface.width
+                theme: root.theme
+                visible: chatSurface.visible && Studio.open && root.inStudio
+                opacity: chatSurface.opacity
+            }
+
+            StudioTalk {
+                parent: chatSurface.parent
+                z: 2
+                x: chatSurface.x
+                y: chatSurface.y
+                width: chatSurface.width
+                height: chatSurface.height
+                theme: root.theme
+                visible: studioChips.visible && Studio.talkTarget.length > 0
+                opacity: chatSurface.opacity
+            }
+
             // The live conversation, placed over its chat view.
             ChatSurface {
                 id: chatSurface
@@ -2506,10 +2627,16 @@ Item {
                     var item = placed && !row.isHidden ? root.anchorItems[String(row.anchorId || "")] : null
                     return item && item.parent === surfaceArea ? item : null
                 }
-                x: panel ? panel.x + 1 : placed ? row.rectX + 1 : 0
-                y: panel ? panel.y + root.theme.editorTabHeight : placed ? row.rectY + root.theme.editorTabHeight : 0
+                // In the Studio a bar above the conversation says who it is
+                // with and what rides along; the conversation sits under it.
+                readonly property real studioBar: studioChips.visible ? studioChips.height : 0
+                readonly property real frameX: panel ? panel.x + 1 : placed ? row.rectX + 1 : 0
+                readonly property real frameY: panel ? panel.y + root.theme.editorTabHeight : placed ? row.rectY + root.theme.editorTabHeight : 0
+                readonly property real frameHeight: Math.max(0, (panel ? panel.height : placed ? row.rectHeight : root.theme.editorTabHeight + 1) - root.theme.editorTabHeight - 1)
+                x: frameX
+                y: frameY + studioBar
                 width: Math.max(0, (panel ? panel.width : placed ? row.rectWidth : 2) - 2)
-                height: Math.max(0, (panel ? panel.height : placed ? row.rectHeight : root.theme.editorTabHeight + 1) - root.theme.editorTabHeight - 1)
+                height: Math.max(0, frameHeight - studioBar)
                 visible: surfaceArea !== null && width > 1 && height > 1
                 // A Genie trip is drawing it: not shown until it lands.
                 opacity: placed && (root.genieHidden["v:" + String(row.viewId)] === true || root.genieHidden["a:" + String(row.anchorId)] === true) ? 0 : 1

@@ -41,6 +41,17 @@ ViewTypeRegistry ViewTypeRegistry::withBuiltIns()
     ViewTypeDescriptor observatory = builtIn(ViewTypes::Observatory, QStringLiteral("Observatory"), QStringLiteral("history"), QStringLiteral("observatory"), false);
     observatory.allowsDuplicates = false;
     registry.registerType(observatory);
+
+    // The Studio's surfaces: one of each, all showing the open draft.
+    const auto studio = [&registry](const QString &typeId, const QString &name, const QString &icon) {
+        ViewTypeDescriptor descriptor = builtIn(typeId, name, icon, QStringLiteral("studio"), false);
+        descriptor.allowsDuplicates = false;
+        registry.registerType(descriptor);
+    };
+    studio(ViewTypes::StudioGraph, QStringLiteral("Swarm"), QStringLiteral("graph"));
+    studio(ViewTypes::StudioYaml, QStringLiteral("Definition"), QStringLiteral("code"));
+    studio(ViewTypes::StudioInspector, QStringLiteral("Inspector"), QStringLiteral("sliders"));
+    studio(ViewTypes::StudioRuns, QStringLiteral("Runs"), QStringLiteral("play"));
     return registry;
 }
 

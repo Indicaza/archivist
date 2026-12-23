@@ -10,7 +10,7 @@
 #include <optional>
 
 // Durable Studio state (migration 28): drafts, their saved versions, test
-// runs, private agent conversations and workspace templates.
+// runs and private agent conversations.
 //
 // A draft is the one working copy every Studio surface edits. Writes carry
 // the revision the writer read; a write against an older revision throws
@@ -24,7 +24,9 @@ namespace StudioRepository
 {
 // {id, title, kind, document, revision, savedVersion, savedHash,
 //  definitionHash, dirty, history {undo, redo}, createdAt, updatedAt}
-QVariantMap createDraft(CoreDatabase &database, const QVariantMap &document, const QString &kind = QStringLiteral("swarm"));
+// `id` lets a caller name the draft before it is written (a store that
+// shows it at once); empty makes one.
+QVariantMap createDraft(CoreDatabase &database, const QVariantMap &document, const QString &kind = QStringLiteral("swarm"), const QString &id = {});
 [[nodiscard]] std::optional<QVariantMap> draft(CoreDatabase &database, const QString &draftId);
 // Summaries, newest first, without documents or history.
 [[nodiscard]] QVariantList drafts(CoreDatabase &database);
@@ -43,7 +45,7 @@ QVariantMap saveVersion(CoreDatabase &database, const QString &draftId, int expe
 [[nodiscard]] std::optional<QVariantMap> version(CoreDatabase &database, const QString &draftId, int version);
 
 // input: {draftId, kind, groupId?, label?, memberId?, objective, document,
-//         models?, authorization?}. The draft's revision and saved version
+//         models?, authorization?, id?}. The draft's revision and saved version
 // are recorded with it.
 QVariantMap createRun(CoreDatabase &database, const QVariantMap &input);
 [[nodiscard]] std::optional<QVariantMap> run(CoreDatabase &database, const QString &runId, bool withDocument = false);
@@ -62,21 +64,15 @@ int failInterruptedRuns(CoreDatabase &database);
 // The newest private conversation with one agent of a draft, created when
 // there is none. {id, draftId, memberId, title, createdAt, updatedAt}
 QVariantMap conversationFor(CoreDatabase &database, const QString &draftId, const QString &memberId);
-QVariantMap newConversation(CoreDatabase &database, const QString &draftId, const QString &memberId);
+QVariantMap newConversation(CoreDatabase &database, const QString &draftId, const QString &memberId, const QString &id = {});
 [[nodiscard]] QVariantList conversations(CoreDatabase &database, const QString &draftId, const QString &memberId);
 [[nodiscard]] std::optional<QVariantMap> conversation(CoreDatabase &database, const QString &conversationId);
 // [{id, position, role, text, status, runId, details, createdAt}]
 [[nodiscard]] QVariantList messages(CoreDatabase &database, const QString &conversationId);
 QVariantMap appendMessage(CoreDatabase &database, const QString &conversationId, const QString &role, const QString &text,
-                          const QString &status = QStringLiteral("completed"), const QString &runId = {}, const QVariantMap &details = {});
+                          const QString &status = QStringLiteral("completed"), const QString &runId = {}, const QVariantMap &details = {},
+                          const QString &id = {});
 void updateMessage(CoreDatabase &database, const QString &messageId, const QString &text, const QString &status, const QVariantMap &details);
 // A member renamed in the draft keeps its conversations.
 void renameConversationMember(CoreDatabase &database, const QString &draftId, const QString &from, const QString &to);
-
-// Workspace templates a person or Archivist saved: [{id, title, origin,
-// version, definition, updatedAt}]. Saving an existing id adds one to its
-// version.
-[[nodiscard]] QVariantList templates(CoreDatabase &database);
-QVariantMap saveTemplate(CoreDatabase &database, const QString &id, const QString &title, const QString &origin, const QVariantMap &definition);
-bool removeTemplate(CoreDatabase &database, const QString &id);
 }

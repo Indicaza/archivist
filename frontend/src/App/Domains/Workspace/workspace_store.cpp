@@ -113,6 +113,7 @@ WorkspaceStore::WorkspaceStore(QObject *parent)
     , m_registry(ViewTypeRegistry::withBuiltIns())
     , m_views(new KeyedListModel(QStringLiteral("viewId"), kViewRoles, this))
 {
+    loadTemplates();
     m_saveTimer.setSingleShot(true);
     m_saveTimer.setInterval(400);
     connect(&m_saveTimer, &QTimer::timeout, this, &WorkspaceStore::saveNow);

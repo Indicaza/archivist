@@ -4,6 +4,8 @@
 #include "Core/Domains/Workspace/workspace_codec.h"
 
 #include <QHash>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
@@ -55,8 +57,38 @@ const char *const kTemplates = R"json([
     "slots": [{"name": "Agents", "holds": ["agents"]}, {"name": "Terminal", "holds": ["terminal"]}, {"name": "Changes", "holds": ["diff", "code"]}],
     "tree": {"column": [{"slot": "Agents", "weight": 0.6},
                         {"row": [{"slot": "Terminal", "weight": 0.5}, {"slot": "Changes", "weight": 0.5}], "weight": 0.4}]}
+  },
+  {
+    "id": "studio_workbench", "name": "Studio Workbench", "version": 1,
+    "description": "Design an agent or a swarm: the conversation on the left, the graph top right, its definition and the inspector below.",
+    "slots": [{"name": "Chat", "holds": ["chat"], "items": [{"kind": "chat"}]},
+              {"name": "Swarm", "holds": ["studio-graph"], "items": [{"kind": "studio", "reference": "graph"}]},
+              {"name": "Definition", "holds": ["studio-yaml"], "items": [{"kind": "studio", "reference": "yaml"}, {"kind": "studio", "reference": "runs"}]},
+              {"name": "Inspector", "holds": ["studio-inspector"], "items": [{"kind": "studio", "reference": "inspector"}]}],
+    "tree": {"row": [{"slot": "Chat", "weight": 0.32},
+                     {"column": [{"slot": "Swarm", "weight": 0.6},
+                                 {"row": [{"slot": "Definition", "weight": 0.5}, {"slot": "Inspector", "weight": 0.5}], "weight": 0.4}], "weight": 0.68}]}
+  },
+  {
+    "id": "studio_immersive", "name": "Studio Immersive", "version": 1,
+    "description": "The conversation beside a large graph; the inspector opens over the graph for what is selected.",
+    "slots": [{"name": "Chat", "holds": ["chat"], "items": [{"kind": "chat"}]},
+              {"name": "Swarm", "holds": ["studio-graph"], "items": [{"kind": "studio", "reference": "graph"}]}],
+    "tree": {"row": [{"slot": "Chat", "weight": 0.3}, {"slot": "Swarm", "weight": 0.7}]}
   }
 ])json";
+
+QMutex &customMutex()
+{
+    static QMutex mutex;
+    return mutex;
+}
+
+QList<Workspace::Compose::Template> &customList()
+{
+    static QList<Workspace::Compose::Template> list;
+    return list;
+}
 
 QStringList typesFor(const QString &word)
 {
@@ -82,6 +114,21 @@ QStringList typesFor(const QString &word)
     }
     if (w == QStringLiteral("diff") || w == QStringLiteral("changes") || w == QStringLiteral("review")) {
         return {Diff};
+    }
+    if (w == QStringLiteral("studio-graph")) {
+        return {StudioGraph};
+    }
+    if (w == QStringLiteral("studio-yaml")) {
+        return {StudioYaml, StudioRuns};
+    }
+    if (w == QStringLiteral("studio-inspector")) {
+        return {StudioInspector};
+    }
+    if (w == QStringLiteral("studio-runs")) {
+        return {StudioRuns};
+    }
+    if (w == QStringLiteral("observatory")) {
+        return {Observatory};
     }
     return {};
 }
@@ -532,9 +579,9 @@ Plan refuse(const QString &message)
 }
 } // namespace
 
-const QList<Template> &templates()
+const QList<Template> &builtInTemplates()
 {
-    static const QList<Template> list = []() {
+    static const QList<Template> list = [] {
         QList<Template> out;
         for (const QJsonValue &value : QJsonDocument::fromJson(kTemplates).array()) {
             const QJsonObject object = value.toObject();
@@ -549,6 +596,99 @@ const QList<Template> &templates()
         return out;
     }();
     return list;
+}
+
+QList<Template> templates()
+{
+    QList<Template> all = builtInTemplates();
+    QMutexLocker lock(&customMutex());
+    all.append(customList());
+    return all;
+}
+
+QString checkTemplate(const QJsonObject &recipe)
+{
+    static const QRegularExpression idPattern(QStringLiteral("^[a-z][a-z0-9_]{1,47}$"));
+    const QString id = recipe.value(QStringLiteral("id")).toString();
+    if (!idPattern.match(id).hasMatch()) {
+        return QStringLiteral("A template id is 2 to 48 lowercase letters, digits and underscores, starting with a letter.");
+    }
+    if (recipe.value(QStringLiteral("name")).toString().simplified().isEmpty()) {
+        return QStringLiteral("A template needs a name.");
+    }
+    const QJsonArray slotArray = recipe.value(QStringLiteral("slots")).toArray();
+    if (slotArray.isEmpty() || slotArray.size() > kMaximumSlots) {
+        return QStringLiteral("A template has 1 to %1 slots.").arg(kMaximumSlots);
+    }
+    QSet<QString> names;
+    for (const QJsonValue &value : slotArray) {
+        const QJsonObject slot = value.toObject();
+        const QString name = slot.value(QStringLiteral("name")).toString().simplified();
+        if (name.isEmpty() || name.size() > 40 || names.contains(name.toLower())) {
+            return QStringLiteral("Every slot needs its own short name.");
+        }
+        names.insert(name.toLower());
+        const QJsonArray items = slot.value(QStringLiteral("items")).toArray();
+        if (items.size() > kMaximumItemsPerSlot) {
+            return QStringLiteral("“%1” has more than %2 items.").arg(name).arg(kMaximumItemsPerSlot);
+        }
+        for (const QJsonValue &item : items) {
+            if (item.toObject().value(QStringLiteral("kind")).toString().isEmpty()) {
+                return QStringLiteral("Every item in “%1” needs a kind (chat, studio, terminal, file).").arg(name);
+            }
+        }
+    }
+    QSet<QString> placed;
+    QString problem;
+    std::function<void(const QJsonObject &, int)> walk = [&](const QJsonObject &node, int depth) {
+        if (!problem.isEmpty()) {
+            return;
+        }
+        if (depth > 6) {
+            problem = QStringLiteral("The template's tree is nested too deeply.");
+            return;
+        }
+        if (node.contains(QStringLiteral("slot"))) {
+            const QString name = node.value(QStringLiteral("slot")).toString().simplified().toLower();
+            if (!names.contains(name) || placed.contains(name)) {
+                problem = QStringLiteral("The tree places “%1”, which isn't one of the slots, or places it twice.").arg(node.value(QStringLiteral("slot")).toString());
+            }
+            placed.insert(name);
+            return;
+        }
+        const QString key = node.contains(QStringLiteral("row")) ? QStringLiteral("row") : QStringLiteral("column");
+        const QJsonArray children = node.value(key).toArray();
+        if (children.isEmpty()) {
+            problem = QStringLiteral("Every part of the tree is a slot, a row or a column.");
+            return;
+        }
+        for (const QJsonValue &child : children) {
+            walk(child.toObject(), depth + 1);
+        }
+    };
+    walk(recipe.value(QStringLiteral("tree")).toObject(), 0);
+    if (problem.isEmpty() && placed.size() != names.size()) {
+        problem = QStringLiteral("The tree must place every slot once.");
+    }
+    return problem;
+}
+
+void setCustomTemplates(const QList<Template> &given)
+{
+    QSet<QString> taken;
+    for (const Template &builtIn : builtInTemplates()) {
+        taken.insert(builtIn.id);
+    }
+    QList<Template> usable;
+    for (const Template &candidate : given) {
+        if (taken.contains(candidate.id) || !checkTemplate(candidate.recipe).isEmpty()) {
+            continue;
+        }
+        taken.insert(candidate.id);
+        usable.append(candidate);
+    }
+    QMutexLocker lock(&customMutex());
+    customList() = usable;
 }
 
 QStringList templateIds()
@@ -570,6 +710,7 @@ QStringList holdWords()
     return {
         QStringLiteral("code"), QStringLiteral("docs"), QStringLiteral("preview"), QStringLiteral("chat"),
         QStringLiteral("agents"), QStringLiteral("terminal"), QStringLiteral("diff"),
+        QStringLiteral("studio-graph"), QStringLiteral("studio-yaml"), QStringLiteral("studio-inspector"), QStringLiteral("studio-runs"),
     };
 }
 
@@ -1119,5 +1260,133 @@ Plan plan(const Spec &spec, const WorkspaceModel &model)
         {QStringLiteral("focusAnchor"), focusSlot.isEmpty() ? QString() : anchorOfSlot.value(slotIndex.value(focusSlot))},
     };
     return result;
+}
+std::optional<QJsonObject> captureTemplate(const WorkspaceModel &model, const QString &id, const QString &name, const QString &description, QString *error)
+{
+    using namespace ViewTypes;
+    const QJsonObject layout = Codec::captureLayout(model, name);
+    QJsonObject rootNode;
+    for (const QJsonValue &surface : layout.value(QStringLiteral("surfaces")).toArray()) {
+        if (surface.toObject().value(QStringLiteral("primary")).toBool() || rootNode.isEmpty()) {
+            rootNode = surface.toObject().value(QStringLiteral("root")).toObject();
+        }
+    }
+    QJsonArray slotArray;
+    QSet<QString> names;
+    const auto uniqueName = [&names](const QString &wanted) {
+        QString candidate = wanted;
+        for (int suffix = 2; names.contains(candidate.toLower()); ++suffix) {
+            candidate = QStringLiteral("%1 %2").arg(wanted).arg(suffix);
+        }
+        names.insert(candidate.toLower());
+        return candidate;
+    };
+    std::function<QJsonObject(const QJsonObject &)> walk = [&](const QJsonObject &node) -> QJsonObject {
+        if (node.contains(QStringLiteral("anchor"))) {
+            const QString anchorId = node.value(QStringLiteral("anchor")).toObject().value(QStringLiteral("id")).toString();
+            QString label;
+            QStringList holds;
+            QJsonArray items;
+            const AnchorRecord *anchor = model.anchor(anchorId);
+            const auto add = [&](const QString &title, const QString &hold, const QJsonObject &item) {
+                if (label.isEmpty()) {
+                    label = title;
+                }
+                if (!holds.contains(hold)) {
+                    holds.append(hold);
+                }
+                if (!item.isEmpty() && !items.contains(item)) {
+                    items.append(item);
+                }
+            };
+            const auto studio = [](const char *reference) {
+                return QJsonObject{{QStringLiteral("kind"), QStringLiteral("studio")}, {QStringLiteral("reference"), QString::fromLatin1(reference)}};
+            };
+            for (const QString &viewId : anchor ? anchor->views : QStringList()) {
+                const ViewRecord *view = model.view(viewId);
+                if (!view) {
+                    continue;
+                }
+                const QString type = view->typeId;
+                if (type == Chat) {
+                    add(QStringLiteral("Chat"), QStringLiteral("chat"), QJsonObject{{QStringLiteral("kind"), QStringLiteral("chat")}});
+                } else if (type == StudioGraph) {
+                    add(QStringLiteral("Swarm"), QStringLiteral("studio-graph"), studio("graph"));
+                } else if (type == StudioYaml) {
+                    add(QStringLiteral("Definition"), QStringLiteral("studio-yaml"), studio("yaml"));
+                } else if (type == StudioInspector) {
+                    add(QStringLiteral("Inspector"), QStringLiteral("studio-inspector"), studio("inspector"));
+                } else if (type == StudioRuns) {
+                    add(QStringLiteral("Runs"), QStringLiteral("studio-runs"), studio("runs"));
+                } else if (type == Terminal) {
+                    add(QStringLiteral("Terminal"), QStringLiteral("terminal"), QJsonObject{{QStringLiteral("kind"), QStringLiteral("terminal")}});
+                } else if (type == Diff) {
+                    add(QStringLiteral("Changes"), QStringLiteral("diff"), {});
+                } else if (type == Observatory) {
+                    add(QStringLiteral("Observatory"), QStringLiteral("observatory"), {});
+                } else if (type == Preview) {
+                    add(QStringLiteral("Reference"), QStringLiteral("docs"), {});
+                } else {
+                    add(QStringLiteral("Code"), QStringLiteral("code"), {});
+                }
+            }
+            if (anchor && !anchor->name.trimmed().isEmpty()) {
+                label = anchor->name.trimmed().left(40);
+            }
+            const QString slotName = uniqueName(label.isEmpty() ? QStringLiteral("Panel") : label);
+            QJsonArray holdArray;
+            for (const QString &hold : std::as_const(holds)) {
+                holdArray.append(hold);
+            }
+            QJsonObject slot{{QStringLiteral("name"), slotName}, {QStringLiteral("holds"), holdArray}};
+            if (!items.isEmpty()) {
+                slot.insert(QStringLiteral("items"), items);
+            }
+            slotArray.append(slot);
+            return QJsonObject{{QStringLiteral("slot"), slotName}};
+        }
+        const QJsonArray children = node.value(QStringLiteral("children")).toArray();
+        const QJsonArray sizes = node.value(QStringLiteral("sizes")).toArray();
+        double total = 0;
+        for (const QJsonValue &size : sizes) {
+            total += size.toDouble();
+        }
+        QJsonArray out;
+        for (qsizetype index = 0; index < children.size(); ++index) {
+            QJsonObject child = walk(children.at(index).toObject());
+            const double share = total > 0 && index < sizes.size() ? sizes.at(index).toDouble() / total : 1.0 / double(children.size());
+            child.insert(QStringLiteral("weight"), qRound(share * 1000.0) / 1000.0);
+            out.append(child);
+        }
+        if (out.size() == 1) {
+            QJsonObject only = out.first().toObject();
+            only.remove(QStringLiteral("weight"));
+            return only;
+        }
+        return QJsonObject{{node.value(QStringLiteral("split")).toString() == QStringLiteral("horizontal") ? QStringLiteral("row") : QStringLiteral("column"), out}};
+    };
+    QJsonObject tree = walk(rootNode);
+    if (tree.contains(QStringLiteral("slot"))) {
+        tree = QJsonObject{{QStringLiteral("row"), QJsonArray{tree}}};
+    }
+    const QJsonObject recipe{
+        {QStringLiteral("format"), QStringLiteral("archivist.workspace-template")},
+        {QStringLiteral("id"), id},
+        {QStringLiteral("name"), name.simplified()},
+        {QStringLiteral("version"), 1},
+        {QStringLiteral("description"), description.simplified()},
+        {QStringLiteral("slots"), slotArray},
+        {QStringLiteral("tree"), tree},
+    };
+    const QString problem = slotArray.size() > kMaximumSlots
+        ? QStringLiteral("This workspace has %1 panels; a template holds at most %2. Close or merge some first.").arg(slotArray.size()).arg(kMaximumSlots)
+        : checkTemplate(recipe);
+    if (!problem.isEmpty()) {
+        if (error) {
+            *error = problem;
+        }
+        return std::nullopt;
+    }
+    return recipe;
 }
 } // namespace Workspace::Compose

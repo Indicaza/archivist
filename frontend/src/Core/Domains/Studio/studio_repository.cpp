@@ -158,9 +158,9 @@ QVariantMap requireDraftRow(CoreDatabase &database, const QString &draftId)
 
 namespace StudioRepository
 {
-QVariantMap createDraft(CoreDatabase &database, const QVariantMap &document, const QString &kind)
+QVariantMap createDraft(CoreDatabase &database, const QVariantMap &document, const QString &kind, const QString &givenId)
 {
-    const QString id = newId();
+    const QString id = givenId.isEmpty() ? newId() : givenId;
     database.prepare(QStringLiteral("INSERT INTO studio_drafts (id, title, kind, document_json) VALUES (?, ?, ?, ?)"))
         .bind(1, id)
         .bind(2, titleOf(document))
@@ -273,7 +273,7 @@ QVariantMap createRun(CoreDatabase &database, const QVariantMap &input)
     const QVariantMap document = input.value(QStringLiteral("document")).toMap();
     return atomically(database, [&] {
         const QVariantMap row = requireDraftRow(database, draftId);
-        const QString id = newId();
+        const QString id = input.value(QStringLiteral("id")).toString().isEmpty() ? newId() : input.value(QStringLiteral("id")).toString();
         database.prepare(QStringLiteral(
             "INSERT INTO studio_runs (id, draft_id, kind, group_id, label, member_id, objective, draft_revision, saved_version, "
             "definition_hash, document_json, models_json, authorization_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"))
@@ -351,10 +351,10 @@ int failInterruptedRuns(CoreDatabase &database)
     return count;
 }
 
-QVariantMap newConversation(CoreDatabase &database, const QString &draftId, const QString &memberId)
+QVariantMap newConversation(CoreDatabase &database, const QString &draftId, const QString &memberId, const QString &givenId)
 {
     requireDraftRow(database, draftId);
-    const QString id = newId();
+    const QString id = givenId.isEmpty() ? newId() : givenId;
     database.prepare(QStringLiteral("INSERT INTO studio_conversations (id, draft_id, member_id) VALUES (?, ?, ?)")).bind(1, id).bind(2, draftId).bind(3, memberId).run();
     return *conversation(database, id);
 }
@@ -389,10 +389,10 @@ QVariantList messages(CoreDatabase &database, const QString &conversationId)
     return out;
 }
 
-QVariantMap appendMessage(CoreDatabase &database, const QString &conversationId, const QString &role, const QString &text, const QString &status, const QString &runId, const QVariantMap &details)
+QVariantMap appendMessage(CoreDatabase &database, const QString &conversationId, const QString &role, const QString &text, const QString &status, const QString &runId, const QVariantMap &details, const QString &givenId)
 {
     return atomically(database, [&] {
-        const QString id = newId();
+        const QString id = givenId.isEmpty() ? newId() : givenId;
         const int position = database.prepare(QStringLiteral("SELECT COALESCE(MAX(position), 0) + 1 FROM studio_messages WHERE conversation_id = ?")).bind(1, conversationId).scalar().toInt();
         database.prepare(QStringLiteral("INSERT INTO studio_messages (id, conversation_id, position, role, text, status, run_id, details_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"))
             .bind(1, id)
@@ -422,49 +422,5 @@ void updateMessage(CoreDatabase &database, const QString &messageId, const QStri
 void renameConversationMember(CoreDatabase &database, const QString &draftId, const QString &from, const QString &to)
 {
     database.prepare(QStringLiteral("UPDATE studio_conversations SET member_id = ? WHERE draft_id = ? AND member_id = ?")).bind(1, to).bind(2, draftId).bind(3, from).run();
-}
-
-QVariantList templates(CoreDatabase &database)
-{
-    QVariantList out;
-    for (const QVariantMap &row : database.prepare(QStringLiteral("SELECT * FROM workspace_templates ORDER BY title COLLATE NOCASE")).all()) {
-        out.append(QVariantMap{
-            {QStringLiteral("id"), row.value(QStringLiteral("id"))},
-            {QStringLiteral("title"), row.value(QStringLiteral("title"))},
-            {QStringLiteral("origin"), row.value(QStringLiteral("origin"))},
-            {QStringLiteral("version"), row.value(QStringLiteral("version")).toInt()},
-            {QStringLiteral("definition"), JsonValues::parseObject(row.value(QStringLiteral("definition_json")).toString())},
-            {QStringLiteral("updatedAt"), row.value(QStringLiteral("updated_at"))},
-        });
-    }
-    return out;
-}
-
-QVariantMap saveTemplate(CoreDatabase &database, const QString &id, const QString &title, const QString &origin, const QVariantMap &definition)
-{
-    if (id.trimmed().isEmpty() || title.trimmed().isEmpty()) {
-        refuse(QStringLiteral("INVALID_TEMPLATE"), QStringLiteral("A template needs an id and a title."));
-    }
-    database.prepare(QStringLiteral(
-        "INSERT INTO workspace_templates (id, title, origin, definition_json) VALUES (?, ?, ?, ?) "
-        "ON CONFLICT(id) DO UPDATE SET title = excluded.title, definition_json = excluded.definition_json, version = version + 1, "
-        "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"))
-        .bind(1, id.trimmed())
-        .bind(2, title.trimmed())
-        .bind(3, origin == QStringLiteral("assistant") ? origin : QStringLiteral("user"))
-        .bind(4, JsonValues::toJsonString(definition))
-        .run();
-    for (const QVariant &item : templates(database)) {
-        if (item.toMap().value(QStringLiteral("id")).toString() == id.trimmed()) {
-            return item.toMap();
-        }
-    }
-    return {};
-}
-
-bool removeTemplate(CoreDatabase &database, const QString &id)
-{
-    database.prepare(QStringLiteral("DELETE FROM workspace_templates WHERE id = ?")).bind(1, id).run();
-    return database.changes() > 0;
 }
 }

@@ -87,6 +87,12 @@ class WorkspaceStore final : public QObject
     Q_PROPERTY(QVariantList presets READ presets CONSTANT)
     Q_PROPERTY(QVariantList savedLayouts READ savedLayouts NOTIFY layoutsChanged)
     Q_PROPERTY(QString currentLayoutId READ currentLayoutId NOTIFY layoutsChanged)
+    // Workspace templates: built-in, saved by the person, made by Archivist
+    // (workspace_store_templates.cpp). [{id, name, description, version,
+    // origin: builtin | user | assistant, slots[], tree}]
+    Q_PROPERTY(QVariantList templates READ templates NOTIFY templatesChanged)
+    // Template files that couldn't be used: [{file, problem}].
+    Q_PROPERTY(QVariantList templateProblems READ templateProblems NOTIFY templatesChanged)
     Q_PROPERTY(QString currentLayoutName READ currentLayoutName NOTIFY layoutsChanged)
     Q_PROPERTY(bool canUndoLayout READ canUndoLayout NOTIFY historyChanged)
     // One workspace history for layout switches, agent changes and put
@@ -397,6 +403,25 @@ public:
     [[nodiscard]] QString currentLayoutName() const;
     [[nodiscard]] bool canUndoLayout() const { return canUndo(); }
 
+    // ---- templates (workspace_store_templates.cpp) -----------------------
+    [[nodiscard]] QVariantList templates() const;
+    [[nodiscard]] QVariantList templateProblems() const { return m_templateProblems; }
+    // Arranges the workspace by a template, bound to the conversation in
+    // front (chatId) and the open Studio draft. Goes through the same
+    // request path as an agent's compose: locks, preferences, one undo
+    // step, and the arrangement before it can be put back.
+    Q_INVOKABLE QVariantMap applyTemplate(const QString &templateId, const QString &chatId = {});
+    // The current arrangement as a template. The same name saves its next version.
+    Q_INVOKABLE QVariantMap saveTemplate(const QString &name, const QString &description = {}, const QString &origin = QStringLiteral("user"));
+    Q_INVOKABLE QVariantMap defineTemplate(const QVariantMap &recipe, const QString &origin = QStringLiteral("user"));
+    // A template's JSON, for editing by hand, and saving the edit.
+    [[nodiscard]] Q_INVOKABLE QString templateText(const QString &templateId) const;
+    Q_INVOKABLE QVariantMap setTemplateText(const QString &templateId, const QString &text);
+    Q_INVOKABLE bool deleteTemplate(const QString &templateId);
+    [[nodiscard]] Q_INVOKABLE QString templatesFolder() const;
+    // Reads the folder again (after editing a file outside Archivist).
+    Q_INVOKABLE void loadTemplates();
+
     // ---- history ----------------------------------------------------------
     // Every arrangement change made for the person (switching layouts, an
     // agent's change, putting things back) is one step. Undo and redo walk
@@ -510,6 +535,7 @@ signals:
     // A floating panel's surface should tuck away (see setTuckAnimated).
     void tuckRequested(const QString &surfaceId);
     void layoutsChanged();
+    void templatesChanged();
     // A layout was applied from the picker or a shortcut (not by undo).
     void layoutApplied(const QString &layoutId, const QString &name);
     void surfacesChanged();
@@ -630,6 +656,10 @@ private:
     [[nodiscard]] QVariantMap wellResult(const Workspace::Wells::Restored &restored) const;
     bool applyLayoutDocument(const QJsonObject &layout, const QString &layoutId);
     [[nodiscard]] QJsonObject layoutDocument(const QString &layoutId) const;
+    QVariantMap writeTemplate(QJsonObject recipe, const QString &origin);
+    QVariantMap templateForAgent(const QVariantMap &request);
+    QVariantList m_templateProblems;
+    QHash<QString, QString> m_templateOrigins;
     [[nodiscard]] QJsonArray readSavedLayouts() const;
     [[nodiscard]] QString layoutName(const QString &layoutId) const;
     void writeSavedLayouts(const QJsonArray &layouts);

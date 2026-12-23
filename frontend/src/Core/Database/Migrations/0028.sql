@@ -1,7 +1,7 @@
 -- Schema version 28.
 -- Agent and Swarm Studio (see Core/Domains/Studio/STUDIO.md): drafts of a
 -- harness-as-code document, their saved versions, the private conversations
--- a person has with one draft agent, test runs, and workspace templates.
+-- a person has with one draft agent, and test runs.
 
 -- One working copy of a Studio document. Every edit, from the canvas, the
 -- YAML, the inspector or a conversation, replaces document_json and adds one
@@ -111,16 +111,4 @@ CREATE TABLE studio_messages (
   FOREIGN KEY (conversation_id) REFERENCES studio_conversations(id) ON DELETE CASCADE,
   FOREIGN KEY (run_id) REFERENCES studio_runs(id) ON DELETE SET NULL,
   UNIQUE (conversation_id, position)
-);
-
--- Workspace templates a person saved or Archivist made for them. Built-in
--- templates ship in the app and are not stored here.
-CREATE TABLE workspace_templates (
-  id TEXT PRIMARY KEY CHECK (length(trim(id)) > 0),
-  title TEXT NOT NULL CHECK (length(trim(title)) > 0),
-  origin TEXT NOT NULL DEFAULT 'user' CHECK (origin IN ('user', 'assistant')),
-  version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
-  definition_json TEXT NOT NULL CHECK (json_valid(definition_json)),
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );

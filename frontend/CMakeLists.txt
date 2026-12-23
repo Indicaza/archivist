@@ -85,6 +85,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Orchestration/task_tools.h
     src/Core/Domains/Studio/studio_document.cpp
     src/Core/Domains/Studio/studio_document.h
+    src/Core/Domains/Studio/studio_gateway.cpp
+    src/Core/Domains/Studio/studio_gateway.h
     src/Core/Domains/Studio/studio_lab.cpp
     src/Core/Domains/Studio/studio_lab.h
     src/Core/Domains/Studio/studio_repository.cpp
@@ -472,6 +474,10 @@ qt_add_executable(archivist-qt
     src/App/Services/web_engine_bootstrap.h
     src/App/Domains/Agent/agent_store.cpp
     src/App/Domains/Agent/agent_store.h
+    src/App/Domains/Studio/studio_store.cpp
+    src/App/Domains/Studio/studio_store.h
+    src/App/Domains/Studio/studio_store_agent.cpp
+    src/App/Domains/Studio/studio_store_lab.cpp
     src/App/Domains/Chat/chat_message_model.cpp
     src/App/Domains/Chat/chat_message_model.h
     src/App/Domains/Chat/message_block_parser.cpp
@@ -519,6 +525,7 @@ qt_add_executable(archivist-qt
     src/App/Domains/Workspace/workspace_store.cpp
     src/App/Domains/Workspace/workspace_store.h
     src/App/Domains/Workspace/workspace_store_agent.cpp
+    src/App/Domains/Workspace/workspace_store_templates.cpp
     src/App/Domains/Workspace/workspace_store_composer.cpp
     src/App/Domains/Workspace/workspace_store_magnets.cpp
     src/App/Domains/Workspace/workspace_store_wells.cpp
@@ -654,6 +661,26 @@ qt_add_qml_module(archivist-qt
         qml/App/Workbench/ChatDock/AgentEditor/AgentVersionsSection.qml
         qml/App/Workbench/IdeHost/IdeHost.qml
         qml/App/Workbench/Observatory/ObservatoryView.qml
+        qml/App/Graph/SpatialTokens.qml
+        qml/App/Graph/GraphGrid.qml
+        qml/App/Graph/GraphViewport.qml
+        qml/App/Graph/GraphNode.qml
+        qml/App/Graph/GraphEdge.qml
+        qml/App/Graph/GraphPort.qml
+        qml/App/Graph/GraphToolPalette.qml
+        qml/App/Workbench/Studio/AgentCard.qml
+        qml/App/Workbench/Studio/StudioGraphView.qml
+        qml/App/Workbench/Studio/StudioButton.qml
+        qml/App/Workbench/Studio/StudioField.qml
+        qml/App/Workbench/Studio/StudioToggleRow.qml
+        qml/App/Workbench/Studio/StudioSegmented.qml
+        qml/App/Workbench/Studio/StudioVariants.qml
+        qml/App/Workbench/Studio/StudioInspector.qml
+        qml/App/Workbench/Studio/StudioYamlView.qml
+        qml/App/Workbench/Studio/StudioRunsView.qml
+        qml/App/Workbench/Studio/StudioStart.qml
+        qml/App/Workbench/Studio/StudioTalk.qml
+        qml/App/Workbench/Studio/StudioContextChips.qml
         qml/App/Workbench/Dock/DockWorkspace.qml
         qml/App/Workbench/Dock/DockAnchor.qml
         qml/App/Workbench/Dock/DockTab.qml
@@ -1256,6 +1283,7 @@ if(ARCHIVIST_BUILD_TESTS)
         src/App/Domains/Workspace/workspace_store.cpp
         src/App/Domains/Workspace/workspace_store.h
         src/App/Domains/Workspace/workspace_store_agent.cpp
+        src/App/Domains/Workspace/workspace_store_templates.cpp
         src/App/Domains/Workspace/workspace_store_composer.cpp
         src/App/Domains/Workspace/workspace_store_magnets.cpp
         src/App/Domains/Workspace/workspace_store_wells.cpp
