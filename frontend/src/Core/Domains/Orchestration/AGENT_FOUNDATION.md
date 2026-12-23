@@ -89,6 +89,8 @@ No local Agent runs a server. A2A is a boundary format for later interoperabilit
 | `Orchestration/task_runner.{h,cpp}` | turns and rounds, the tool loop, parking, continuations, shutdown strategies |
 | `Orchestration/agent_tasks.{h,cpp}` | task state: `awaitDelegates`, `suspend`, runtime-attached sub-tasks, locked versions, events |
 | `Orchestration/task_prompt.{h,cpp}` | the request, in layers |
+| `Orchestration/harness_connections.{h,cpp}` | what a run outside the app may spend, and the saved connections it borrows |
+| `Models/model_prices.{h,cpp}` | dated list prices of paid models |
 | `tools/archivist-harness/main.cpp` | developer CLI: validate or run a harness file |
 | `agents/` (repository root) | personality and harness files people edit |
 
@@ -151,7 +153,7 @@ A second pass over this slice, against a brief that asked for adversarial tests 
 | 6 | Tool rounds without provider usage were estimated from the first prompt | the estimate was computed once per turn | each round's request size is the estimate; `task.usage.tokenSource` says `provider` or `estimate` |
 | 7 | Evidence matched by Library path suffix and across the whole database | provenance looked for any completed read with a matching path | artifacts are scoped ids of the citing task and its descendants; the source is re-read and the quoted excerpt checked |
 | 8 | Reviewers always saw full evidence | `requestReview` hard-coded `result_and_evidence` | the reviews connection's `share` applies |
-| 9 | The harness CLI ran in any folder, claimed every queued task and could inherit `OPENAI_API_KEY` | no profile or run scoping | `HarnessProfile` marks disposable profiles and refuses real ones; the runner is scoped to the run; local provider only; ambient keys removed |
+| 9 | The harness CLI ran in any folder, claimed every queued task and could inherit `OPENAI_API_KEY` | no profile or run scoping | `HarnessProfile` marks disposable profiles and refuses real ones; the runner is scoped to the run and to the providers its harness names; connections are borrowed in memory ([Providers](#providers-connections-and-paid-runs)) |
 | 10 | Shutdown strategies existed but app quit didn't use them | `main.cpp` never called `TaskService::stop` | wired to `aboutToQuit` |
 | 11 | A continued or resumed task forgot its earlier tool calls | the prompt carried only the checkpoint | "Your earlier work on this task" lists each earlier record with its artifact id and hash |
 | 12 | Delegation was capped at depth 1 | `maxDelegationDepth` was hard-coded for built members | computed from the graph; graphs deeper than Archivist's limit (4) and unreachable members are refused at validation |
@@ -166,8 +168,8 @@ effective = agent version policy          (the locked version, not the current r
           ∩ harness member permissions    (the task's ceiling)
           ∩ parent task permissions       (always; the root's parent is "everything")
           ∩ connection capabilities       (tools offered to the delegate)
-          ∩ user approval                 (models.paid + a budget for any non-local provider)
-          ∩ runtime restrictions          (harness CLI: local only; scoped claims)
+          ∩ user approval                 (models.paid + a budget for any paid provider)
+          ∩ runtime restrictions          (harness CLI: --allow-paid within --max-spend, only the harness's providers; scoped claims)
 ```
 
 Nothing widens through delegation, a new Agent version, a review or a restart: every task is created through `createTask`, which applies the intersection, and the runner re-checks the provider before each turn.
@@ -203,9 +205,29 @@ Pools, nested harnesses and run-time connections remain as described in [Fixed a
 
 Each enforcement was removed in a scratch build and the three suites run. Two (policy from the current row, report exposes raw events) were missed at first, so their tests were strengthened. All 20 are now caught: ceiling ignored; policy from the current row; runner paid check removed; review slots not reserved; evidence scope widened; excerpt never checked; reviewer share ignored; unavailable review not rejected; runner claims outside its run; usage estimate from the first prompt; depth capped at 1; editor edits overwritten; resume without earlier work; `informs` accepted; any folder accepted as a profile; app quit leaves tasks running; path-suffix matching restored; objective budget above the run; observer view passes payloads through; report exposes raw events.
 
-### Real-model acceptance
+### Providers, connections and paid runs
 
-`npm run harness:acceptance -- --runs 3 [--model llama3.2]` writes a Library with a random launch date and a decoy, runs the shipped harness against the local server in a disposable profile, and checks the report against that fixture (the real date, not the decoy; an accepted, artifact-grounded worker result; a completed review; recorded usage). It refuses to start without a server and never uses a paid provider. **Status: outstanding** until it is run against a real model; it has been run end to end only against a scripted OpenAI-compatible server (pass, and a lying worker correctly fails).
+The runtime doesn't know any provider by name. A member's engine is `{provider, model}`; everything that differs between providers is answered by `AIProvider` (`isKnownProvider`, `isPaid`, `usesChatCompletions`, `isReasoningModel`, `configFor`), the same abstraction Chat uses. Members of one harness can use different providers and models with no change to the runner. A provider added there later, a local inference service included, works for tasks once it answers those questions; an unknown one is treated as paid and refused.
+
+| Concern | Rule | Where |
+| --- | --- | --- |
+| price | dated list prices, by exact model id or its dated snapshot; the catalog can override; no price, no request | `Models/model_prices`, `task_pricing` |
+| reservation | the most the request can cost, before it is sent | `task_runner` |
+| lost requests | one that reached a paid provider and was never answered is charged its reservation and isn't resent by the transport; an HTTP refusal costs nothing | `task_model`, `task_runner` |
+| free work under a cap | a free member without `models.paid` gets a cap of 0, so nothing below it can spend | `harness_runs` |
+| reasoning | with `store: false`, OpenAI reasoning items come back encrypted and are sent again unchanged with the tool results; they are never recorded | `task_prompt`, `task_runner` |
+| runs outside the app | `--allow-paid` and `--max-spend` at least the harness's budget, decided before any key is read | `harness_connections` |
+| credentials | read where the app keeps them, held in memory, only for providers the harness names; `SecretStore` is read-only in that process, so an older plain copy isn't migrated either; output names the source, never the key | `harness_connections`, `secret_store` |
+
+Prices are upper bounds at list price (input at the cache-write rate, no credit for cached reads). Regional processing adds 10% that the table doesn't know about.
+
+Sixteen of these enforcements were removed one at a time and the suites run; every removal was caught: paid run without permission; harness budget above `--max-spend`; lost request not charged; lost request resent; refusal counted as billed; borrowed keys writable; providers not named still available; reasoning dropped; paid member without a budget; unknown provider accepted; unknown provider free; free task under a cap; long prompts at the short rate; runner paid check; the tool built with the tests' profile guard; an unapproved run reaching the server.
+
+### Acceptance with real models
+
+`npm run harness:acceptance -- --allow-paid --max-spend 1.50` runs the shipped harness on the person's OpenAI connection, each run on a Library with a random launch date and a decoy, and checks the report against that fixture (the real date, not the decoy; an accepted, artifact-grounded worker result; a completed review; recorded usage; cost within the cap; no key in any file the run wrote). `--scripted` runs the same procedure against a scripted Responses API server that rejects what the real one would (a wrong key, a tool call without its reasoning), plus two controls: a worker that makes up a date fails, and nothing is sent without permission. It is a native test, so CI runs it free on every platform.
+
+**Status: outstanding** until it is run with real models. The scripted run says nothing about how well a model does the work.
 
 ## Observatory contract
 
@@ -249,10 +271,9 @@ An Agent proposing changes to itself is the next step on this path: a proposal p
 ## Limitations and deferred work
 
 - Tasks get read-only Library tools and `agents_delegate`. Edit proposals, the workspace and shell/build tools are not offered: proposals belong to a Chat a person watches, and builds need worktree isolation (Phase 3).
-- The Responses API path replays tool calls with `store: false`; reasoning models that need encrypted reasoning items across rounds aren't handled yet. Local servers (Chat Completions) are the tested path.
 - `informs` connections are refused until they are implemented.
 - A result whose review can't be created (budget, limits) is rejected (`review_unavailable`), failing closed.
-- Real-model acceptance is outstanding (see above); deterministic tests use a scripted model.
+- Acceptance with real models is outstanding ([see above](#acceptance-with-real-models)); deterministic tests use a scripted model.
 - Only read-only Library tools have artifacts; when write tools arrive they need idempotency keys and their own evidence kind.
 - Identities are one per harness member; spawning several identities from one definition, persistent memory and conversation-driven personality revisions are later work.
 - The Agent Monitor, anchors and the visual builder are out of scope; `report()` is their data source.

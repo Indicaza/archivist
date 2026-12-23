@@ -2,6 +2,7 @@
 
 #include "task_contracts.h"
 #include "task_lifecycle.h"
+#include "Core/Domains/AI/ai_provider.h"
 #include "Core/Domains/Agents/agent_policy.h"
 #include "Core/Domains/Agents/agent_repository.h"
 #include "Core/Domains/Agents/agent_versions.h"
@@ -671,7 +672,7 @@ QVariantMap createTask(CoreDatabase &database, const QVariantMap &input)
         }
 
         const QString provider = definition.value(QStringLiteral("generation")).toMap().value(QStringLiteral("provider")).toString();
-        if (provider != QStringLiteral("local") && !permissions.contains(AgentPolicy::modelsPaid)) {
+        if (AIProvider::isPaid(provider) && !permissions.contains(AgentPolicy::modelsPaid)) {
             refuse(
                 QStringLiteral("PERMISSION_REFUSED"),
                 QStringLiteral("%1 uses a paid provider (%2), and this task isn't allowed paid models.").arg(agentName, provider)

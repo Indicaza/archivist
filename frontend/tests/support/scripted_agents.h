@@ -39,6 +39,7 @@ enum class Speaker
 struct Request
 {
     Speaker speaker = Speaker::Unknown;
+    QString provider;
     QJsonObject body;
     QString system;
     QString user;
@@ -93,9 +94,10 @@ public:
     {
     }
 
-    void send(const QString &, const QJsonObject &body, Callback done) override
+    void send(const QString &provider, const QJsonObject &body, Callback done) override
     {
         m_request = std::make_shared<Request>();
+        m_request->provider = provider;
         m_request->body = body;
         const QJsonArray messages = body.value(QStringLiteral("messages")).toArray();
         m_request->system = messages.at(0).toObject().value(QStringLiteral("content")).toString();
@@ -107,8 +109,22 @@ public:
                 );
             }
         }
+        if (messages.isEmpty()) {
+            // The Responses API's shape.
+            const QJsonArray input = body.value(QStringLiteral("input")).toArray();
+            m_request->system = body.value(QStringLiteral("instructions")).toString();
+            m_request->user = input.at(0).toObject().value(QStringLiteral("content")).toString();
+            for (const QJsonValue &item : input) {
+                if (item.toObject().value(QStringLiteral("type")).toString() == QStringLiteral("function_call_output")) {
+                    m_request->toolResults.append(
+                        QJsonDocument::fromJson(item.toObject().value(QStringLiteral("output")).toString().toUtf8()).object().toVariantMap()
+                    );
+                }
+            }
+        }
         for (const QJsonValue &tool : body.value(QStringLiteral("tools")).toArray()) {
-            m_request->toolNames.append(tool.toObject().value(QStringLiteral("function")).toObject().value(QStringLiteral("name")).toString());
+            const QJsonObject function = messages.isEmpty() ? tool.toObject() : tool.toObject().value(QStringLiteral("function")).toObject();
+            m_request->toolNames.append(function.value(QStringLiteral("name")).toString());
         }
         m_request->speaker = speakerOf(m_request->system);
         m_request->done = std::move(done);
@@ -129,6 +145,29 @@ private:
     std::shared_ptr<ModelLog> m_log;
     std::shared_ptr<Request> m_request;
 };
+
+// --- Harness files ------------------------------------------------------
+
+// The spec with every member on the free provider and no budgets, for tests
+// about something other than providers and money.
+inline QVariantMap onFreeProvider(QVariantMap spec)
+{
+    QVariantList members;
+    for (const QVariant &item : spec.value(QStringLiteral("members")).toList()) {
+        QVariantMap member = item.toMap();
+        member.insert(QStringLiteral("engine"), QVariantMap{{QStringLiteral("provider"), QStringLiteral("local")}, {QStringLiteral("model"), QStringLiteral("llama3.2")}});
+        QVariantList permissions = member.value(QStringLiteral("permissions")).toList();
+        permissions.removeAll(QStringLiteral("models.paid"));
+        member.insert(QStringLiteral("permissions"), permissions);
+        member.remove(QStringLiteral("budgetMicros"));
+        members.append(member);
+    }
+    spec.insert(QStringLiteral("members"), members);
+    QVariantMap limits = spec.value(QStringLiteral("limits")).toMap();
+    limits.insert(QStringLiteral("budgetMicros"), QVariant::fromValue(nullptr));
+    spec.insert(QStringLiteral("limits"), limits);
+    return spec;
+}
 
 // --- Building replies --------------------------------------------------
 

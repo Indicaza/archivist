@@ -1,6 +1,7 @@
 #include "task_prompt.h"
 
 #include "task_contracts.h"
+#include "Core/Domains/AI/ai_provider.h"
 #include "Core/Domains/AI/agent_instructions.h"
 #include "Core/Support/core_values.h"
 
@@ -238,6 +239,11 @@ QJsonObject requestBody(const QVariantMap &definition, const QVariantMap &task, 
             QJsonArray{QJsonObject{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), user}}}
         );
         body.insert(QStringLiteral("store"), false);
+        if (AIProvider::isReasoningModel(generation.value(QStringLiteral("provider")).toString(), model)) {
+            // Nothing is kept at the provider, so the model's reasoning
+            // comes back encrypted and is sent again with its tool calls.
+            body.insert(QStringLiteral("include"), QJsonArray{QStringLiteral("reasoning.encrypted_content")});
+        }
     }
 
     for (const auto &[key, chatKey, field] : {

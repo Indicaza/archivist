@@ -46,7 +46,7 @@ private:
         if (!file.open(QIODevice::ReadOnly)) {
             return {};
         }
-        return QJsonDocument::fromJson(file.readAll()).object().toVariantMap();
+        return onFreeProvider(QJsonDocument::fromJson(file.readAll()).object().toVariantMap());
     }
 
     QVariantMap launch(const QVariantMap &spec)

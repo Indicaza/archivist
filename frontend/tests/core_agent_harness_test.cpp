@@ -3,6 +3,7 @@
 #include "Core/Domains/Agents/personality_assets.h"
 #include "Core/Domains/Libraries/library_files.h"
 #include "Core/Domains/Libraries/library_repository.h"
+#include "Core/Domains/Models/model_catalog_cache.h"
 #include "Core/Domains/Orchestration/agent_tasks.h"
 #include "Core/Domains/Orchestration/harness_runs.h"
 #include "Core/Domains/Orchestration/harness_spec.h"
@@ -204,7 +205,8 @@ private:
 
     QString planText(const QString &date) { return QStringLiteral("# Plan\n\nThe launch date is %1.\nEverything else is on track.\n").arg(date); }
 
-    QVariantMap shippedSpec()
+    // The harness as shipped (its members use the OpenAI connection).
+    QVariantMap shippedFile()
     {
         QFile file(m_assets + QStringLiteral("/harnesses/three-agent-review.json"));
         if (!file.open(QIODevice::ReadOnly)) {
@@ -212,6 +214,8 @@ private:
         }
         return QJsonDocument::fromJson(file.readAll()).object().toVariantMap();
     }
+
+    QVariantMap shippedSpec() { return onFreeProvider(shippedFile()); }
 
     QVariantMap member(const QString &id, const QString &personality, const QVariantList &permissions, int maxAttempts = 1)
     {
@@ -315,6 +319,16 @@ private:
             .toMap();
     }
 
+    // The connected account's models, as discovery records them.
+    void useOpenAIModels()
+    {
+        QVariantList models;
+        for (const QString &id : {QStringLiteral("gpt-6.2-sol"), QStringLiteral("gpt-6.1-terra"), QStringLiteral("gpt-6-luna")}) {
+            models.append(QVariantMap{{QStringLiteral("modelId"), id}, {QStringLiteral("createdAt"), 0}, {QStringLiteral("ownedBy"), QStringLiteral("openai")}});
+        }
+        ModelCatalogCache::applyDiscovery(m_cachePath, QStringLiteral("openai"), models);
+    }
+
     std::shared_ptr<Request> lastFrom(Speaker speaker)
     {
         for (qsizetype index = m_log->requests.size() - 1; index >= 0; --index) {
@@ -371,6 +385,89 @@ private slots:
         m_database.close();
     }
 
+    // --- Providers and models per member ---------------------------------
+
+    // The same engine code runs any mix: each member's requests go to its
+    // own provider, with its own model, in that provider's format.
+    void everyMemberUsesItsOwnProviderAndModel_data()
+    {
+        QTest::addColumn<QStringList>("engines"); // lead, worker, reviewer
+        const QString sol = QStringLiteral("openai:gpt-6.2-sol");
+        const QString terra = QStringLiteral("openai:gpt-6.1-terra");
+        const QString luna = QStringLiteral("openai:gpt-6-luna");
+        const QString local = QStringLiteral("local:llama3.2");
+        QTest::newRow("as shipped") << QStringList{terra, terra, terra};
+        QTest::newRow("three OpenAI models") << QStringList{sol, luna, terra};
+        QTest::newRow("free worker, OpenAI review") << QStringList{terra, local, luna};
+        QTest::newRow("free lead and worker, OpenAI review") << QStringList{local, local, terra};
+        QTest::newRow("free review") << QStringList{terra, luna, local};
+    }
+
+    void everyMemberUsesItsOwnProviderAndModel()
+    {
+        QFETCH(QStringList, engines);
+        QVariantMap spec = shippedFile();
+        QVariantList members = spec.value(QStringLiteral("members")).toList();
+        QCOMPARE(members.size(), engines.size());
+        QHash<QString, QStringList> expected;
+        for (int index = 0; index < members.size(); ++index) {
+            QVariantMap value = members.at(index).toMap();
+            const QStringList engine = engines.at(index).split(QLatin1Char(':'));
+            value.insert(QStringLiteral("engine"), QVariantMap{{QStringLiteral("provider"), engine.at(0)}, {QStringLiteral("model"), engine.at(1)}, {QStringLiteral("maxOutputTokens"), 2000}});
+            members[index] = value;
+            expected.insert(value.value(QStringLiteral("id")).toString(), engine);
+        }
+        spec.insert(QStringLiteral("members"), members);
+        useOpenAIModels();
+
+        const QString rootId = rootOf(launch(spec));
+        m_runner->start();
+        QTRY_COMPARE(status(rootId), TaskLifecycle::completed);
+        QVERIFY(summaryOf(rootId).contains(m_launchDate));
+
+        QSet<Speaker> seen;
+        for (const auto &request : m_log->requests) {
+            const QStringList engine = expected.value(
+                request->speaker == Speaker::Lead ? QStringLiteral("lead") : request->speaker == Speaker::Worker ? QStringLiteral("worker") : QStringLiteral("reviewer")
+            );
+            seen.insert(request->speaker);
+            QCOMPARE(request->provider, engine.at(0));
+            QCOMPARE(request->body.value(QStringLiteral("model")).toString(), engine.at(1));
+            QCOMPARE(request->body.contains(QStringLiteral("messages")), engine.at(0) == QStringLiteral("local"));
+            QCOMPARE(request->body.contains(QStringLiteral("instructions")), engine.at(0) == QStringLiteral("openai"));
+        }
+        QCOMPARE(seen, (QSet<Speaker>{Speaker::Lead, Speaker::Worker, Speaker::Reviewer}));
+
+        // Every paid task was charged, no free one was, and the run's cap held.
+        qint64 total = 0;
+        for (const QVariant &item : AgentTasks::taskTree(m_database, rootId)) {
+            const QVariantMap task = item.toMap();
+            const qint64 charged = task.value(QStringLiteral("budget")).toMap().value(QStringLiteral("chargedMicros")).toLongLong();
+            QCOMPARE(charged > 0, expected.value(task.value(QStringLiteral("memberId")).toString()).at(0) == QStringLiteral("openai"));
+            total += charged;
+        }
+        QVERIFY(total > 0);
+        QVERIFY(total <= spec.value(QStringLiteral("limits")).toMap().value(QStringLiteral("budgetMicros")).toLongLong());
+    }
+
+    // A free member without models.paid works under a paid coordinator, and
+    // is given nothing to spend.
+    void aFreeMemberUnderACappedRunHoldsNoMoney()
+    {
+        QVariantMap spec = shippedFile();
+        QVariantList members = onFreeProvider(spec).value(QStringLiteral("members")).toList();
+        members[0] = spec.value(QStringLiteral("members")).toList().at(0);
+        spec.insert(QStringLiteral("members"), members);
+        useOpenAIModels();
+
+        const QString rootId = rootOf(launch(spec));
+        m_runner->start();
+        QTRY_COMPARE(status(rootId), TaskLifecycle::completed);
+        const QVariantMap worker = load(firstOf(rootId, QStringLiteral("worker"))).value(QStringLiteral("budget")).toMap();
+        QVERIFY(worker.value(QStringLiteral("limitMicros")).typeId() != QMetaType::Nullptr);
+        QCOMPARE(worker.value(QStringLiteral("limitMicros")).toLongLong(), 0);
+    }
+
     // --- Assets and the harness file -------------------------------------
 
     void shippedAssetsParse()
@@ -414,6 +511,8 @@ private slots:
         QTest::newRow("newer version") << "version" << "reads harness version 1";
         QTest::newRow("paid without models.paid") << "paid" << "models.paid";
         QTest::newRow("paid without a run budget") << "paidNoRunBudget" << "needs a budget for the run";
+        QTest::newRow("paid without a member budget") << "paidNoMemberBudget" << "worker may use paid models (models.paid), so it needs budgetMicros";
+        QTest::newRow("unknown provider") << "unknownProvider" << "unknown provider \"acme\" (Archivist connects to: openai, local)";
         QTest::newRow("informs is not executed") << "informs" << "informs is reserved";
         QTest::newRow("unreachable member") << "orphan" << "is never reached";
         QTest::newRow("deeper than tasks nest") << "deep" << "at most 4 deep";
@@ -457,6 +556,18 @@ private slots:
             setMember(1, QStringLiteral("permissions"), QVariantList{QStringLiteral("library.read"), QStringLiteral("models.paid")});
             setMember(0, QStringLiteral("permissions"), QVariantList{QStringLiteral("library.read"), QStringLiteral("tasks.delegate"), QStringLiteral("models.paid")});
             setMember(2, QStringLiteral("budgetMicros"), 1000);
+            setMember(1, QStringLiteral("budgetMicros"), 1000);
+        } else if (change == QStringLiteral("paidNoMemberBudget")) {
+            // The worker's own model is free, but it pays for its reviews.
+            const QVariantMap paidEngine{{QStringLiteral("provider"), QStringLiteral("openai")}, {QStringLiteral("model"), QStringLiteral("gpt-x")}};
+            spec.insert(QStringLiteral("limits"), QVariantMap{{QStringLiteral("budgetMicros"), 1000}, {QStringLiteral("maxTasks"), 8}});
+            setMember(2, QStringLiteral("engine"), paidEngine);
+            setMember(2, QStringLiteral("permissions"), QVariantList{QStringLiteral("library.read"), QStringLiteral("models.paid")});
+            setMember(2, QStringLiteral("budgetMicros"), 1000);
+            setMember(1, QStringLiteral("permissions"), QVariantList{QStringLiteral("library.read"), QStringLiteral("models.paid")});
+            setMember(0, QStringLiteral("permissions"), QVariantList{QStringLiteral("library.read"), QStringLiteral("tasks.delegate"), QStringLiteral("models.paid")});
+        } else if (change == QStringLiteral("unknownProvider")) {
+            setMember(1, QStringLiteral("engine"), QVariantMap{{QStringLiteral("provider"), QStringLiteral("acme")}, {QStringLiteral("model"), QStringLiteral("m")}});
         } else if (change == QStringLiteral("informs")) {
             connections.append(connection(QStringLiteral("worker"), QStringLiteral("reviewer"), QStringLiteral("informs")));
         } else if (change == QStringLiteral("orphan")) {

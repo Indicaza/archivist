@@ -6,6 +6,7 @@
 #include "task_prompt.h"
 #include "harness_runs.h"
 #include "task_executor.h"
+#include "Core/Domains/AI/ai_provider.h"
 #include "Core/Domains/Observatory/live_events.h"
 #include "Core/Support/json_values.h"
 #include "Core/Domains/Context/token_estimator.h"
@@ -258,7 +259,7 @@ void TaskRunner::launch(const QString &taskId)
     if (!m_policy.allowedProviders.isEmpty() && !m_policy.allowedProviders.contains(provider)) {
         refusal = QStringLiteral("This runner may only use %1; the task's Agent version uses %2.")
                       .arg(m_policy.allowedProviders.join(QStringLiteral(", ")), provider);
-    } else if (provider != QStringLiteral("local")) {
+    } else if (AIProvider::isPaid(provider)) {
         QStringList granted;
         for (const QVariant &item : task.value(QStringLiteral("permissions")).toList()) {
             granted.append(item.toString());
@@ -293,7 +294,7 @@ void TaskRunner::launch(const QString &taskId)
     Job job;
     job.provider = provider;
     job.modelName = generation.value(QStringLiteral("model")).toString();
-    job.chatCompletions = job.provider == QStringLiteral("local");
+    job.chatCompletions = AIProvider::usesChatCompletions(job.provider);
     job.body = TaskPrompt::requestBody(definition, task, job.chatCompletions, turn);
     const QString outputKey = job.chatCompletions ? QStringLiteral("max_tokens") : QStringLiteral("max_output_tokens");
     if (!job.body.contains(outputKey)) {
@@ -419,17 +420,20 @@ void TaskRunner::finishRound(const QString &taskId, const TaskModel::Outcome &ou
         }
     }
 
-    // A request that failed before any output was most likely not billed.
+    // A request the provider turned down wasn't billed. One that broke off
+    // after it got there may have been, for an unknown amount: it is charged
+    // the most it could have cost, so a cap is never passed unnoticed.
     const QString reservationId = std::exchange(job.reservationId, QString());
-    job.reservedMicros = 0;
-    if (!outcome.ok && outcome.text.isEmpty() && !reported) {
+    const qint64 reservedMicros = std::exchange(job.reservedMicros, 0);
+    const bool unknownBill = !outcome.ok && !reported && outcome.mayBeBilled;
+    if (!outcome.ok && outcome.text.isEmpty() && !reported && !outcome.mayBeBilled) {
         attempt(taskId, "release", [&] { AgentTasks::release(m_database, reservationId); });
     } else {
         attempt(taskId, "settle", [&] {
             AgentTasks::settle(
                 m_database,
                 reservationId,
-                {{QStringLiteral("estimatedMicros"), TaskPricing::cost(price, input, output)},
+                {{QStringLiteral("estimatedMicros"), unknownBill ? reservedMicros : TaskPricing::cost(price, input, output)},
                  {QStringLiteral("inputTokens"), input},
                  {QStringLiteral("outputTokens"), output},
                  {QStringLiteral("provider"), job.provider},
@@ -589,11 +593,19 @@ bool TaskRunner::runTools(const QString &taskId, Job &job, const TaskModel::Outc
         job.body.insert(QStringLiteral("messages"), messages);
     } else {
         QJsonArray items = job.body.value(QStringLiteral("input")).toArray();
-        if (!outcome.text.trimmed().isEmpty()) {
-            items.append(QJsonObject{{QStringLiteral("role"), QStringLiteral("assistant")}, {QStringLiteral("content"), outcome.text}});
-        }
-        for (const QJsonValue &item : callItems) {
-            items.append(item);
+        if (!outcome.outputItems.isEmpty()) {
+            // Exactly what the provider sent, so a reasoning model keeps
+            // the thinking behind its calls (nothing is stored there).
+            for (const QJsonValue &item : outcome.outputItems) {
+                items.append(item);
+            }
+        } else {
+            if (!outcome.text.trimmed().isEmpty()) {
+                items.append(QJsonObject{{QStringLiteral("role"), QStringLiteral("assistant")}, {QStringLiteral("content"), outcome.text}});
+            }
+            for (const QJsonValue &item : callItems) {
+                items.append(item);
+            }
         }
         for (const QJsonValue &item : outputItems) {
             items.append(item);

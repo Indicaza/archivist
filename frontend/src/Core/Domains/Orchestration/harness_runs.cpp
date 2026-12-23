@@ -4,6 +4,7 @@
 #include "harness_spec.h"
 #include "task_executor.h"
 #include "task_lifecycle.h"
+#include "Core/Domains/AI/ai_provider.h"
 #include "Core/Domains/AI/ai_tools_input.h"
 #include "Core/Domains/Agents/agent_policy.h"
 #include "Core/Domains/Agents/agent_repository.h"
@@ -565,7 +566,7 @@ QVariantMap launch(CoreDatabase &database, const QVariantMap &specInput, const L
                     );
                 }
                 const QString provider = definition.value(QStringLiteral("generation")).toMap().value(QStringLiteral("provider")).toString();
-                if (provider != QStringLiteral("local")
+                if (AIProvider::isPaid(provider)
                     && (!memberPermissions.contains(AgentPolicy::modelsPaid) || isNullish(member.value(QStringLiteral("budgetMicros")))
                         || isNullish(spec.value(QStringLiteral("limits")).toMap().value(QStringLiteral("budgetMicros"))))) {
                     refuse(
@@ -819,6 +820,13 @@ QVariantMap delegate(CoreDatabase &database, const QVariantMap &task, const QVar
         );
     }
 
+    // A free member of a capped run needs no money of its own; a cap of
+    // nothing keeps anything it delegates from spending either.
+    QVariant cap = target.value(QStringLiteral("budgetMicros"));
+    const bool capped = !isNullish(task.value(QStringLiteral("budget")).toMap().value(QStringLiteral("limitMicros")));
+    if (isNullish(cap) && capped && !permissionsOf(spec, to).contains(AgentPolicy::modelsPaid)) {
+        cap = 0;
+    }
     const QVariantMap created = AgentTasks::createTask(
         database,
         {{QStringLiteral("agentId"), row->value(QStringLiteral("agent_id"))},
@@ -847,7 +855,7 @@ QVariantMap delegate(CoreDatabase &database, const QVariantMap &task, const QVar
               // member's result waits for its reviewer.
               {QStringLiteral("reviewRequired"), reviewed},
               {QStringLiteral("budget"),
-               QVariantMap{{QStringLiteral("limitMicros"), target.value(QStringLiteral("budgetMicros"))},
+               QVariantMap{{QStringLiteral("limitMicros"), cap},
                            {QStringLiteral("maxAttempts"), target.value(QStringLiteral("maxAttempts"))}}},
           }}}
     );

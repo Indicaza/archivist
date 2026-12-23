@@ -2,6 +2,7 @@
 
 #include "agent_tasks.h"
 #include "task_contracts.h"
+#include "Core/Domains/AI/ai_provider.h"
 #include "Core/Domains/Agents/agent_policy.h"
 #include "Core/Support/core_values.h"
 #include "Core/Support/json_values.h"
@@ -257,7 +258,13 @@ QVariantMap parseMember(const QVariant &value, const QString &path, const QStrin
 
     if (built) {
         const QString provider = member.value(QStringLiteral("engine")).toMap().value(QStringLiteral("provider")).toString();
-        if (provider != QStringLiteral("local")) {
+        if (!AIProvider::isKnownProvider(provider)) {
+            invalid(
+                path + QStringLiteral(".engine.provider"),
+                QStringLiteral("unknown provider \"%1\" (Archivist connects to: %2)").arg(provider, AIProvider::knownProviders().join(QStringLiteral(", ")))
+            );
+        }
+        if (AIProvider::isPaid(provider)) {
             if (!permissions.contains(AgentPolicy::modelsPaid)) {
                 invalid(path + QStringLiteral(".permissions"), QStringLiteral("a paid engine (%1) needs models.paid").arg(provider));
             }
@@ -469,6 +476,24 @@ QVariantMap parseSpec(const QVariant &value)
         }
     }
 
+    // Money follows the work: a delegate is paid from its delegator's cap and
+    // a reviewer from the reviewed task's, so whoever is above a member that
+    // may spend needs a budget too, even when its own model is free. (The
+    // coordinator has the run's.)
+    const auto mayUsePaid = [](const QVariantMap &member) {
+        return permissionsOf(member).contains(AgentPolicy::modelsPaid);
+    };
+    for (const QVariant &item : members) {
+        const QVariantMap member = item.toMap();
+        const QString id = member.value(QStringLiteral("id")).toString();
+        if (id != coordinator && mayUsePaid(member) && member.value(QStringLiteral("budgetMicros")).toLongLong() <= 0) {
+            invalid(
+                QStringLiteral("members"),
+                QStringLiteral("%1 may use paid models (models.paid), so it needs budgetMicros, which also pays for its reviews and delegates").arg(id)
+            );
+        }
+    }
+
     // Delegation must be acyclic (depth-first, three colours).
     QHash<QString, int> state;
     std::function<void(const QString &)> visit = [&](const QString &id) {
@@ -510,7 +535,7 @@ QVariantMap parseSpec(const QVariant &value)
         const QVariantMap member = item.toMap();
         paid = paid
             || (member.contains(QStringLiteral("engine"))
-                && member.value(QStringLiteral("engine")).toMap().value(QStringLiteral("provider")).toString() != QStringLiteral("local"));
+                && AIProvider::isPaid(member.value(QStringLiteral("engine")).toMap().value(QStringLiteral("provider")).toString()));
         if (!isNull(runBudget) && !isNull(member.value(QStringLiteral("budgetMicros")))
             && member.value(QStringLiteral("budgetMicros")).toLongLong() > runBudget.toLongLong()) {
             invalid(

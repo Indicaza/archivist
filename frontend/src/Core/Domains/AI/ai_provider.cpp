@@ -17,6 +17,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRandomGenerator>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QTimer>
 #include <cmath>
@@ -273,7 +274,28 @@ OpenAIConfig configFor(const QString &provider, const QString &databasePath)
 
 bool isKnownProvider(const QString &provider)
 {
-    return provider == openAIProvider || provider == localProvider;
+    return knownProviders().contains(provider);
+}
+
+QStringList knownProviders()
+{
+    return {openAIProvider, localProvider};
+}
+
+bool isPaid(const QString &provider)
+{
+    return provider != localProvider;
+}
+
+bool usesChatCompletions(const QString &provider)
+{
+    return provider == localProvider;
+}
+
+bool isReasoningModel(const QString &provider, const QString &model)
+{
+    static const QRegularExpression reasoning(QStringLiteral("^(gpt-5|gpt-6|o1|o3|o4)([.-]|$)"));
+    return provider == openAIProvider && reasoning.match(model).hasMatch() && !model.contains(QStringLiteral("-chat"));
 }
 
 QString displayName(const QString &provider)
@@ -578,6 +600,7 @@ void OpenAIResponseStream::handleBlock(const QByteArray &block)
     }
 
     const QJsonObject item = event.value(QStringLiteral("item")).toObject();
+    emit outputItem(item);
 
     if (item.value(QStringLiteral("type")).toString() != QStringLiteral("function_call")
         || item.value(QStringLiteral("call_id")).toString().isEmpty() || item.value(QStringLiteral("name")).toString().isEmpty()) {
@@ -609,8 +632,15 @@ void OpenAIResponseStream::handleFinished()
     }
 
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    if (m_tracing) {
-        m_stats.status = status;
+    m_stats.status = status;
+    switch (reply->error()) {
+    case QNetworkReply::ConnectionRefusedError:
+    case QNetworkReply::HostNotFoundError:
+    case QNetworkReply::SslHandshakeFailedError:
+        m_stats.reachedProvider = false;
+        break;
+    default:
+        m_stats.reachedProvider = true;
     }
     // A transfer timeout aborts the reply with OperationCanceledError; our
     // own abort() disconnects first, so it never gets here.
@@ -631,6 +661,15 @@ void OpenAIResponseStream::handleFinished()
             return QStringLiteral("network-error");
         }
     };
+
+    if (status == 0 && m_stats.reachedProvider && !m_config.resendUnanswered) {
+        m_done = true;
+        if (m_tracing) {
+            endAttempt(0, {{QStringLiteral("status"), 0}, {QStringLiteral("error"), networkError()}, {QStringLiteral("retry"), false}});
+        }
+        emit failed(networkFailureMessage(reply));
+        return;
+    }
 
     if (status == 0) {
         const int waitMs = retryDelayMs(nullptr, m_attempt);

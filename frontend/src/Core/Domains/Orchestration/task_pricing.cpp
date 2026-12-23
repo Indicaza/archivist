@@ -1,6 +1,8 @@
 #include "task_pricing.h"
 
+#include "Core/Domains/AI/ai_provider.h"
 #include "Core/Domains/Models/model_catalog_cache.h"
+#include "Core/Domains/Models/model_prices.h"
 
 namespace
 {
@@ -18,16 +20,18 @@ namespace TaskPricing
 {
 std::optional<Price> priceFor(const QString &provider, const QString &model, const QString &modelCachePath)
 {
-    if (provider == QStringLiteral("local")) {
+    if (!AIProvider::isPaid(provider)) {
         return Price{};
     }
 
     const auto definition = ModelCatalogCache::definition(modelCachePath, provider, model);
-    if (!definition) {
-        return std::nullopt;
+    const QVariantMap pricing = definition ? definition->value(QStringLiteral("pricing")).toMap() : QVariantMap();
+    if (pricing.isEmpty()) {
+        const auto listed = ModelPrices::find(provider, model);
+        return listed ? std::optional<Price>(Price{listed->input, listed->output, listed->longContextAbove, listed->longInput, listed->longOutput})
+                      : std::nullopt;
     }
 
-    const QVariantMap pricing = definition->value(QStringLiteral("pricing")).toMap();
     bool inputOk = false;
     bool outputOk = false;
     const qint64 input = pricing.value(QStringLiteral("inputMicrosPerMillionTokens")).toLongLong(&inputOk);
@@ -42,7 +46,9 @@ std::optional<Price> priceFor(const QString &provider, const QString &model, con
 
 qint64 cost(const Price &price, qint64 inputTokens, qint64 outputTokens)
 {
-    return part(inputTokens, price.inputMicrosPerMillion) + part(outputTokens, price.outputMicrosPerMillion);
+    const bool longContext = price.longContextAbove > 0 && inputTokens > price.longContextAbove;
+    return part(inputTokens, longContext ? price.longInputMicrosPerMillion : price.inputMicrosPerMillion)
+        + part(outputTokens, longContext ? price.longOutputMicrosPerMillion : price.outputMicrosPerMillion);
 }
 
 qint64 ceiling(const Price &price, qint64 inputTokens, qint64 maxOutputTokens)

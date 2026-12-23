@@ -2,7 +2,7 @@
   "contract": "archivist.harness",
   "version": 1,
   "id": "three-agent-review",
-  "revision": 2,
+  "revision": 3,
   "title": "Research with review",
   "description": "A coordinator delegates a lookup to a worker, a reviewer re-reads the worker's sources to check its claims, and the coordinator answers from the reviewed result.",
   "coordinator": "lead",
@@ -16,22 +16,24 @@
   "libraries": {
     "workspace": { "description": "The Library the question is about" }
   },
-  "limits": { "budgetMicros": null, "maxTasks": 8 },
+  "limits": { "budgetMicros": 500000, "maxTasks": 8 },
   "members": [
     {
       "id": "lead",
       "name": "Lead",
       "personality": { "id": "coordinator", "version": 2 },
-      "engine": { "provider": "local", "model": "llama3.2" },
-      "permissions": ["tasks.delegate", "library.read"],
+      "engine": { "provider": "openai", "model": "gpt-6.1-terra", "maxOutputTokens": 8000 },
+      "permissions": ["tasks.delegate", "library.read", "models.paid"],
+      "budgetMicros": 500000,
       "memory": { "libraries": ["workspace"] }
     },
     {
       "id": "worker",
       "name": "Worker",
       "personality": { "id": "worker", "version": 2 },
-      "engine": { "provider": "local", "model": "llama3.2" },
-      "permissions": ["library.read"],
+      "engine": { "provider": "openai", "model": "gpt-6.1-terra", "maxOutputTokens": 8000 },
+      "permissions": ["library.read", "models.paid"],
+      "budgetMicros": 300000,
       "memory": { "libraries": ["workspace"] },
       "maxAttempts": 2
     },
@@ -39,8 +41,9 @@
       "id": "reviewer",
       "name": "Reviewer",
       "personality": { "id": "reviewer", "version": 2 },
-      "engine": { "provider": "local", "model": "llama3.2" },
-      "permissions": ["library.read"],
+      "engine": { "provider": "openai", "model": "gpt-6.1-terra", "maxOutputTokens": 8000 },
+      "permissions": ["library.read", "models.paid"],
+      "budgetMicros": 100000,
       "memory": { "libraries": ["workspace"] }
     }
   ],

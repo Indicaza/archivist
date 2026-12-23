@@ -49,6 +49,12 @@ void remove(const QString &account);
 void setSessionSecret(const QString &account, const QString &secret);
 [[nodiscard]] bool hasSessionSecret(const QString &account);
 
+// For a tool that borrows the person's saved keys without being the app
+// (archivist-harness): from now on this process can only read. write() and
+// remove() refuse, and read() uses an older plain copy where it is instead
+// of moving it. Can't be undone.
+void setReadOnly();
+
 // Tests replace the OS store with a fake so they never touch the person's
 // own credentials. Outside a test nothing calls this.
 class Backend
@@ -64,4 +70,5 @@ public:
     virtual bool remove(const QString &account) = 0;
 };
 void setBackendForTesting(std::unique_ptr<Backend> backend);
+void clearReadOnlyForTesting();
 }

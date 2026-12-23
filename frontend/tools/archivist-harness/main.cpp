@@ -3,32 +3,41 @@
 //
 //   archivist-harness validate <harness.json> [--personalities <dir>]
 //   archivist-harness run <harness.json> --library <folder> [--personalities <dir>]
-//                         [--profile <empty folder>] [--timeout <seconds>]
+//                         [--allow-paid --max-spend <US dollars>]
+//                         [--profile <empty folder>] [--timeout <seconds>] [--report <file>]
 //
 // run makes a throwaway profile (or uses --profile: an empty folder, which
 // it marks, or one it marked before; a real Archivist profile is refused,
 // see harness_profile.h), adds <folder> as the Library every memory scope
-// is bound to, and runs the harness with the task runner against the local
-// model server (ARCHIVIST_LOCAL_AI_URL, default Ollama).
+// is bound to, and runs the harness with the task runner. Each member uses
+// the provider and model its engine names.
+//
+// Connections are the ones configured in Archivist, borrowed by reference
+// (harness_connections.h): a key is held in memory and never written to the
+// throwaway profile, the output or the report. A paid provider is used only
+// with --allow-paid and --max-spend, and only when the harness's own budget
+// fits in it; the runtime then reserves the most each request can cost
+// before sending it. Without a paid member no key is read at all.
 //
 // Isolation: the runner claims, reviews and recovers only this run's tasks,
-// so other work in a reused profile is never touched; it may send requests
-// to the local provider only (paid engines are refused before launch and
-// again before every turn); OPENAI_API_KEY and OPENAI_BASE_URL are removed
-// from the environment first. It prints the run report as JSON and exits 0
-// when the root task completed. --report <file> also writes it there.
+// and may send requests only to the providers the harness names. It prints
+// the run report as JSON and exits 0 when the root task completed.
 #include "Core/Database/core_database.h"
 #include "Core/Domains/Agents/personality_assets.h"
+#include "Core/Domains/Identity/local_profiles.h"
 #include "Core/Domains/Libraries/library_files.h"
 #include "Core/Domains/Libraries/library_repository.h"
 #include "Core/Domains/Models/model_catalog_cache.h"
 #include "Core/Domains/Orchestration/agent_tasks.h"
+#include "Core/Domains/Orchestration/harness_connections.h"
 #include "Core/Domains/Orchestration/harness_profile.h"
 #include "Core/Domains/Orchestration/harness_runs.h"
 #include "Core/Domains/Orchestration/harness_spec.h"
 #include "Core/Domains/Orchestration/task_lifecycle.h"
 #include "Core/Domains/Orchestration/task_model.h"
 #include "Core/Domains/Orchestration/task_runner.h"
+#include "Core/Support/app_profile.h"
+#include "Core/Support/database_location.h"
 #include "Core/Support/json_values.h"
 #include "Core/core_error.h"
 
@@ -110,7 +119,11 @@ bool checkPersonalities(const QVariantMap &spec, const QString &directory)
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
-    QCoreApplication::setApplicationName(QStringLiteral("archivist-harness"));
+    // The app's identity, so its settings and saved keys are found where
+    // the app keeps them. They are only read.
+    QCoreApplication::setApplicationName(QStringLiteral("Archivist"));
+    QCoreApplication::setOrganizationName(QStringLiteral("Archivist"));
+    QCoreApplication::setOrganizationDomain(QStringLiteral("archivist.local"));
 
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("Validate or run an Archivist harness file."));
@@ -122,6 +135,8 @@ int main(int argc, char **argv)
     parser.addOption({QStringLiteral("profile"), QStringLiteral("A disposable profile folder (run; default: a temporary one)"), QStringLiteral("dir")});
     parser.addOption({QStringLiteral("timeout"), QStringLiteral("Seconds before giving up (run; default 600)"), QStringLiteral("seconds"), QStringLiteral("600")});
     parser.addOption({QStringLiteral("report"), QStringLiteral("Also write the run report JSON to this file (run)"), QStringLiteral("file")});
+    parser.addOption({QStringLiteral("allow-paid"), QStringLiteral("Allow requests to paid providers (run; needs --max-spend)")});
+    parser.addOption({QStringLiteral("max-spend"), QStringLiteral("The most the run may cost, in US dollars (run)"), QStringLiteral("dollars")});
     parser.process(app);
 
     const QStringList positional = parser.positionalArguments();
@@ -167,27 +182,54 @@ int main(int argc, char **argv)
         return 2;
     }
     const QString profile = *prepared;
-    for (const QString &name : HarnessProfile::scrubAmbientCredentials()) {
-        err() << "Ignoring " << name << " from the environment: harness runs use local models only.\n";
-    }
     const QString databasePath = QDir(profile).filePath(QStringLiteral("archivist.db"));
     const QString cachePath = ModelCatalogCache::cachePathForDatabase(databasePath);
+    const QStringList providers = HarnessConnections::providersOf(*spec);
 
-    // Register the local models the harness names, as discovery would.
-    QVariantList localModels;
-    for (const QVariant &item : spec->value(QStringLiteral("members")).toList()) {
-        const QVariantMap engine = item.toMap().value(QStringLiteral("engine")).toMap();
-        if (engine.isEmpty()) {
-            continue;
+    // Register the models the harness names, as discovery would.
+    for (const QString &provider : providers) {
+        QVariantList models;
+        for (const QVariant &item : spec->value(QStringLiteral("members")).toList()) {
+            const QVariantMap engine = item.toMap().value(QStringLiteral("engine")).toMap();
+            if (engine.value(QStringLiteral("provider")).toString() == provider) {
+                models.append(QVariantMap{{QStringLiteral("modelId"), engine.value(QStringLiteral("model"))}, {QStringLiteral("createdAt"), 0}, {QStringLiteral("ownedBy"), provider}});
+            }
         }
-        if (engine.value(QStringLiteral("provider")).toString() != QStringLiteral("local")) {
-            err() << "archivist-harness runs local models only; " << item.toMap().value(QStringLiteral("id")).toString() << " uses "
-                  << engine.value(QStringLiteral("provider")).toString() << ".\n";
+        ModelCatalogCache::applyDiscovery(cachePath, provider, models);
+    }
+
+    HarnessConnections::Authorization authorization;
+    authorization.paid = parser.isSet(QStringLiteral("allow-paid"));
+    if (parser.isSet(QStringLiteral("max-spend"))) {
+        bool number = false;
+        const double dollars = parser.value(QStringLiteral("max-spend")).toDouble(&number);
+        if (!number || !(dollars > 0) || dollars > 1000) {
+            err() << "--max-spend needs an amount in US dollars, such as 0.50.\n";
             return 2;
         }
-        localModels.append(QVariantMap{{QStringLiteral("modelId"), engine.value(QStringLiteral("model"))}, {QStringLiteral("createdAt"), 0}, {QStringLiteral("ownedBy"), QStringLiteral("local")}});
+        authorization.maxSpendMicros = qint64(dollars * 1'000'000.0 + 0.5);
     }
-    ModelCatalogCache::applyDiscovery(cachePath, QStringLiteral("local"), localModels);
+    if (const auto refused = HarnessConnections::refusal(*spec, authorization, cachePath)) {
+        err() << *refused << "\n";
+        return 2;
+    }
+
+    // The person's own profile, resolved as the app does, only to find its
+    // connections. Its database is never opened.
+    LocalProfiles::selectActiveAtStartup();
+    AppProfile::isolateSettings();
+    QString connectionError;
+    const auto connections = HarnessConnections::Connections::borrow(
+        providers, DatabaseLocations::resolve(DatabaseLocations::current()).path, &connectionError
+    );
+    HarnessProfile::scrubAmbientCredentials();
+    if (!connections) {
+        err() << connectionError << " Nothing was sent.\n";
+        return 2;
+    }
+    for (const QString &line : connections->describe()) {
+        out() << "  connection " << line << "\n";
+    }
 
     CoreDatabase database;
     QString runId;
@@ -201,7 +243,8 @@ int main(int argc, char **argv)
         HarnessRuns::LaunchOptions options;
         options.personalityDirectory = personalities;
         options.modelCachePath = cachePath;
-        for (auto scope = spec->value(QStringLiteral("libraries")).toMap().constBegin(); scope != spec->value(QStringLiteral("libraries")).toMap().constEnd(); ++scope) {
+        const QVariantMap scopes = spec->value(QStringLiteral("libraries")).toMap();
+        for (auto scope = scopes.constBegin(); scope != scopes.constEnd(); ++scope) {
             options.bindings.insert(scope.key(), libraryId);
         }
         const QVariantMap launched = HarnessRuns::launch(database, *spec, options);
@@ -218,10 +261,12 @@ int main(int argc, char **argv)
     TaskRunner::Policy policy;
     policy.pollMs = 200;
     policy.harnessRunId = runId;
-    policy.allowedProviders = {QStringLiteral("local")};
+    policy.allowedProviders = providers;
     TaskRunner runner(
         database,
-        [&network, databasePath]() { return std::make_unique<ProviderTaskModel>(&network, databasePath); },
+        [&network, connections = *connections]() {
+            return std::make_unique<ProviderTaskModel>(&network, [connections](const QString &provider) { return connections.configFor(provider); });
+        },
         cachePath,
         policy
     );
@@ -238,6 +283,26 @@ int main(int argc, char **argv)
             app.quit();
         }
     });
+    // A task held for a person (its budget ran out, a question) can't be
+    // answered here: stop once nothing else can move.
+    int stuck = 0;
+    QTimer held;
+    QObject::connect(&held, &QTimer::timeout, &app, [&] {
+        const auto count = [&](const QString &statuses) {
+            return database.prepare(QStringLiteral("SELECT COUNT(*) FROM agent_tasks WHERE harness_run_id = ? AND status IN (%1)").arg(statuses))
+                .bind(1, runId).scalar().toInt();
+        };
+        stuck = count(QStringLiteral("'waiting_input'")) > 0 && count(QStringLiteral("'queued', 'running'")) == 0 ? stuck + 1 : 0;
+        if (stuck < 3) {
+            return;
+        }
+        for (const QVariantMap &row : database.prepare(QStringLiteral("SELECT member_id, status_reason FROM agent_tasks WHERE harness_run_id = ? AND status = 'waiting_input'")).bind(1, runId).all()) {
+            err() << "Stopped: " << row.value(QStringLiteral("member_id")).toString() << " is waiting for a person ("
+                  << row.value(QStringLiteral("status_reason")).toString() << ").\n";
+        }
+        app.quit();
+    });
+    held.start(1000);
     QTimer::singleShot(parser.value(QStringLiteral("timeout")).toInt() * 1000, &app, [&] {
         err() << "Timed out; checkpointing.\n";
         app.quit();
@@ -257,6 +322,11 @@ int main(int argc, char **argv)
             err() << "Can't write the report to " << parser.value(QStringLiteral("report")) << "\n";
         }
     }
+    qint64 charged = 0;
+    for (const QVariantMap &row : database.prepare(QStringLiteral("SELECT spent_charged_micros FROM agent_tasks WHERE harness_run_id = ?")).bind(1, runId).all()) {
+        charged += row.value(QStringLiteral("spent_charged_micros")).toLongLong();
+    }
+    err() << "Spent at most $" << QString::number(double(charged) / 1'000'000.0, 'f', 4) << " (list prices).\n";
     const bool completed = AgentTasks::requireTask(database, rootId).value(QStringLiteral("status")).toString() == TaskLifecycle::completed;
     database.close();
     return completed ? 0 : 1;

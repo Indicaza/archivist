@@ -48,7 +48,7 @@ What the runtime enforces, whatever the prompts say:
 - a task reads only the Library bound to a scope in its member's `memory`;
 - a reviewed member's result waits for its reviewer, who re-reads the cited sources itself and can send it back up to `maxRounds` times; a review that can't happen rejects the result;
 - budgets, attempts and `maxTasks` are hard limits, and reviews count against `maxTasks`; no member, objective or review may have more budget than `limits.budgetMicros`;
-- a paid engine needs `models.paid` and a run budget, checked at launch and again before every request;
+- a paid engine needs `models.paid`, a member budget and a run budget (a member that may use paid models also pays for its reviews and delegates), checked at launch and again before every request;
 - graphs can nest up to 4 levels; members nobody reaches, `informs` connections and deeper graphs are refused at validation.
 
 A member's Agent is built the first time the harness runs and reused after that, so its identity survives model and personality changes. If someone edits that Agent in the Agent editor, the next run stops with `PERSONALITY_DIVERGED` rather than overwrite the edit. Keep the edit by binding the member to that Agent with `agentId`, or go back to the file by launching with `replaceEditorChanges` (a `HarnessRuns::LaunchOptions` flag; there's no app control for it yet, and `archivist-harness` always starts from a fresh profile, so it never hits this).
@@ -61,23 +61,30 @@ Validate a harness and its personalities:
 npm run harness -- validate agents/harnesses/three-agent-review.json
 ```
 
-Run it against a folder with a local model server (Ollama by default, or `ARCHIVIST_LOCAL_AI_URL`), in a throwaway profile:
+Run it on a folder of notes with your own OpenAI connection, in a throwaway profile:
 
 ```sh
-npm run harness -- run agents/harnesses/three-agent-review.json --library ~/some/notes
+npm run harness -- run agents/harnesses/three-agent-review.json --library ~/some/notes --allow-paid --max-spend 0.50
 ```
 
-The model named in the harness (`llama3.2` in the example) must be pulled on that server. The run prints each task's status as it changes and the full report as JSON at the end (`--report <file>` also saves it).
+The run prints each task's status as it changes, the full report as JSON (`--report <file>` also saves it) and what it cost at most.
 
-The tool never touches a real profile: it makes a temporary one, or uses `--profile <folder>` only if the folder is empty or one it marked before (a folder with `archivist.db` and no marker is refused). It claims only its own run's tasks, sends requests to the local provider only, and removes `OPENAI_API_KEY` and `OPENAI_BASE_URL` from its environment first.
+**Connections.** A member's `engine` names a provider Archivist connects to (`openai` or `local`) and one of its models. Members of one harness can mix providers and models freely; nothing else changes. The tool uses the connections already set up in Archivist: the key from the environment, `.env` or the saved one, in the app's usual order. It keeps the key in memory, never writes it anywhere, and can't change what is saved. Only providers named in the harness are read. On macOS the system may ask whether `archivist-harness` may use the saved key: choose Allow.
 
-To check a real model end to end, run the acceptance procedure. Each run writes a fresh Library with a random launch date and a decoy, runs the example harness and checks the report against that fixture:
+**Money.** Paid requests need `--allow-paid` and `--max-spend <US dollars>`; without both, nothing is sent. The harness's own `limits.budgetMicros` must fit within `--max-spend`. Before each request the runtime reserves the most it could cost, and it won't send one that doesn't fit. A request that got lost after it was sent is charged its whole reservation. Prices come from [`model_prices.cpp`](../frontend/src/Core/Domains/Models/model_prices.cpp); a model without a known price is refused. If your OpenAI project uses regional processing, real costs are 10% higher than the list prices used here.
+
+**Isolation.** The tool never writes to a real profile: it makes a temporary one, or uses `--profile <folder>` only if the folder is empty or one it marked before (a folder with `archivist.db` and no marker is refused). It claims only its own run's tasks and sends requests only to the providers the harness names.
+
+### Acceptance
+
+Checks that a real team of models finds a fact, proves it and gets it past review. Each run writes a fresh Library with a random launch date and a decoy, runs the example harness and checks the report against that fixture:
 
 ```sh
-ollama pull llama3.2
-npm run harness:acceptance -- --runs 3 --model llama3.2
+npm run harness:acceptance -- --allow-paid --max-spend 1.50
 ```
 
-It prints PASS or FAIL per run with the time, token usage and the report's path, and exits non-zero if any run failed or no model server answered.
+That is three runs on your OpenAI connection, each limited to a third of the amount. It prints PASS or FAIL per run with the time, tokens, highest possible cost and the report's path, and exits non-zero if any run failed. Without the two options it says what it would do and sends nothing. To try other models, add `--model gpt-6-luna` for every member or `--engine worker=openai:gpt-6-luna` for one.
 
-The automated version of this run, with a scripted model instead of a real one, is `npm run test:native -- -R core-agent-harness`.
+`npm run harness:acceptance -- --scripted` runs the same procedure against a scripted server, with no key and no cost. CI runs it as a native test (`harness-acceptance-scripted`). It checks Archivist, not a model.
+
+The deterministic tests of the runtime itself are `npm run test:native -- -R core-agent-harness`.
