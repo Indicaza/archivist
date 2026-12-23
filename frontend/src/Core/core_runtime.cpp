@@ -3,11 +3,11 @@
 #include "core_error.h"
 #include "Core/Domains/Observatory/live_events.h"
 #include "Core/Support/app_profile.h"
+#include "Core/Support/callback_route.h"
 #include "Core/Support/database_location.h"
 
 #include <QDir>
 #include <QFileInfo>
-#include <QPointer>
 #include <QStandardPaths>
 #include <QtGlobal>
 #include <memory>
@@ -95,6 +95,20 @@ struct DbTrace
         LiveEvents::end(job, result.ok ? 1 : 0, resultFields(result));
     }
 };
+
+// From the executing thread: queues `done` on its context's thread, or ends
+// the job's trace when nobody is waiting for it.
+void deliverResult(const CallbackRoute &route, const CoreRuntime::WriteCallback &done, const CoreResult &result, const DbTrace &trace)
+{
+    if (!done || !route) {
+        trace.finishedWithoutCallback(result);
+        return;
+    }
+    route.post(
+        [callback = trace.deliver(done), result]() { callback(result); },
+        [trace, result]() { trace.finishedWithoutCallback(result); }
+    );
+}
 } // namespace
 
 class CoreWriteWorker final : public QObject
@@ -107,7 +121,7 @@ public:
 
     void run(
         const CoreRuntime::WriteJob &job,
-        const QPointer<QObject> &context,
+        const CallbackRoute &route,
         const CoreRuntime::WriteCallback &done,
         const DbTrace &trace
     )
@@ -130,16 +144,7 @@ public:
         }
         trace.executed(startNs, result);
 
-        if (!done || !context) {
-            trace.finishedWithoutCallback(result);
-            return;
-        }
-
-        QMetaObject::invokeMethod(
-            context.data(),
-            [callback = trace.deliver(done), result]() { callback(result); },
-            Qt::QueuedConnection
-        );
+        deliverResult(route, done, result, trace);
     }
 
 private:
@@ -291,14 +296,14 @@ void CoreRuntime::write(WriteJob job, QObject *context, WriteCallback done, cons
         return;
     }
 
-    QPointer<QObject> guardedContext(context);
+    const CallbackRoute route = CallbackRoute::to(context);
     CoreWriteWorker *writer = m_writer;
     const DbTrace trace = DbTrace::queued("write", operation, context);
 
     QMetaObject::invokeMethod(
         writer,
-        [writer, job = std::move(job), guardedContext, done = std::move(done), trace]() {
-            writer->run(job, guardedContext, done, trace);
+        [writer, job = std::move(job), route, done = std::move(done), trace]() {
+            writer->run(job, route, done, trace);
         },
         Qt::QueuedConnection
     );
@@ -352,25 +357,16 @@ void CoreRuntime::run(TaskJob job, QObject *context, WriteCallback done, const c
         return;
     }
 
-    QPointer<QObject> guardedContext(context);
+    const CallbackRoute route = CallbackRoute::to(context);
     const QString path = m_reader.path();
     const DbTrace trace = DbTrace::queued("run", operation, context);
 
-    m_taskPool.start([path, job = std::move(job), guardedContext, done = std::move(done), trace]() {
+    m_taskPool.start([path, job = std::move(job), route, done = std::move(done), trace]() {
         const qint64 startNs = trace.started();
         const CoreResult result = runCaught([&]() { return job(taskConnection(path)); });
         trace.executed(startNs, result);
 
-        if (!done || !guardedContext) {
-            trace.finishedWithoutCallback(result);
-            return;
-        }
-
-        QMetaObject::invokeMethod(
-            guardedContext.data(),
-            [callback = trace.deliver(done), result]() { callback(result); },
-            Qt::QueuedConnection
-        );
+        deliverResult(route, done, result, trace);
     });
 }
 

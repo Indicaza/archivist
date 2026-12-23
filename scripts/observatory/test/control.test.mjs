@@ -307,12 +307,27 @@ describe("test jobs", () => {
 
     test("concurrent tests run requests from separate CLI processes start one job", async () => {
       const root = await tempDir();
-      const results = await Promise.all(Array.from({ length: 5 }, () => cli(root, ["tests", "run", "--scenario", "sidebar", "--json"])));
+      // The job's app hangs, so the job holds the lock however far apart the
+      // five processes happen to start (a passing job can finish in between).
+      const results = await Promise.all(Array.from({ length: 5 }, () => cli(root, ["tests", "run", "--scenario", "sidebar", "--json"], { mode: "hang" })));
       const codes = results.map((result) => json(result)).map((response) => (response.ok ? "ok" : response.error.code));
-      assert.equal(codes.filter((code) => code === "ok").length, 1, codes.join(","));
-      assert.equal(codes.filter((code) => code === "busy").length, 4);
-      const jobId = results.map(json).find((response) => response.ok).result.job.jobId;
-      await waitForJob(root, jobId);
+      const jobId = results.map(json).find((response) => response.ok)?.result.job.jobId;
+      try {
+        assert.equal(codes.filter((code) => code === "ok").length, 1, codes.join(","));
+        assert.equal(codes.filter((code) => code === "busy").length, 4);
+      } finally {
+        if (jobId) {
+          // Cancel once the app runs its scenario, as a person would; a cancel
+          // sent while the runner is still starting can miss it.
+          for (let i = 0; i < 100; i += 1) {
+            const status = await dispatch(ctxFor(root), "observatory.tests.status", { jobId });
+            if (status.result?.job?.progress?.current?.actionsPlanned != null) break;
+            await new Promise((resolve) => setTimeout(resolve, 100));
+          }
+          await dispatch(ctxFor(root), "observatory.tests.cancel", { jobId });
+          await waitForJob(root, jobId);
+        }
+      }
     });
   });
 

@@ -5,6 +5,7 @@ import Archivist.Services 1.0
 import "../Topbar"
 import "../Dialogs"
 import "AIProviders"
+import "Account"
 import "../Workbench/Dock"
 import "../Tutorials"
 
@@ -19,6 +20,7 @@ AppDialog {
     readonly property var sections: [
         { id: "appearance", label: "Appearance", summary: "How code and the interface look." },
         { id: "ai-providers", label: "AI Providers", summary: "Connect OpenAI or a model server on this computer." },
+        { id: "account", label: "Account", summary: "Sign in, or keep using Archivist locally. Switch local profiles." },
     ]
     readonly property var currentSection: {
         for (var index = 0; index < sections.length; ++index) {
@@ -195,6 +197,15 @@ AppDialog {
                     Layout.rightMargin: 20
                     Layout.fillWidth: true
                     visible: root.section === "ai-providers"
+                    theme: root.theme
+                }
+
+                // Account and local profiles.
+                AccountPanel {
+                    Layout.leftMargin: 20
+                    Layout.rightMargin: 20
+                    Layout.fillWidth: true
+                    visible: root.section === "account"
                     theme: root.theme
                 }
 

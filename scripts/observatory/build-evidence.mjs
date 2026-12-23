@@ -73,13 +73,24 @@ const EXPLAIN = [
   [/^(.+) is dirty$/, (m) => ({ kind: "dirty", output: m[1] })],
 ];
 
+// Ninja and compilers on Windows report paths with backslashes and end lines
+// with CRLF; every path this module compares uses forward slashes.
+export function slash(file) {
+  return typeof file === "string" ? file.replaceAll("\\", "/") : file;
+}
+
 // One "ninja explain: ..." line, or null.
 export function parseExplainLine(line) {
-  const text = line.match(/^ninja explain: (.*)$/)?.[1];
+  const text = line.replace(/\r$/, "").match(/^ninja explain: (.*)$/)?.[1];
   if (!text) return null;
   for (const [pattern, make] of EXPLAIN) {
     const match = text.match(pattern);
-    if (match) return make(match);
+    if (match) {
+      const event = make(match);
+      if (event.output) event.output = slash(event.output);
+      if (event.input) event.input = slash(event.input);
+      return event;
+    }
   }
   return { kind: "other", text };
 }
@@ -89,7 +100,8 @@ export function explainCollector() {
   const lines = [];
   let dropped = 0;
   return {
-    line(text) {
+    line(raw) {
+      const text = raw.replace(/\r$/, "");
       if (!text.startsWith("ninja explain: ")) return;
       if (lines.length < MAX_EXPLAIN_LINES) lines.push(text);
       else dropped += 1;
@@ -100,8 +112,10 @@ export function explainCollector() {
   };
 }
 
-function relativeTo(file, dirs) {
-  for (const [dir, prefix] of dirs) {
+function relativeTo(rawFile, dirs) {
+  const file = slash(rawFile);
+  for (const [rawDir, prefix] of dirs) {
+    const dir = slash(rawDir);
     if (dir && file.startsWith(`${dir}/`)) return `${prefix}${file.slice(dir.length + 1)}`;
   }
   return file;
@@ -109,7 +123,9 @@ function relativeTo(file, dirs) {
 
 // What kind of file changed: source, header, generated (made by the build),
 // CMake input, or other.
-export function inputKind(file, { buildDir, generated = new Set() } = {}) {
+export function inputKind(rawFile, { buildDir: rawBuildDir, generated = new Set() } = {}) {
+  const file = slash(rawFile);
+  const buildDir = slash(rawBuildDir);
   if (generated.has(file) || (buildDir && (file.startsWith(`${buildDir}/`) || !path.isAbsolute(file)))) return "generated";
   if (/(^|\/)CMakeLists\.txt$|\.cmake$/.test(file)) return "cmake";
   if (/\.(h|hh|hpp|hxx|inl|ipp)$/i.test(file)) return "header";
@@ -121,7 +137,9 @@ export function inputKind(file, { buildDir, generated = new Set() } = {}) {
 // Turns explain lines into rebuild causes. A cause is "confirmed" when
 // Ninja named it for that output; outputs that are dirty only because an
 // input of theirs is rebuilt are counted as "propagated".
-export function analyzeExplain(lines, { buildDir = null, root = null, isCompile = () => false } = {}) {
+export function analyzeExplain(lines, { buildDir: rawBuildDir = null, root: rawRoot = null, isCompile = () => false } = {}) {
+  const buildDir = slash(rawBuildDir);
+  const root = slash(rawRoot);
   const events = lines.map(parseExplainLine).filter(Boolean);
   const dirty = new Set();
   const direct = new Map(); // output -> reasons
@@ -186,11 +204,11 @@ export function parseNinjaQuery(text) {
   const nodes = new Map();
   let current = null;
   let section = null;
-  for (const raw of text.split("\n")) {
+  for (const raw of text.split(/\r?\n/)) {
     if (!raw.trim()) continue;
     if (!raw.startsWith(" ")) {
       current = { rule: null, inputs: [], implicit: [], orderOnly: [], outputs: [] };
-      nodes.set(raw.replace(/:$/, ""), current);
+      nodes.set(slash(raw.replace(/:$/, "")), current);
       section = null;
       continue;
     }
@@ -202,10 +220,10 @@ export function parseNinjaQuery(text) {
       continue;
     }
     if (!current || !section) continue;
-    if (section === "outputs") current.outputs.push(line);
-    else if (line.startsWith("|| ")) current.orderOnly.push(line.slice(3));
-    else if (line.startsWith("| ")) current.implicit.push(line.slice(2));
-    else current.inputs.push(line);
+    if (section === "outputs") current.outputs.push(slash(line));
+    else if (line.startsWith("|| ")) current.orderOnly.push(slash(line.slice(3)));
+    else if (line.startsWith("| ")) current.implicit.push(slash(line.slice(2)));
+    else current.inputs.push(slash(line));
   }
   return nodes;
 }
@@ -245,8 +263,8 @@ export function parseCompdb(text) {
   }
   for (const entry of entries) {
     if (!entry.output || !entry.command) continue;
-    const file = path.isAbsolute(entry.file) ? entry.file : path.join(entry.directory ?? "", entry.file);
-    map.set(entry.output, { source: file, compile: /\s-c\s/.test(` ${entry.command} `) });
+    const file = slash(path.isAbsolute(entry.file) ? entry.file : path.join(entry.directory ?? "", entry.file));
+    map.set(slash(entry.output), { source: file, compile: /\s-c\s/.test(` ${entry.command} `) });
   }
   return map;
 }
@@ -255,13 +273,13 @@ export function parseCompdb(text) {
 export function countIncluders(text, keep = () => true) {
   const counts = new Map();
   let objects = 0;
-  for (const line of text.split("\n")) {
+  for (const line of text.split(/\r?\n/)) {
     if (!line) continue;
     if (!line.startsWith(" ")) {
       objects += 1;
       continue;
     }
-    const file = line.trim();
+    const file = slash(line.trim());
     if (file && keep(file)) counts.set(file, (counts.get(file) ?? 0) + 1);
   }
   return { objects, counts };
@@ -271,10 +289,11 @@ export function countIncluders(text, keep = () => true) {
 
 // .ninja_log lines -> jobs (one per edge: all outputs of one command).
 export function groupJobs(entries, buildDir = "") {
-  const prefix = buildDir ? `${buildDir.replace(/\/$/, "")}/` : null;
+  const prefix = buildDir ? `${slash(buildDir).replace(/\/$/, "")}/` : null;
   const jobs = new Map();
   for (const entry of entries) {
-    const output = prefix && entry.output.startsWith(prefix) ? entry.output.slice(prefix.length) : entry.output;
+    const logged = slash(entry.output);
+    const output = prefix && logged.startsWith(prefix) ? logged.slice(prefix.length) : logged;
     const key = `${entry.startMs}\t${entry.endMs}\t${entry.hash}`;
     if (!jobs.has(key)) jobs.set(key, { outputs: [], startMs: entry.startMs, endMs: entry.endMs });
     const job = jobs.get(key);
@@ -380,7 +399,7 @@ export function criticalPath(jobs, graph) {
 // ccache --print-stats (ccache 4): "key\tvalue" lines.
 export function parseCcacheStats(text) {
   const values = {};
-  for (const line of (text ?? "").split("\n")) {
+  for (const line of (text ?? "").split(/\r?\n/)) {
     const [key, value] = line.split("\t");
     if (key && value !== undefined && /^\d+$/.test(value.trim())) values[key.trim()] = Number(value);
   }
@@ -448,13 +467,15 @@ async function readLogSince(file, before) {
 }
 
 function underRoot(file, root) {
-  return root && file.startsWith(`${root}/`);
+  return Boolean(root) && slash(file).startsWith(`${slash(root)}/`);
 }
 
 // The full evidence for one build. Returns { summary, artifact }: summary is
 // small (for summary.json), artifact has every job (build-evidence.json).
 // cache: { name, before, after } counters read around the build, or null.
-export async function collectBuildEvidence({ root, buildDir, logBefore, explain = null, cache = null, run = runNinja }) {
+export async function collectBuildEvidence({ root: rawRoot, buildDir: rawBuildDir, logBefore, explain = null, cache = null, run = runNinja }) {
+  const root = slash(rawRoot);
+  const buildDir = slash(rawBuildDir);
   const log = await readLogSince(path.join(buildDir, ".ninja_log"), logBefore);
   const notes = [];
   let jobs = log.entries ? groupJobs(log.entries, buildDir) : [];

@@ -54,6 +54,24 @@ private slots:
         QVERIFY(QDir().mkpath(m_checkout));
     }
 
+    // A local profile other than the default one opens only its own
+    // database, even with the development and app-data databases present.
+    void aLocalProfileUsesItsOwnFolder()
+    {
+        touch(repositoryDatabase());
+        touch(appDataDatabase());
+        DatabaseLocationInputs given = inputs();
+        given.localProfileDirectory = QDir(m_appData).filePath(QStringLiteral("profiles/p1"));
+        const DatabaseLocation location = DatabaseLocations::resolve(given);
+        QCOMPARE(location.source, QStringLiteral("local-profile"));
+        QCOMPARE(location.path, QDir(given.localProfileDirectory).filePath(QStringLiteral("archivist.db")));
+        QVERIFY(location.unused.isEmpty());
+        QVERIFY(location.notice.isEmpty());
+
+        given.explicitPath = QDir(m_root.path()).filePath(QStringLiteral("explicit.db"));
+        QCOMPARE(DatabaseLocations::resolve(given).source, QStringLiteral("environment"));
+    }
+
     void neitherExistsUsesAppData()
     {
         const DatabaseLocation location = DatabaseLocations::resolve(inputs());

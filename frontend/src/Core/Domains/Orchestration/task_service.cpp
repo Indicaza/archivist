@@ -11,8 +11,9 @@ class TaskServiceWorker final : public QObject
     Q_OBJECT
 
 public:
-    explicit TaskServiceWorker(QString databasePath)
+    TaskServiceWorker(QString databasePath, TaskRunner::ModelFactory models)
         : m_databasePath(std::move(databasePath))
+        , m_models(std::move(models))
     {
     }
 
@@ -22,9 +23,12 @@ public:
         m_network = new QNetworkAccessManager(this);
         QNetworkAccessManager *network = m_network;
         const QString path = m_databasePath;
+        TaskRunner::ModelFactory models = m_models ? m_models : TaskRunner::ModelFactory([network, path]() {
+            return std::unique_ptr<TaskModel>(std::make_unique<ProviderTaskModel>(network, path));
+        });
         m_runner = new TaskRunner(
             m_database,
-            [network, path]() { return std::make_unique<ProviderTaskModel>(network, path); },
+            models,
             ModelCatalogCache::cachePathForDatabase(m_databasePath),
             TaskRunner::Policy{},
             this
@@ -37,10 +41,10 @@ public:
         m_runner->start();
     }
 
-    void close()
+    void close(TaskRunner::Shutdown strategy, int graceMs)
     {
         if (m_runner) {
-            m_runner->stop();
+            m_runner->shutdown(strategy, graceMs);
             delete m_runner;
             m_runner = nullptr;
         }
@@ -59,6 +63,7 @@ signals:
 
 private:
     QString m_databasePath;
+    TaskRunner::ModelFactory m_models;
     CoreDatabase m_database;
     QNetworkAccessManager *m_network = nullptr;
     TaskRunner *m_runner = nullptr;
@@ -80,7 +85,7 @@ bool TaskService::start(const QString &databasePath)
         return true;
     }
 
-    auto *worker = new TaskServiceWorker(databasePath);
+    auto *worker = new TaskServiceWorker(databasePath, m_models);
     worker->moveToThread(&m_thread);
     connect(&m_thread, &QThread::finished, worker, &QObject::deleteLater);
     connect(worker, &TaskServiceWorker::taskChanged, this, &TaskService::taskChanged);
@@ -111,11 +116,26 @@ bool TaskService::start(const QString &databasePath)
     return true;
 }
 
-void TaskService::stop()
+void TaskService::setModelFactory(TaskRunner::ModelFactory factory)
+{
+    m_models = std::move(factory);
+}
+
+void TaskService::stop(TaskRunner::Shutdown strategy, int graceMs)
 {
     if (m_thread.isRunning()) {
         if (TaskServiceWorker *worker = m_worker) {
-            QMetaObject::invokeMethod(worker, [worker]() { worker->close(); }, Qt::BlockingQueuedConnection);
+            QMetaObject::invokeMethod(
+                worker,
+                [worker, strategy, graceMs]() {
+                    try {
+                        worker->close(strategy, graceMs);
+                    } catch (const std::exception &error) {
+                        qWarning().noquote() << "[Tasks] Shutdown failed:" << error.what();
+                    }
+                },
+                Qt::BlockingQueuedConnection
+            );
         }
         m_thread.quit();
         m_thread.wait();

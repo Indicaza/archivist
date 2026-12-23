@@ -55,7 +55,9 @@ test("a failure stops later phases, saves partial progress and keeps the exit co
 
 test("an interruption stops the running phase and is recorded", async () => {
   const phases = [nodePhase("slow", "setTimeout(() => {}, 10000)"), nodePhase("after", "")];
-  setTimeout(() => process.kill(process.pid, "SIGTERM"), 200);
+  // Windows can't send itself a catchable signal (process.kill ends the
+  // process), so there the test raises it in-process as Node would.
+  setTimeout(() => (process.platform === "win32" ? process.emit("SIGTERM", "SIGTERM") : process.kill(process.pid, "SIGTERM")), 200);
   const state = await runCapture(phases, { log: memoryLog() });
   assert.equal(state.status, "interrupted");
   assert.equal(state.interruptedBy, "SIGTERM");

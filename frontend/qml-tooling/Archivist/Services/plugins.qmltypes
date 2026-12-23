@@ -95,6 +95,65 @@ Module {
     }
 
     Component {
+        name: "AccountStore"
+        prototype: "QObject"
+        exports: ["Archivist.Services/Account 1.0"]
+        exportMetaObjectRevisions: [256]
+        isSingleton: true
+        isCreatable: false
+        Property { name: "configured"; type: "bool"; isReadonly: true }
+        Property { name: "simulated"; type: "bool"; isReadonly: true }
+        Property { name: "environment"; type: "QString"; isReadonly: true }
+        Property { name: "state"; type: "QString"; isReadonly: true; notify: "changed" }
+        Property { name: "account"; type: "QVariantMap"; isReadonly: true; notify: "changed" }
+        Property { name: "pendingAccount"; type: "QVariantMap"; isReadonly: true; notify: "changed" }
+        Property { name: "pendingProfile"; type: "QVariantMap"; isReadonly: true; notify: "changed" }
+        Property { name: "canUseThisProfile"; type: "bool"; isReadonly: true; notify: "changed" }
+        Property { name: "profile"; type: "QVariantMap"; isReadonly: true; notify: "changed" }
+        Property { name: "profiles"; type: "QVariantList"; isReadonly: true; notify: "changed" }
+        Property { name: "message"; type: "QString"; isReadonly: true; notify: "changed" }
+        Signal {
+            name: "changed"
+        }
+        Method {
+            name: "signIn"
+        }
+        Method {
+            name: "signInAsSomeoneElse"
+        }
+        Method {
+            name: "cancel"
+        }
+        Method {
+            name: "signOut"
+        }
+        Method {
+            name: "useThisProfile"
+        }
+        Method {
+            name: "startNewProfile"
+        }
+        Method {
+            name: "switchToPendingProfile"
+        }
+        Method {
+            name: "switchProfile"
+            Parameter { name: "profileId"; type: "QString" }
+        }
+        Method {
+            name: "createLocalProfile"
+            Parameter { name: "name"; type: "QString" }
+        }
+        Method {
+            name: "linkMethod"
+            Parameter { name: "provider"; type: "QString" }
+        }
+        Method {
+            name: "dismissMessage"
+        }
+    }
+
+    Component {
         name: "AgentStore"
         prototype: "QObject"
         exports: ["Archivist.Services/AgentStore 1.0"]

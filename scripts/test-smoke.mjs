@@ -8,6 +8,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   PROFILE_PREFIX,
+  appSpawnOptions,
   compareFingerprints,
   developerProfilePaths,
   fingerprint,
@@ -60,6 +61,15 @@ const environment = (extra = {}) => ({
 
 const byName = (result) => Object.fromEntries(result.checks.map((entry) => [entry.name, entry]));
 
+test("the app's window is not hidden at startup", () => {
+  // windowsHide: true kept the first window hidden on Windows, so no frame
+  // was ever drawn and the smoke timed out.
+  const options = appSpawnOptions("/profile", { A: "1" });
+  assert.equal(options.windowsHide, false);
+  assert.equal(options.cwd, "/profile");
+  assert.deepEqual(options.env, { A: "1" });
+});
+
 test("credentials and Archivist overrides never reach the app", () => {
   const { env, removed } = scrubEnvironment({
     PATH: "/bin",
@@ -92,7 +102,10 @@ test("a healthy start passes every check and cleans up", async (t) => {
   assert.equal(fs.existsSync(result.profileDir), false, "the profile is removed");
   const log = fs.readFileSync(result.logFile, "utf8");
   assert.match(log, /credentials=none/);
-  assert.match(log, new RegExp(`cwd=${result.profileDir.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}`));
+  // The app reports its real working directory (on macOS the temp folder is
+  // a symlink, /var -> /private/var); the profile itself is gone by now.
+  const realProfile = path.join(fs.realpathSync(path.dirname(result.profileDir)), path.basename(result.profileDir));
+  assert.match(log, new RegExp(`cwd=${realProfile.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}`));
   assert.doesNotMatch(log, /ARCHIVIST_LEGACY_WORKSPACE/);
   assert.ok(result.removedVariables.includes("OPENAI_API_KEY"));
   assert.doesNotMatch(formatResult(result), /sk-not-for-tests/);
@@ -248,7 +261,7 @@ test("the developer profile covers each platform's locations", () => {
   assert.ok(linux.includes("/home/a/.local/share/Archivist"));
   assert.ok(linux.includes("/home/a/.config/Archivist"));
   const win = developerProfilePaths({ root, platform: "win32", home: "C:/Users/a", env: { APPDATA: "C:/R", LOCALAPPDATA: "C:/L" } }).map((entry) => entry.path);
-  assert.ok(win.includes(path.join("C:/R", "Archivist")));
+  assert.ok(win.includes(path.win32.join("C:/R", "Archivist")));
 });
 
 test("only smoke profiles are ever removed", (t) => {

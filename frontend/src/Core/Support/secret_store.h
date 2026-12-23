@@ -21,6 +21,11 @@
 // protected storage when it can: the new copy is written and read back
 // before the old one is removed.
 //
+// Each local profile has its own secrets (AppProfile::secretAccount): the
+// default profile files them under the account name as it always did, any
+// other profile under "profile/<id>/<account>", so one profile never reads
+// another's keys or sign-in.
+//
 // In a disposable test profile (ARCHIVIST_PROFILE_DIR) secrets always go to
 // the profile's settings file and never reach the OS stores.
 // OPENAI_API_KEY in the environment needs no storage at all (see
@@ -44,6 +49,12 @@ void remove(const QString &account);
 void setSessionSecret(const QString &account, const QString &secret);
 [[nodiscard]] bool hasSessionSecret(const QString &account);
 
+// For a tool that borrows the person's saved keys without being the app
+// (archivist-harness): from now on this process can only read. write() and
+// remove() refuse, and read() uses an older plain copy where it is instead
+// of moving it. Can't be undone.
+void setReadOnly();
+
 // Tests replace the OS store with a fake so they never touch the person's
 // own credentials. Outside a test nothing calls this.
 class Backend
@@ -59,4 +70,5 @@ public:
     virtual bool remove(const QString &account) = 0;
 };
 void setBackendForTesting(std::unique_ptr<Backend> backend);
+void clearReadOnlyForTesting();
 }

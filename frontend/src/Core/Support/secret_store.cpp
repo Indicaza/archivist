@@ -10,6 +10,13 @@
 
 namespace
 {
+// Guarded by storeMutex().
+bool &readOnly()
+{
+    static bool value = false;
+    return value;
+}
+
 // The settings file holds the secret unencrypted, so only its owner may read
 // it. QSettings creates it with the umask (usually 0644) and keeps whatever
 // permissions it has when it rewrites it. On Windows QSettings uses the
@@ -39,7 +46,7 @@ QString settingsRead(const QString &account)
     const QString secret = settings.value(QStringLiteral("secrets/") + account).toString();
 
     // Older builds left the file readable by everyone.
-    if (!secret.isEmpty()) {
+    if (!secret.isEmpty() && !readOnly()) {
         protectSettingsFile(settings);
     }
 
@@ -452,9 +459,10 @@ QString unavailableMessage()
 
 namespace SecretStore
 {
-QString read(const QString &account)
+QString read(const QString &name)
 {
     const QMutexLocker locker(&storeMutex());
+    const QString account = AppProfile::secretAccount(name);
 
     if (sessionSecrets().contains(account)) {
         return sessionSecrets().value(account);
@@ -487,7 +495,7 @@ QString read(const QString &account)
         return {};
     }
 
-    if (asked && store->available()) {
+    if (!readOnly() && asked && store->available()) {
         QString error;
         bool verified = false;
 
@@ -505,9 +513,16 @@ QString read(const QString &account)
     return legacy;
 }
 
-bool write(const QString &account, const QString &secret, QString *error)
+bool write(const QString &name, const QString &secret, QString *error)
 {
     const QMutexLocker locker(&storeMutex());
+    if (readOnly()) {
+        if (error) {
+            *error = QStringLiteral("This process may only read saved keys.");
+        }
+        return false;
+    }
+    const QString account = AppProfile::secretAccount(name);
     Backend *store = protectedStore();
 
     if (!store) {
@@ -543,9 +558,25 @@ bool write(const QString &account, const QString &secret, QString *error)
     return true;
 }
 
-void remove(const QString &account)
+void setReadOnly()
 {
     const QMutexLocker locker(&storeMutex());
+    readOnly() = true;
+}
+
+void clearReadOnlyForTesting()
+{
+    const QMutexLocker locker(&storeMutex());
+    readOnly() = false;
+}
+
+void remove(const QString &name)
+{
+    const QMutexLocker locker(&storeMutex());
+    if (readOnly()) {
+        return;
+    }
+    const QString account = AppProfile::secretAccount(name);
     sessionSecrets().remove(account);
     readCache().remove(account);
 
@@ -570,9 +601,10 @@ bool persistentAvailable()
     return !store || store->available();
 }
 
-void setSessionSecret(const QString &account, const QString &secret)
+void setSessionSecret(const QString &name, const QString &secret)
 {
     const QMutexLocker locker(&storeMutex());
+    const QString account = AppProfile::secretAccount(name);
 
     if (secret.isEmpty()) {
         sessionSecrets().remove(account);
@@ -581,9 +613,10 @@ void setSessionSecret(const QString &account, const QString &secret)
     }
 }
 
-bool hasSessionSecret(const QString &account)
+bool hasSessionSecret(const QString &name)
 {
     const QMutexLocker locker(&storeMutex());
+    const QString account = AppProfile::secretAccount(name);
     return sessionSecrets().contains(account);
 }
 

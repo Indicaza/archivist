@@ -7,6 +7,22 @@
 #include <QStandardPaths>
 #include <QtEnvironmentVariables>
 
+namespace
+{
+struct LocalSelection
+{
+    QString id;
+    QString directory;
+};
+
+// Set once at startup, before other threads start (and by tests).
+LocalSelection &localSelection()
+{
+    static LocalSelection selection;
+    return selection;
+}
+} // namespace
+
 namespace AppProfile
 {
 QString directory()
@@ -22,13 +38,52 @@ bool active()
 
 QString dataLocation()
 {
+    if (!localProfileDirectory().isEmpty()) {
+        return localProfileDirectory();
+    }
     return active() ? directory() : QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
 }
 
 QString cacheLocation()
 {
+    if (!localProfileDirectory().isEmpty()) {
+        return QDir(localProfileDirectory()).filePath(QStringLiteral("cache"));
+    }
     return active() ? QDir(directory()).filePath(QStringLiteral("cache"))
                     : QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+}
+
+QString profilesRoot()
+{
+    return active() ? directory() : QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+}
+
+void selectLocalProfile(const QString &id, const QString &directory)
+{
+    LocalSelection &selection = localSelection();
+    if (id.isEmpty() || id == QLatin1String("default") || directory.isEmpty()) {
+        selection = {};
+        return;
+    }
+    selection.id = id;
+    selection.directory = QDir::cleanPath(QDir(directory).absolutePath());
+}
+
+QString localProfileId()
+{
+    const QString &id = localSelection().id;
+    return id.isEmpty() ? QStringLiteral("default") : id;
+}
+
+QString localProfileDirectory()
+{
+    return localSelection().directory;
+}
+
+QString secretAccount(const QString &account)
+{
+    const QString &id = localSelection().id;
+    return id.isEmpty() ? account : QStringLiteral("profile/%1/%2").arg(id, account);
 }
 
 QString runtimeLocation()
@@ -49,12 +104,20 @@ QString runtimeLocation()
 
 bool isolateSettings()
 {
-    if (!active()) {
+    const QString local = localProfileDirectory();
+    if (!active() && local.isEmpty()) {
         return true;
     }
-    const QString settingsDir = QDir(directory()).filePath(QStringLiteral("settings"));
+    const QString settingsDir = QDir(local.isEmpty() ? directory() : local).filePath(QStringLiteral("settings"));
     if (!QDir().mkpath(settingsDir)) {
         return false;
+    }
+    if (!active()) {
+        // A real local profile: its settings are its own, the shared QML and
+        // pipeline caches hold no personal data.
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDir);
+        return true;
     }
     // Compiled QML would otherwise land in the person's own cache folder.
     // Read when the first QML engine is made, so this runs before that.

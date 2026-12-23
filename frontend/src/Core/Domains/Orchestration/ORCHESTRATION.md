@@ -2,6 +2,8 @@
 
 Archivist is growing from one assistant per Chat into an organisation of Agents that take assignments, delegate within their authority, spend within a budget and return verified results, while the person keeps talking to Archivist and can redirect, pause or stop any of it. This guide records what exists, what this domain adds, and the phased plan toward swarms, the Agent Monitor and user profiles.
 
+The agent foundation (schema 27: tasks that use tools, delegate along harness connections, wait without polling and pass review gates; personality files and harness-as-code) is specified in [AGENT_FOUNDATION.md](AGENT_FOUNDATION.md).
+
 The direction, in one line: **a durable, typed, observable task runtime first; builders, monitors and layouts are views over it.** Nothing here is specific to software. Git worktrees are one isolation mechanism a task can use, not the definition of a task.
 
 ## What exists today (audit, December 2026)
@@ -10,7 +12,7 @@ The direction, in one line: **a durable, typed, observable task runtime first; b
 | --- | --- | --- | --- |
 | Agent definitions | `Agents/agent_repository`, `agent_schemas`, `qml/.../AgentEditor` | Identity, profession, doctrine, output contract, system instructions, generation (provider, model, controls), context compiler; archive, duplicate | No permissions, spending limits, delegation rules or versions; editing changes every future run immediately; nothing portable |
 | Runs | `AI/ai_runtime`, `ai_run_repository` (`ai_runs`, `ai_run_events`) | One model tool loop per Chat on the `ArchivistAI` thread; append-only events; crash recovery settles interrupted runs | A run *is* a Chat reply: `chat_id` is required and one run per Chat may be active. No parent/child runs, no assignment or result contract, no queue |
-| Providers | `AI/ai_provider`, `Models/model_catalog_cache` | OpenAI Responses and a local OpenAI-compatible server; token counts when the provider reports them | No pricing data, so no cost estimate; no provider-neutral cost or GPU scheduling |
+| Providers | `AI/ai_provider`, `Models/model_catalog_cache` | OpenAI Responses and a local OpenAI-compatible server; token counts when the provider reports them | List prices are kept by hand (`Models/model_prices`); no GPU scheduling |
 | Tools and permissions | `AI/ai_tools*` (`ai_tool_executions`) | Typed tools, two permission levels (`read-only`, `safe-local-mutation`), proposal-only file edits a person approves | Permissions are per tool, not per Agent or task; nothing bounds what a delegated task may do |
 | Capabilities | `Capabilities/` (`capabilities.json`, registry, live state) | One validated registry of app actions, states, permissions and reversibility; lessons and `help_capabilities` read it | Actions are UI arrangements (`panel`, `split`, `terminal`); no task or Agent capabilities yet |
 | Context | `Context/` (assembler, `BudgetLedger`) | Per-request token budgeting by kind, explicit attachments outrank retrieval | Token budget only; no money; nothing selects context per assignment |
@@ -45,7 +47,7 @@ Code:
 | `Orchestration/task_lifecycle.{h,cpp}` | The nine statuses and allowed moves |
 | `Orchestration/agent_tasks.{h,cpp}` | Creating, delegating, running, reviewing, pausing, cancelling, recovering and paying for tasks |
 | `Orchestration/task_prompt.{h,cpp}` | The request a task's Agent gets (pinned definition as instructions, the assignment, review feedback, the last failed attempt's reason; never a Chat transcript) and parsing Result v1 out of the reply |
-| `Orchestration/task_pricing.{h,cpp}` | What a request may cost: local is free, a paid model needs a `pricing` entry in its model catalog record, else the price is unknown |
+| `Orchestration/task_pricing.{h,cpp}` | What a request may cost: local is free, a paid model uses the `pricing` entry in its model catalog record or the dated list price (`Models/model_prices`), else the price is unknown |
 | `Orchestration/task_model.{h,cpp}` | One model request; `ProviderTaskModel` streams it through `AIProvider` |
 | `Orchestration/task_runner.{h,cpp}` | Claims queued tasks up to a concurrency limit, reserves each request's ceiling, settles from reported usage, submits or retries, and aborts a request the moment its task stops running |
 | `Orchestration/task_service.{h,cpp}` | The runner on its own `ArchivistTasks` thread; `main.cpp` starts it after the AI runtime, and starting recovers interrupted tasks |
@@ -86,11 +88,12 @@ every change is an event with a per-task sequence
 
 ```text
 claim      the oldest queued task, if fewer than `concurrency` (2) are running; start() is the compare-and-set
-price      local: free; paid: the catalog price, or the task waits for a person (price_unknown)
+price      local: free; paid: the catalog or list price, or the task waits for a person (price_unknown)
 cap        the Agent's maxOutputTokens, else the runner's 4096, so every request has a ceiling
 reserve    prompt estimate + full output cap at the price; refused -> waiting_input (budget_exhausted)
-send       instructions + assignment, one round, no tools (nothing it does touches files)
-settle     tokens as reported (else estimated) at the price; a failure with no output is released, not charged
+send       instructions + assignment; since schema 27 a turn has rounds with the tools the task is granted
+           (read-only Library tools, agents_delegate in a harness), see AGENT_FOUNDATION.md
+settle     tokens as reported (else estimated) at the price; a refused request is released; one that may have been billed is charged its reservation
 result     Result v1 parsed and submitted; invalid or unanswered -> failAttempt with the reason saved to the
            checkpoint, which the next attempt's prompt quotes
 supervise  every tick (1 s, and on wake): a task of ours that is no longer running has its request aborted and
@@ -153,6 +156,7 @@ Each phase ends with a thin vertical slice a person can try in the app, and each
 | 1c (done) | AI surface: `tasks_*` tools (assign, list, inspect, pause, resume, cancel, answer, accept, request changes) through the tool executor with `tasks.delegate` and approval rules. The `agents.*` and `tasks.*` registry capabilities move to 1d, because a capability must point at a real control | Archivist can assign work from a conversation; nothing bypasses `agent_tasks` |
 | 1d (done) | Agent builder in the editor: permissions (including Assign tasks), spending cap, attempts and delegation limits; version history with what changed; export and import as `.archivist-agent.json`; `agents.builder` capabilities registered against those controls | An Agent's policy is edited, saved as a new version, exported and re-imported without touching JSON |
 | 1d.2 (done) | Conversational drafting: "create a pragmatic senior engineer..." produces a proposed definition the person reviews in the editor before anything is saved | Three specialised Agents created conversationally, edited by hand, exported and re-imported |
+| 1f (agent foundation) | Tools for tasks under their grants, executor evidence, harness files, personality files, park and continue, review gates, shutdown strategies ([AGENT_FOUNDATION.md](AGENT_FOUNDATION.md)) | `core-agent-harness-test`: three Agents cooperate through the runner with a real tool |
 | 1e | Playground: run an Agent on a sample assignment against a disposable worktree or scratch Library with edits proposal-only and a small cap | A test run can't change real files or spend past its cap, and its transcript and result are inspectable |
 
 ### Phase 2: swarms with enforced relationships
@@ -165,7 +169,7 @@ Each phase ends with a thin vertical slice a person can try in the app, and each
 
 ### Phase 3: resources, isolation, integration
 
-- Organisation budget above root tasks; concurrency limits per provider and per swarm; a local GPU slot that can be suspended; model pricing table for estimates, marked as estimates.
+- Organisation budget above root tasks; concurrency limits per provider and per swarm; a local GPU slot that can be suspended.
 - Worktree assignment: a task with `library.propose_edits` on a Git Library gets a dedicated worktree per coherent assignment (reviewers stay read-only and get none), recorded on the task; ownership (`assignment.ownership`) and planned files published to a coordination board so overlapping work is flagged before merge.
 - Integration coordinator: merge-order planning from dependencies, drift detection against the base branch, combined test runs in an integration worktree, conflicts surfaced as `waiting_input`, never force-push or silent merge (the Worktrees safety rules apply unchanged).
 - **Done when** two concurrent writing tasks provably can't touch each other's uncommitted work, an induced conflict is surfaced rather than hidden, and the combined branch passes its tests before the person is asked to approve.
@@ -188,12 +192,12 @@ Each phase ends with a thin vertical slice a person can try in the app, and each
 | Risk | Mitigation |
 | --- | --- |
 | The AI thread runs one Chat loop today; adding task loops could starve Chat replies | 1b schedules tasks with a concurrency limit and gives Chat replies priority; measured with the Observatory |
-| No provider pricing data | Costs are recorded as estimates with their source; a cap is enforced on the estimate, confirmed amounts replace it when reported |
+| Providers don't publish prices through their APIs | List prices are kept with the date they were checked; costs are recorded as estimates with their source; a cap is enforced on the estimate, confirmed amounts replace it when reported |
 | Two run tables (`ai_runs` for Chat, `agent_tasks` for work) | Deliberate for now: a Chat reply is a conversation turn, a task is assigned work. 1b records each task round as an `ai_runs`-style event stream on the task; unifying the tables is revisited after 1b with real data rather than designed up front |
-| Permissions catalogue vs tool permission levels | 1c maps each tool to the permission it needs; until then tasks don't run tools |
+| Permissions catalogue vs tool permission levels | The task executor (`task_executor.cpp`, schema 27) maps each tool a task may use to the permission it needs and checks it on every call |
 | Worktrees are not sandboxes | Phase 3 treats credentials, network and shared resources separately from change isolation |
 | Schema churn while designs settle | Every change is an additive migration; blueprint and profile tables wait until their phase |
 
 ## Testing
 
-`core-orchestration-test` covers policies, versions, portability, contracts, lifecycle, delegation, permissions, money, retries, recovery, dependencies, pause/resume/cancel and events. Run it with `npm run test:native -- -R core-orchestration`. `core-task-runner-test` covers the runner and `core-task-tools-test` the Chat tools.
+`core-orchestration-test` covers policies, versions, portability, contracts, lifecycle, delegation, permissions, money, retries, recovery, dependencies, pause/resume/cancel and events. Run it with `npm run test:native -- -R core-orchestration`. `core-task-runner-test` covers the runner and `core-task-tools-test` the Chat tools. `core-agent-harness-test` covers harnesses, the task executor, review gates, continuation, recovery and shutdown (`npm run test:native -- -R core-agent-harness`).

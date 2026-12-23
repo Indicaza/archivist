@@ -1,6 +1,6 @@
 # Developing Archivist
 
-Run commands from the repository root. [Platforms](platforms.md) has the tested systems, per-OS packages and CI status.
+Run commands from the repository root. [Platforms](platforms.md) has the tested systems, per-OS packages and CI status; [Known gaps](tech-debt.md) lists the manual checks CI can't do and the debt left on purpose.
 
 ## Quick start
 
@@ -10,9 +10,9 @@ Every platform uses the same three commands once the prerequisites are installed
 | --- | --- | --- |
 | macOS (Apple silicon) | Xcode Command Line Tools, Homebrew, Node 24: `brew install qt cmake ninja` | `npm ci && npm run doctor && npm run dev` |
 | Ubuntu 24.04 | Node 24, `build-essential cmake ninja-build libsqlite3-dev`, Qt 6.8+ from the Qt Online Installer or `aqt`, and the runtime packages listed under [Linux desktop](platforms.md#linux-desktop). Set `ARCHIVIST_QT_PREFIX` to the Qt kit | `npm ci && npm run doctor && npm run dev` |
-| Windows 11 | Node 24, Visual Studio 2022 (C++), CMake, Ninja, Qt 6.8+ (`msvc2022_64`), SQLite with FTS5 from vcpkg. Run from a Developer PowerShell and set `ARCHIVIST_QT_PREFIX` | `npm ci; npm run doctor; npm run dev` |
+| Windows 11 | Node 24, Visual Studio 2022 (C++), CMake, Ninja, Qt 6.8+ (`msvc2022_64`), SQLite with FTS5 from vcpkg. Run from a Developer PowerShell; the exact steps are under [Windows desktop](platforms.md#windows-desktop) | `npm ci; npm run doctor; npm run dev` |
 
-**Exceptions today.** macOS is the platform people use day to day. Ubuntu builds, passes the native tests and the desktop smoke check in CI and in a container under Xvfb. Windows builds and passes the native tests in CI, but its smoke check still fails there because the window draws no frame on the runner (see [Platforms](platforms.md#required-checks)). Nobody has run it on a Windows desktop yet.
+**Exceptions today.** macOS is the platform people use day to day. Ubuntu builds and passes `check:fast`, the native tests and the desktop smoke check in CI under Xvfb, but nobody has used it on a physical desktop yet. Windows passes all of them in CI, and the build, native tests, smoke and `npm run dev` were checked on a Windows 11 desktop. A few script tests skip on Windows because their stand-ins are POSIX shell scripts (see [Platforms](platforms.md#required-checks)).
 
 ## What starts when you run the app
 
@@ -42,6 +42,8 @@ One command per task. The aliases in the last column still work for older notes 
 | Stop the app this checkout launched | `npm run dev:stop` | |
 | Checks before a PR | `npm run check:fast`, then `npm run check:pre-pr` | |
 | Native tests | `npm run test:native` (add `-- -R <regex>` for some) | `test:library-index` runs the Library index tests |
+| Validate or run an Agent harness file ([agents/README.md](../agents/README.md)) | `npm run harness -- validate <file>` or `npm run harness -- run <file> --library <folder>` | |
+| Check the example harness with real models (random fixture, pass/fail per run) | `npm run harness:acceptance -- --allow-paid --max-spend 1.50` | paid; uses the OpenAI connection saved in Archivist. `-- --scripted` runs the same check free, against a scripted server |
 | Desktop smoke check | `npm run smoke` | |
 | Check installed language tools | `npm run lsp:doctor` | |
 | Install optional language tools | `npm run lsp:install` | |
@@ -61,6 +63,20 @@ ARCHIVIST_PROFILE_DIR=/tmp/archivist-try npm run dev
 ```
 
 `npm run smoke` and the UI Lab create a throwaway profile this way on every run. Delete the folder to start over. To point only the database somewhere else, use `ARCHIVIST_DB_PATH` (see below); to move only logs, use `ARCHIVIST_RUNTIME_DIR`.
+
+### Developer profiles and synthetic users
+
+`npm run dev:profile` keeps named disposable profiles in `runtime/dev-profiles/` for trying sign-in and profile switching without touching your own data or Auth0. In a development build, a profile made this way signs in with synthetic users instead of Auth0, and you choose the outcome:
+
+```sh
+npm run dev:profile -- create team                 # synthetic users alice, bob and carol
+npm run dev:profile -- seed team                   # one local profile per user, already associated
+npm run dev:profile -- auth team expired --as bob  # signed-in, expired, denied or offline
+npm run dev:profile -- run team                    # npm run dev inside the profile
+npm run dev:profile -- reset team                  # wipe it and start over
+```
+
+Run another profile to switch between them; switch the local profiles inside one in Settings > Account. Release builds contain none of the simulated sign-in code. See [Identity](../frontend/src/Core/Domains/Identity/IDENTITY.md) for accounts, local profiles and the Auth0 setup.
 
 ## Fonts
 
@@ -94,6 +110,7 @@ The old Express server is gone; [legacy-backend.md](legacy-backend.md) says wher
 | UI state and actions | [App stores](../frontend/src/App/Domains) |
 | AI requests and evidence selection | [Context assembly](../frontend/src/Core/Domains/Context/CONTEXT_ASSEMBLY.md), [retrieval](../frontend/src/Core/Domains/Retrieval/RETRIEVAL.md), and [AI tools](../frontend/src/Core/Domains/AI/AI_TOOLS.md) |
 | Wiki claims and background maintenance | [Knowledge](../frontend/src/Core/Domains/Knowledge/KNOWLEDGE.md) and [Librarians](../frontend/src/Core/Domains/Knowledge/LIBRARIAN.md) |
+| Sign-in, accounts and local profiles | [Identity](../frontend/src/Core/Domains/Identity/IDENTITY.md) |
 | Editor and terminal | [Web UI](../frontend/qml/App/Workbench/IdeHost/Web) and [native IDE host](../frontend/src/Core/Domains/Ide) |
 | Database and migrations | [Native database](../frontend/src/Core/Database) and its [migrations](../frontend/src/Core/Database/Migrations/README.md) |
 
@@ -104,9 +121,10 @@ The native core owns the schema; the old server's migrations are frozen at versi
 The first match wins ([database_location.h](../frontend/src/Core/Support/database_location.h)):
 
 1. `ARCHIVIST_DB_PATH`, when set.
-2. `archivist.db` inside the test profile, when `ARCHIVIST_PROFILE_DIR` is set. A profile never falls back to your own database.
-3. `backend/data/archivist.db` in this checkout, in a development build, and only if that file already exists. This keeps the database an older setup created there.
-4. `archivist.db` in the operating system's app data folder (`~/Library/Application Support/Archivist/Archivist` on macOS, `~/.local/share/Archivist/Archivist` on Linux, `%APPDATA%\Archivist\Archivist` on Windows). A fresh checkout uses this one.
+2. `archivist.db` in the active local profile's folder, when a profile other than the default one is active (Settings > Account; see [Identity](../frontend/src/Core/Domains/Identity/IDENTITY.md)).
+3. `archivist.db` inside the test profile, when `ARCHIVIST_PROFILE_DIR` is set. A profile never falls back to your own database.
+4. `backend/data/archivist.db` in this checkout, in a development build, and only if that file already exists. This keeps the database an older setup created there.
+5. `archivist.db` in the operating system's app data folder (`~/Library/Application Support/Archivist/Archivist` on macOS, `~/.local/share/Archivist/Archivist` on Linux, `%APPDATA%\Archivist\Archivist` on Windows). A fresh checkout uses this one.
 
 The app never moves, copies or deletes a database to follow this rule, and never copies keys. When another Archivist database exists that the rule passed over, or `ARCHIVIST_DB_PATH` points outside a test profile, the app log says so at startup. Run `archivist-qt --database-location` (for example `build/frontend-debug/archivist-qt --database-location`, or `…/archivist-qt.app/Contents/MacOS/archivist-qt --database-location` on macOS) to print the choice, the reason and any unused databases, without opening anything.
 

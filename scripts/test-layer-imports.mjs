@@ -94,7 +94,7 @@ export function checkLayers(srcRoot) {
     for (const { target, line } of includesOf(file)) {
       for (const rule of forbidden) {
         if (rule.pattern.test(target)) {
-          violations.push(`${path.relative(srcRoot, file)}:${line} includes ${target} (${rule.why})`);
+          violations.push(`${path.relative(srcRoot, file).split(path.sep).join("/")}:${line} includes ${target} (${rule.why})`);
         }
       }
       if (!from) continue;

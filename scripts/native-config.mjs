@@ -191,8 +191,12 @@ export function cacheState(config, { structuralOnly = false } = {}) {
   if (config.compiler && !samePath(cache.CMAKE_CXX_COMPILER, config.compiler)) {
     return { state: "stale", reason: `cache uses compiler ${cache.CMAKE_CXX_COMPILER}, not ${config.compiler}` };
   }
-  if ((cache.CMAKE_TOOLCHAIN_FILE ?? "") !== (config.toolchain ? path.resolve(config.toolchain) : "")) {
-    if (config.toolchain || cache.CMAKE_TOOLCHAIN_FILE) {
+  // CMake stores C:/x/vcpkg.cmake; path.resolve gives C:\x\vcpkg.cmake.
+  // Compare as paths, or every Windows build with a toolchain starts over.
+  const cachedToolchain = cache.CMAKE_TOOLCHAIN_FILE ?? "";
+  const wantedToolchain = config.toolchain ? path.resolve(config.toolchain) : "";
+  if (cachedToolchain || wantedToolchain) {
+    if (!cachedToolchain || !wantedToolchain || !samePath(cachedToolchain, wantedToolchain)) {
       return { state: "stale", reason: "toolchain file changed" };
     }
   }
@@ -367,7 +371,9 @@ function main(argv) {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === scriptPath) {
+// Run as a program, also through a symlinked path (Node resolves its own
+// path, so compare real paths; macOS temp folders are symlinks).
+if (process.argv[1] && fs.realpathSync(path.resolve(process.argv[1])) === fs.realpathSync(scriptPath)) {
   try {
     process.exitCode = main(process.argv.slice(2));
   } catch (error) {

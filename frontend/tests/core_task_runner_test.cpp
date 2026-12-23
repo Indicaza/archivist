@@ -1,5 +1,6 @@
 #include "Core/Domains/Agents/agent_policy.h"
 #include "Core/Domains/Agents/agent_repository.h"
+#include "Core/Domains/Models/model_catalog_cache.h"
 #include "Core/Domains/Orchestration/agent_tasks.h"
 #include "Core/Domains/Orchestration/task_lifecycle.h"
 #include "Core/Domains/Orchestration/task_pricing.h"
@@ -10,12 +11,15 @@
 #include "Core/core_error.h"
 #include "support/fake_openai.h"
 
+#include <QElapsedTimer>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkAccessManager>
 #include <QTemporaryDir>
 #include <QtTest>
+
+#include <atomic>
 
 using namespace CoreValues;
 
@@ -273,6 +277,43 @@ private slots:
         QCOMPARE(openai.paths.value(0), QStringLiteral("/v1/responses"));
     }
 
+    // A tool call in the stream reaches the runner, so a task can use tools.
+    void theProviderModelReportsToolCalls()
+    {
+        FakeOpenAI openai;
+        qputenv("OPENAI_API_KEY", "test-key");
+        qputenv("OPENAI_BASE_URL", openai.baseUrl().toUtf8());
+        const auto event = [](const QString &type, QJsonObject fields) {
+            fields.insert(QStringLiteral("type"), type);
+            return fields;
+        };
+        openai.responses.append(FakeOpenAI::sse({
+            event(QStringLiteral("response.created"), {{QStringLiteral("response"), QJsonObject{{QStringLiteral("id"), QStringLiteral("r2")}}}}),
+            event(QStringLiteral("response.output_item.done"), {{QStringLiteral("item"), QJsonObject{
+                {QStringLiteral("type"), QStringLiteral("function_call")},
+                {QStringLiteral("call_id"), QStringLiteral("call-7")},
+                {QStringLiteral("name"), QStringLiteral("read_file")},
+                {QStringLiteral("arguments"), QStringLiteral("{\"fileId\":\"a.md\"}")},
+            }}}),
+            event(QStringLiteral("response.completed"), {{QStringLiteral("response"), QJsonObject{{QStringLiteral("id"), QStringLiteral("r2")}}}}),
+        }));
+
+        QNetworkAccessManager network;
+        ProviderTaskModel model(&network, m_database.path());
+        std::optional<TaskModel::Outcome> outcome;
+        model.send(QStringLiteral("openai"), QJsonObject{{QStringLiteral("model"), QStringLiteral("gpt-priced")}, {QStringLiteral("stream"), true}},
+                   [&](const TaskModel::Outcome &result) { outcome = result; });
+        QTRY_VERIFY(outcome.has_value());
+        qunsetenv("OPENAI_API_KEY");
+        qunsetenv("OPENAI_BASE_URL");
+
+        QVERIFY2(outcome->ok, qPrintable(outcome->message));
+        QCOMPARE(outcome->toolCalls.size(), 1);
+        QCOMPARE(outcome->toolCalls.first().value(QStringLiteral("callId")).toString(), QStringLiteral("call-7"));
+        QCOMPARE(outcome->toolCalls.first().value(QStringLiteral("name")).toString(), QStringLiteral("read_file"));
+        QCOMPARE(outcome->toolCalls.first().value(QStringLiteral("arguments")).toString(), QStringLiteral("{\"fileId\":\"a.md\"}"));
+    }
+
     // --- Running ----------------------------------------------------------
 
     void runsAQueuedTaskToACompletedResult()
@@ -329,6 +370,107 @@ private slots:
         QTRY_COMPARE(status(id), TaskLifecycle::failed);
         QCOMPARE(budget(id, QStringLiteral("chargedMicros")), 0);
         QCOMPARE(budget(id, QStringLiteral("reservedMicros")), 0);
+    }
+
+    // One that may have been billed for an unknown amount is charged the
+    // most it could have cost: a cap is never passed unnoticed.
+    void aRequestThatMayBeBilledIsChargedItsReservation()
+    {
+        const QVariantMap worker = agent(QStringLiteral("openai"), QStringLiteral("gpt-priced"), {{QStringLiteral("maxAttempts"), 1}});
+        const QString id = task(worker, {{QStringLiteral("budget"), QVariantMap{{QStringLiteral("limitMicros"), 1'000'000}}}});
+
+        m_runner->tick();
+        const qint64 reserved = budget(id, QStringLiteral("reservedMicros"));
+        QVERIFY(reserved > 0);
+        TaskModel::Outcome lost{false, {}, -1, -1, QStringLiteral("Timed out")};
+        lost.mayBeBilled = true;
+        answer(0, lost);
+        QTRY_COMPARE(status(id), TaskLifecycle::failed);
+        QCOMPARE(budget(id, QStringLiteral("chargedMicros")), reserved);
+        QCOMPARE(budget(id, QStringLiteral("reservedMicros")), 0);
+    }
+
+    // The real adapter tells a refusal from a request that vanished, and
+    // doesn't resend the second kind on a paid connection.
+    void theProviderModelSaysWhatMayBeBilled()
+    {
+        QTcpServer vanishing; // reads a request, then hangs up
+        int received = 0;
+        connect(&vanishing, &QTcpServer::newConnection, this, [&] {
+            while (QTcpSocket *socket = vanishing.nextPendingConnection()) {
+                connect(socket, &QTcpSocket::readyRead, socket, [socket, &received] {
+                    if (socket->readAll().contains("\"model\"")) {
+                        ++received;
+                        socket->abort();
+                    }
+                });
+            }
+        });
+        QVERIFY(vanishing.listen(QHostAddress::LocalHost));
+        FakeOpenAI refusing;
+        refusing.statuses = {400};
+
+        const auto send = [&](const QString &baseUrl) {
+            QNetworkAccessManager network; // its own, so no connection is reused
+            ProviderTaskModel model(&network, [baseUrl](const QString &) { return AIProvider::OpenAIConfig{QStringLiteral("test-key"), QUrl(baseUrl)}; });
+            std::optional<TaskModel::Outcome> outcome;
+            model.send(QStringLiteral("openai"), QJsonObject{{QStringLiteral("model"), QStringLiteral("gpt-priced")}, {QStringLiteral("stream"), true}},
+                       [&](const TaskModel::Outcome &result) { outcome = result; });
+            // Windows takes about 2 s to report each refused connection, and
+            // both Qt and the transport try again before giving up.
+            (void)QTest::qWaitFor([&] { return outcome.has_value(); }, 60000);
+            return outcome;
+        };
+
+        const auto refused = send(refusing.baseUrl());
+        QVERIFY2(refused, "no answer in time");
+        QVERIFY(!refused->ok);
+        QVERIFY(!refused->mayBeBilled);
+
+        const auto lost = send(QStringLiteral("http://127.0.0.1:%1/v1").arg(vanishing.serverPort()));
+        QVERIFY2(lost, "no answer in time");
+        QVERIFY(!lost->ok);
+        QVERIFY(lost->mayBeBilled);
+        QTest::qWait(1500); // longer than the first retry's delay
+        QCOMPARE(received, 1);
+
+        const quint16 port = vanishing.serverPort();
+        vanishing.close();
+        const auto unreached = send(QStringLiteral("http://127.0.0.1:%1/v1").arg(port));
+        QVERIFY2(unreached, "no answer in time");
+        QVERIFY(!unreached->ok);
+        QVERIFY2(!unreached->mayBeBilled, qPrintable(unreached->message));
+    }
+
+    // A reasoning model's thinking goes back with its tool calls, exactly as
+    // it came (docs: store is off, so nothing is kept at the provider).
+    void reasoningIsSentBackWithToolResults()
+    {
+        ModelCatalogCache::applyDiscovery(
+            m_cachePath, QStringLiteral("openai"),
+            {QVariantMap{{QStringLiteral("modelId"), QStringLiteral("gpt-6.1-terra")}, {QStringLiteral("createdAt"), 0}, {QStringLiteral("ownedBy"), QStringLiteral("openai")}}}
+        );
+        const QString id = task(agent(QStringLiteral("openai"), QStringLiteral("gpt-6.1-terra")), {{QStringLiteral("budget"), QVariantMap{{QStringLiteral("limitMicros"), 1'000'000}}}});
+        m_runner->tick();
+        QCOMPARE(m_log->sent.size(), 1);
+        QCOMPARE(m_log->sent.first()->body.value(QStringLiteral("include")).toArray(), QJsonArray{QStringLiteral("reasoning.encrypted_content")});
+
+        const QJsonObject reasoning{{QStringLiteral("type"), QStringLiteral("reasoning")}, {QStringLiteral("id"), QStringLiteral("rs_1")}, {QStringLiteral("summary"), QJsonArray{}}, {QStringLiteral("encrypted_content"), QStringLiteral("opaque")}};
+        const QJsonObject call{{QStringLiteral("type"), QStringLiteral("function_call")}, {QStringLiteral("id"), QStringLiteral("fc_1")}, {QStringLiteral("call_id"), QStringLiteral("c1")}, {QStringLiteral("name"), QStringLiteral("read_file")}, {QStringLiteral("arguments"), QStringLiteral("{}")}};
+        TaskModel::Outcome round{true, {}, 100, 20, {}};
+        round.toolCalls = {{{QStringLiteral("callId"), QStringLiteral("c1")}, {QStringLiteral("name"), QStringLiteral("read_file")}, {QStringLiteral("arguments"), QStringLiteral("{}")}}};
+        round.outputItems = {reasoning, call};
+        answer(0, round);
+        QTRY_COMPARE(m_log->sent.size(), 2);
+
+        const QJsonArray input = m_log->sent.at(1)->body.value(QStringLiteral("input")).toArray();
+        QCOMPARE(input.size(), 4);
+        QCOMPARE(input.at(1).toObject(), reasoning);
+        QCOMPARE(input.at(2).toObject(), call);
+        QCOMPARE(input.at(3).toObject().value(QStringLiteral("type")).toString(), QStringLiteral("function_call_output"));
+        QCOMPARE(input.at(3).toObject().value(QStringLiteral("call_id")).toString(), QStringLiteral("c1"));
+        // It isn't kept in Archivist's records either.
+        QVERIFY(!QJsonDocument::fromVariant(AgentTasks::events(m_database, id)).toJson().contains("opaque"));
     }
 
     void paidRequestsAreReservedAndChargedFromReportedUsage()
@@ -459,6 +601,68 @@ private slots:
         service.stop();
         qunsetenv("ARCHIVIST_LOCAL_AI_URL");
         QVERIFY(!service.ready());
+    }
+
+    // Quitting the app is a deliberate stop, not a crash: the task in
+    // flight is checkpointed and the next start continues the same attempt.
+    void quittingTheAppCheckpointsRunningWork()
+    {
+        const QString id = task(agent(QStringLiteral("local"), QStringLiteral("local-test")));
+
+        // A model that never answers, on the service's own thread.
+        struct Held
+        {
+            std::atomic<int> sent{0};
+            std::atomic<int> aborted{0};
+        };
+        auto held = std::make_shared<Held>();
+        class HeldModel final : public TaskModel
+        {
+        public:
+            explicit HeldModel(std::shared_ptr<Held> held)
+                : m_held(std::move(held))
+            {
+            }
+            void send(const QString &, const QJsonObject &, Callback done) override
+            {
+                m_done = std::move(done);
+                ++m_held->sent;
+            }
+            void abort() override { ++m_held->aborted; }
+
+        private:
+            std::shared_ptr<Held> m_held;
+            Callback m_done;
+        };
+
+        TaskService service;
+        service.setModelFactory([held]() { return std::make_unique<HeldModel>(held); });
+        QVERIFY(service.start(m_database.path()));
+        QTRY_COMPARE_WITH_TIMEOUT(held->sent.load(), 1, 5000);
+        QCOMPARE(status(id), TaskLifecycle::running);
+
+        QElapsedTimer timer;
+        timer.start();
+        service.stop(TaskRunner::Shutdown::Graceful, 200); // what the app's aboutToQuit calls
+        QVERIFY(timer.elapsed() < 5000);
+        QCOMPARE(held->aborted.load(), 1);
+        QCOMPARE(status(id), TaskLifecycle::queued);
+        QCOMPARE(load(id).value(QStringLiteral("statusReason")).toString(), QStringLiteral("shutdown"));
+        QVERIFY(load(id).value(QStringLiteral("checkpoint")).toMap().value(QStringLiteral("continuation")).toBool());
+
+        // The next start continues it: no recovery, no attempt spent.
+        TaskService next;
+        next.setModelFactory([held]() { return std::make_unique<HeldModel>(held); });
+        QVERIFY(next.start(m_database.path()));
+        QTRY_COMPARE_WITH_TIMEOUT(held->sent.load(), 2, 5000);
+        QCOMPARE(load(id).value(QStringLiteral("attempt")).toInt(), 1);
+        QCOMPARE(load(id).value(QStringLiteral("statusReason")).toString(), QStringLiteral("continuing"));
+        next.stop(TaskRunner::Shutdown::Checkpoint);
+        bool recovered = false;
+        for (const QVariant &event : AgentTasks::events(m_database, id)) {
+            recovered = recovered || event.toMap().value(QStringLiteral("eventType")).toString() == QStringLiteral("task.recovered");
+        }
+        QVERIFY(!recovered);
     }
 
     void aRestartRecoversWhatWasRunning()

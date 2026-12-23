@@ -63,7 +63,7 @@ function firstVersion(text) {
 
 export function parseCMakeCache(text) {
   const values = {};
-  for (const line of text.split("\n")) {
+  for (const line of text.split(/\r?\n/)) {
     const match = line.match(/^([A-Za-z0-9_.-]+):[A-Z]+=(.*)$/);
     if (match) {
       values[match[1]] = match[2];
