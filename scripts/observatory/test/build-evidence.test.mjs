@@ -12,7 +12,7 @@ import {
 } from "../build-evidence.mjs";
 import { ninjaLogSize } from "../ninja.mjs";
 import { summarizeTrace, summarizeTraces, traceFileFor } from "../time-trace.mjs";
-import { tempDir } from "./helpers.mjs";
+import { clangUnavailable, tempDir } from "./helpers.mjs";
 
 const has = (command) => spawnSync(command, ["--version"], { stdio: "ignore" }).status === 0;
 
@@ -126,7 +126,7 @@ test("time-trace files are summed into header and template rankings", async () =
   assert.equal(summary.slowestUnits[0].output, "b.cpp.o");
 });
 
-test("a real clang -ftime-trace file is understood", { skip: !has("clang++") && "clang++ not installed" }, async () => {
+test("a real clang -ftime-trace file is understood", { skip: clangUnavailable() }, async () => {
   const dir = await tempDir();
   await writeFile(path.join(dir, "x.cpp"), "#include <map>\n#include <string>\nint f(){ std::map<std::string,int> m; m[\"a\"] = 1; return (int)m.size(); }\n");
   execFileSync("clang++", ["-std=c++20", "-ftime-trace", "-c", "x.cpp", "-o", "x.cpp.o"], { cwd: dir });
@@ -161,6 +161,7 @@ test("a changed shared header is traced to the compiles it caused", { skip: !(ha
 
   const { summary, artifact } = await collectBuildEvidence({ root: src, buildDir: build, logBefore, explain: explain.result() });
   const cause = summary.rebuild.causes[0];
+  assert.ok(cause, `no rebuild cause found; explain lines: ${JSON.stringify(explain.result().lines.slice(0, 12))}`);
   assert.equal(cause.input, "shared.h");
   assert.equal(cause.inputKind, "header");
   assert.equal(cause.compiles, 3, "a, b and c include it; main and lone don't");

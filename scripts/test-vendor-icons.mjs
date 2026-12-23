@@ -17,6 +17,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { bashCommand } from "./bash-command.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const vendorScript = path.join(repoRoot, "scripts/vendor-icons.mjs");
@@ -314,7 +315,7 @@ describe("verify-vendored-icons", () => {
     git(root, "-c", "user.email=test@example.invalid", "-c", "user.name=test", "commit", "-qm", "base");
     return root;
   }
-  const runVerify = (root) => spawnSync("bash", [path.join(root, "scripts/verify-vendored-icons")], {
+  const runVerify = (root) => spawnSync(bashCommand(), [path.join(root, "scripts/verify-vendored-icons")], {
     cwd: root,
     encoding: "utf8",
   });

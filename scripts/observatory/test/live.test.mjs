@@ -236,10 +236,13 @@ describe("live operations", () => {
       assert.match(response.result.message, /No recording/);
     }));
 
-    test("idle after a recording: returns that recording by the run id in lastRun (an object, not a string)", () => withApp({}, async (ctx) => {
+    test("idle after a recording: returns that recording by the run id in lastRun (an object, not a string)", () => withApp({}, async (ctx, app) => {
       const started = await dispatch(ctx, "observatory.live.start", {});
       await dispatch(ctx, "observatory.live.stop", {});
-      await new Promise((resolve) => setTimeout(resolve, 150));
+      // Idle means finalizing is over; wait for that rather than a fixed time,
+      // which a busy machine can overrun.
+      for (let i = 0; i < 100 && app.state !== "idle"; i += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.equal(app.state, "idle");
       const status = await dispatch(ctx, "observatory.live.status", {});
       assert.equal(typeof status.result.lastRun, "object");
       const response = await dispatch(ctx, "observatory.live.wait", {});

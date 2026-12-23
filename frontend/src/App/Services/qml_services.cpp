@@ -1,5 +1,6 @@
 #include "App/Services/qml_services.h"
 
+#include "App/Domains/Account/account_store.h"
 #include "App/Domains/Agent/agent_store.h"
 #include "App/Domains/Capabilities/capability_store.h"
 #include "App/Domains/Chat/chat_draft_store.h"
@@ -176,6 +177,7 @@ const QList<QmlService> &all()
     // Sorted by QML name, as plugins.qmltypes lists them.
     static const QList<QmlService> services = [] {
         QList<QmlService> list{
+            singleton<AccountStore>("Account"),
             singleton<AgentStore>("AgentStore"),
             singleton<AISettings>("AISettings"),
             creatable<ChatTextItem>("ChatText"),

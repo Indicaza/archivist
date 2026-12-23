@@ -1,9 +1,9 @@
 // Reads Observatory runs from disk for the dashboard's Node server.
 // Read-only: it never writes to the runs directory.
-import { readdir, readFile, realpath } from "node:fs/promises";
+import { readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { runsDir } from "../storage.mjs";
+import { readTextFile, runsDir } from "../storage.mjs";
 import { normalizeRun, unreadableRun } from "./public/normalize.mjs";
 
 // Run ids are directory names Observatory made; nothing else is served.
@@ -17,7 +17,7 @@ export async function readRunSummary(root, runId) {
   }
   const dir = path.join(runsDir(root), runId);
   try {
-    return { dir, summary: JSON.parse(await readFile(path.join(dir, "summary.json"), "utf8")), error: null };
+    return { dir, summary: JSON.parse(await readTextFile(path.join(dir, "summary.json"))), error: null };
   } catch (error) {
     return { dir, summary: null, error: error.code === "ENOENT" ? "summary.json is missing" : `summary.json is unreadable: ${error.message}` };
   }
@@ -84,7 +84,7 @@ export const REPOSITORY_BUDGETS = path.join(path.dirname(fileURLToPath(import.me
 
 async function readJsonFile(file) {
   try {
-    return { value: JSON.parse(await readFile(file, "utf8")), error: null, found: true };
+    return { value: JSON.parse(await readTextFile(file)), error: null, found: true };
   } catch (error) {
     if (error.code === "ENOENT") return { value: null, error: null, found: false };
     return { value: null, error: `${path.basename(file)} can't be read: ${error.message}`, found: true };

@@ -51,6 +51,7 @@ const scriptTests = [
   "scripts/test-native-test.mjs",
   "scripts/test-app-launcher.mjs",
   "scripts/test-runtime-paths.mjs",
+  "scripts/test-dev-profiles.mjs",
   "scripts/test-qml-services.mjs",
   "scripts/test-ai-connection-panel.mjs",
   "scripts/test-welcome-flow.mjs",
@@ -68,6 +69,7 @@ const scriptTests = [
   "scripts/test-smoke.mjs",
   "scripts/test-compile-errors.mjs",
   "scripts/test-check-migrations.mjs",
+  "scripts/test-harness-acceptance.mjs",
   "scripts/test-check-tutorials.mjs",
   "scripts/test-tutorial-player.mjs",
 ];
@@ -365,7 +367,9 @@ function main() {
   return 0;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === scriptPath) {
+// Run as a program, also through a symlinked path (Node resolves its own
+// path, so compare real paths; macOS temp folders are symlinks).
+if (process.argv[1] && fs.realpathSync(path.resolve(process.argv[1])) === fs.realpathSync(scriptPath)) {
   try {
     process.exitCode = main();
   } catch (error) {

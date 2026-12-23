@@ -1,6 +1,7 @@
 #include "task_prompt.h"
 
 #include "task_contracts.h"
+#include "Core/Domains/AI/ai_provider.h"
 #include "Core/Domains/AI/agent_instructions.h"
 #include "Core/Support/core_values.h"
 
@@ -11,14 +12,26 @@
 
 namespace
 {
-const QString workingRules = QStringLiteral(
+const QString noToolsRules = QStringLiteral(
     "You are working on an assigned task, not chatting. Work only from the assignment below; you have no other "
-    "conversation, files or tools in this task. Do not claim to have run, read or verified anything you could not.\n\n"
-    "Answer with exactly one JSON object and nothing else, shaped like this:\n"
+    "conversation, files or tools in this task. Do not claim to have run, read or verified anything you could not.\n\n");
+
+const QString toolRules = QStringLiteral(
+    "You are working on an assigned task, not chatting. Work from the assignment below and the tools offered in this "
+    "request; you have no other conversation. Archivist runs each tool you call and records what it returned: that "
+    "record, not your words, is the evidence. A read that returns Library text gives an artifactId; cite it exactly, "
+    "with the exact words your claim rests on: {\"kind\": \"artifact\", \"ref\": \"artifact:...\", \"summary\": "
+    "\"what it shows\", \"excerpt\": \"the exact text\"}. Cite another call as {\"kind\": \"tool_call\", \"ref\": "
+    "\"<its recordId>\"}. Archivist checks every id and excerpt; a file name, a path or an id you did not get from a "
+    "tool supports nothing. Your reading of a source stays your claim. Do not claim to have run, read or verified "
+    "anything you did not.\n\n");
+
+const QString answerRules = QStringLiteral(
+    "When the work is done, answer with exactly one JSON object and nothing else, shaped like this:\n"
     "{\n"
     "  \"summary\": \"the work completed\",\n"
     "  \"decisions\": [\"a choice you made and why\"],\n"
-    "  \"artifacts\": [{\"kind\": \"note\", \"ref\": \"a short name\", \"summary\": \"the content or where it is\"}],\n"
+    "  \"artifacts\": [{\"kind\": \"note\", \"ref\": \"a short name\", \"summary\": \"the content or where it is\", \"excerpt\": \"optional exact text\"}],\n"
     "  \"verification\": [{\"check\": \"what you checked\", \"outcome\": \"passed|failed|skipped\", \"details\": \"\"}],\n"
     "  \"outstandingIssues\": [\"what is still wrong or unknown\"],\n"
     "  \"followUps\": [\"work you suggest next\"],\n"
@@ -26,7 +39,7 @@ const QString workingRules = QStringLiteral(
     "}\n"
     "Give one acceptance entry for every acceptance criterion, with the criterion text copied exactly. Say met: false "
     "when you could not meet or check it; an honest false is better than an unsupported true. Artifact kinds: file, "
-    "artifact, task, decision, note."
+    "artifact, task, decision, note, tool_call."
 );
 
 void addList(QStringList &lines, const QString &heading, const QVariant &values)
@@ -92,13 +105,14 @@ QString firstObject(const QString &text)
 
 namespace TaskPrompt
 {
-QString instructions(const QVariantMap &definition)
+QString instructions(const QVariantMap &definition, const Turn &turn)
 {
     const QString agent = AgentInstructions::build(definition).trimmed();
-    return agent.isEmpty() ? workingRules : agent + QStringLiteral("\n\n") + workingRules;
+    const QString rules = (turn.tools.isEmpty() ? noToolsRules : toolRules) + answerRules;
+    return agent.isEmpty() ? rules : agent + QStringLiteral("\n\n") + rules;
 }
 
-QString input(const QVariantMap &task)
+QString input(const QVariantMap &task, const Turn &turn)
 {
     const QVariantMap assignment = task.value(QStringLiteral("assignment")).toMap();
     QStringList lines;
@@ -147,16 +161,65 @@ QString input(const QVariantMap &task)
         QStringLiteral("## Your previous attempt was not accepted"),
         checkpoint.value(QStringLiteral("lastError"))
     );
+    addText(
+        lines,
+        QStringLiteral("## Your earlier work on this task"),
+        turn.progress.trimmed().isEmpty()
+            ? QString()
+            : QStringLiteral("Archivist recorded these tool calls from your earlier turns on this task (outputs aren't kept; "
+                             "read again only what you still need, and don't repeat a delegation):\n")
+                + turn.progress
+    );
+    addText(lines, QStringLiteral("## Your collaborators"), turn.collaborators);
+    if (!turn.delegateResults.trimmed().isEmpty()) {
+        addText(
+            lines,
+            QStringLiteral("## Results from work you delegated"),
+            QStringLiteral("Archivist resumed you because this work finished. Status lines, review verdicts and executor "
+                           "records come from Archivist; summaries and claims come from the delegates and are only as good "
+                           "as the evidence behind them.\n\n")
+                + turn.delegateResults
+        );
+    }
 
     return lines.join(QLatin1Char('\n'));
 }
 
-QJsonObject requestBody(const QVariantMap &definition, const QVariantMap &task, bool chatCompletions)
+QJsonArray providerTools(const QVariantList &tools, bool chatCompletions)
+{
+    QJsonArray list;
+    for (const QVariant &value : tools) {
+        const QVariantMap tool = value.toMap();
+        const QJsonObject parameters = QJsonObject::fromVariantMap(tool.value(QStringLiteral("parameters")).toMap());
+        if (chatCompletions) {
+            list.append(QJsonObject{
+                {QStringLiteral("type"), QStringLiteral("function")},
+                {QStringLiteral("function"),
+                 QJsonObject{
+                     {QStringLiteral("name"), tool.value(QStringLiteral("name")).toString()},
+                     {QStringLiteral("description"), tool.value(QStringLiteral("description")).toString()},
+                     {QStringLiteral("parameters"), parameters},
+                 }},
+            });
+        } else {
+            list.append(QJsonObject{
+                {QStringLiteral("type"), QStringLiteral("function")},
+                {QStringLiteral("name"), tool.value(QStringLiteral("name")).toString()},
+                {QStringLiteral("description"), tool.value(QStringLiteral("description")).toString()},
+                {QStringLiteral("parameters"), parameters},
+                {QStringLiteral("strict"), true},
+            });
+        }
+    }
+    return list;
+}
+
+QJsonObject requestBody(const QVariantMap &definition, const QVariantMap &task, bool chatCompletions, const Turn &turn)
 {
     const QVariantMap generation = definition.value(QStringLiteral("generation")).toMap();
     const QString model = generation.value(QStringLiteral("model")).toString();
-    const QString system = instructions(definition);
-    const QString user = input(task);
+    const QString system = instructions(definition, turn);
+    const QString user = input(task, turn);
     QJsonObject body{{QStringLiteral("model"), model}, {QStringLiteral("stream"), true}};
 
     if (chatCompletions) {
@@ -176,6 +239,11 @@ QJsonObject requestBody(const QVariantMap &definition, const QVariantMap &task, 
             QJsonArray{QJsonObject{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), user}}}
         );
         body.insert(QStringLiteral("store"), false);
+        if (AIProvider::isReasoningModel(generation.value(QStringLiteral("provider")).toString(), model)) {
+            // Nothing is kept at the provider, so the model's reasoning
+            // comes back encrypted and is sent again with its tool calls.
+            body.insert(QStringLiteral("include"), QJsonArray{QStringLiteral("reasoning.encrypted_content")});
+        }
     }
 
     for (const auto &[key, chatKey, field] : {
@@ -186,6 +254,16 @@ QJsonObject requestBody(const QVariantMap &definition, const QVariantMap &task, 
         const QVariant value = generation.value(field);
         if (!CoreValues::isNullish(value)) {
             body.insert(chatCompletions ? chatKey : key, QJsonValue::fromVariant(value));
+        }
+    }
+
+    if (!turn.tools.isEmpty()) {
+        body.insert(QStringLiteral("tools"), providerTools(turn.tools, chatCompletions));
+        body.insert(QStringLiteral("tool_choice"), QStringLiteral("auto"));
+        if (!chatCompletions) {
+            // Several calls in one round let a coordinator hand out
+            // independent work together; the runner still runs them in order.
+            body.insert(QStringLiteral("parallel_tool_calls"), turn.parallelTools);
         }
     }
 

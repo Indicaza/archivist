@@ -1,6 +1,6 @@
 # Platforms
 
-Archivist is developed on macOS. Linux and Windows are being brought up as part of M1. [Development](development.md#quick-start) has the quick start for each. This page lists the systems we test on and what each one needs. Run `npm run doctor` to see what your machine has and how to fix anything that's missing. It's read-only: it installs nothing and writes only to a temporary directory.
+Archivist is developed on macOS, and Linux and Windows are checked in CI on every pull request. [Development](development.md#quick-start) has the quick start for each. This page lists the systems we test on and what each one needs. Run `npm run doctor` to see what your machine has and how to fix anything that's missing. It's read-only: it installs nothing and writes only to a temporary directory.
 
 These are initial test targets, not a list of supported systems. Other versions may work, but nobody has checked them yet.
 
@@ -12,7 +12,7 @@ These are initial test targets, not a list of supported systems. Other versions 
 | Compiler | Apple Clang (Xcode Command Line Tools) | GCC 13 | MSVC 2022 (Visual Studio 17) |
 | Qt | Homebrew `qt`, 6.8+ | Qt Online Installer 6.8+ (`gcc_64`). Ubuntu's own packages are 6.4 | Qt Online Installer 6.8+ (`msvc2022_64`) |
 | SQLite with FTS5 | Homebrew `sqlite` or the system library | `libsqlite3-dev` | vcpkg `sqlite3[fts5]` or equivalent |
-| Status | Builds, native tests and the smoke check pass in CI (macOS 15). Used day to day on Zach's Mac | Builds, native tests and the smoke check pass in CI under Xvfb and in a container. Not yet run on a physical desktop | Builds and native tests pass in CI (diagnostic job). The smoke check fails on the runner (no frame drawn). Not yet run on a desktop |
+| Status | Builds, native tests and the smoke check pass in CI (macOS 15). Used day to day on Zach's Mac | Builds, native tests and the smoke check pass in CI under Xvfb and in a container. Not yet run on a physical desktop | Builds, native tests, the smoke check and `check:fast` pass in CI (Windows Server 2025). Builds, native tests and the smoke check also pass on a Windows 11 desktop (Zach's PC, 2026-12-22) |
 
 ## Requirements
 
@@ -100,31 +100,53 @@ The debug app is `build/frontend-debug/archivist-qt`. `npm run dev` and `npm run
 
 `npm run smoke` covers startup end to end: a ready window, the IDE bundle (Monaco, its worker and xterm), and a real shell through the terminal socket (`echo`, resize, `exit`). It also checks storage isolation. Typing in the editor is still a manual check.
 
+## Windows desktop
+
+Tested on Windows 11 x64 and on GitHub's Windows Server 2025 runner, which uses the same steps. Work in a **Developer PowerShell for VS 2022**, so MSVC, CMake and Ninja are on `PATH`.
+
+| Need | Source | Notes |
+| --- | --- | --- |
+| MSVC, CMake, Ninja | Visual Studio 2022 or its Build Tools, with "Desktop development with C++" and "C++ CMake tools for Windows" | the Developer PowerShell puts all three on `PATH` |
+| Qt 6.8+ `msvc2022_64` with WebEngine, WebChannel, Pdf, Positioning | Qt Online Installer, or `aqt install-qt windows desktop 6.8.3 win64_msvc2022_64 -m qtwebengine qtwebchannel qtpositioning qtpdf` | set `ARCHIVIST_QT_PREFIX` to the kit, for example `C:\Qt\6.8.3\msvc2022_64` |
+| SQLite with FTS5 | `vcpkg install "sqlite3[fts5]:x64-windows"` | point `CMAKE_TOOLCHAIN_FILE` at vcpkg's `scripts\buildsystems\vcpkg.cmake`, and put `installed\x64-windows\bin` on `PATH` so the tests and the doctor's FTS5 probe find `sqlite3.dll` |
+| Symlink tests | Developer Mode, or an elevated shell | without it Windows makes no symlinks and those cases adjust, as in [Platform exceptions](#required-checks) |
+
+```powershell
+$env:ARCHIVIST_QT_PREFIX = "C:\Qt\6.8.3\msvc2022_64"
+$env:CMAKE_TOOLCHAIN_FILE = "$env:VCPKG_ROOT\scripts\buildsystems\vcpkg.cmake"
+$env:PATH = "$env:VCPKG_ROOT\installed\x64-windows\bin;$env:PATH"
+npm ci; npm run doctor; npm run dev
+```
+
+The terminal uses `pwsh`, then `powershell`, then `%ComSpec%`. `npm run dev` and `npm run smoke` set `QT_FORCE_STDERR_LOGGING=1`, so the app's log reaches the terminal.
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs on pull requests to `main` and `m1/**` and on pushes to `main`:
 
 | Job | Runner | What it runs |
 | --- | --- | --- |
-| Portable checks | Ubuntu 24.04 | `npm ci`, then `check:fast`, including whitespace on the PR's commits |
+| Portable checks | Ubuntu 24.04, macOS 15, Windows Server 2025 | `npm ci`, then `check:fast`, including whitespace on the PR's commits |
 | Native, macOS | macOS 15 (Apple silicon) | Qt 6.8.3, doctor, `npm run build`, native tests, `npm run smoke -- --repeat 2` |
 | Native, Ubuntu | Ubuntu 24.04 | Same, with tests on the offscreen platform, then `npm run smoke -- --repeat 2` under Xvfb |
-| Native, Windows (diagnostic) | Windows Server 2025, MSVC | Same, with SQLite from vcpkg. It reports failures without blocking the PR until M1 section 4 lands. When the build fails, it compiles everything it can and lists the remaining compiler errors by file in the job summary (`scripts/compile-errors.mjs`) |
+| Native, Windows | Windows Server 2025, MSVC | Same, with SQLite from vcpkg and the smoke on the runner's desktop session. When the build fails, it compiles everything it can and lists the remaining compiler errors by file in the job summary (`scripts/compile-errors.mjs`); when a test fails, it reruns it alone and prints its QtTest report |
 
 CI pins Qt 6.8.3, the oldest version Archivist supports. Each job uploads its logs when it fails. No secrets or AI provider keys are used.
 
 ### Required checks
 
-These four job names are what a branch-protection rule would require. Each one fails the PR when any of its steps fails; nothing inside a job is allowed to fail quietly.
+These six job names are what a branch-protection rule would require. Each one fails the PR when any of its steps fails; no job and no step has `continue-on-error`, so nothing can fail quietly.
 
-| Check name | Tests | Smoke | Last recorded (2026-12-17, `m1/integration`) |
+| Check name | Tests | Smoke | Last recorded (2026-12-22, PR 201) |
 | --- | --- | --- | --- |
 | `Portable checks (Ubuntu)` | `check:fast` | none | pass |
-| `Native build and tests (macOS)` | 38 of 38 CTest programs | 2 runs | 38 passed, 0 failed, 0 skipped; smoke 2/2 |
-| `Native build and tests (Ubuntu)` | 38 of 38 | 2 runs under Xvfb | 38 passed, 0 failed, 0 skipped; smoke 2/2 |
-| `Native build and tests (Windows (diagnostic))` | 38 of 38 | 2 runs, reported only (M1 4h.4) | 38 passed, 0 failed, 0 skipped; smoke fails: the window draws no frame on the runner (D3D11 on WARP) |
+| `Portable checks (macOS)` | `check:fast` | none | pass |
+| `Portable checks (Windows)` | `check:fast` | none | pass; Observatory 245 passed, 0 failed, 2 skipped (Clang traces, see below) |
+| `Native build and tests (macOS)` | 54 of 54 CTest programs | 2 runs | 54 passed, 0 failed, 0 skipped; smoke 2/2 |
+| `Native build and tests (Ubuntu)` | 54 of 54 | 2 runs under Xvfb | 54 passed, 0 failed, 0 skipped; smoke 2/2 |
+| `Native build and tests (Windows)` | 54 of 54 | 2 runs | 54 passed, 0 failed, 0 skipped; smoke 2/2 |
 
-`npm run test:native` prints one line per run, `Native tests: P passed, F failed, S skipped (of N registered)`, so a test that stops being registered or starts skipping shows up as a changed total. The Windows job keeps `continue-on-error`, and its smoke step has its own `continue-on-error`, until the smoke passes; then both go, its name loses "(diagnostic)" and it joins the list above as a required check. Until then only the first three are proposed as required.
+`npm run test:native` prints one line per run, `Native tests: P passed, F failed, S skipped (of N registered)`, so a test that stops being registered or starts skipping shows up as a changed total. `check:fast` ends with the list of skipped tests and their reasons.
 
 **Platform exceptions.** These differ on purpose; each is asserted, not skipped:
 
@@ -136,14 +158,45 @@ These four job names are what a branch-protection rule would require. Each one f
 | Terminal shell | `$SHELL`, then `/bin/zsh` or `/bin/bash` | `pwsh`, then `powershell`, then `%ComSpec%`, through ConPTY |
 | Test output | stdout | each test is a console program (`WIN32_EXECUTABLE FALSE`); on failure CI reruns it with `-o file,txt` because QtTest otherwise reports to the debugger |
 | App log during the smoke | stderr | stderr only because the smoke sets `QT_FORCE_STDERR_LOGGING=1` |
+| Cancelling an Observatory test job | `SIGINT` to the job's runner | the runner polls for `jobs/<id>/cancel-requested`, because `process.kill` on Windows ends a process at once. The runner's command line comes from CIM instead of `ps` |
+| Script-test stand-ins | POSIX shell scripts and process groups | 5 script tests skip, each naming why (launcher, doctor and audit stand-ins are shell scripts; process groups are POSIX). The Windows paths they cover run in the native job and the smoke |
+| Clang `-ftime-trace` tests (Observatory) | run when `clang++` can compile the standard library | the runner's LLVM 20 is older than its MSVC headers accept (STL1000), so the 2 tests skip with that reason. They run on a machine with a matching Clang |
 
 Some test cases skip themselves by design: the language-server "missing" case when every server is installed, the Git cases without `git`, the Observatory build case without a development build and Node, and the tool-contract case while re-recording its fixture (`ARCHIVIST_UPDATE_TOOL_CONTRACTS`). A skipped case still lets its program pass, so the totals above count programs; a case-level skip shows only in that program's own output.
 
 **What a failure looks like.** A failing step turns its job red and the PR's check list shows it. For example, the first Windows smoke ([run 50078853819](https://github.com/Indicaza/archivist/actions/runs/50078853819)) failed with `FAIL IDE host answered · no [IDE] Host listening line` and the app's last log lines, which led to the `QT_FORCE_STDERR_LOGGING` fix. A failing CTest program on Windows is rerun by the "Show failing tests (Windows)" step, which prints its QtTest report and exit code.
 
-**Build times.** CI builds from a clean checkout with a cached Qt: about 2.5 minutes for `npm run build` on Ubuntu and Windows and under 2 minutes on macOS (Apple silicon). A warm `npm run build` with nothing changed took 46 s on the Linux container (most of it the IDE bundle check). Warm builds on macOS and Windows: awaiting OS verification.
+**Build times.** CI builds from a clean checkout with a cached Qt: about 2.5 minutes for `npm run build` on Ubuntu and Windows and under 2 minutes on macOS (Apple silicon). A warm `npm run build` with nothing changed took 46 s on the Linux container (most of it the IDE bundle check). A warm Windows build took 18 s on Zach's PC (PR 199). Warm builds on macOS: awaiting OS verification.
 
-**Branch protection (proposal, for the owner).** Require the Portable, macOS and Ubuntu checks on `main` now, using their exact names; add the Windows check once its smoke has passed on a few PRs in a row. Applying the rule is a repository setting and is left to the owner.
+**Branch protection (proposal, for the owner).** `main` has no protection today. Require the six checks above on `main`, using their exact names, and require branches to be up to date before merging. Applying the rule is a repository setting and is left to the owner; the exact settings are in [Branch protection](#branch-protection).
+
+### Branch protection
+
+In GitHub: Settings → Rules → Rulesets → New branch ruleset (or Settings → Branches → Add rule), targeting `main`:
+
+- Require a pull request before merging (approvals can stay at 0 while there are two maintainers).
+- Require status checks to pass, with "Require branches to be up to date" on, and add the six check names from [Required checks](#required-checks) exactly as written.
+- Block force pushes and deletions.
+
+Or with the GitHub CLI, as the owner:
+
+```sh
+gh api -X PUT repos/Indicaza/archivist/branches/main/protection --input - <<'JSON'
+{
+  "required_status_checks": { "strict": true, "contexts": [
+    "Portable checks (Ubuntu)", "Portable checks (macOS)", "Portable checks (Windows)",
+    "Native build and tests (macOS)", "Native build and tests (Ubuntu)", "Native build and tests (Windows)"
+  ] },
+  "enforce_admins": false,
+  "required_pull_request_reviews": null,
+  "restrictions": null,
+  "allow_force_pushes": false,
+  "allow_deletions": false
+}
+JSON
+```
+
+A renamed job is a new check name: update the rule in the same PR that renames it, or every PR will wait for a check that never reports.
 
 ## Recorded runs
 
@@ -153,4 +206,6 @@ Add a row when you verify a platform. Include the doctor output summary.
 | --- | --- | --- | --- | --- | --- |
 | 2026-12-17 | Ubuntu 24.04 x64 (container) | GCC 13.3.0 | Ubuntu 6.4.2: too old, and Pdf, WebChannel, WebEngineQuick missing | 3.45.1, FTS5 | Doctor names the Qt problems. No desktop build |
 | 2026-12-17 | Ubuntu 24.04 x64 (container, root) | GCC 13.3.0 | conda-forge 6.10.2 with WebEngine | 3.54.1, FTS5 | Doctor all ok. 36/36 native tests (offscreen). `npm run smoke -- --repeat 2` passes under Xvfb 1440x900x24 (xcb, Mesa GL) with `QTWEBENGINE_DISABLE_SANDBOX=1`: window ready in ~600 ms, Monaco/worker/xterm served, bash ran a command through the terminal socket |
+| 2026-12-22 | Windows Server 2025 (GitHub runner) | MSVC 2022 | Qt 6.8.3 `win64_msvc2022_64` | vcpkg, FTS5 | `check:fast` passes (all steps; Observatory 245/0/2, script tests with 5 POSIX-only skips). 54/54 native tests, smoke 2/2 on the runner's desktop. Before this: Observatory 214 passed, 27 failed, 5 cancelled |
+| 2026-12-22 | Windows 11 x64 (Zach's PC, desktop) | MSVC 19.44 (VS 2022 Build Tools) | Qt Online archive 6.8.3 `msvc2022_64` (via aqtinstall) | vcpkg 3.55.0, FTS5 | Doctor all ok. 53/53 native tests. `npm run smoke -- --repeat 2` passes on the desktop (window ready in ~2 s, pwsh through ConPTY). `npm run dev` opens the app. `check:fast` script tests still fail on Windows (layer imports, native config, smoke profile paths, typography, verify-vendored-icons): awaiting fixes |
 | 2026-12-17 | macOS (Zach's Mac) | Apple Clang | Homebrew | Homebrew/system | Build and 35/35 native tests pass. Run `npm run doctor` to fill in versions |

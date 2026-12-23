@@ -268,8 +268,9 @@ QVariantMap LiveRecorder::start(int durationSeconds, const QString &label, const
     m_session.reset(m_startNs);
     m_nextWindowId = 1;
     m_lastProbeNs = m_startNs;
-    m_lastReading = ProcessMetrics::read();
-    m_lastReadingNs = LiveEvents::nowNs();
+    // No reading yet: the first sample() below has no interval behind it.
+    m_lastReading = {};
+    m_lastReadingNs = 0;
     m_state = State::Recording;
     LiveEvents::setSink(&m_session);
     attachWindows();
@@ -572,9 +573,12 @@ void LiveRecorder::sample()
     sample.ns = now;
     // CPU over less than half a sample interval is mostly noise: the first
     // sample, taken right as recording starts, came out at 100-200 %.
-    // Measurement version 2 leaves it unknown instead.
+    // Measurement version 2 leaves it unknown instead. The first sample is
+    // always unknown: timing it against a reading taken in start() failed on
+    // Windows, where one reading (a system-wide thread snapshot) can take
+    // longer than half a short test interval.
     const qint64 wallNs = now - m_lastReadingNs;
-    sample.cpuPercent = wallNs * 2 >= static_cast<qint64>(m_sampleTimer.interval()) * 1000000LL
+    sample.cpuPercent = m_lastReadingNs > 0 && wallNs * 2 >= static_cast<qint64>(m_sampleTimer.interval()) * 1000000LL
         ? ProcessMetrics::cpuPercent(m_lastReading, reading, wallNs)
         : std::numeric_limits<double>::quiet_NaN();
     sample.rssBytes = reading.rssBytes;

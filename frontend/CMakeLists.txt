@@ -49,10 +49,22 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Agents/agent_versions.cpp
     src/Core/Domains/Agents/agent_versions.h
     src/Core/Domains/Agents/context_compiler_catalog.h
+    src/Core/Domains/Agents/personality_assets.cpp
+    src/Core/Domains/Agents/personality_assets.h
     src/Core/Domains/Orchestration/agent_tasks.cpp
     src/Core/Domains/Orchestration/agent_tasks.h
+    src/Core/Domains/Orchestration/harness_connections.cpp
+    src/Core/Domains/Orchestration/harness_connections.h
+    src/Core/Domains/Orchestration/harness_profile.cpp
+    src/Core/Domains/Orchestration/harness_runs.cpp
+    src/Core/Domains/Orchestration/harness_profile.h
+    src/Core/Domains/Orchestration/harness_runs.h
+    src/Core/Domains/Orchestration/harness_spec.cpp
+    src/Core/Domains/Orchestration/harness_spec.h
     src/Core/Domains/Orchestration/task_contracts.cpp
     src/Core/Domains/Orchestration/task_contracts.h
+    src/Core/Domains/Orchestration/task_executor.cpp
+    src/Core/Domains/Orchestration/task_executor.h
     src/Core/Domains/Orchestration/task_lifecycle.cpp
     src/Core/Domains/Orchestration/task_lifecycle.h
     src/Core/Domains/Orchestration/task_model.cpp
@@ -164,6 +176,18 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/AI/credential_check.cpp
     src/Core/Domains/Onboarding/onboarding.cpp
     src/Core/Domains/Onboarding/onboarding.h
+    src/Core/Domains/Identity/account_identity.cpp
+    src/Core/Domains/Identity/account_identity.h
+    src/Core/Domains/Identity/auth_backend.cpp
+    src/Core/Domains/Identity/auth_backend.h
+    src/Core/Domains/Identity/auth_client.cpp
+    src/Core/Domains/Identity/auth_client.h
+    src/Core/Domains/Identity/auth_config.cpp
+    src/Core/Domains/Identity/auth_config.h
+    src/Core/Domains/Identity/local_profiles.cpp
+    src/Core/Domains/Identity/local_profiles.h
+    src/Core/Domains/Identity/oidc.cpp
+    src/Core/Domains/Identity/oidc.h
     src/Core/Domains/Capabilities/capability_registry.cpp
     src/Core/Domains/Capabilities/capability_registry.h
     src/Core/Domains/Tutorials/lesson_composer.cpp
@@ -217,6 +241,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Libraries/library_text_chunker.h
     src/Core/Domains/Models/model_catalog_cache.cpp
     src/Core/Domains/Models/model_catalog_cache.h
+    src/Core/Domains/Models/model_prices.cpp
+    src/Core/Domains/Models/model_prices.h
     src/Core/Domains/Models/model_retirements.cpp
     src/Core/Domains/Models/model_retirements.h
     src/Core/Domains/Themes/code_theme.cpp
@@ -269,6 +295,7 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Home/home_items.h
     src/Core/Domains/Documents/document_buffers.cpp
     src/Core/Domains/Documents/document_buffers.h
+    src/Core/Support/callback_route.h
     src/Core/Support/core_values.h
     src/Core/Support/js_compat.h
     src/Core/Support/file_identity.cpp
@@ -355,6 +382,35 @@ if(ARCHIVIST_USE_REPOSITORY_PATHS)
         ARCHIVIST_REPOSITORY_ROOT="${ARCHIVIST_REPOSITORY_ROOT}"
     )
 endif()
+
+# Developer identities and tools (synthetic users, simulated sign-in; see
+# src/Core/Domains/Identity/IDENTITY.md). On in development builds, off in
+# release packages, where none of that code is compiled.
+option(ARCHIVIST_DEV_TOOLS "Build developer identities and simulated sign-in" ${ARCHIVIST_USE_REPOSITORY_PATHS})
+if(ARCHIVIST_DEV_TOOLS)
+    target_sources(archivist-core PRIVATE
+        src/Core/Domains/Identity/simulated_auth.cpp
+        src/Core/Domains/Identity/simulated_auth.h
+    )
+    target_compile_definitions(archivist-core PUBLIC ARCHIVIST_DEV_TOOLS)
+endif()
+
+# Sign-in (Auth0). Public values only: a native app has no client secret, and
+# no Management API credentials ever ship. Release builds use the production
+# tenant; development builds a separate development tenant, which the
+# ARCHIVIST_AUTH0_DOMAIN and ARCHIVIST_AUTH0_CLIENT_ID environment variables
+# can override at run time. Empty values build an app that works locally and
+# says sign-in isn't set up.
+set(ARCHIVIST_AUTH0_DOMAIN "" CACHE STRING "Auth0 tenant domain for release builds")
+set(ARCHIVIST_AUTH0_CLIENT_ID "" CACHE STRING "Auth0 native application client ID for release builds")
+set(ARCHIVIST_AUTH0_DEV_DOMAIN "" CACHE STRING "Auth0 tenant domain for development builds")
+set(ARCHIVIST_AUTH0_DEV_CLIENT_ID "" CACHE STRING "Auth0 native application client ID for development builds")
+set_property(SOURCE src/Core/Domains/Identity/auth_config.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+    ARCHIVIST_AUTH0_DOMAIN="${ARCHIVIST_AUTH0_DOMAIN}"
+    ARCHIVIST_AUTH0_CLIENT_ID="${ARCHIVIST_AUTH0_CLIENT_ID}"
+    ARCHIVIST_AUTH0_DEV_DOMAIN="${ARCHIVIST_AUTH0_DEV_DOMAIN}"
+    ARCHIVIST_AUTH0_DEV_CLIENT_ID="${ARCHIVIST_AUTH0_DEV_CLIENT_ID}"
+)
 
 # CMake 4.1 renamed the SQLite target; older versions only have the old name.
 if(TARGET SQLite3::SQLite3)
@@ -446,6 +502,8 @@ qt_add_executable(archivist-qt
     src/App/Domains/Home/home_store.h
     src/App/Domains/Onboarding/onboarding_store.cpp
     src/App/Domains/Onboarding/onboarding_store.h
+    src/App/Domains/Account/account_store.cpp
+    src/App/Domains/Account/account_store.h
     src/App/Domains/Capabilities/capability_store.cpp
     src/App/Domains/Capabilities/capability_store.h
     src/App/Domains/Tutorials/tutorial_store.cpp
@@ -472,6 +530,8 @@ qt_add_executable(archivist-qt
     src/App/Services/live_recorder.h
     src/App/Services/ui_lab.cpp
     src/App/Services/ui_lab.h
+    src/App/Services/windows_frame.cpp
+    src/App/Services/windows_frame.h
 )
 
 set_source_files_properties(
@@ -512,6 +572,7 @@ qt_add_qml_module(archivist-qt
         qml/App/Tutorials/TutorialLink.qml
         qml/App/Tutorials/TutorialTarget.qml
         qml/App/Settings/AIProviders/AIConnectionPanel.qml
+        qml/App/Settings/Account/AccountPanel.qml
         qml/App/Workbench/WorkbenchShell/WorkbenchShell.qml
         qml/App/Workbench/WorkbenchShell/EdgeSpring.qml
         qml/App/Workbench/WorkbenchShell/ActivityRail/ActivityRail.qml
@@ -629,6 +690,11 @@ qt_add_qml_module(archivist-qt
         qml/App/Icons/THIRD_PARTY_ICONS.md
         ${ARCHIVIST_ICON_ASSETS}
 )
+
+# The dark native title bar and border (DwmSetWindowAttribute).
+if(WIN32)
+    target_link_libraries(archivist-qt PRIVATE dwmapi)
+endif()
 
 if(APPLE)
     target_sources(archivist-qt PRIVATE src/App/Services/ui_lab_mac.mm src/App/Services/ui_lab_mac.h)
@@ -761,6 +827,23 @@ if(ARCHIVIST_BUILD_TESTS)
     endif()
     add_test(NAME core-app-profile-test COMMAND core-app-profile-test)
 
+    qt_add_executable(core-identity-test tests/core_identity_test.cpp)
+    target_link_libraries(core-identity-test PRIVATE archivist-core Qt6::Network Qt6::Test)
+    set_target_properties(core-identity-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-identity-test COMMAND core-identity-test)
+
+    if(ARCHIVIST_DEV_TOOLS)
+        qt_add_executable(account-store-test
+            tests/account_store_test.cpp
+            src/App/Domains/Account/account_store.cpp
+            src/App/Domains/Account/account_store.h
+        )
+        target_include_directories(account-store-test PRIVATE src)
+        target_link_libraries(account-store-test PRIVATE archivist-core Qt6::Test)
+        set_target_properties(account-store-test PROPERTIES MACOSX_BUNDLE FALSE)
+        add_test(NAME account-store-test COMMAND account-store-test)
+    endif()
+
     qt_add_executable(core-database-location-test tests/core_database_location_test.cpp)
     target_link_libraries(core-database-location-test PRIVATE archivist-core Qt6::Test)
     set_target_properties(core-database-location-test PROPERTIES MACOSX_BUNDLE FALSE)
@@ -827,6 +910,21 @@ if(ARCHIVIST_BUILD_TESTS)
     add_test(NAME ui-lab-test COMMAND ui-lab-test)
     set_tests_properties(ui-lab-test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
 
+    # The dark Windows frame: which colours each window's caption takes.
+    qt_add_executable(windows-frame-test
+        tests/windows_frame_test.cpp
+        src/App/Services/windows_frame.cpp
+        src/App/Services/windows_frame.h
+    )
+    target_include_directories(windows-frame-test PRIVATE src)
+    target_link_libraries(windows-frame-test PRIVATE Qt6::Gui Qt6::Quick Qt6::Test)
+    if(WIN32)
+        target_link_libraries(windows-frame-test PRIVATE dwmapi)
+    endif()
+    set_target_properties(windows-frame-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME windows-frame-test COMMAND windows-frame-test)
+    set_tests_properties(windows-frame-test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+
     qt_add_executable(core-database-test tests/core_database_test.cpp)
     target_link_libraries(core-database-test PRIVATE archivist-core Qt6::Test)
     target_compile_definitions(core-database-test PRIVATE
@@ -854,6 +952,38 @@ if(ARCHIVIST_BUILD_TESTS)
     target_link_libraries(core-task-runner-test PRIVATE archivist-core Qt6::Test)
     set_target_properties(core-task-runner-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-task-runner-test COMMAND core-task-runner-test)
+
+    # Developer tool: validate or run a harness file (agents/README.md).
+    qt_add_executable(archivist-harness tools/archivist-harness/main.cpp)
+    target_link_libraries(archivist-harness PRIVATE archivist-core)
+    set_target_properties(archivist-harness PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)
+
+    qt_add_executable(core-agent-harness-test tests/core_agent_harness_test.cpp)
+    target_link_libraries(core-agent-harness-test PRIVATE archivist-core Qt6::Test)
+    # Reads the shipped personalities and harness in agents/.
+    target_compile_definitions(core-agent-harness-test PRIVATE ARCHIVIST_TEST_REPOSITORY_ROOT="${ARCHIVIST_REPOSITORY_ROOT}")
+    set_target_properties(core-agent-harness-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-agent-harness-test COMMAND core-agent-harness-test)
+
+    qt_add_executable(core-agent-security-test tests/core_agent_security_test.cpp)
+    target_link_libraries(core-agent-security-test PRIVATE archivist-core Qt6::Test)
+    target_compile_definitions(core-agent-security-test PRIVATE ARCHIVIST_TEST_REPOSITORY_ROOT="${ARCHIVIST_REPOSITORY_ROOT}")
+    set_target_properties(core-agent-security-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-agent-security-test COMMAND core-agent-security-test)
+
+    qt_add_executable(core-harness-connections-test tests/core_harness_connections_test.cpp)
+    target_link_libraries(core-harness-connections-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-harness-connections-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-harness-connections-test COMMAND core-harness-connections-test)
+
+    # The acceptance procedure end to end against a scripted OpenAI server:
+    # the real tool, the real protocol, no key and no cost.
+    find_program(ARCHIVIST_NODE_EXECUTABLE node)
+    if(ARCHIVIST_NODE_EXECUTABLE)
+        add_test(NAME harness-acceptance-scripted COMMAND ${ARCHIVIST_NODE_EXECUTABLE}
+            ${ARCHIVIST_REPOSITORY_ROOT}/scripts/harness-acceptance.mjs --scripted --binary $<TARGET_FILE:archivist-harness>)
+        set_tests_properties(harness-acceptance-scripted PROPERTIES TIMEOUT 180)
+    endif()
 
     qt_add_executable(core-task-tools-test tests/core_task_tools_test.cpp)
     target_link_libraries(core-task-tools-test PRIVATE archivist-core Qt6::Test)
@@ -1131,8 +1261,11 @@ if(ARCHIVIST_BUILD_TESTS)
             set_target_properties(${archivist_target} PROPERTIES WIN32_EXECUTABLE FALSE)
             # Every test that can reach the core runs in a disposable
             # profile: never the person's Keychain, settings or AI key.
+            # archivist-harness is a tool, not a test: a person runs it with
+            # their own connections (harness_connections.h), and CTest gives
+            # it a profile and a scripted key.
             get_target_property(archivist_target_links ${archivist_target} LINK_LIBRARIES)
-            if("archivist-core" IN_LIST archivist_target_links)
+            if("archivist-core" IN_LIST archivist_target_links AND NOT archivist_target STREQUAL "archivist-harness")
                 target_sources(${archivist_target} PRIVATE tests/support/test_profile_guard.cpp)
             endif()
         endif()

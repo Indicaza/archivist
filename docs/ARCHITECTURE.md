@@ -115,7 +115,9 @@ WebSocket server in the app.
 | Libraries, files, chunks and keyword index | `archivist.db`: `libraries`, `library_files`, `library_chunks`, `library_chunk_search`, `library_scans`, `library_worktrees` | Libraries, Worktrees |
 | Collections | `collections`, `collection_items`, `collection_agents` | Collections |
 | Chats and messages | `chats`, `messages`, `message_search`, `chat_agents`, `chat_file_attachments` | Chats |
-| Agents | `agents` | Agents |
+| Agents | `agents`, `agent_versions` | Agents |
+| Delegated tasks, their tool calls and harness runs | `agent_tasks`, `agent_task_events`, `agent_task_reservations`, `agent_task_dependencies`, `agent_task_tool_calls`, `agent_harness_runs`, `agent_harness_members` | Orchestration (see `frontend/src/Core/Domains/Orchestration/AGENT_FOUNDATION.md`) |
+| Personality and harness files | `agents/` in the repository | edited by people; read by Orchestration |
 | AI runs, tools and edits | `ai_runs`, `ai_run_events`, `ai_tool_executions`, `context_runs`, `ai_edit_proposals`, `ai_edit_operations` | AI |
 | Semantic index | `embedding_vectors`, `embedding_sources`, `embedding_jobs`, `embedding_usage`, `semantic_library_settings` | Retrieval |
 | Living Wiki and Librarians | `knowledge_*` tables | Knowledge |
@@ -160,6 +162,8 @@ Two groups include each other. They are recorded in `knownLoops` in `scripts/tes
 - **AI, Context, Knowledge, Retrieval.** What remains is the shared OpenAI configuration (Retrieval → AI) and the Context Compiler helpers (Context → AI). 10c moved Library keyword search out of AI; see "Boundaries" in [RETRIEVAL.md](../frontend/src/Core/Domains/Retrieval/RETRIEVAL.md) for why the rest stays for now.
 - **Libraries ↔ Worktrees.** A worktree is a Library, and a Library scan skips nested worktrees.
 
+Why both wait, and how to break them when the time comes, is in [Known gaps and technical debt](tech-debt.md).
+
 ## Domain guides
 
 | Domain | Guide |
@@ -167,6 +171,7 @@ Two groups include each other. They are recorded in `knownLoops` in `scripts/tes
 | Docking workspace: anchors, magnets, Gravity Wells, layouts | [Workspace README](../frontend/src/Core/Domains/Workspace/README.md) |
 | Home and the shell around the workspace | [Shell](../frontend/src/Core/Domains/Shell/README.md), [Home](../frontend/src/Core/Domains/Home/README.md) |
 | Help, lessons and the tutorial overlay | [Tutorials](../frontend/src/Core/Domains/Tutorials/README.md) |
+| Sign-in, accounts and local profiles | [Identity](../frontend/src/Core/Domains/Identity/IDENTITY.md) |
 | What the model sees on each turn | [Context Assembly](../frontend/src/Core/Domains/Context/CONTEXT_ASSEMBLY.md) |
 | AI tools, edit proposals and transactions | [AI tools](../frontend/src/Core/Domains/AI/AI_TOOLS.md) |
 | Keyword and semantic search | [Retrieval](../frontend/src/Core/Domains/Retrieval/RETRIEVAL.md) |

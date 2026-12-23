@@ -185,6 +185,11 @@ const QStringList referenceKinds{
     QStringLiteral("task"),
     QStringLiteral("decision"),
     QStringLiteral("note"),
+    // A call the executor ran for this task (task_executor.h); ref is its
+    // record id or call id. The runtime, not the model, decides whether it
+    // matches. Text a read retrieved is cited as {kind: "artifact", ref:
+    // "artifact:<record id>"}.
+    QStringLiteral("tool_call"),
 };
 
 std::optional<QVariant> reference(Reader &reader, const QVariant &value, const QString &path)
@@ -208,11 +213,22 @@ std::optional<QVariant> reference(Reader &reader, const QVariant &value, const Q
         return std::nullopt;
     }
 
-    return QVariantMap{
+    // Optional: the exact text a claim rests on, which the runtime can look
+    // for in the source it cites (task_executor.h provenance()).
+    const auto excerpt = reader.text(input.value(QStringLiteral("excerpt")), path + QStringLiteral(".excerpt"), 2000, false);
+    if (!excerpt) {
+        return std::nullopt;
+    }
+
+    QVariantMap reference{
         {QStringLiteral("kind"), *kind},
         {QStringLiteral("ref"), *ref},
         {QStringLiteral("summary"), *summary},
     };
+    if (!excerpt->isEmpty()) {
+        reference.insert(QStringLiteral("excerpt"), *excerpt);
+    }
+    return reference;
 }
 
 QVariantMap withHeader(QVariantMap body, const QString &contract, int version)

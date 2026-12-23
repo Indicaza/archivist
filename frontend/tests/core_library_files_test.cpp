@@ -172,8 +172,11 @@ private slots:
         QCOMPARE(scan.value(QStringLiteral("status")).toString(), QStringLiteral("complete"));
         QCOMPARE(scan.value(QStringLiteral("catalogedFileCount")).toInt(), 7);
         QCOMPARE(scan.value(QStringLiteral("discoveredFileCount")).toInt(), 7);
-        // link.md, .DS_Store, setup.exe, node_modules, build, Tool.app
-        QCOMPARE(scan.value(QStringLiteral("ignoredEntryCount")).toInt(), 6);
+        // link.md, .DS_Store, setup.exe, node_modules, build, Tool.app.
+        // Windows without Developer Mode or elevation makes no link.md (see
+        // init), so there is one fewer entry to ignore.
+        const bool linkExists = QFileInfo(QDir(m_root).filePath(QStringLiteral("link.md"))).isSymLink();
+        QCOMPARE(scan.value(QStringLiteral("ignoredEntryCount")).toInt(), linkExists ? 6 : 5);
 
         const QVariantMap readme = fileNamed(files, QStringLiteral("README.md"));
         QCOMPARE(readme.value(QStringLiteral("extension")).toString(), QStringLiteral(".md"));

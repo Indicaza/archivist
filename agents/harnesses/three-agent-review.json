@@ -1,0 +1,54 @@
+{
+  "contract": "archivist.harness",
+  "version": 1,
+  "id": "three-agent-review",
+  "revision": 3,
+  "title": "Research with review",
+  "description": "A coordinator delegates a lookup to a worker, a reviewer re-reads the worker's sources to check its claims, and the coordinator answers from the reviewed result.",
+  "coordinator": "lead",
+  "objective": {
+    "title": "Answer a question from the workspace",
+    "objective": "Find the planned launch date in the workspace notes and report it with its source.",
+    "acceptanceCriteria": [
+      "The answer quotes the launch date and names the file it came from"
+    ]
+  },
+  "libraries": {
+    "workspace": { "description": "The Library the question is about" }
+  },
+  "limits": { "budgetMicros": 500000, "maxTasks": 8 },
+  "members": [
+    {
+      "id": "lead",
+      "name": "Lead",
+      "personality": { "id": "coordinator", "version": 2 },
+      "engine": { "provider": "openai", "model": "gpt-6.1-terra", "maxOutputTokens": 8000 },
+      "permissions": ["tasks.delegate", "library.read", "models.paid"],
+      "budgetMicros": 500000,
+      "memory": { "libraries": ["workspace"] }
+    },
+    {
+      "id": "worker",
+      "name": "Worker",
+      "personality": { "id": "worker", "version": 2 },
+      "engine": { "provider": "openai", "model": "gpt-6.1-terra", "maxOutputTokens": 8000 },
+      "permissions": ["library.read", "models.paid"],
+      "budgetMicros": 300000,
+      "memory": { "libraries": ["workspace"] },
+      "maxAttempts": 2
+    },
+    {
+      "id": "reviewer",
+      "name": "Reviewer",
+      "personality": { "id": "reviewer", "version": 2 },
+      "engine": { "provider": "openai", "model": "gpt-6.1-terra", "maxOutputTokens": 8000 },
+      "permissions": ["library.read", "models.paid"],
+      "budgetMicros": 100000,
+      "memory": { "libraries": ["workspace"] }
+    }
+  ],
+  "connections": [
+    { "from": "lead", "to": "worker", "kind": "delegates", "capabilities": ["read_file", "search_library", "list_directory"] },
+    { "from": "reviewer", "to": "worker", "kind": "reviews", "maxRounds": 2 }
+  ]
+}

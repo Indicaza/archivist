@@ -56,6 +56,19 @@ describe("typography check", () => {
     assert.equal(result.status, 0, result.stdout + result.stderr);
   });
 
+  // Node resolves a script's own path, so a "run as a program" check that
+  // compares it with argv[1] silently did nothing through a symlink (every
+  // macOS temp folder is one). The check now compares real paths.
+  test("runs when started through a symlinked folder", () => {
+    const root = makeFixture("frontend/qml/App/Legacy.qml|9|1\n");
+    const link = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "archivist-typography-link-")), "checkout");
+    temporaryRoots.push(path.dirname(link));
+    fs.symlinkSync(root, link, process.platform === "win32" ? "junction" : "dir");
+    const result = spawnSync(process.execPath, [path.join(link, "scripts/typography-audit.mjs"), "--check"], { cwd: link, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(result.stdout, /typeSize/, "the audit ran and printed its report");
+  });
+
   test("passes when legacy calls stay within the baseline", () => {
     const root = makeFixture("frontend/qml/App/Legacy.qml|9|1\n");
     const result = check(root);

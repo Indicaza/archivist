@@ -8,13 +8,16 @@
 //
 // First match wins:
 //   1. ARCHIVIST_DB_PATH                         source "environment"
-//   2. <ARCHIVIST_PROFILE_DIR>/archivist.db       source "profile"
-//   3. <checkout>/backend/data/archivist.db, only in a development build
+//   2. <local profile>/archivist.db, when a profile other than the default
+//      one was chosen (AppProfile::selectLocalProfile)
+//                                                 source "local-profile"
+//   3. <ARCHIVIST_PROFILE_DIR>/archivist.db       source "profile"
+//   4. <checkout>/backend/data/archivist.db, only in a development build
 //      (ARCHIVIST_USE_REPOSITORY_PATHS) and only when the file already
 //      exists                                     source "repository"
-//   4. <AppDataLocation>/archivist.db             source "app-data"
+//   5. <AppDataLocation>/archivist.db             source "app-data"
 //
-// A test profile never falls through to 3 or 4. The rule never moves,
+// A local or test profile never falls through to 4 or 5. The rule never moves,
 // copies or deletes a database, and never copies secrets; when another
 // Archivist database sits where the rule didn't look first, `notice` says
 // so instead of switching silently.
@@ -39,6 +42,7 @@ struct DatabaseLocation
 struct DatabaseLocationInputs
 {
     QString explicitPath;      // ARCHIVIST_DB_PATH
+    QString localProfileDirectory; // AppProfile::localProfileDirectory()
     QString profileDirectory;  // ARCHIVIST_PROFILE_DIR, cleaned
     QString repositoryRoot;    // empty outside a development build
     QString appDataDirectory;  // QStandardPaths::AppDataLocation

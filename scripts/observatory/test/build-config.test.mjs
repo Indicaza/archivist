@@ -5,12 +5,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { archivistBuildPhases } from "../build-phases.mjs";
+import { bashCommand } from "../../bash-command.mjs";
 import { tempDir } from "./helpers.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CHECK = path.resolve(HERE, "../../qt-build-cache-valid");
 const has = (command) => spawnSync(command, ["--version"], { stdio: "ignore" }).status === 0;
-const check = (source, build) => spawnSync("bash", [CHECK, source, build], { encoding: "utf8" }).status;
+const check = (source, build) => spawnSync(bashCommand(), [CHECK, source, build], { encoding: "utf8" }).status;
 const cache = (source, generator = "Ninja", type = "Debug") => [
   `CMAKE_HOME_DIRECTORY:INTERNAL=${source}`,
   `CMAKE_GENERATOR:INTERNAL=${generator}`,

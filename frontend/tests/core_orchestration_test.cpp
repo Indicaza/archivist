@@ -4,6 +4,7 @@
 #include "Core/Domains/Agents/agent_versions.h"
 #include "Core/Domains/Orchestration/agent_playground.h"
 #include "Core/Domains/Orchestration/agent_tasks.h"
+#include "Core/Domains/Orchestration/task_executor.h"
 #include "Core/Domains/Orchestration/task_contracts.h"
 #include "Core/Domains/Orchestration/task_lifecycle.h"
 #include "Core/Support/core_values.h"
@@ -465,6 +466,8 @@ private slots:
         QCOMPARE(task.value(QStringLiteral("maxAttempts")).toInt(), 1);
         // The Agent holds propose-edits and arrange; a trial keeps only reading.
         QCOMPARE(task.value(QStringLiteral("permissions")).toStringList(), QStringList{AgentPolicy::libraryRead});
+        // No Library in scope and no delegation: a trial is offered no tools.
+        QVERIFY(TaskExecutor::toolsFor(m_database, AgentTasks::requireTask(m_database, id(task))).isEmpty());
 
         const QVariantMap view = AgentPlayground::trial(m_database, id(task));
         QCOMPARE(view.value(QStringLiteral("agentId")).toString(), id(writer));

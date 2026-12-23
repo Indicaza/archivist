@@ -17,8 +17,10 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRandomGenerator>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QTimer>
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -273,7 +275,28 @@ OpenAIConfig configFor(const QString &provider, const QString &databasePath)
 
 bool isKnownProvider(const QString &provider)
 {
-    return provider == openAIProvider || provider == localProvider;
+    return knownProviders().contains(provider);
+}
+
+QStringList knownProviders()
+{
+    return {openAIProvider, localProvider};
+}
+
+bool isPaid(const QString &provider)
+{
+    return provider != localProvider;
+}
+
+bool usesChatCompletions(const QString &provider)
+{
+    return provider == localProvider;
+}
+
+bool isReasoningModel(const QString &provider, const QString &model)
+{
+    static const QRegularExpression reasoning(QStringLiteral("^(gpt-5|gpt-6|o1|o3|o4)([.-]|$)"));
+    return provider == openAIProvider && reasoning.match(model).hasMatch() && !model.contains(QStringLiteral("-chat"));
 }
 
 QString displayName(const QString &provider)
@@ -397,6 +420,41 @@ void OpenAIResponseStream::abort()
     }
 }
 
+namespace
+{
+// A request body that can be sent once. When a connection drops before the
+// answer starts, Qt (6.8 at least) resends the request by itself, up to two
+// more times and without a word. It has to rewind the body to do that, so
+// this one doesn't rewind. A plain QIODevice, because Qt takes the bytes
+// straight out of a QBuffer.
+class SingleUseBody final : public QIODevice
+{
+public:
+    explicit SingleUseBody(QByteArray bytes)
+        : m_bytes(std::move(bytes))
+    {
+        open(QIODevice::ReadOnly | QIODevice::Unbuffered);
+    }
+    qint64 size() const override { return m_bytes.size(); }
+    bool reset() override { return !m_started && QIODevice::reset(); }
+    bool seek(qint64 position) override { return !m_started && QIODevice::seek(position); }
+
+protected:
+    qint64 readData(char *data, qint64 maximum) override
+    {
+        m_started = true;
+        const qint64 count = std::min(maximum, m_bytes.size() - pos());
+        std::copy_n(m_bytes.constData() + pos(), count, data);
+        return count;
+    }
+    qint64 writeData(const char *, qint64) override { return -1; }
+
+private:
+    QByteArray m_bytes;
+    bool m_started = false;
+};
+}
+
 void OpenAIResponseStream::send()
 {
     m_buffer.clear();
@@ -420,7 +478,13 @@ void OpenAIResponseStream::send()
             {QStringLiteral("bytesSent"), payload.size()},
         }, m_traceParent);
     }
-    m_reply = m_network->post(request, payload);
+    if (m_config.resendUnanswered) {
+        m_reply = m_network->post(request, payload);
+    } else {
+        auto *body = new SingleUseBody(payload);
+        m_reply = m_network->post(request, body);
+        body->setParent(m_reply);
+    }
     connect(m_reply, &QNetworkReply::readyRead, this, &OpenAIResponseStream::handleData);
     connect(m_reply, &QNetworkReply::finished, this, &OpenAIResponseStream::handleFinished);
 }
@@ -578,6 +642,7 @@ void OpenAIResponseStream::handleBlock(const QByteArray &block)
     }
 
     const QJsonObject item = event.value(QStringLiteral("item")).toObject();
+    emit outputItem(item);
 
     if (item.value(QStringLiteral("type")).toString() != QStringLiteral("function_call")
         || item.value(QStringLiteral("call_id")).toString().isEmpty() || item.value(QStringLiteral("name")).toString().isEmpty()) {
@@ -609,8 +674,15 @@ void OpenAIResponseStream::handleFinished()
     }
 
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    if (m_tracing) {
-        m_stats.status = status;
+    m_stats.status = status;
+    switch (reply->error()) {
+    case QNetworkReply::ConnectionRefusedError:
+    case QNetworkReply::HostNotFoundError:
+    case QNetworkReply::SslHandshakeFailedError:
+        m_stats.reachedProvider = false;
+        break;
+    default:
+        m_stats.reachedProvider = true;
     }
     // A transfer timeout aborts the reply with OperationCanceledError; our
     // own abort() disconnects first, so it never gets here.
@@ -631,6 +703,15 @@ void OpenAIResponseStream::handleFinished()
             return QStringLiteral("network-error");
         }
     };
+
+    if (status == 0 && m_stats.reachedProvider && !m_config.resendUnanswered) {
+        m_done = true;
+        if (m_tracing) {
+            endAttempt(0, {{QStringLiteral("status"), 0}, {QStringLiteral("error"), networkError()}, {QStringLiteral("retry"), false}});
+        }
+        emit failed(networkFailureMessage(reply));
+        return;
+    }
 
     if (status == 0) {
         const int waitMs = retryDelayMs(nullptr, m_attempt);

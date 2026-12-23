@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { isolatedCompile, readableHeader, selectCompileJobs, splitShellCommand } from "../cpp-profile-core.mjs";
 import { summarizeTrace, traceFileFor } from "../time-trace.mjs";
+import { clangUnavailable } from "./helpers.mjs";
 
 const has = (command) => spawnSync(command, ["--version"], { stdio: "ignore" }).status === 0;
 
@@ -50,7 +51,7 @@ test("profile compiler output and depfile never target the actual Ninja outputs"
 });
 
 test("Ninja compdb can compile one Clang trace to isolation without rewriting its native object", {
-  skip: !(has("cmake") && has("ninja") && has("clang++")) && "requires CMake, Ninja and Clang",
+  skip: (!(has("cmake") && has("ninja")) && "requires CMake and Ninja") || clangUnavailable(),
 }, async () => {
   const temp = await mkdtemp(path.join(os.tmpdir(), "archivist-cpp-profile-test-"));
   try {
