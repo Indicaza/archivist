@@ -122,8 +122,22 @@ function testDetails(config, names) {
 // as an argument). Returns null when a test names none, so the caller
 // builds everything instead of guessing.
 export function targetsForTests(tests, buildDirectory) {
+  // Real paths: Windows temp folders can be 8.3 short names (RUNNER~1)
+  // while CMake writes the long form.
+  const real = (file) => {
+    try {
+      return fs.realpathSync.native(file);
+    } catch {
+      try {
+        return path.join(fs.realpathSync.native(path.dirname(file)), path.basename(file));
+      } catch {
+        return path.resolve(file);
+      }
+    }
+  };
+  const base = real(buildDirectory);
   const inside = (file) => {
-    const relative = path.relative(buildDirectory, file);
+    const relative = path.relative(base, real(file));
     return relative && !relative.startsWith("..") && !path.isAbsolute(relative);
   };
   const targets = new Set();
