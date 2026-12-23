@@ -5,18 +5,25 @@
 //   archivist-harness run <harness.json> --library <folder> [--personalities <dir>]
 //                         [--profile <empty folder>] [--timeout <seconds>]
 //
-// run makes a throwaway profile (or uses --profile, which must be a folder
-// you don't mind changing: never a real Archivist profile), adds <folder>
-// as the Library every memory scope is bound to, and runs the harness with
-// the task runner against the local model server (ARCHIVIST_LOCAL_AI_URL,
-// default Ollama). Paid providers are refused here. It prints the run report
-// as JSON and exits 0 when the root task completed.
+// run makes a throwaway profile (or uses --profile: an empty folder, which
+// it marks, or one it marked before; a real Archivist profile is refused,
+// see harness_profile.h), adds <folder> as the Library every memory scope
+// is bound to, and runs the harness with the task runner against the local
+// model server (ARCHIVIST_LOCAL_AI_URL, default Ollama).
+//
+// Isolation: the runner claims, reviews and recovers only this run's tasks,
+// so other work in a reused profile is never touched; it may send requests
+// to the local provider only (paid engines are refused before launch and
+// again before every turn); OPENAI_API_KEY and OPENAI_BASE_URL are removed
+// from the environment first. It prints the run report as JSON and exits 0
+// when the root task completed. --report <file> also writes it there.
 #include "Core/Database/core_database.h"
 #include "Core/Domains/Agents/personality_assets.h"
 #include "Core/Domains/Libraries/library_files.h"
 #include "Core/Domains/Libraries/library_repository.h"
 #include "Core/Domains/Models/model_catalog_cache.h"
 #include "Core/Domains/Orchestration/agent_tasks.h"
+#include "Core/Domains/Orchestration/harness_profile.h"
 #include "Core/Domains/Orchestration/harness_runs.h"
 #include "Core/Domains/Orchestration/harness_spec.h"
 #include "Core/Domains/Orchestration/task_lifecycle.h"
@@ -114,6 +121,7 @@ int main(int argc, char **argv)
     parser.addOption({QStringLiteral("library"), QStringLiteral("Folder bound to every memory scope (run)"), QStringLiteral("folder")});
     parser.addOption({QStringLiteral("profile"), QStringLiteral("A disposable profile folder (run; default: a temporary one)"), QStringLiteral("dir")});
     parser.addOption({QStringLiteral("timeout"), QStringLiteral("Seconds before giving up (run; default 600)"), QStringLiteral("seconds"), QStringLiteral("600")});
+    parser.addOption({QStringLiteral("report"), QStringLiteral("Also write the run report JSON to this file (run)"), QStringLiteral("file")});
     parser.process(app);
 
     const QStringList positional = parser.positionalArguments();
@@ -152,8 +160,16 @@ int main(int argc, char **argv)
         return 2;
     }
     QTemporaryDir temporary;
-    const QString profile = parser.isSet(QStringLiteral("profile")) ? parser.value(QStringLiteral("profile")) : temporary.path();
-    QDir().mkpath(profile);
+    QString profileError;
+    const auto prepared = HarnessProfile::prepare(parser.isSet(QStringLiteral("profile")) ? parser.value(QStringLiteral("profile")) : temporary.path(), &profileError);
+    if (!prepared) {
+        err() << profileError << "\n";
+        return 2;
+    }
+    const QString profile = *prepared;
+    for (const QString &name : HarnessProfile::scrubAmbientCredentials()) {
+        err() << "Ignoring " << name << " from the environment: harness runs use local models only.\n";
+    }
     const QString databasePath = QDir(profile).filePath(QStringLiteral("archivist.db"));
     const QString cachePath = ModelCatalogCache::cachePathForDatabase(databasePath);
 
@@ -201,6 +217,8 @@ int main(int argc, char **argv)
     QNetworkAccessManager network;
     TaskRunner::Policy policy;
     policy.pollMs = 200;
+    policy.harnessRunId = runId;
+    policy.allowedProviders = {QStringLiteral("local")};
     TaskRunner runner(
         database,
         [&network, databasePath]() { return std::make_unique<ProviderTaskModel>(&network, databasePath); },
@@ -224,11 +242,21 @@ int main(int argc, char **argv)
         err() << "Timed out; checkpointing.\n";
         app.quit();
     });
+    runner.recover();
     runner.start();
     app.exec();
     runner.shutdown(TaskRunner::Shutdown::Checkpoint);
 
-    out() << QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(HarnessRuns::report(database, runId))).toJson(QJsonDocument::Indented));
+    const QByteArray report = QJsonDocument(QJsonObject::fromVariantMap(HarnessRuns::report(database, runId))).toJson(QJsonDocument::Indented);
+    out() << QString::fromUtf8(report);
+    if (parser.isSet(QStringLiteral("report"))) {
+        QFile file(parser.value(QStringLiteral("report")));
+        if (file.open(QIODevice::WriteOnly)) {
+            file.write(report);
+        } else {
+            err() << "Can't write the report to " << parser.value(QStringLiteral("report")) << "\n";
+        }
+    }
     const bool completed = AgentTasks::requireTask(database, rootId).value(QStringLiteral("status")).toString() == TaskLifecycle::completed;
     database.close();
     return completed ? 0 : 1;

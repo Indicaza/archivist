@@ -10,12 +10,15 @@
 #include "Core/core_error.h"
 #include "support/fake_openai.h"
 
+#include <QElapsedTimer>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkAccessManager>
 #include <QTemporaryDir>
 #include <QtTest>
+
+#include <atomic>
 
 using namespace CoreValues;
 
@@ -496,6 +499,68 @@ private slots:
         service.stop();
         qunsetenv("ARCHIVIST_LOCAL_AI_URL");
         QVERIFY(!service.ready());
+    }
+
+    // Quitting the app is a deliberate stop, not a crash: the task in
+    // flight is checkpointed and the next start continues the same attempt.
+    void quittingTheAppCheckpointsRunningWork()
+    {
+        const QString id = task(agent(QStringLiteral("local"), QStringLiteral("local-test")));
+
+        // A model that never answers, on the service's own thread.
+        struct Held
+        {
+            std::atomic<int> sent{0};
+            std::atomic<int> aborted{0};
+        };
+        auto held = std::make_shared<Held>();
+        class HeldModel final : public TaskModel
+        {
+        public:
+            explicit HeldModel(std::shared_ptr<Held> held)
+                : m_held(std::move(held))
+            {
+            }
+            void send(const QString &, const QJsonObject &, Callback done) override
+            {
+                m_done = std::move(done);
+                ++m_held->sent;
+            }
+            void abort() override { ++m_held->aborted; }
+
+        private:
+            std::shared_ptr<Held> m_held;
+            Callback m_done;
+        };
+
+        TaskService service;
+        service.setModelFactory([held]() { return std::make_unique<HeldModel>(held); });
+        QVERIFY(service.start(m_database.path()));
+        QTRY_COMPARE_WITH_TIMEOUT(held->sent.load(), 1, 5000);
+        QCOMPARE(status(id), TaskLifecycle::running);
+
+        QElapsedTimer timer;
+        timer.start();
+        service.stop(TaskRunner::Shutdown::Graceful, 200); // what the app's aboutToQuit calls
+        QVERIFY(timer.elapsed() < 5000);
+        QCOMPARE(held->aborted.load(), 1);
+        QCOMPARE(status(id), TaskLifecycle::queued);
+        QCOMPARE(load(id).value(QStringLiteral("statusReason")).toString(), QStringLiteral("shutdown"));
+        QVERIFY(load(id).value(QStringLiteral("checkpoint")).toMap().value(QStringLiteral("continuation")).toBool());
+
+        // The next start continues it: no recovery, no attempt spent.
+        TaskService next;
+        next.setModelFactory([held]() { return std::make_unique<HeldModel>(held); });
+        QVERIFY(next.start(m_database.path()));
+        QTRY_COMPARE_WITH_TIMEOUT(held->sent.load(), 2, 5000);
+        QCOMPARE(load(id).value(QStringLiteral("attempt")).toInt(), 1);
+        QCOMPARE(load(id).value(QStringLiteral("statusReason")).toString(), QStringLiteral("continuing"));
+        next.stop(TaskRunner::Shutdown::Checkpoint);
+        bool recovered = false;
+        for (const QVariant &event : AgentTasks::events(m_database, id)) {
+            recovered = recovered || event.toMap().value(QStringLiteral("eventType")).toString() == QStringLiteral("task.recovered");
+        }
+        QVERIFY(!recovered);
     }
 
     void aRestartRecoversWhatWasRunning()

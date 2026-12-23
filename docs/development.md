@@ -43,6 +43,7 @@ One command per task. The aliases in the last column still work for older notes 
 | Checks before a PR | `npm run check:fast`, then `npm run check:pre-pr` | |
 | Native tests | `npm run test:native` (add `-- -R <regex>` for some) | `test:library-index` runs the Library index tests |
 | Validate or run an Agent harness file ([agents/README.md](../agents/README.md)) | `npm run harness -- validate <file>` or `npm run harness -- run <file> --library <folder>` | |
+| Check the example harness against a real local model (random fixture, pass/fail per run) | `npm run harness:acceptance -- --runs 3 --model llama3.2` | needs Ollama or `ARCHIVIST_LOCAL_AI_URL` |
 | Desktop smoke check | `npm run smoke` | |
 | Check installed language tools | `npm run lsp:doctor` | |
 | Install optional language tools | `npm run lsp:install` | |

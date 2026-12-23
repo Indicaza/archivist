@@ -83,6 +83,72 @@ std::optional<Grant> grantFor(CoreDatabase &database, const QVariantMap &task, c
     return Grant{AgentPolicy::libraryRead, tool};
 }
 
+// Reads whose output is one piece of Library text: they produce an artifact.
+bool isArtifactTool(const QString &name)
+{
+    return name == QStringLiteral("read_file") || name == QStringLiteral("read_file_range");
+}
+
+QString normalized(const QString &text)
+{
+    return text.simplified();
+}
+
+QVariantMap artifactOf(const QString &recordId, const QVariantMap &task, const QVariant &input, const QVariantMap &output)
+{
+    const QVariantMap file = output.value(QStringLiteral("file")).toMap();
+    QVariantMap artifact{
+        {QStringLiteral("id"), TaskExecutor::artifactPrefix + recordId},
+        {QStringLiteral("kind"), QStringLiteral("library_text")},
+        {QStringLiteral("taskId"), task.value(QStringLiteral("id"))},
+        {QStringLiteral("libraryId"), task.value(QStringLiteral("libraryId"))},
+        {QStringLiteral("fileId"), file.value(QStringLiteral("id"))},
+        {QStringLiteral("relativePath"), file.value(QStringLiteral("relativePath"))},
+        {QStringLiteral("contentSha256"), JsonValues::sha256Hex(output.value(QStringLiteral("content")).toString().toUtf8())},
+        {QStringLiteral("truncated"), output.value(QStringLiteral("truncated")).toBool()},
+    };
+    const QVariantMap arguments = input.toMap();
+    if (arguments.contains(QStringLiteral("startLine"))) {
+        artifact.insert(QStringLiteral("startLine"), output.value(QStringLiteral("startLine"), arguments.value(QStringLiteral("startLine"))));
+        artifact.insert(QStringLiteral("endLine"), output.value(QStringLiteral("endLine"), arguments.value(QStringLiteral("endLine"))));
+    }
+    return artifact;
+}
+
+// Runs a recorded read again, now, against the Library on disk (the
+// filesystem is authoritative). The text is compared and dropped.
+struct Reread
+{
+    QString state; // unchanged | modified | unavailable
+    QString content;
+};
+
+Reread reread(CoreDatabase &database, const QVariantMap &record, const QVariantMap &artifact)
+{
+    const AITools::Definition *tool = AITools::findTool(record.value(QStringLiteral("toolId")).toString());
+    const QString libraryId = artifact.value(QStringLiteral("libraryId")).toString();
+    if (!tool || libraryId.isEmpty()) {
+        return {QStringLiteral("unavailable"), {}};
+    }
+    try {
+        AITools::Context context;
+        context.database = &database;
+        context.libraryId = libraryId;
+        context.executionId = newId();
+        context.cancelled = [] { return false; };
+        const QVariantMap output = tool->run(tool->parse(record.value(QStringLiteral("input"))), context);
+        const QString content = output.value(QStringLiteral("content")).toString();
+        const bool same = JsonValues::sha256Hex(content.toUtf8()) == artifact.value(QStringLiteral("contentSha256")).toString();
+        return {same ? QStringLiteral("unchanged") : QStringLiteral("modified"), content};
+    } catch (const AITools::Input::InvalidInput &) {
+        return {QStringLiteral("unavailable"), {}};
+    } catch (const AITools::ToolError &) {
+        return {QStringLiteral("unavailable"), {}};
+    } catch (const std::exception &) {
+        return {QStringLiteral("unavailable"), {}};
+    }
+}
+
 QVariant arguments(const QString &text)
 {
     bool ok = false;
@@ -297,20 +363,36 @@ QVariantMap execute(CoreDatabase &database, const QVariantMap &task, int round, 
 
     const QByteArray serialized = JsonValues::toJson(output);
     const QString sha = JsonValues::sha256Hex(serialized);
+    // A read that retrieved text becomes an artifact: a scoped id, where
+    // the text came from and the hash of exactly what the model was shown.
+    // Never the text itself.
+    QVariantMap artifact;
+    if (grant->definition && isArtifactTool(name)) {
+        artifact = artifactOf(recordId, task, input, output);
+        summary.insert(QStringLiteral("artifact"), artifact);
+    }
     finishRecord(database, recordId, QStringLiteral("completed"), summary, sha, {}, {}, durationMs);
     QVariantMap payload = identity;
+    if (!artifact.isEmpty()) {
+        payload.insert(QStringLiteral("artifactId"), artifact.value(QStringLiteral("id")));
+        payload.insert(QStringLiteral("contentSha256"), artifact.value(QStringLiteral("contentSha256")));
+    }
     payload.insert(QStringLiteral("outputSha256"), sha);
     payload.insert(QStringLiteral("outputBytes"), serialized.size());
     payload.insert(QStringLiteral("durationMs"), durationMs);
     AgentTasks::recordEvent(database, taskId, QStringLiteral("tool.completed"), payload);
     span.done(1, {{QStringLiteral("resultBytes"), serialized.size()}});
 
-    return {
+    QVariantMap response{
         {QStringLiteral("ok"), true},
         {QStringLiteral("tool"), name},
         {QStringLiteral("recordId"), recordId},
         {QStringLiteral("result"), output},
     };
+    if (!artifact.isEmpty()) {
+        response.insert(QStringLiteral("artifactId"), artifact.value(QStringLiteral("id")));
+    }
+    return response;
 }
 
 QVariantList records(CoreDatabase &database, const QString &taskId)
@@ -326,64 +408,101 @@ QVariantList records(CoreDatabase &database, const QString &taskId)
     return list;
 }
 
+QVariantList recordsInScope(CoreDatabase &database, const QString &taskId)
+{
+    QVariantList list;
+    for (const QVariantMap &row :
+         database
+             .prepare(QStringLiteral(
+                 "WITH RECURSIVE below(id) AS (SELECT ? UNION ALL "
+                 "SELECT t.id FROM agent_tasks t JOIN below b ON t.parent_task_id = b.id) "
+                 "SELECT * FROM agent_task_tool_calls WHERE task_id IN (SELECT id FROM below) AND status = 'completed' "
+                 "ORDER BY started_at ASC, rowid ASC"
+             ))
+             .bind(1, taskId)
+             .all()) {
+        QVariantMap record = mapRecord(row);
+        record.insert(QStringLiteral("taskId"), row.value(QStringLiteral("task_id")));
+        list.append(record);
+    }
+    return list;
+}
+
 QVariantMap provenance(CoreDatabase &database, const QString &taskId)
 {
     const QVariantMap task = AgentTasks::requireTask(database, taskId);
     QVariantMap result = task.value(QStringLiteral("result")).toMap();
     const QVariantList all = records(database, taskId);
+    const QVariantList scope = recordsInScope(database, taskId);
 
-    QVariantList completed;
-    for (const QVariant &item : all) {
-        if (item.toMap().value(QStringLiteral("status")).toString() == QStringLiteral("completed")) {
-            completed.append(item);
-        }
-    }
-
-    const auto match = [&](const QVariantMap &artifact) -> std::optional<QVariantMap> {
-        const QString kind = artifact.value(QStringLiteral("kind")).toString();
-        const QString ref = artifact.value(QStringLiteral("ref")).toString().trimmed();
-        for (const QVariant &item : completed) {
+    // A claim matches only an exact, scoped id: an artifact id or record id
+    // from this task or work it delegated, or a call id of this task's own.
+    // Paths, names and look-alike strings never match.
+    const auto match = [&](const QVariantMap &claim) -> std::optional<QVariantMap> {
+        const QString ref = claim.value(QStringLiteral("ref")).toString().trimmed();
+        for (const QVariant &item : scope) {
             const QVariantMap record = item.toMap();
-            if (kind == QStringLiteral("tool_call")
-                && (ref == record.value(QStringLiteral("callId")).toString() || ref == record.value(QStringLiteral("id")).toString())) {
-                return record;
-            }
-            const QString path = record.value(QStringLiteral("outputSummary")).toMap().value(QStringLiteral("relativePath")).toString();
-            if (!path.isEmpty() && record.value(QStringLiteral("toolId")).toString().startsWith(QStringLiteral("read_file"))
-                && (ref == path || ref.endsWith(QLatin1Char('/') + path))) {
+            const QString artifactId = record.value(QStringLiteral("outputSummary")).toMap().value(QStringLiteral("artifact")).toMap().value(QStringLiteral("id")).toString();
+            const bool own = record.value(QStringLiteral("taskId")).toString() == taskId;
+            if ((!artifactId.isEmpty() && ref == artifactId) || ref == record.value(QStringLiteral("id")).toString()
+                || (own && ref == record.value(QStringLiteral("callId")).toString())) {
                 return record;
             }
         }
         return std::nullopt;
     };
 
-    int verified = 0;
-    int asserted = 0;
+    int supported = 0;
+    int unsupported = 0;
     QVariantList artifacts;
     for (const QVariant &item : result.value(QStringLiteral("artifacts")).toList()) {
-        QVariantMap artifact = item.toMap();
-        if (const auto record = match(artifact)) {
-            artifact.insert(QStringLiteral("provenance"), QStringLiteral("executor"));
-            artifact.insert(QStringLiteral("recordId"), record->value(QStringLiteral("id")));
-            artifact.insert(QStringLiteral("toolId"), record->value(QStringLiteral("toolId")));
-            artifact.insert(QStringLiteral("outputSha256"), record->value(QStringLiteral("outputSha256")));
-            ++verified;
+        QVariantMap claim = item.toMap();
+        QVariantMap evidence{{QStringLiteral("interpretation"), QStringLiteral("model_claim")}};
+        const auto record = match(claim);
+        if (!record) {
+            evidence.insert(QStringLiteral("level"), QStringLiteral("unsupported"));
+            ++unsupported;
         } else {
-            artifact.insert(QStringLiteral("provenance"), QStringLiteral("asserted"));
-            ++asserted;
+            ++supported;
+            evidence.insert(QStringLiteral("action"), QVariantMap{
+                {QStringLiteral("recordId"), record->value(QStringLiteral("id"))},
+                {QStringLiteral("taskId"), record->value(QStringLiteral("taskId"))},
+                {QStringLiteral("toolId"), record->value(QStringLiteral("toolId"))},
+                {QStringLiteral("outputSha256"), record->value(QStringLiteral("outputSha256"))},
+            });
+            const QVariantMap artifact = record->value(QStringLiteral("outputSummary")).toMap().value(QStringLiteral("artifact")).toMap();
+            if (artifact.isEmpty()) {
+                evidence.insert(QStringLiteral("level"), QStringLiteral("executor_action"));
+            } else {
+                evidence.insert(QStringLiteral("level"), QStringLiteral("executor_artifact"));
+                QVariantMap checked = artifact;
+                const Reread now = reread(database, *record, artifact);
+                checked.insert(QStringLiteral("source"), now.state);
+                // Deterministic checks the runtime can make on the claim.
+                const QString excerpt = claim.value(QStringLiteral("excerpt")).toString();
+                QString excerptCheck = QStringLiteral("none_given");
+                if (!excerpt.trimmed().isEmpty()) {
+                    excerptCheck = now.state != QStringLiteral("unchanged")
+                        ? QStringLiteral("not_checked")
+                        : normalized(now.content).contains(normalized(excerpt)) ? QStringLiteral("found")
+                                                                               : QStringLiteral("not_found");
+                }
+                checked.insert(QStringLiteral("excerpt"), excerptCheck);
+                evidence.insert(QStringLiteral("artifact"), checked);
+            }
         }
-        artifacts.append(artifact);
+        claim.insert(QStringLiteral("evidence"), evidence);
+        artifacts.append(claim);
     }
     if (!result.isEmpty()) {
         result.insert(QStringLiteral("artifacts"), artifacts);
     }
 
-    // A check the model says passed is backed only when the executor ran
-    // something for this task; the record list says what.
+    // The model's own checks stay claims; the record list says what ran.
     QVariantList verification;
     for (const QVariant &item : result.value(QStringLiteral("verification")).toList()) {
         QVariantMap check = item.toMap();
-        check.insert(QStringLiteral("provenance"), completed.isEmpty() ? QStringLiteral("asserted") : QStringLiteral("asserted_with_executor_records"));
+        check.insert(QStringLiteral("evidence"), QVariantMap{{QStringLiteral("interpretation"), QStringLiteral("model_claim")}});
         verification.append(check);
     }
     if (!result.isEmpty()) {
@@ -393,8 +512,35 @@ QVariantMap provenance(CoreDatabase &database, const QString &taskId)
     return {
         {QStringLiteral("result"), result.isEmpty() ? QVariant::fromValue(nullptr) : QVariant(result)},
         {QStringLiteral("executorRecords"), all},
-        {QStringLiteral("verifiedArtifacts"), verified},
-        {QStringLiteral("assertedArtifacts"), asserted},
+        {QStringLiteral("supportedArtifacts"), supported},
+        {QStringLiteral("unsupportedArtifacts"), unsupported},
     };
+}
+
+QString progress(CoreDatabase &database, const QString &taskId)
+{
+    QStringList lines;
+    for (const QVariant &item : records(database, taskId)) {
+        const QVariantMap record = item.toMap();
+        const QVariantMap summary = record.value(QStringLiteral("outputSummary")).toMap();
+        const QVariantMap artifact = summary.value(QStringLiteral("artifact")).toMap();
+        QString line = QStringLiteral("- attempt %1, round %2: %3(%4) %5")
+                           .arg(record.value(QStringLiteral("attempt")).toInt())
+                           .arg(record.value(QStringLiteral("round")).toInt())
+                           .arg(record.value(QStringLiteral("toolId")).toString(),
+                                JsonValues::toJsonString(record.value(QStringLiteral("input"))).left(300),
+                                record.value(QStringLiteral("status")).toString());
+        if (!artifact.isEmpty()) {
+            line += QStringLiteral(", artifact %1 (%2, content sha256 %3)")
+                        .arg(artifact.value(QStringLiteral("id")).toString(), artifact.value(QStringLiteral("relativePath")).toString(),
+                             artifact.value(QStringLiteral("contentSha256")).toString().left(16));
+        } else if (summary.contains(QStringLiteral("taskId"))) {
+            line += QStringLiteral(", task %1").arg(summary.value(QStringLiteral("taskId")).toString());
+        } else if (!record.value(QStringLiteral("errorCode")).toString().isEmpty()) {
+            line += QStringLiteral(" (%1)").arg(record.value(QStringLiteral("errorCode")).toString());
+        }
+        lines.append(line);
+    }
+    return lines.join(QLatin1Char('\n'));
 }
 }

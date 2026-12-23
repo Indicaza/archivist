@@ -1,6 +1,6 @@
 # RFC: Agent intelligence foundation
 
-Status: first slice implemented (schema 27). Owner: Orchestration. Read with [ORCHESTRATION.md](ORCHESTRATION.md), which records the task runtime this builds on, and [agents/README.md](../../../../../agents/README.md), the authoring guide for personalities and harnesses.
+Status: first slice implemented (schema 27) and hardened (see [Hardening](#hardening-pr-204)). Owner: Orchestration. Read with [ORCHESTRATION.md](ORCHESTRATION.md), which records the task runtime this builds on, and [agents/README.md](../../../../../agents/README.md), the authoring guide for personalities and harnesses.
 
 ## Why
 
@@ -114,9 +114,9 @@ continue    the parent's next turn gets "Results from work you delegated": Archi
 answer      Result v1 submitted; the root completing completes the run
 ```
 
-**Evidence.** The executor records every call (`agent_task_tool_calls`). `TaskExecutor::provenance` marks each artifact `executor` (it matches a completed call of that task, by call id or by the Library path a read returned) or `asserted`. The reviewer and the coordinator see both labels; the model never decides which is which.
+**Evidence.** Four layers, never merged (details under [Hardening](#evidence-model)): what Archivist's executor did (`agent_task_tool_calls`), the immutable artifact a read produced (`artifact:<record id>` plus the SHA-256 of exactly the text the model saw), the model's interpretation (always labelled `model_claim`), and the reviewer's independent verdict.
 
-**Enforced by code, not prompts:** tool grants per call; delegation only along connections; permissions never widen (spec validation and `createTask`); memory scope is the task's Library and nothing else; budgets and attempt limits (unchanged from schema 26); review gates; `maxTasks` per run.
+**Enforced by code, not prompts:** tool grants per call; delegation only along connections and within the depth the graph declares; effective permissions are the intersection of every layer and never widen; memory scope is the task's Library and nothing else; budgets, attempts and `maxTasks` (reviews included); review gates that fail closed; the provider actually used is checked before every turn.
 
 ## Persistence and recovery
 
@@ -124,7 +124,8 @@ Schema 27 (`Migrations/0027.sql`) adds `agent_tasks.harness_run_id` and `member_
 
 | Situation | Behaviour |
 | --- | --- |
-| crash | unchanged: `recoverInterrupted` requeues running tasks (counting the attempt) and charges money in flight as an estimate |
+| crash | `recoverInterrupted` requeues running tasks (counting the attempt), charges money in flight as an estimate and records `task.recovered` |
+| app quit | `aboutToQuit` → `TaskService::stop()`: Graceful with a 1.5 s grace period, then Checkpoint |
 | shutdown, Immediate | running tasks and their subtrees are cancelled |
 | shutdown, Checkpoint | requests aborted, tasks `suspend`ed: queued (or parked, if they have delegated work out), money in flight charged as an estimate, the next start continues the same attempt |
 | shutdown, Graceful | nothing new is claimed, requests in flight may finish within the grace period and their tool calls run and are kept, then the rest is checkpointed |
@@ -134,23 +135,102 @@ Schema 27 (`Migrations/0027.sql`) adds `agent_tasks.harness_run_id` and `member_
 
 Side effects today are read-only Library tools and task creation (idempotent). Before a non-idempotent tool is offered to tasks, it needs a per-call idempotency key stored in the executor record and checked on replay; the table's `UNIQUE (task_id, round, call_id)` is the place for it.
 
-## Observatory contract
+## Hardening (PR 204)
 
-Durable events per task (`agent_task_events`) carry the identifiers an observer needs; LiveEvents spans (`agents/task-tool`, `agents/task-tool-round`) carry timing without content.
+A second pass over this slice, against a brief that asked for adversarial tests rather than prompt-level promises. Each finding below was reproduced by a test before the fix, and each enforcement was then removed once more to confirm a test fails ([mutation checks](#mutation-checks)).
+
+### Findings and root causes
+
+| # | Finding | Root cause | Fix |
+| --- | --- | --- | --- |
+| 1 | An existing Agent bound as the coordinator ran with all of its own permissions | the root task had no parent, and the harness member's permissions were only checked at validation | the root's ceiling is the member's permissions; `createTask` always intersects with a ceiling (default: all) |
+| 2 | A task's policy and provider came from the current Agent row, not the version it was locked to | `createTask` read `agents.policy_json` before resolving the version | the version is resolved first; policy and provider come from its definition |
+| 3 | Paid authorization was checked against the definition at launch only | no execution-time check | the runner checks the provider of the version about to run, before every turn (`provider_not_authorized`) |
+| 4 | Reviews could exceed `maxTasks` | review sub-tasks were created by reconcile without counting | delegation reserves `1 + review rounds`; reviews check the count; a review that can't be created rejects the result (`review_unavailable`) instead of waiting forever |
+| 5 | An objective budget could exceed the run's | no comparison | refused at validation; clamped at launch |
+| 6 | Tool rounds without provider usage were estimated from the first prompt | the estimate was computed once per turn | each round's request size is the estimate; `task.usage.tokenSource` says `provider` or `estimate` |
+| 7 | Evidence matched by Library path suffix and across the whole database | provenance looked for any completed read with a matching path | artifacts are scoped ids of the citing task and its descendants; the source is re-read and the quoted excerpt checked |
+| 8 | Reviewers always saw full evidence | `requestReview` hard-coded `result_and_evidence` | the reviews connection's `share` applies |
+| 9 | The harness CLI ran in any folder, claimed every queued task and could inherit `OPENAI_API_KEY` | no profile or run scoping | `HarnessProfile` marks disposable profiles and refuses real ones; the runner is scoped to the run; local provider only; ambient keys removed |
+| 10 | Shutdown strategies existed but app quit didn't use them | `main.cpp` never called `TaskService::stop` | wired to `aboutToQuit` |
+| 11 | A continued or resumed task forgot its earlier tool calls | the prompt carried only the checkpoint | "Your earlier work on this task" lists each earlier record with its artifact id and hash |
+| 12 | Delegation was capped at depth 1 | `maxDelegationDepth` was hard-coded for built members | computed from the graph; graphs deeper than Archivist's limit (4) and unreachable members are refused at validation |
+| 13 | `informs` was accepted but did nothing | not implemented | refused at validation until it is |
+| 14 | A run could silently overwrite an edit made in the Agent editor | `materialize` updated the built Agent unconditionally | launch refuses with `PERSONALITY_DIVERGED` unless `replaceEditorChanges` is set |
+| 15 | Reviewer notes, answers and titles were in event payloads an observer would read | events double as local history | `observableEvents()` is the projection that leaves: ids, hashes, counts, money, enums; free text becomes a length |
+
+### Permission composition
 
 ```text
+effective = agent version policy          (the locked version, not the current row)
+          ∩ harness member permissions    (the task's ceiling)
+          ∩ parent task permissions       (always; the root's parent is "everything")
+          ∩ connection capabilities       (tools offered to the delegate)
+          ∩ user approval                 (models.paid + a budget for any non-local provider)
+          ∩ runtime restrictions          (harness CLI: local only; scoped claims)
+```
+
+Nothing widens through delegation, a new Agent version, a review or a restart: every task is created through `createTask`, which applies the intersection, and the runner re-checks the provider before each turn.
+
+### Budgets
+
+The run's `limits.budgetMicros` is the ceiling for the objective, every member and every review. A delegation needs room for itself and its review rounds in `maxTasks`; nested delegation draws from the parent's remaining budget. A reservation interrupted by cancel, crash or shutdown is charged as an estimate (`budget.charged_in_flight`) and its reservation reconciled.
+
+### Evidence model
+
+| Layer | Source | Who sets it |
+| --- | --- | --- |
+| action | an executor record of this task or a descendant | Archivist |
+| artifact | `artifact:<record id>`: tool, path, SHA-256 of the exact text returned | Archivist |
+| interpretation | the result's summary and the excerpt it quotes | the model (`model_claim`) |
+| evaluation | the reviewer's verdict, after it re-reads the source itself | another Agent, through its own executor |
+
+`TaskExecutor::provenance` re-runs the read: the source is `unchanged`, `modified` or `unavailable`, and a quoted excerpt is `found`, `not_found` or not checked. Fabricated ids, another run's ids and records of unrelated tasks are `unsupported`. The ledger stores ids and hashes, never file text.
+
+### Durable execution
+
+Graceful lets requests in flight finish within the grace period, keeps their tool calls, then checkpoints. Checkpoint aborts requests and suspends tasks so the next start continues the same attempt. **An interrupted provider request loses its partial output**: nothing streamed so far is kept, the reservation is charged as an estimate, and the continuation starts that round again with the earlier tool records in its prompt.
+
+### Identity and source of truth
+
+A *definition* is a personality file plus a harness member; an *identity* is the Agent row built from it (stable across runs and model changes); a *session* is a task. The Agent editor owns the Agent row after it is built: a later run that would change it stops with `PERSONALITY_DIVERGED`, naming the Agent, and a person chooses to keep the edit (bind the Agent by id) or replace it (`replaceEditorChanges`).
+
+### Extension points for adaptive setups
+
+Pools, nested harnesses and run-time connections remain as described in [Fixed and adaptive organisations](#fixed-and-adaptive-organisations). The hardening adds what they need: depth is computed from the graph, every new task passes the same intersection and counts against `maxTasks`, and `delegationDepth()`/`taskDepths()` in `harness_spec` give a planner the limits before it proposes a shape.
+
+### Mutation checks
+
+Each enforcement was removed in a scratch build and the three suites run. All 20 were caught: ceiling ignored; policy from the current row; runner paid check removed; review slots not reserved; evidence scope widened; excerpt never checked; reviewer share ignored; unavailable review not rejected; runner claims outside its run; usage estimate from the first prompt; depth capped at 1; editor edits overwritten; resume without earlier work; `informs` accepted; any folder accepted as a profile; app quit leaves tasks running; path-suffix matching restored; objective budget above the run; observer view passes payloads through; report exposes raw events.
+
+### Real-model acceptance
+
+`npm run harness:acceptance -- --runs 3 [--model llama3.2]` writes a Library with a random launch date and a decoy, runs the shipped harness against the local server in a disposable profile, and checks the report against that fixture (the real date, not the decoy; an accepted, artifact-grounded worker result; a completed review; recorded usage). It refuses to start without a server and never uses a paid provider. **Status: outstanding** until it is run against a real model; it has been run end to end only against a scripted OpenAI-compatible server (pass, and a lying worker correctly fails).
+
+## Observatory contract
+
+Durable events per task (`agent_task_events`) are the local history the runtime reads; they can hold text people and models wrote (review feedback, answers). What an observer receives is `AgentTasks::observableEvents()`: only allow-listed keys (ids, hashes, counts, money, enums, model names), free text replaced by `<key>Chars`, reasons cut to their leading code. LiveEvents spans (`agents/task-tool`, `agents/task-tool-round`) carry tool names, counts and timing without content.
+
+```text
+harness.started        harnessRunId, harnessId, revision, specHash, members (ids, versions, personality hashes)
 task.created           agentId, agentVersionId, parentTaskId, harnessRunId, memberId, permissions, limitMicros
 task.turn_started      attempt, continuation, tools, provider, model, agentVersionId, harnessRunId, memberId
 tool.started / tool.completed / tool.failed / tool.refused
-                       recordId, callId, toolId, round, outputSha256, outputBytes, durationMs, errorCode
-task.delegated         childTaskId, agentId, title                      (on the parent)
-task.awaiting_delegates, task.delegates_finished, task.suspended
-review.requested, review.verdict, review.unavailable
-task.usage             tokens and money per round (schema 26)
-task.status, task.result, harness.started (harnessId, revision, specHash)
+                       recordId, callId, toolId, round, artifactId, contentSha256, outputSha256, outputBytes,
+                       durationMs, errorCode
+task.delegated         childTaskId, agentId, agentVersionId, memberId, runtime          (on the parent)
+task.awaiting_delegates, task.delegates_finished, task.suspended, task.recovered (attempt, willRetry)
+review.requested       reviewer, round, reviewTaskId
+review.verdict         reviewer, reviewTaskId, round, verdict
+review.accepted / changes_requested / rejected / unavailable
+budget.reserved / released / returned / charged_in_flight / exceeded
+task.usage             tokens, money, provider, model, tokenSource (provider | estimate)
+task.status            from, to, reason;  task.result (acceptanceMet)
 ```
 
-`HarnessRuns::report(runId)` returns the run (spec, bindings, members with personality versions and hashes), and every task with its result, provenance, executor records and events: enough for a future anchor UI to show a SITREP, conversations, artifacts and history without new runtime work.
+Audit: `observersSeeTheWholeRunButNoPrivateContent` runs the shipped harness and checks that every category above appears and that no observable payload holds file text, prompts, paths, personality text or an API key planted in the environment. Not yet emitted: a dedicated `harness.finished` (the root task's terminal `task.status` marks it) and permission refusals at task creation (they surface as the tool's `tool.failed` with an error code).
+
+`HarnessRuns::report(runId)` returns the run (spec, bindings, members with personality versions and hashes), and every task with its result, provenance, executor records and observable events: enough for a future anchor UI to show a SITREP, conversations, artifacts and history without new runtime work.
 
 ## Fixed and adaptive organisations
 
@@ -170,8 +250,10 @@ An Agent proposing changes to itself is the next step on this path: a proposal p
 
 - Tasks get read-only Library tools and `agents_delegate`. Edit proposals, the workspace and shell/build tools are not offered: proposals belong to a Chat a person watches, and builds need worktree isolation (Phase 3).
 - The Responses API path replays tool calls with `store: false`; reasoning models that need encrypted reasoning items across rounds aren't handled yet. Local servers (Chat Completions) are the tested path.
-- `informs` connections are validated and recorded but not acted on.
-- A result in reviewing whose review can't be created (budget, limits) waits for a person and records `review.unavailable`.
+- `informs` connections are refused until they are implemented.
+- A result whose review can't be created (budget, limits) is rejected (`review_unavailable`), failing closed.
+- Real-model acceptance is outstanding (see above); deterministic tests use a scripted model.
+- Only read-only Library tools have artifacts; when write tools arrive they need idempotency keys and their own evidence kind.
 - Identities are one per harness member; spawning several identities from one definition, persistent memory and conversation-driven personality revisions are later work.
 - The Agent Monitor, anchors and the visual builder are out of scope; `report()` is their data source.
 
@@ -186,17 +268,22 @@ An Agent proposing changes to itself is the next step on this path: a proposal p
 
 ## Acceptance tests
 
-`tests/core_agent_harness_test.cpp` (`npm run test:native -- -R core-agent-harness`), all against a scripted model through the real runner, executor, Library tools and database:
+`tests/core_agent_harness_test.cpp` and `tests/core_agent_security_test.cpp` (`npm run test:native -- -R core-agent`), against a scripted model through the real runner, executor, Library tools and database. The scripted agents derive every answer from what they are sent (the worker reads the file its objective names; the reviewer re-reads the cited source), and fixtures use a random date, so a hard-coded answer fails.
 
 | Test | Proves |
 | --- | --- |
-| `shippedAssetsParse`, `personalitiesKeepRuntimePolicyOut` | the shipped files are valid; personalities can't carry policy; hashes ignore line endings |
-| `harnessValidationNamesTheProblem`, `delegationLoopsAreRefused` | typos, widening, loops, undeclared scopes, delegating to the coordinator and unbudgeted paid engines are refused with the field named |
+| `shippedAssetsParse`, `personalitiesKeepRuntimePolicyOut` | the shipped files are valid; personalities can't carry policy |
+| `harnessValidationNamesTheProblem`, `delegationLoopsAreRefused` | typos, widening, loops, unreachable or too-deep members, `informs`, budgets above the run and unbudgeted paid engines are refused, with the field named |
 | `aChangedPersonalityNeedsANewVersion`, `launchingNeedsEveryScopeBound` | locks and bindings are checked before anything is recorded |
-| `threeAgentsCooperateThroughTheRealRuntime` | delegate → real `read_file` → structured result with one verified and one asserted artifact → review → coordinator resumes once from the evidence; five model requests in total; tools follow grants; the report carries identities and versions |
-| `identitiesSurviveAModelChangeAcrossRuns` | same member, same Agent, new version; idempotent launch |
-| `connectionsAndScopesAreEnforcedByTheRuntime` | delegating off-connection, reading without a scope and calling an unoffered tool are refused and recorded |
-| `theReviewerCanSendWorkBack`, `aResultTheReviewerNeverAcceptsIsRejected` | changes requested with feedback, then accepted; rejected after `maxRounds` |
-| `cancellingTheRunStopsEveryoneMidRequest` | cancel reaches the subtree, aborts the request, ignores the late answer |
-| `aCrashMidWorkRecoversWithoutRepeatingTheDelegation`, `twoDelegatesWakeTheLeadOnce` | recovery, idempotent delegation, one wake-up, no double completion |
-| `checkpointShutdownResumesTheSameAttempt`, `immediateShutdownCancels`, `gracefulShutdownKeepsWorkThatFinishesInTime` | the three shutdown strategies |
+| `threeAgentsCooperateOnWhatTheFilesSay` | delegate → real `read_file` → cited artifact → independent review → aggregated answer; a second run after the fixture changes reports the new date; modified sources are flagged |
+| `observersSeeTheWholeRunButNoPrivateContent` | every event category is present; no observable payload or report holds private content |
+| `theReviewerCatchesAMisreadingAndTheWorkerFixesIt`, `aResultTheReviewerNeverAcceptsIsRejected` | review loops: a wrong claim is caught and corrected; bounded refinement ends in rejection |
+| `aThreeLevelHierarchyRunsAsDeclared`, `workersRunInParallelAndTheCoordinatorAggregates` | multi-level delegation; parallel fan-out and aggregation |
+| `identitiesSurviveAModelChangeAcrossRuns`, `anEditorChangeIsNeverSilentlyOverwritten` | identity is stable; editor edits are never lost |
+| `cancellingTheRunStopsEveryoneMidRequest`, `aCrashMidWorkRecoversWithoutRepeatingTheDelegation` | cancel and crash recovery |
+| `checkpointShutdownResumesWithItsEarlierWork`, `immediateShutdownCancels`, `gracefulShutdownKeepsWorkThatFinishesInTime` | the shutdown strategies; a resumed task knows its earlier tool calls |
+| security: `anExistingAgentRunsWithOnlyItsMembersPermissions`, `authorizationFollowsTheVersionThatRuns`, `theRunnerChecksThePaidProviderBeforeSending`, `editsAfterLaunchNeverReachTheRun` | permission and authorization composition |
+| security: `reviewsCountAgainstTheRunsTaskLimit`, `moneyFlowsDownAndNeverGrows`, `missingUsageIsEstimatedFromTheGrowingRequest` | limits and honest usage |
+| security: `onlyGenuineScopedEvidenceIsSupported`, `reviewersSeeOnlyWhatTheirConnectionShares`, `aReviewThatCantHappenRejectsTheResult` | fabricated, foreign and misquoted evidence; share policy; fail-closed review |
+| security: `experimentsStayOutOfRealProfiles`, `aScopedRunnerTouchesOnlyItsRun` | profile and run isolation |
+| `core_task_runner_test`: `quittingTheAppCheckpointsRunningWork` | normal app quit checkpoints work and the next start continues it |

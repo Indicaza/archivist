@@ -105,12 +105,16 @@ QVariantMap materialize(
     const QVariantMap &spec,
     const QVariantMap &member,
     const QVariantMap &personality,
-    const QString &modelCachePath
+    const HarnessRuns::LaunchOptions &options
 )
 {
+    const QString &modelCachePath = options.modelCachePath;
     const QString memberId = member.value(QStringLiteral("id")).toString();
     const QVariantMap engine = member.value(QStringLiteral("engine")).toMap();
-    const bool delegates = !HarnessSpec::connectionsFrom(spec, memberId, HarnessSpec::delegates).isEmpty();
+    // How far below this member the declared graph delegates: its Agent
+    // must allow exactly that, or the harness couldn't run as written.
+    const int depth = HarnessSpec::delegationDepth(spec, memberId);
+    const bool delegates = depth > 0;
     const int maxTasks = spec.value(QStringLiteral("limits")).toMap().value(QStringLiteral("maxTasks")).toInt();
 
     QVariantMap generation{
@@ -142,32 +146,120 @@ QVariantMap materialize(
             {QStringLiteral("approvalRequired"), QVariantList{}},
             {QStringLiteral("taskBudgetMicros"), member.value(QStringLiteral("budgetMicros"))},
             {QStringLiteral("maxAttempts"), member.value(QStringLiteral("maxAttempts"))},
-            {QStringLiteral("maxDelegationDepth"), delegates ? 1 : 0},
+            {QStringLiteral("maxDelegationDepth"), depth},
             {QStringLiteral("maxDelegatedTasks"), delegates ? std::min(maxTasks, AgentPolicy::maximumDelegatedTasks) : 0},
         }
     );
 
-    const QString previous =
+    const auto previous =
         database
-            .prepare(QStringLiteral("SELECT m.agent_id FROM agent_harness_members m JOIN agent_harness_runs r ON r.id = m.run_id "
+            .prepare(QStringLiteral("SELECT m.agent_id, m.agent_version_id FROM agent_harness_members m JOIN agent_harness_runs r ON r.id = m.run_id "
                                     "WHERE r.harness_id = ? AND m.member_id = ? ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1"))
             .bind(1, spec.value(QStringLiteral("id")))
             .bind(2, memberId)
-            .scalar()
-            .toString();
-    if (!previous.isEmpty()) {
-        const auto agent = AgentRepository::agentById(database, previous);
+            .one();
+    if (previous) {
+        const QString agentId = previous->value(QStringLiteral("agent_id")).toString();
+        const auto agent = AgentRepository::agentById(database, agentId);
         if (agent && isNullish(agent->value(QStringLiteral("archivedAt")))) {
-            return AgentRepository::updateAgent(database, previous, input, modelCachePath);
+            // Source of truth: the personality file and the harness. An
+            // edit made in the Agent editor since the last run is never
+            // overwritten silently: it is a recorded version, and the launch
+            // stops until a person moves it into the file or says to replace
+            // it (LaunchOptions::replaceEditorChanges).
+            const QVariantMap current = AgentVersions::pin(database, agentId);
+            if (current.value(QStringLiteral("id")).toString() != previous->value(QStringLiteral("agent_version_id")).toString()
+                && !options.replaceEditorChanges) {
+                refuse(
+                    QStringLiteral("PERSONALITY_DIVERGED"),
+                    QStringLiteral("Agent \"%1\" (member %2) was edited outside this harness since its last run (now version %3). "
+                                   "Copy the change into agents/personalities/%4.md and raise its version, or launch with "
+                                   "replaceEditorChanges to replace it (the edit stays in the Agent's history).")
+                        .arg(agent->value(QStringLiteral("name")).toString(), memberId)
+                        .arg(current.value(QStringLiteral("version")).toInt())
+                        .arg(personality.value(QStringLiteral("id")).toString())
+                );
+            }
+            return AgentRepository::updateAgent(database, agentId, input, modelCachePath);
         }
     }
     return AgentRepository::createAgent(database, input, modelCachePath);
+}
+
+QStringList permissionsOf(const QVariantMap &spec, const QString &memberId)
+{
+    return strings(HarnessSpec::member(spec, memberId).value(QStringLiteral("permissions")));
+}
+
+int reviewRounds(const QVariantMap &spec, const QString &memberId)
+{
+    const auto connection = HarnessSpec::reviewerOf(spec, memberId);
+    return connection ? connection->value(QStringLiteral("maxRounds")).toInt() : 0;
+}
+
+// Tasks the run has created plus the reviews it has promised: every
+// unfinished reviewed task holds a slot for each review round it may still
+// need, so admitting new work never strands a result without its review.
+int committedTasks(CoreDatabase &database, const QVariantMap &spec, const QString &runId)
+{
+    int committed = 0;
+    for (const QVariantMap &row :
+         database.prepare(QStringLiteral("SELECT id, member_id, status FROM agent_tasks WHERE harness_run_id = ?")).bind(1, runId).all()) {
+        ++committed;
+        const QString memberId = row.value(QStringLiteral("member_id")).toString();
+        const auto connection = HarnessSpec::reviewerOf(spec, memberId);
+        if (!connection || TaskLifecycle::isTerminal(row.value(QStringLiteral("status")).toString())) {
+            continue;
+        }
+        const int created = database
+                                .prepare(QStringLiteral("SELECT COUNT(*) FROM agent_tasks WHERE parent_task_id = ? AND member_id = ?"))
+                                .bind(1, row.value(QStringLiteral("id")))
+                                .bind(2, connection->value(QStringLiteral("from")))
+                                .scalar()
+                                .toInt();
+        committed += std::max(0, connection->value(QStringLiteral("maxRounds")).toInt() - created);
+    }
+    return committed;
+}
+
+QString describeEvidence(const QVariantMap &evidence)
+{
+    const QString level = evidence.value(QStringLiteral("level")).toString();
+    if (level == QStringLiteral("unsupported")) {
+        return QStringLiteral("UNSUPPORTED: no executor record in this work has that id");
+    }
+    const QVariantMap action = evidence.value(QStringLiteral("action")).toMap();
+    QString text = QStringLiteral("action confirmed by Archivist's executor: %1 ran (record %2)")
+                       .arg(action.value(QStringLiteral("toolId")).toString(), action.value(QStringLiteral("recordId")).toString());
+    if (level == QStringLiteral("executor_artifact")) {
+        const QVariantMap artifact = evidence.value(QStringLiteral("artifact")).toMap();
+        QString where = artifact.value(QStringLiteral("relativePath")).toString();
+        if (artifact.contains(QStringLiteral("startLine"))) {
+            where += QStringLiteral(" lines %1-%2").arg(artifact.value(QStringLiteral("startLine")).toInt()).arg(artifact.value(QStringLiteral("endLine")).toInt());
+        }
+        const QString source = artifact.value(QStringLiteral("source")).toString();
+        text += QStringLiteral("; artifact: text of %1, sha256 %2; source now %3")
+                    .arg(where, artifact.value(QStringLiteral("contentSha256")).toString().left(16),
+                         source == QStringLiteral("unchanged") ? QStringLiteral("unchanged")
+                         : source == QStringLiteral("modified") ? QStringLiteral("MODIFIED since it was read")
+                                                                 : QStringLiteral("unavailable"));
+        const QString excerpt = artifact.value(QStringLiteral("excerpt")).toString();
+        if (excerpt == QStringLiteral("found")) {
+            text += QStringLiteral("; quoted excerpt found in the source");
+        } else if (excerpt == QStringLiteral("not_found")) {
+            text += QStringLiteral("; quoted excerpt NOT FOUND in the source");
+        } else if (excerpt == QStringLiteral("not_checked")) {
+            text += QStringLiteral("; quoted excerpt not checked (the source changed)");
+        }
+    }
+    return text + QStringLiteral(". The summary is the delegate's reading, not verified");
 }
 
 QString renderResult(CoreDatabase &database, const QVariantMap &task, const QString &share)
 {
     const QVariantMap provenance = TaskExecutor::provenance(database, task.value(QStringLiteral("id")).toString());
     const QVariantMap result = provenance.value(QStringLiteral("result")).toMap();
+    const bool evidence = share == QStringLiteral("result_and_evidence");
     QStringList lines;
 
     if (result.isEmpty()) {
@@ -187,16 +279,19 @@ QString renderResult(CoreDatabase &database, const QVariantMap &task, const QStr
         }
         const QVariantList artifacts = result.value(QStringLiteral("artifacts")).toList();
         if (!artifacts.isEmpty()) {
-            lines.append(QStringLiteral("Artifacts:"));
+            lines.append(QStringLiteral("Artifacts it cites:"));
             for (const QVariant &item : artifacts) {
                 const QVariantMap artifact = item.toMap();
-                const QString origin = artifact.value(QStringLiteral("provenance")).toString() == QStringLiteral("executor")
-                    ? QStringLiteral("VERIFIED by Archivist's executor: %1, output sha256 %2")
-                          .arg(artifact.value(QStringLiteral("toolId")).toString(), artifact.value(QStringLiteral("outputSha256")).toString().left(16))
-                    : QStringLiteral("ASSERTED by the delegate only; no executor record matches it");
-                lines.append(QStringLiteral("- %1 %2 (%3): %4")
-                                 .arg(artifact.value(QStringLiteral("kind")).toString(), artifact.value(QStringLiteral("ref")).toString(), origin,
-                                      clip(artifact.value(QStringLiteral("summary")).toString(), 600)));
+                QString line = QStringLiteral("- %1 %2: %3")
+                                   .arg(artifact.value(QStringLiteral("kind")).toString(), artifact.value(QStringLiteral("ref")).toString(),
+                                        clip(artifact.value(QStringLiteral("summary")).toString(), 600));
+                if (!artifact.value(QStringLiteral("excerpt")).toString().isEmpty()) {
+                    line += QStringLiteral(" (quotes: \"%1\")").arg(clip(artifact.value(QStringLiteral("excerpt")).toString(), 600));
+                }
+                // Without evidence sharing, only the level shows.
+                line += evidence ? QStringLiteral("\n  Evidence: %1.").arg(describeEvidence(artifact.value(QStringLiteral("evidence")).toMap()))
+                                 : QStringLiteral("\n  Evidence level: %1.").arg(artifact.value(QStringLiteral("evidence")).toMap().value(QStringLiteral("level")).toString());
+                lines.append(line);
             }
         }
         for (const QVariant &item : result.value(QStringLiteral("outstandingIssues")).toList()) {
@@ -204,7 +299,7 @@ QString renderResult(CoreDatabase &database, const QVariantMap &task, const QStr
         }
     }
 
-    if (share == QStringLiteral("result_and_evidence")) {
+    if (evidence) {
         const QVariantList records = provenance.value(QStringLiteral("executorRecords")).toList();
         lines.append(records.isEmpty() ? QStringLiteral("Executor record: the delegate ran no tools.")
                                        : QStringLiteral("Executor record (written by Archivist as the tools ran, not by any model):"));
@@ -212,14 +307,15 @@ QString renderResult(CoreDatabase &database, const QVariantMap &task, const QStr
             const QVariantMap record = item.toMap();
             const QVariantMap summary = record.value(QStringLiteral("outputSummary")).toMap();
             QString detail = summary.value(QStringLiteral("relativePath")).toString();
+            if (summary.contains(QStringLiteral("artifact"))) {
+                detail += QStringLiteral(", artifact %1").arg(summary.value(QStringLiteral("artifact")).toMap().value(QStringLiteral("id")).toString());
+            }
             if (detail.isEmpty() && summary.contains(QStringLiteral("taskId"))) {
                 detail = QStringLiteral("task %1").arg(summary.value(QStringLiteral("taskId")).toString());
             }
-            lines.append(QStringLiteral("- %1 %2%3%4")
-                             .arg(record.value(QStringLiteral("toolId")).toString(), record.value(QStringLiteral("status")).toString(),
-                                  record.value(QStringLiteral("outputSha256")).toString().isEmpty()
-                                      ? QString()
-                                      : QStringLiteral(" sha256 ") + record.value(QStringLiteral("outputSha256")).toString().left(16),
+            lines.append(QStringLiteral("- record %1: %2 %3%4")
+                             .arg(record.value(QStringLiteral("id")).toString(), record.value(QStringLiteral("toolId")).toString(),
+                                  record.value(QStringLiteral("status")).toString(),
                                   detail.isEmpty() ? QString() : QStringLiteral(" (") + detail + QLatin1Char(')')));
         }
     }
@@ -265,11 +361,24 @@ void requestReview(CoreDatabase &database, const QVariantMap &task, const QVaria
         criteria.append(QStringLiteral("- ") + criterion.toString());
     }
     context.append(QStringLiteral("Its acceptance criteria:\n") + criteria.join(QLatin1Char('\n')));
-    context.append(QStringLiteral("The result under review:\n") + renderResult(database, task, QStringLiteral("result_and_evidence")));
+    // What the reviewer sees follows its connection's share policy.
+    context.append(QStringLiteral("The result under review:\n") + renderResult(database, task, connection.value(QStringLiteral("share")).toString()));
 
-    const QVariant cap = isNullish(connection.value(QStringLiteral("budgetMicros"))) ? reviewer.value(QStringLiteral("budgetMicros"))
-                                                                                    : connection.value(QStringLiteral("budgetMicros"));
-    AgentTasks::createTask(
+    // The review is a task of the run: it counts against maxTasks (its
+    // slot was held when the reviewed work was delegated) and it is paid
+    // from the reviewed task's cap, never beside it.
+    if (database.prepare(QStringLiteral("SELECT COUNT(*) FROM agent_tasks WHERE harness_run_id = ?")).bind(1, runId).scalar().toInt()
+        >= spec.value(QStringLiteral("limits")).toMap().value(QStringLiteral("maxTasks")).toInt()) {
+        refuse(QStringLiteral("HARNESS_LIMIT"), QStringLiteral("The run has no task left for this review (limits.maxTasks)."));
+    }
+    QVariant cap = isNullish(connection.value(QStringLiteral("budgetMicros"))) ? reviewer.value(QStringLiteral("budgetMicros"))
+                                                                              : connection.value(QStringLiteral("budgetMicros"));
+    const QVariantMap reviewedBudget = AgentTasks::requireTask(database, task.value(QStringLiteral("id")).toString()).value(QStringLiteral("budget")).toMap();
+    if (!isNullish(reviewedBudget.value(QStringLiteral("limitMicros")))) {
+        const qint64 available = std::max<qint64>(0, reviewedBudget.value(QStringLiteral("availableMicros")).toLongLong());
+        cap = isNullish(cap) ? QVariant(available) : QVariant(std::min<qint64>(cap.toLongLong(), available));
+    }
+    const QVariantMap created = AgentTasks::createTask(
         database,
         {{QStringLiteral("agentId"), row->value(QStringLiteral("agent_id"))},
          {QStringLiteral("agentVersionId"), row->value(QStringLiteral("agent_version_id"))},
@@ -277,15 +386,18 @@ void requestReview(CoreDatabase &database, const QVariantMap &task, const QVaria
          {QStringLiteral("runtimeDelegation"), true},
          {QStringLiteral("harnessRunId"), runId},
          {QStringLiteral("memberId"), reviewerId},
+         {QStringLiteral("ceilingPermissions"), permissionsOf(spec, reviewerId)},
          {QStringLiteral("libraryId"), nullIfEmpty(libraryFor(reviewer, bindingsOf(database, runId), task.value(QStringLiteral("libraryId")).toString()))},
          {QStringLiteral("idempotencyKey"), QStringLiteral("review:%1:%2").arg(task.value(QStringLiteral("id")).toString()).arg(round)},
          {QStringLiteral("assignment"),
           QVariantMap{
               {QStringLiteral("title"), clip(QStringLiteral("Review: %1").arg(task.value(QStringLiteral("title")).toString()), 200)},
               {QStringLiteral("objective"),
-               QStringLiteral("Decide whether the result below meets its assignment. Trust only what the executor record shows was "
-                              "actually run; treat anything marked ASSERTED as unverified. Meet the criterion only if the result "
-                              "holds up; otherwise say exactly what must change in outstandingIssues.")},
+               QStringLiteral("Decide whether the result below meets its assignment. Archivist confirms which tools ran and what "
+                              "text they retrieved; it never confirms the delegate's reading of that text. Check the claims "
+                              "yourself: re-read the cited sources with your own tools where you can, compare quoted excerpts, "
+                              "and treat anything UNSUPPORTED, NOT FOUND or MODIFIED as unproven. Meet the criterion only if the "
+                              "result holds up; otherwise say exactly what must change in outstandingIssues.")},
               {QStringLiteral("role"), QStringLiteral("reviewer")},
               {QStringLiteral("context"), context},
               {QStringLiteral("references"),
@@ -304,7 +416,9 @@ void requestReview(CoreDatabase &database, const QVariantMap &task, const QVaria
         database,
         task.value(QStringLiteral("id")).toString(),
         QStringLiteral("review.requested"),
-        {{QStringLiteral("reviewer"), reviewerId}, {QStringLiteral("round"), round}}
+        {{QStringLiteral("reviewer"), reviewerId},
+         {QStringLiteral("round"), round},
+         {QStringLiteral("reviewTaskId"), created.value(QStringLiteral("task")).toMap().value(QStringLiteral("id"))}}
     );
 }
 
@@ -426,12 +540,39 @@ QVariantMap launch(CoreDatabase &database, const QVariantMap &specInput, const L
                         refuse(QStringLiteral("HARNESS_BINDING"), QStringLiteral("Member %1 is locked to version %2, which its Agent doesn't have.").arg(memberId).arg(lockedVersion.toInt()));
                     }
                 }
-                // Permissions are the harness's to narrow, never to widen.
-                const QStringList agentPermissions = strings(agent->value(QStringLiteral("policy")).toMap().value(QStringLiteral("permissions")));
-                for (const QString &permission : strings(member.value(QStringLiteral("permissions")))) {
+                // Checked against the version that will run, not the Agent's
+                // current row. Permissions are the harness's to narrow, never
+                // to widen: tasks run with the member's set (ceilingPermissions).
+                const QVariantMap definition = AgentVersions::versionById(database, versionId)->value(QStringLiteral("definition")).toMap();
+                const QVariantMap policy = AgentPolicy::fromStored(JsonValues::toJsonString(definition.value(QStringLiteral("policy"))));
+                const QStringList agentPermissions = strings(policy.value(QStringLiteral("permissions")));
+                const QStringList memberPermissions = strings(member.value(QStringLiteral("permissions")));
+                for (const QString &permission : memberPermissions) {
                     if (!agentPermissions.contains(permission)) {
-                        refuse(QStringLiteral("HARNESS_BINDING"), QStringLiteral("Member %1's Agent isn't allowed %2.").arg(memberId, permission));
+                        refuse(QStringLiteral("HARNESS_BINDING"), QStringLiteral("Member %1's Agent version isn't allowed %2.").arg(memberId, permission));
                     }
+                }
+                // The graph must be executable by this version's policy.
+                const int depth = HarnessSpec::delegationDepth(spec, memberId);
+                if (policy.value(QStringLiteral("maxDelegationDepth")).toInt() < depth
+                    || (depth > 0 && policy.value(QStringLiteral("maxDelegatedTasks")).toInt() < 1)) {
+                    refuse(
+                        QStringLiteral("HARNESS_BINDING"),
+                        QStringLiteral("Member %1 delegates %2 level(s) deep in this harness, but its Agent version allows %3.")
+                            .arg(memberId)
+                            .arg(depth)
+                            .arg(policy.value(QStringLiteral("maxDelegationDepth")).toInt())
+                    );
+                }
+                const QString provider = definition.value(QStringLiteral("generation")).toMap().value(QStringLiteral("provider")).toString();
+                if (provider != QStringLiteral("local")
+                    && (!memberPermissions.contains(AgentPolicy::modelsPaid) || isNullish(member.value(QStringLiteral("budgetMicros")))
+                        || isNullish(spec.value(QStringLiteral("limits")).toMap().value(QStringLiteral("budgetMicros"))))) {
+                    refuse(
+                        QStringLiteral("HARNESS_BINDING"),
+                        QStringLiteral("Member %1's Agent version uses a paid provider (%2); the member needs models.paid and a budget, and the run a budget.")
+                            .arg(memberId, provider)
+                    );
                 }
             } else {
                 const QVariantMap locked = member.value(QStringLiteral("personality")).toMap();
@@ -458,7 +599,7 @@ QVariantMap launch(CoreDatabase &database, const QVariantMap &specInput, const L
                             .arg(locked.value(QStringLiteral("version")).toInt())
                     );
                 }
-                const QVariantMap agent = materialize(database, spec, member, personality, options.modelCachePath);
+                const QVariantMap agent = materialize(database, spec, member, personality, options);
                 agentId = agent.value(QStringLiteral("id")).toString();
                 versionId = AgentVersions::pin(database, agentId).value(QStringLiteral("id")).toString();
             }
@@ -481,8 +622,12 @@ QVariantMap launch(CoreDatabase &database, const QVariantMap &specInput, const L
         const auto row = memberRow(database, runId, coordinatorId);
         QVariantMap objective = spec.value(QStringLiteral("objective")).toMap();
         QVariantMap budget = objective.value(QStringLiteral("budget")).toMap();
-        if (isNullish(budget.value(QStringLiteral("limitMicros")))) {
-            budget.insert(QStringLiteral("limitMicros"), spec.value(QStringLiteral("limits")).toMap().value(QStringLiteral("budgetMicros")));
+        // The run's cap is the ceiling for everything below it (the spec
+        // refuses an objective cap above it; this keeps it so).
+        const QVariant runCap = spec.value(QStringLiteral("limits")).toMap().value(QStringLiteral("budgetMicros"));
+        if (isNullish(budget.value(QStringLiteral("limitMicros")))
+            || (!isNullish(runCap) && budget.value(QStringLiteral("limitMicros")).toLongLong() > runCap.toLongLong())) {
+            budget.insert(QStringLiteral("limitMicros"), runCap);
         }
         if (isNullish(budget.value(QStringLiteral("maxAttempts")))) {
             budget.insert(QStringLiteral("maxAttempts"), coordinator.value(QStringLiteral("maxAttempts")));
@@ -496,6 +641,7 @@ QVariantMap launch(CoreDatabase &database, const QVariantMap &specInput, const L
              {QStringLiteral("assignment"), objective},
              {QStringLiteral("harnessRunId"), runId},
              {QStringLiteral("memberId"), coordinatorId},
+             {QStringLiteral("ceilingPermissions"), coordinator.value(QStringLiteral("permissions"))},
              {QStringLiteral("libraryId"), nullIfEmpty(libraryFor(coordinator, bindings, {}))},
              {QStringLiteral("idempotencyKey"), QStringLiteral("harness:%1").arg(runId)}}
         );
@@ -512,7 +658,7 @@ QVariantMap launch(CoreDatabase &database, const QVariantMap &specInput, const L
              {QStringLiteral("harnessId"), spec.value(QStringLiteral("id"))},
              {QStringLiteral("revision"), spec.value(QStringLiteral("revision"))},
              {QStringLiteral("specHash"), spec.value(QStringLiteral("specHash"))},
-             {QStringLiteral("members"), spec.value(QStringLiteral("members")).toList().size()}}
+             {QStringLiteral("members"), runById(database, runId)->value(QStringLiteral("members"))}}
         );
 
         return {
@@ -650,12 +796,6 @@ QVariantMap delegate(CoreDatabase &database, const QVariantMap &task, const QVar
         );
     }
 
-    const int tasksInRun =
-        database.prepare(QStringLiteral("SELECT COUNT(*) FROM agent_tasks WHERE harness_run_id = ?")).bind(1, runId).scalar().toInt();
-    if (tasksInRun >= spec.value(QStringLiteral("limits")).toMap().value(QStringLiteral("maxTasks")).toInt()) {
-        refuse(QStringLiteral("DELEGATION_REFUSED"), QStringLiteral("This run already has the most tasks its harness allows."));
-    }
-
     const QVariantMap target = HarnessSpec::member(spec, to);
     const auto row = memberRow(database, runId, to);
     if (!row) {
@@ -665,6 +805,20 @@ QVariantMap delegate(CoreDatabase &database, const QVariantMap &task, const QVar
     const QString key = QStringLiteral("delegate:%1:%2")
                             .arg(parentId, JsonValues::sha256Hex((to + QLatin1Char('\n') + title + QLatin1Char('\n') + objective).toUtf8()).left(32));
 
+    // A repeat of an existing delegation is answered by createTask from its
+    // key; anything new must fit the run with every review it may need.
+    const bool repeat = database.prepare(QStringLiteral("SELECT COUNT(*) FROM agent_tasks WHERE idempotency_key = ?")).bind(1, key).scalar().toInt() > 0;
+    const int maxTasks = spec.value(QStringLiteral("limits")).toMap().value(QStringLiteral("maxTasks")).toInt();
+    const int needed = 1 + reviewRounds(spec, to);
+    if (!repeat && committedTasks(database, spec, runId) + needed > maxTasks) {
+        refuse(
+            QStringLiteral("DELEGATION_REFUSED"),
+            QStringLiteral("This run can't take that work: it needs %1 task(s) with its reviews, and the harness allows %2 in all.")
+                .arg(needed)
+                .arg(maxTasks)
+        );
+    }
+
     const QVariantMap created = AgentTasks::createTask(
         database,
         {{QStringLiteral("agentId"), row->value(QStringLiteral("agent_id"))},
@@ -672,6 +826,7 @@ QVariantMap delegate(CoreDatabase &database, const QVariantMap &task, const QVar
          {QStringLiteral("parentTaskId"), parentId},
          {QStringLiteral("harnessRunId"), runId},
          {QStringLiteral("memberId"), to},
+         {QStringLiteral("ceilingPermissions"), target.value(QStringLiteral("permissions"))},
          {QStringLiteral("libraryId"), nullIfEmpty(libraryFor(target, bindingsOf(database, runId), task.value(QStringLiteral("libraryId")).toString()))},
          {QStringLiteral("idempotencyKey"), key},
          {QStringLiteral("assignment"),
@@ -803,12 +958,14 @@ QString delegateResults(CoreDatabase &database, const QVariantMap &task)
     return blocks.join(QStringLiteral("\n\n"));
 }
 
-int reconcile(CoreDatabase &database)
+int reconcile(CoreDatabase &database, const QString &runId)
 {
     int changed = 0;
     const QList<QVariantMap> waiting =
         database.prepare(QStringLiteral("SELECT id FROM agent_tasks WHERE status = 'reviewing' AND harness_run_id IS NOT NULL "
-                                        "ORDER BY created_at ASC, rowid ASC"))
+                                        "AND (? = '' OR harness_run_id = ?) ORDER BY created_at ASC, rowid ASC"))
+            .bind(1, runId)
+            .bind(2, runId)
             .all();
 
     for (const QVariantMap &row : waiting) {
@@ -839,19 +996,17 @@ int reconcile(CoreDatabase &database)
                 return 1;
             });
         } catch (const CoreError &error) {
-            // A review that can't be created (no budget, a limit) is a
-            // person's call: the result stays in reviewing for them.
+            // A required review that can't happen (a limit, no budget, the
+            // reviewer can't be bound) fails closed: the result is rejected,
+            // never let through unreviewed, and the delegator is woken with
+            // the reason so the run finishes predictably.
             qWarning().noquote() << "[Harness] Review gate for" << taskId << "refused:" << error.message();
             try {
-                const bool recorded = database
-                                          .prepare(QStringLiteral("SELECT COUNT(*) FROM agent_task_events WHERE task_id = ? AND event_type = 'review.unavailable'"))
-                                          .bind(1, taskId)
-                                          .scalar()
-                                          .toInt()
-                    > 0;
-                if (!recorded) {
+                atomically(database, [&] {
                     AgentTasks::recordEvent(database, taskId, QStringLiteral("review.unavailable"), {{QStringLiteral("reason"), error.message()}});
-                }
+                    AgentTasks::rejectResult(database, taskId, QStringLiteral("review_unavailable: %1").arg(error.message()));
+                });
+                ++changed;
             } catch (const std::exception &) {
             }
         }
@@ -874,7 +1029,7 @@ QVariantMap report(CoreDatabase &database, const QString &runId)
             const QVariantMap provenance = TaskExecutor::provenance(database, id);
             task.insert(QStringLiteral("result"), provenance.value(QStringLiteral("result")));
             task.insert(QStringLiteral("executorRecords"), provenance.value(QStringLiteral("executorRecords")));
-            task.insert(QStringLiteral("events"), AgentTasks::events(database, id));
+            task.insert(QStringLiteral("events"), AgentTasks::observableEvents(database, id));
             tasks.append(task);
         }
     }

@@ -60,9 +60,13 @@ struct Limits
 
 // input: agentId, assignment (TaskContracts v1), and optionally
 // parentTaskId, idempotencyKey, originChatId, libraryId,
-// ceilingPermissions (a root task's permission ceiling: the assigning
-// Agent's permissions) and requiresApproval (start in waiting_input,
-// reason approval_required, until a person calls approve()).
+// ceilingPermissions (a permission ceiling from whoever assigns it: the
+// Agent behind a Chat, or the harness member the task runs as) and
+// requiresApproval (start in waiting_input, reason approval_required,
+// until a person calls approve()). The task's permissions are the pinned
+// version's policy, intersected with the parent's and the ceiling; the
+// paid-provider check and the Agent's per-task cap also come from the
+// pinned version, so authorization and execution always agree.
 // agentVersionId locks the Agent version (else the latest is pinned).
 // harnessRunId and memberId place it in a harness run (a sub-task inherits
 // its parent's run). runtimeDelegation: the runtime attaches this sub-task
@@ -87,6 +91,12 @@ QVariantMap requireTask(CoreDatabase &database, const QString &taskId);
 // the runtime's own records; payloads carry ids and facts, not content.
 void recordEvent(CoreDatabase &database, const QString &taskId, const QString &eventType, const QVariantMap &payload = {});
 [[nodiscard]] QVariantList events(CoreDatabase &database, const QString &taskId, int afterSequence = 0);
+// The same events as an observer (the Observatory, an exported report)
+// may see them: ids, hashes, counts, money, enums and model names only.
+// Free text a person or model wrote (feedback, answers, notes, titles) is
+// replaced by its length, and a reason by its leading code. events() is
+// the local history the runtime reads; this is what leaves it.
+[[nodiscard]] QVariantList observableEvents(CoreDatabase &database, const QString &taskId, int afterSequence = 0);
 // The Agent definition the task runs with (its pinned version).
 [[nodiscard]] QVariantMap pinnedAgent(CoreDatabase &database, const QString &taskId);
 
@@ -129,8 +139,9 @@ QVariantMap cancel(CoreDatabase &database, const QString &taskId, const QString 
 // After a crash: running tasks go back to the queue while attempts remain
 // (else fail), and money reserved for requests in flight is charged as an
 // unconfirmed estimate, because the provider may have billed for them.
-// Returns how many tasks it moved.
-int recoverInterrupted(CoreDatabase &database);
+// Returns how many tasks it moved. With `harnessRunId`, only that run's
+// tasks (a scoped runner never touches other work in the profile).
+int recoverInterrupted(CoreDatabase &database, const QString &harnessRunId = {});
 
 // Money. A reservation holds an upper estimate before a provider request;
 // settle it with what the request cost. usage: estimatedMicros (required),

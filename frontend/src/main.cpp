@@ -269,6 +269,9 @@ int main(int argc, char *argv[])
             qWarning().noquote() << "[Tasks] Agent task runner unavailable.";
         }
     }
+    // Quitting is a deliberate stop: running tasks get a short grace period,
+    // then are checkpointed to continue the same attempt on the next start.
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &app, [&taskService]() { taskService.stop(); });
 
     // Semantic indexing of the Libraries that opted in, on its own thread.
     Retrieval::SemanticIndexService semanticIndex;

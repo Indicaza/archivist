@@ -44,10 +44,14 @@ A harness can lock a personality to `{ "id": "worker", "version": 1, "sha256": "
 
 What the runtime enforces, whatever the prompts say:
 
-- a member delegates only along its `delegates` connections, and never gains a permission its delegator lacks;
+- a member delegates only along its `delegates` connections, and never gains a permission its delegator lacks: a task gets its Agent version's policy ∩ its member's `permissions` ∩ its parent's;
 - a task reads only the Library bound to a scope in its member's `memory`;
-- a reviewed member's result waits for its reviewer, who can send it back up to `maxRounds` times;
-- budgets, attempts and `maxTasks` are hard limits.
+- a reviewed member's result waits for its reviewer, who re-reads the cited sources itself and can send it back up to `maxRounds` times; a review that can't happen rejects the result;
+- budgets, attempts and `maxTasks` are hard limits, and reviews count against `maxTasks`; no member, objective or review may have more budget than `limits.budgetMicros`;
+- a paid engine needs `models.paid` and a run budget, checked at launch and again before every request;
+- graphs can nest up to 4 levels; members nobody reaches, `informs` connections and deeper graphs are refused at validation.
+
+A member's Agent is built the first time the harness runs and reused after that, so its identity survives model and personality changes. If someone edits that Agent in the Agent editor, the next run stops with `PERSONALITY_DIVERGED` rather than overwrite the edit. Keep the edit by binding the member to that Agent with `agentId`, or go back to the file by launching with `replaceEditorChanges` (a `HarnessRuns::LaunchOptions` flag; there's no app control for it yet, and `archivist-harness` always starts from a fresh profile, so it never hits this).
 
 ## Try it
 
@@ -63,6 +67,17 @@ Run it against a folder with a local model server (Ollama by default, or `ARCHIV
 npm run harness -- run agents/harnesses/three-agent-review.json --library ~/some/notes
 ```
 
-The model named in the harness (`llama3.2` in the example) must be pulled on that server. The run prints each task's status as it changes and the full report as JSON at the end. Paid providers are refused by this tool.
+The model named in the harness (`llama3.2` in the example) must be pulled on that server. The run prints each task's status as it changes and the full report as JSON at the end (`--report <file>` also saves it).
+
+The tool never touches a real profile: it makes a temporary one, or uses `--profile <folder>` only if the folder is empty or one it marked before (a folder with `archivist.db` and no marker is refused). It claims only its own run's tasks, sends requests to the local provider only, and removes `OPENAI_API_KEY` and `OPENAI_BASE_URL` from its environment first.
+
+To check a real model end to end, run the acceptance procedure. Each run writes a fresh Library with a random launch date and a decoy, runs the example harness and checks the report against that fixture:
+
+```sh
+ollama pull llama3.2
+npm run harness:acceptance -- --runs 3 --model llama3.2
+```
+
+It prints PASS or FAIL per run with the time, token usage and the report's path, and exits non-zero if any run failed or no model server answered.
 
 The automated version of this run, with a scripted model instead of a real one, is `npm run test:native -- -R core-agent-harness`.

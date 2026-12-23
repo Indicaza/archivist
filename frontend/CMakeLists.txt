@@ -53,7 +53,9 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Agents/personality_assets.h
     src/Core/Domains/Orchestration/agent_tasks.cpp
     src/Core/Domains/Orchestration/agent_tasks.h
+    src/Core/Domains/Orchestration/harness_profile.cpp
     src/Core/Domains/Orchestration/harness_runs.cpp
+    src/Core/Domains/Orchestration/harness_profile.h
     src/Core/Domains/Orchestration/harness_runs.h
     src/Core/Domains/Orchestration/harness_spec.cpp
     src/Core/Domains/Orchestration/harness_spec.h
@@ -952,6 +954,12 @@ if(ARCHIVIST_BUILD_TESTS)
     target_compile_definitions(core-agent-harness-test PRIVATE ARCHIVIST_TEST_REPOSITORY_ROOT="${ARCHIVIST_REPOSITORY_ROOT}")
     set_target_properties(core-agent-harness-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-agent-harness-test COMMAND core-agent-harness-test)
+
+    qt_add_executable(core-agent-security-test tests/core_agent_security_test.cpp)
+    target_link_libraries(core-agent-security-test PRIVATE archivist-core Qt6::Test)
+    target_compile_definitions(core-agent-security-test PRIVATE ARCHIVIST_TEST_REPOSITORY_ROOT="${ARCHIVIST_REPOSITORY_ROOT}")
+    set_target_properties(core-agent-security-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-agent-security-test COMMAND core-agent-security-test)
 
     qt_add_executable(core-task-tools-test tests/core_task_tools_test.cpp)
     target_link_libraries(core-task-tools-test PRIVATE archivist-core Qt6::Test)

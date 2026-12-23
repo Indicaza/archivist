@@ -18,16 +18,19 @@ const QString noToolsRules = QStringLiteral(
 const QString toolRules = QStringLiteral(
     "You are working on an assigned task, not chatting. Work from the assignment below and the tools offered in this "
     "request; you have no other conversation. Archivist runs each tool you call and records what it returned: that "
-    "record, not your words, is the evidence. Cite it: an artifact {\"kind\": \"tool_call\", \"ref\": \"<call id>\"} "
-    "for a call, or {\"kind\": \"file\", \"ref\": \"<Library path>\"} for a file you read. Anything you did not "
-    "run is marked as your assertion. Do not claim to have run, read or verified anything you did not.\n\n");
+    "record, not your words, is the evidence. A read that returns Library text gives an artifactId; cite it exactly, "
+    "with the exact words your claim rests on: {\"kind\": \"artifact\", \"ref\": \"artifact:...\", \"summary\": "
+    "\"what it shows\", \"excerpt\": \"the exact text\"}. Cite another call as {\"kind\": \"tool_call\", \"ref\": "
+    "\"<its recordId>\"}. Archivist checks every id and excerpt; a file name, a path or an id you did not get from a "
+    "tool supports nothing. Your reading of a source stays your claim. Do not claim to have run, read or verified "
+    "anything you did not.\n\n");
 
 const QString answerRules = QStringLiteral(
     "When the work is done, answer with exactly one JSON object and nothing else, shaped like this:\n"
     "{\n"
     "  \"summary\": \"the work completed\",\n"
     "  \"decisions\": [\"a choice you made and why\"],\n"
-    "  \"artifacts\": [{\"kind\": \"note\", \"ref\": \"a short name\", \"summary\": \"the content or where it is\"}],\n"
+    "  \"artifacts\": [{\"kind\": \"note\", \"ref\": \"a short name\", \"summary\": \"the content or where it is\", \"excerpt\": \"optional exact text\"}],\n"
     "  \"verification\": [{\"check\": \"what you checked\", \"outcome\": \"passed|failed|skipped\", \"details\": \"\"}],\n"
     "  \"outstandingIssues\": [\"what is still wrong or unknown\"],\n"
     "  \"followUps\": [\"work you suggest next\"],\n"
@@ -157,6 +160,15 @@ QString input(const QVariantMap &task, const Turn &turn)
         QStringLiteral("## Your previous attempt was not accepted"),
         checkpoint.value(QStringLiteral("lastError"))
     );
+    addText(
+        lines,
+        QStringLiteral("## Your earlier work on this task"),
+        turn.progress.trimmed().isEmpty()
+            ? QString()
+            : QStringLiteral("Archivist recorded these tool calls from your earlier turns on this task (outputs aren't kept; "
+                             "read again only what you still need, and don't repeat a delegation):\n")
+                + turn.progress
+    );
     addText(lines, QStringLiteral("## Your collaborators"), turn.collaborators);
     if (!turn.delegateResults.trimmed().isEmpty()) {
         addText(
@@ -243,7 +255,9 @@ QJsonObject requestBody(const QVariantMap &definition, const QVariantMap &task, 
         body.insert(QStringLiteral("tools"), providerTools(turn.tools, chatCompletions));
         body.insert(QStringLiteral("tool_choice"), QStringLiteral("auto"));
         if (!chatCompletions) {
-            body.insert(QStringLiteral("parallel_tool_calls"), false);
+            // Several calls in one round let a coordinator hand out
+            // independent work together; the runner still runs them in order.
+            body.insert(QStringLiteral("parallel_tool_calls"), turn.parallelTools);
         }
     }
 

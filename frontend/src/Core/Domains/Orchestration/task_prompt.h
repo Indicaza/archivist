@@ -30,6 +30,10 @@ struct Turn
     // HarnessRuns::collaborators / delegateResults; empty outside a harness.
     QString collaborators;
     QString delegateResults;
+    // TaskExecutor::progress: the task's earlier tool calls, when resuming.
+    QString progress;
+    // Offer several tool calls per round (a coordinator fanning out work).
+    bool parallelTools = false;
 };
 
 // The Agent's own instructions followed by how to work and answer.

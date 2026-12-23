@@ -2,9 +2,9 @@
   "contract": "archivist.harness",
   "version": 1,
   "id": "three-agent-review",
-  "revision": 1,
+  "revision": 2,
   "title": "Research with review",
-  "description": "A coordinator delegates a lookup to a worker, a reviewer checks the worker's evidence, and the coordinator answers from the reviewed result.",
+  "description": "A coordinator delegates a lookup to a worker, a reviewer re-reads the worker's sources to check its claims, and the coordinator answers from the reviewed result.",
   "coordinator": "lead",
   "objective": {
     "title": "Answer a question from the workspace",
@@ -21,7 +21,7 @@
     {
       "id": "lead",
       "name": "Lead",
-      "personality": { "id": "coordinator", "version": 1 },
+      "personality": { "id": "coordinator", "version": 2 },
       "engine": { "provider": "local", "model": "llama3.2" },
       "permissions": ["tasks.delegate", "library.read"],
       "memory": { "libraries": ["workspace"] }
@@ -29,7 +29,7 @@
     {
       "id": "worker",
       "name": "Worker",
-      "personality": { "id": "worker", "version": 1 },
+      "personality": { "id": "worker", "version": 2 },
       "engine": { "provider": "local", "model": "llama3.2" },
       "permissions": ["library.read"],
       "memory": { "libraries": ["workspace"] },
@@ -38,9 +38,10 @@
     {
       "id": "reviewer",
       "name": "Reviewer",
-      "personality": { "id": "reviewer", "version": 1 },
+      "personality": { "id": "reviewer", "version": 2 },
       "engine": { "provider": "local", "model": "llama3.2" },
-      "permissions": []
+      "permissions": ["library.read"],
+      "memory": { "libraries": ["workspace"] }
     }
   ],
   "connections": [

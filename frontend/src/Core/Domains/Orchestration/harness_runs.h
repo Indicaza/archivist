@@ -15,7 +15,22 @@
 //   launch      validates bindings, builds or reuses each member's Agent,
 //               locks the versions, records the run, and queues the root
 //               task. The same harness and member keep the same Agent
-//               across runs, so an identity survives a model change.
+//               across runs, so an identity survives a model change. An
+//               existing Agent must be able to run the graph as written
+//               (permissions, delegation depth, paid provider) under the
+//               version it is locked to, or the launch is refused.
+//
+// Permissions: every task in a run holds the intersection of its pinned
+// version's policy, its parent task's permissions and its member's declared
+// permissions (AgentTasks::createTask ceilingPermissions). Delegation,
+// review, a new version or a restart can only keep or narrow them.
+//
+// Limits: every task counts against limits.maxTasks, reviews included; a
+// delegation is admitted only when the run can also hold every review round
+// it may need. Money flows down: the run's cap bounds the root, each task's
+// cap is carved from its parent's, and a review is paid from the reviewed
+// task's cap. A review that can't be created rejects the result
+// (review_unavailable) instead of passing it unreviewed.
 //   delegate    the agents_delegate tool: a task may delegate only along a
 //               delegates connection from its member. The sub-task runs the
 //               target member's locked version, inherits only permissions
@@ -45,10 +60,16 @@ struct LaunchOptions
     QString modelCachePath;
     // The same key returns the run it started instead of a second one.
     QString idempotencyKey;
+    // A member's Agent edited in the Agent editor since the harness last
+    // ran it: false (default) refuses the launch (PERSONALITY_DIVERGED);
+    // true replaces the edit with the file's definition. The edit stays a
+    // recorded version in the Agent's history either way.
+    bool replaceEditorChanges = false;
 };
 
 // -> {run, rootTask, created}. Throws CoreError (code HARNESS_INVALID,
-// HARNESS_BINDING, PERSONALITY_MISMATCH or a task error).
+// HARNESS_BINDING, PERSONALITY_MISMATCH, PERSONALITY_DIVERGED or a task
+// error).
 QVariantMap launch(CoreDatabase &database, const QVariantMap &spec, const LaunchOptions &options);
 
 // {id, harnessId, revision, specHash, spec, bindings, rootTaskId, createdAt,
@@ -74,8 +95,11 @@ QVariantMap delegate(CoreDatabase &database, const QVariantMap &task, const QVar
 [[nodiscard]] QString collaborators(CoreDatabase &database, const QVariantMap &task);
 [[nodiscard]] QString delegateResults(CoreDatabase &database, const QVariantMap &task);
 
-// Applies review gates. Returns how many tasks it moved or created.
-int reconcile(CoreDatabase &database);
+// Applies review gates, in every run or only in `runId`. Returns how many
+// tasks it moved or created.
+int reconcile(CoreDatabase &database, const QString &runId = {});
 
+// The run for the person who started it: tasks, results, executor records
+// and their events as observableEvents() (no free text in event payloads).
 [[nodiscard]] QVariantMap report(CoreDatabase &database, const QString &runId);
 }

@@ -7,6 +7,7 @@
 #include <QJsonObject>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QTimer>
 #include <functional>
 #include <memory>
@@ -50,6 +51,14 @@ public:
         // Rounds with tools in one turn; one more round without tools
         // follows so the model answers instead of failing.
         int maxToolRounds = 6;
+        // Only this harness run's tasks: claimed, reviewed and recovered
+        // (an experiment never touches other work in the profile). Empty:
+        // every task, as the app runs.
+        QString harnessRunId;
+        // Providers this runner may send requests to; empty: any. Checked
+        // against the pinned version's provider before every turn, so a
+        // local-only runner can't inherit a paid provider's credentials.
+        QStringList allowedProviders;
     };
 
     // How stopping treats work in flight.
@@ -102,6 +111,9 @@ private:
         bool chatCompletions = false;
         QJsonObject body;
         qint64 promptTokens = 0;
+        // This round's prompt estimate: the whole request, tool results
+        // included, which grows every round.
+        qint64 roundPromptTokens = 0;
         int toolRounds = 0;
         bool finalRound = false;
     };

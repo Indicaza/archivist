@@ -68,6 +68,7 @@
     "check:pre-pr": "node scripts/check.mjs pre-pr",
     "test:native": "node scripts/native-test.mjs",
     "harness": "node scripts/harness.mjs",
+    "harness:acceptance": "node scripts/harness-acceptance.mjs",
     "observatory": "node scripts/observatory/cli.mjs",
     "observatory:build": "npm run check-node && node scripts/observatory/cli.mjs build",
     "observatory:cpp-profile": "npm run check-node && node scripts/observatory/cpp-profile.mjs",

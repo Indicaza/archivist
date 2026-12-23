@@ -32,6 +32,8 @@
 namespace TaskExecutor
 {
 inline const QString delegateTool = QStringLiteral("agents_delegate");
+// Artifact ids are this prefix and the executor record's id.
+inline const QString artifactPrefix = QStringLiteral("artifact:");
 
 struct Call
 {
@@ -64,13 +66,32 @@ QVariantMap execute(
 // errorCode, errorMessage, startedAt, completedAt, durationMs}.
 [[nodiscard]] QVariantList records(CoreDatabase &database, const QString &taskId);
 
-// The task's result with each artifact and verification entry marked by
-// where it came from:
-//   provenance "executor"  matches a completed call Archivist ran for this
-//                           task (recordId, toolId, outputSha256 attached)
-//   provenance "asserted"  only the model says so
-// An artifact matches by {kind: "tool_call", ref: <call id or record id>},
-// or by a Library path a completed read of this task returned.
-// -> {result, executorRecords, verifiedArtifacts, assertedArtifacts}
+// The task's records and, for its result, each claimed artifact with the
+// evidence behind it, kept in four separate layers:
+//
+//   action          an executor record: Archivist ran this tool for this
+//                   task (or work it delegated) and it completed
+//   artifact        what that action retrieved: a scoped id
+//                   ("artifact:<record id>"), the Library file and lines,
+//                   and the SHA-256 of exactly the text the model was shown.
+//                   Re-read now from disk: source unchanged | modified |
+//                   unavailable
+//   interpretation  always "model_claim": the summary is the model's
+//                   reading, which no tool run makes true
+//   checks          deterministic ones only: a claimed excerpt is found or
+//                   not_found in the unchanged source
+//
+// evidence.level: executor_artifact | executor_action | unsupported. A claim
+// matches only an exact id: an artifact id or record id from this task or a
+// task below it, or a call id of this task's own. Paths and look-alike
+// strings never match, so naming a file you didn't read supports nothing.
+// Independent evaluation (a reviewer's verdict) is recorded on the task's
+// events (review.verdict), never folded into the claim.
+// -> {result, executorRecords, supportedArtifacts, unsupportedArtifacts}
 [[nodiscard]] QVariantMap provenance(CoreDatabase &database, const QString &taskId);
+
+// The task's earlier tool calls (every attempt and continuation), one line
+// each with their artifact ids and hashes, for a turn that resumes work:
+// it knows what it already did without the outputs being stored.
+[[nodiscard]] QString progress(CoreDatabase &database, const QString &taskId);
 }

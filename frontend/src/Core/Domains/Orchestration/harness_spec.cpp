@@ -1,5 +1,6 @@
 #include "harness_spec.h"
 
+#include "agent_tasks.h"
 #include "task_contracts.h"
 #include "Core/Domains/Agents/agent_policy.h"
 #include "Core/Support/core_values.h"
@@ -10,6 +11,7 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <cmath>
+#include <algorithm>
 #include <functional>
 
 namespace
@@ -287,8 +289,13 @@ QVariantMap parseConnection(const QVariant &value, const QString &path, const QS
         invalid(path, QStringLiteral("a member can't connect to itself"));
     }
     const QString kind = text(map, QStringLiteral("kind"), path + QStringLiteral(".kind"), true, 40);
-    if (kind != HarnessSpec::delegates && kind != HarnessSpec::reviews && kind != HarnessSpec::informs) {
-        invalid(path + QStringLiteral(".kind"), QStringLiteral("expected delegates, reviews or informs"));
+    if (kind == HarnessSpec::informs) {
+        // Reserved: nothing acts on it yet, and a harness must not declare
+        // a relationship the runtime would silently ignore.
+        invalid(path + QStringLiteral(".kind"), QStringLiteral("informs is reserved and not executed in harness version 1; use delegates or reviews"));
+    }
+    if (kind != HarnessSpec::delegates && kind != HarnessSpec::reviews) {
+        invalid(path + QStringLiteral(".kind"), QStringLiteral("expected delegates or reviews"));
     }
     QString share = text(map, QStringLiteral("share"), path + QStringLiteral(".share"), false, 40);
     if (share.isEmpty()) {
@@ -495,11 +502,56 @@ QVariantMap parseSpec(const QVariant &value)
         }
     );
 
-    const QVariantMap coordinatorMember = byId.value(coordinator);
-    const bool paid = coordinatorMember.contains(QStringLiteral("engine"))
-        && coordinatorMember.value(QStringLiteral("engine")).toMap().value(QStringLiteral("provider")).toString() != QStringLiteral("local");
-    if (paid && isNull(spec.value(QStringLiteral("limits")).toMap().value(QStringLiteral("budgetMicros")))) {
-        invalid(QStringLiteral("limits.budgetMicros"), QStringLiteral("a paid coordinator needs a budget for the run"));
+    // Money composes downward: the run's cap bounds the objective, and no
+    // member asks for more than the run has.
+    const QVariant runBudget = spec.value(QStringLiteral("limits")).toMap().value(QStringLiteral("budgetMicros"));
+    bool paid = false;
+    for (const QVariant &item : members) {
+        const QVariantMap member = item.toMap();
+        paid = paid
+            || (member.contains(QStringLiteral("engine"))
+                && member.value(QStringLiteral("engine")).toMap().value(QStringLiteral("provider")).toString() != QStringLiteral("local"));
+        if (!isNull(runBudget) && !isNull(member.value(QStringLiteral("budgetMicros")))
+            && member.value(QStringLiteral("budgetMicros")).toLongLong() > runBudget.toLongLong()) {
+            invalid(
+                QStringLiteral("members"),
+                QStringLiteral("%1 asks for %2 micro-USD per task, more than the run's %3")
+                    .arg(member.value(QStringLiteral("id")).toString())
+                    .arg(member.value(QStringLiteral("budgetMicros")).toLongLong())
+                    .arg(runBudget.toLongLong())
+            );
+        }
+    }
+    if (paid && isNull(runBudget)) {
+        invalid(QStringLiteral("limits.budgetMicros"), QStringLiteral("a harness with a paid engine needs a budget for the run"));
+    }
+    const QVariant objectiveBudget = objective->value(QStringLiteral("budget")).toMap().value(QStringLiteral("limitMicros"));
+    if (!isNull(objectiveBudget) && (isNull(runBudget) || objectiveBudget.toLongLong() > runBudget.toLongLong())) {
+        invalid(
+            QStringLiteral("objective.budget.limitMicros"),
+            QStringLiteral("the objective's cap can't exceed limits.budgetMicros (set the run's cap there)")
+        );
+    }
+
+    // The graph must run as written: every member is reachable from the
+    // coordinator, and the deepest task fits Archivist's nesting limit.
+    const QHash<QString, int> depths = HarnessSpec::taskDepths(spec);
+    for (const QString &id : memberIds) {
+        if (!depths.contains(id)) {
+            invalid(QStringLiteral("members"), QStringLiteral("%1 is never reached: nobody delegates to it or reviews someone who is").arg(id));
+        }
+    }
+    const int maxDepth = AgentTasks::limits().maxDepth;
+    for (auto depth = depths.constBegin(); depth != depths.constEnd(); ++depth) {
+        if (depth.value() > maxDepth) {
+            invalid(
+                QStringLiteral("connections"),
+                QStringLiteral("%1's tasks would sit %2 levels below the objective; Archivist nests tasks at most %3 deep")
+                    .arg(depth.key())
+                    .arg(depth.value())
+                    .arg(maxDepth)
+            );
+        }
     }
 
     return spec;
@@ -577,5 +629,39 @@ std::optional<QVariantMap> reviewerOf(const QVariantMap &spec, const QString &me
 {
     const QVariantList list = connectionsTo(spec, memberId, reviews);
     return list.isEmpty() ? std::nullopt : std::optional<QVariantMap>(list.first().toMap());
+}
+
+int delegationDepth(const QVariantMap &spec, const QString &memberId)
+{
+    int deepest = 0;
+    for (const QVariant &item : connectionsFrom(spec, memberId, delegates)) {
+        deepest = std::max(deepest, 1 + delegationDepth(spec, item.toMap().value(QStringLiteral("to")).toString()));
+    }
+    return deepest;
+}
+
+QHash<QString, int> taskDepths(const QVariantMap &spec)
+{
+    // Longest delegation path from the coordinator (the graph is acyclic),
+    // then reviewers one level below what they review.
+    QHash<QString, int> depths;
+    std::function<void(const QString &, int)> walk = [&](const QString &id, int depth) {
+        if (depths.contains(id) && depths.value(id) >= depth) {
+            return;
+        }
+        depths.insert(id, depth);
+        for (const QVariant &item : connectionsFrom(spec, id, delegates)) {
+            walk(item.toMap().value(QStringLiteral("to")).toString(), depth + 1);
+        }
+    };
+    walk(spec.value(QStringLiteral("coordinator")).toString(), 0);
+    const QHash<QString, int> delegated = depths;
+    for (auto entry = delegated.constBegin(); entry != delegated.constEnd(); ++entry) {
+        if (const auto connection = reviewerOf(spec, entry.key())) {
+            const QString reviewer = connection->value(QStringLiteral("from")).toString();
+            depths.insert(reviewer, std::max(depths.value(reviewer, 0), entry.value() + 1));
+        }
+    }
+    return depths;
 }
 }

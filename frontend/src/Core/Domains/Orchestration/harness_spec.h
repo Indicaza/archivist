@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHash>
 #include <QString>
 #include <QStringList>
 #include <QVariant>
@@ -38,8 +39,8 @@
 //     kind           delegates (from may assign work to to)
 //                    reviews   (from reviews every result to produces; the
 //                               runtime holds the result until it does)
-//                    informs   (from's results are shared with to; recorded,
-//                               not yet acted on)
+//                    informs   reserved: refused in version 1, because
+//                               nothing executes it yet
 //     capabilities   what to advertises to from (tool ids, skills): shown
 //                    to from so it knows what to ask for
 //     share          result | result_and_evidence (default): what flows back
@@ -52,9 +53,12 @@
 // delegation is acyclic; a member that delegates holds tasks.delegate; a
 // delegate's permissions are within its delegator's (delegation can't widen
 // them); a reviewed member is someone's delegate and has one reviewer; every
-// memory scope is declared under libraries; a paid engine needs models.paid
-// and a budget. Unknown keys are refused, so a typo never silently does
-// nothing.
+// memory scope is declared under libraries; a paid engine needs models.paid,
+// a member budget and a run budget; no budget exceeds the run's; every
+// member is reachable from the coordinator; and the deepest task (reviews
+// included) fits AgentTasks::limits().maxDepth. Unknown keys are refused,
+// so a typo never silently does nothing, and a harness that validates is
+// one the runtime can execute as written.
 namespace HarnessSpec
 {
 inline const QString contractName = QStringLiteral("archivist.harness");
@@ -77,4 +81,11 @@ inline const QString informs = QStringLiteral("informs");
 [[nodiscard]] QVariantList connectionsTo(const QVariantMap &spec, const QString &memberId, const QString &kind = {});
 // The reviews connection for a member's results, if it has a reviewer.
 [[nodiscard]] std::optional<QVariantMap> reviewerOf(const QVariantMap &spec, const QString &memberId);
+// The longest chain of delegates connections below a member (0: it doesn't
+// delegate). Its Agent must allow delegation that deep.
+[[nodiscard]] int delegationDepth(const QVariantMap &spec, const QString &memberId);
+// Each reachable member's deepest task level below the objective (the
+// coordinator is 0; a reviewer sits one below what it reviews). Members
+// missing from it are unreachable.
+[[nodiscard]] QHash<QString, int> taskDepths(const QVariantMap &spec);
 }

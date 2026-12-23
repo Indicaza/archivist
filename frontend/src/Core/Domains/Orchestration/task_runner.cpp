@@ -18,6 +18,8 @@
 #include <QJsonArray>
 #include <utility>
 
+using namespace CoreValues;
+
 namespace
 {
 QString statusOf(const QVariantMap &task)
@@ -59,7 +61,7 @@ bool TaskRunner::attempt(const QString &taskId, const char *what, Work &&work)
 int TaskRunner::recover()
 {
     int moved = 0;
-    attempt(QString(), "recover", [&] { moved = AgentTasks::recoverInterrupted(m_database); });
+    attempt(QString(), "recover", [&] { moved = AgentTasks::recoverInterrupted(m_database, m_policy.harnessRunId); });
     return moved;
 }
 
@@ -160,7 +162,7 @@ void TaskRunner::tick()
 
     // Harness review gates: create reviews that are due, apply verdicts.
     attempt(QString(), "reconcile", [&] {
-        if (HarnessRuns::reconcile(m_database) > 0) {
+        if (HarnessRuns::reconcile(m_database, m_policy.harnessRunId) > 0) {
             emit taskChanged(QString());
         }
     });
@@ -173,7 +175,10 @@ void TaskRunner::tick()
     try {
         const auto queued = m_database
                                 .prepare(QStringLiteral("SELECT id FROM agent_tasks WHERE status = 'queued' "
+                                                        "AND (? = '' OR harness_run_id = ?) "
                                                         "ORDER BY created_at ASC, rowid ASC LIMIT 64"))
+                                .bind(1, m_policy.harnessRunId)
+                                .bind(2, m_policy.harnessRunId)
                                 .all();
         for (const QVariantMap &row : queued) {
             if (m_jobs.size() >= m_policy.concurrency) {
@@ -245,6 +250,33 @@ void TaskRunner::launch(const QString &taskId)
         return;
     }
 
+    // Authorization at execution, against the provider this turn will
+    // really use (the pinned version's), not what was true at creation.
+    const QVariantMap generation = definition.value(QStringLiteral("generation")).toMap();
+    const QString provider = generation.value(QStringLiteral("provider")).toString();
+    QString refusal;
+    if (!m_policy.allowedProviders.isEmpty() && !m_policy.allowedProviders.contains(provider)) {
+        refusal = QStringLiteral("This runner may only use %1; the task's Agent version uses %2.")
+                      .arg(m_policy.allowedProviders.join(QStringLiteral(", ")), provider);
+    } else if (provider != QStringLiteral("local")) {
+        QStringList granted;
+        for (const QVariant &item : task.value(QStringLiteral("permissions")).toList()) {
+            granted.append(item.toString());
+        }
+        if (!granted.contains(QStringLiteral("models.paid"))) {
+            refusal = QStringLiteral("The task's Agent version uses a paid provider (%1) and the task isn't allowed paid models.").arg(provider);
+        } else if (isNullish(task.value(QStringLiteral("budget")).toMap().value(QStringLiteral("limitMicros")))) {
+            refusal = QStringLiteral("The task's Agent version uses a paid provider (%1) and the task has no spending cap.").arg(provider);
+        }
+    }
+    if (!refusal.isEmpty()) {
+        attempt(taskId, "hold", [&] {
+            AgentTasks::requestInput(m_database, taskId, refusal, QStringLiteral("provider_not_authorized"));
+        });
+        emit taskChanged(taskId);
+        return;
+    }
+
     // A continuation after delegated work: the work it delegated is done.
     // It may not delegate the same work again or keep waiting on it.
     TaskPrompt::Turn turn;
@@ -252,11 +284,14 @@ void TaskRunner::launch(const QString &taskId)
         turn.tools = TaskExecutor::toolsFor(m_database, task);
         turn.collaborators = HarnessRuns::collaborators(m_database, task);
         turn.delegateResults = HarnessRuns::delegateResults(m_database, task);
+        turn.progress = TaskExecutor::progress(m_database, taskId);
+        for (const QVariant &tool : turn.tools) {
+            turn.parallelTools = turn.parallelTools || tool.toMap().value(QStringLiteral("name")).toString() == TaskExecutor::delegateTool;
+        }
     });
 
-    const QVariantMap generation = definition.value(QStringLiteral("generation")).toMap();
     Job job;
-    job.provider = generation.value(QStringLiteral("provider")).toString();
+    job.provider = provider;
     job.modelName = generation.value(QStringLiteral("model")).toString();
     job.chatCompletions = job.provider == QStringLiteral("local");
     job.body = TaskPrompt::requestBody(definition, task, job.chatCompletions, turn);
@@ -320,6 +355,7 @@ void TaskRunner::sendRound(const QString &taskId)
     // The whole request, tool results included, is the prompt this round.
     const Context::CharacterEstimator estimator;
     const qint64 promptTokens = std::max<qint64>(job.promptTokens, estimator.count(JsonValues::toJsonString(job.body.toVariantMap())));
+    job.roundPromptTokens = promptTokens;
     const qint64 ceiling = TaskPricing::ceiling(*price, promptTokens, maxOutput);
 
     try {
@@ -373,7 +409,8 @@ void TaskRunner::finishRound(const QString &taskId, const TaskModel::Outcome &ou
     const auto price = TaskPricing::priceFor(job.provider, job.modelName, m_modelCachePath).value_or(TaskPricing::Price{});
     const Context::CharacterEstimator estimator;
     const bool reported = outcome.inputTokens >= 0 && outcome.outputTokens >= 0;
-    const qint64 input = outcome.inputTokens >= 0 ? outcome.inputTokens : job.promptTokens;
+    // Missing usage is estimated from this round's request, and says so.
+    const qint64 input = outcome.inputTokens >= 0 ? outcome.inputTokens : std::max(job.roundPromptTokens, job.promptTokens);
     qint64 output = outcome.outputTokens;
     if (output < 0) {
         output = estimator.count(outcome.text);
@@ -396,7 +433,8 @@ void TaskRunner::finishRound(const QString &taskId, const TaskModel::Outcome &ou
                  {QStringLiteral("inputTokens"), input},
                  {QStringLiteral("outputTokens"), output},
                  {QStringLiteral("provider"), job.provider},
-                 {QStringLiteral("model"), job.modelName}}
+                 {QStringLiteral("model"), job.modelName},
+                 {QStringLiteral("tokenSource"), reported ? QStringLiteral("provider") : QStringLiteral("estimate")}}
             );
         });
     }
