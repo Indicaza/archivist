@@ -51,6 +51,7 @@ const scriptTests = [
   "scripts/test-native-test.mjs",
   "scripts/test-app-launcher.mjs",
   "scripts/test-runtime-paths.mjs",
+  "scripts/test-dev-profiles.mjs",
   "scripts/test-qml-services.mjs",
   "scripts/test-ai-connection-panel.mjs",
   "scripts/test-welcome-flow.mjs",

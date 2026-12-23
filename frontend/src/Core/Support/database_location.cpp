@@ -57,6 +57,7 @@ DatabaseLocationInputs current()
 {
     DatabaseLocationInputs inputs;
     inputs.explicitPath = qEnvironmentVariable("ARCHIVIST_DB_PATH").trimmed();
+    inputs.localProfileDirectory = AppProfile::localProfileDirectory();
     inputs.profileDirectory = AppProfile::directory();
 #ifdef ARCHIVIST_REPOSITORY_ROOT
     inputs.repositoryRoot = QStringLiteral(ARCHIVIST_REPOSITORY_ROOT);
@@ -80,6 +81,9 @@ DatabaseLocation resolve(const DatabaseLocationInputs &inputs)
     if (!inputs.explicitPath.isEmpty()) {
         location.path = inputs.explicitPath;
         location.source = QStringLiteral("environment");
+    } else if (!inputs.localProfileDirectory.isEmpty()) {
+        location.path = QDir(inputs.localProfileDirectory).filePath(databaseFileName);
+        location.source = QStringLiteral("local-profile");
     } else if (!inputs.profileDirectory.isEmpty()) {
         location.path = QDir(inputs.profileDirectory).filePath(databaseFileName);
         location.source = QStringLiteral("profile");
@@ -92,9 +96,9 @@ DatabaseLocation resolve(const DatabaseLocationInputs &inputs)
     }
     location.envFile = envFileFor(location.path);
 
-    // A test profile only ever looks inside itself, so the person's own
+    // A test or local profile only ever looks inside itself, so other
     // databases are not "unused" from its point of view.
-    if (location.source != QLatin1String("profile")) {
+    if (location.source != QLatin1String("profile") && location.source != QLatin1String("local-profile")) {
         for (const QString &candidate : {repository, appData}) {
             if (!candidate.isEmpty() && QFileInfo::exists(candidate) && !sameFile(candidate, location.path)
                 && !location.unused.contains(candidate)) {

@@ -452,9 +452,10 @@ QString unavailableMessage()
 
 namespace SecretStore
 {
-QString read(const QString &account)
+QString read(const QString &name)
 {
     const QMutexLocker locker(&storeMutex());
+    const QString account = AppProfile::secretAccount(name);
 
     if (sessionSecrets().contains(account)) {
         return sessionSecrets().value(account);
@@ -505,9 +506,10 @@ QString read(const QString &account)
     return legacy;
 }
 
-bool write(const QString &account, const QString &secret, QString *error)
+bool write(const QString &name, const QString &secret, QString *error)
 {
     const QMutexLocker locker(&storeMutex());
+    const QString account = AppProfile::secretAccount(name);
     Backend *store = protectedStore();
 
     if (!store) {
@@ -543,9 +545,10 @@ bool write(const QString &account, const QString &secret, QString *error)
     return true;
 }
 
-void remove(const QString &account)
+void remove(const QString &name)
 {
     const QMutexLocker locker(&storeMutex());
+    const QString account = AppProfile::secretAccount(name);
     sessionSecrets().remove(account);
     readCache().remove(account);
 
@@ -570,9 +573,10 @@ bool persistentAvailable()
     return !store || store->available();
 }
 
-void setSessionSecret(const QString &account, const QString &secret)
+void setSessionSecret(const QString &name, const QString &secret)
 {
     const QMutexLocker locker(&storeMutex());
+    const QString account = AppProfile::secretAccount(name);
 
     if (secret.isEmpty()) {
         sessionSecrets().remove(account);
@@ -581,9 +585,10 @@ void setSessionSecret(const QString &account, const QString &secret)
     }
 }
 
-bool hasSessionSecret(const QString &account)
+bool hasSessionSecret(const QString &name)
 {
     const QMutexLocker locker(&storeMutex());
+    const QString account = AppProfile::secretAccount(name);
     return sessionSecrets().contains(account);
 }
 

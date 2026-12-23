@@ -33,6 +33,8 @@
     "dev:frontend": "node scripts/app-launcher.mjs dev",
     "dev:qt": "npm run dev:frontend",
     "dev:stop": "node scripts/app-launcher.mjs stop",
+    "dev:profile": "node scripts/dev-profiles.mjs",
+    "test:dev-profiles": "node --test scripts/test-dev-profiles.mjs",
     "diagnose:navigation": "./scripts/diagnose-navigation",
     "diagnose:chat-viewport": "./scripts/diagnose-chat-viewport",
     "diagnose:language-support": "node scripts/diagnose-language-support.mjs",

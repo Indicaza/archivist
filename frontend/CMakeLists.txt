@@ -160,6 +160,18 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/AI/credential_check.cpp
     src/Core/Domains/Onboarding/onboarding.cpp
     src/Core/Domains/Onboarding/onboarding.h
+    src/Core/Domains/Identity/account_identity.cpp
+    src/Core/Domains/Identity/account_identity.h
+    src/Core/Domains/Identity/auth_backend.cpp
+    src/Core/Domains/Identity/auth_backend.h
+    src/Core/Domains/Identity/auth_client.cpp
+    src/Core/Domains/Identity/auth_client.h
+    src/Core/Domains/Identity/auth_config.cpp
+    src/Core/Domains/Identity/auth_config.h
+    src/Core/Domains/Identity/local_profiles.cpp
+    src/Core/Domains/Identity/local_profiles.h
+    src/Core/Domains/Identity/oidc.cpp
+    src/Core/Domains/Identity/oidc.h
     src/Core/Domains/Capabilities/capability_registry.cpp
     src/Core/Domains/Capabilities/capability_registry.h
     src/Core/Domains/Tutorials/lesson_composer.cpp
@@ -352,6 +364,35 @@ if(ARCHIVIST_USE_REPOSITORY_PATHS)
     )
 endif()
 
+# Developer identities and tools (synthetic users, simulated sign-in; see
+# src/Core/Domains/Identity/IDENTITY.md). On in development builds, off in
+# release packages, where none of that code is compiled.
+option(ARCHIVIST_DEV_TOOLS "Build developer identities and simulated sign-in" ${ARCHIVIST_USE_REPOSITORY_PATHS})
+if(ARCHIVIST_DEV_TOOLS)
+    target_sources(archivist-core PRIVATE
+        src/Core/Domains/Identity/simulated_auth.cpp
+        src/Core/Domains/Identity/simulated_auth.h
+    )
+    target_compile_definitions(archivist-core PUBLIC ARCHIVIST_DEV_TOOLS)
+endif()
+
+# Sign-in (Auth0). Public values only: a native app has no client secret, and
+# no Management API credentials ever ship. Release builds use the production
+# tenant; development builds a separate development tenant, which the
+# ARCHIVIST_AUTH0_DOMAIN and ARCHIVIST_AUTH0_CLIENT_ID environment variables
+# can override at run time. Empty values build an app that works locally and
+# says sign-in isn't set up.
+set(ARCHIVIST_AUTH0_DOMAIN "" CACHE STRING "Auth0 tenant domain for release builds")
+set(ARCHIVIST_AUTH0_CLIENT_ID "" CACHE STRING "Auth0 native application client ID for release builds")
+set(ARCHIVIST_AUTH0_DEV_DOMAIN "" CACHE STRING "Auth0 tenant domain for development builds")
+set(ARCHIVIST_AUTH0_DEV_CLIENT_ID "" CACHE STRING "Auth0 native application client ID for development builds")
+set_property(SOURCE src/Core/Domains/Identity/auth_config.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+    ARCHIVIST_AUTH0_DOMAIN="${ARCHIVIST_AUTH0_DOMAIN}"
+    ARCHIVIST_AUTH0_CLIENT_ID="${ARCHIVIST_AUTH0_CLIENT_ID}"
+    ARCHIVIST_AUTH0_DEV_DOMAIN="${ARCHIVIST_AUTH0_DEV_DOMAIN}"
+    ARCHIVIST_AUTH0_DEV_CLIENT_ID="${ARCHIVIST_AUTH0_DEV_CLIENT_ID}"
+)
+
 # CMake 4.1 renamed the SQLite target; older versions only have the old name.
 if(TARGET SQLite3::SQLite3)
     set(ARCHIVIST_SQLITE_TARGET SQLite3::SQLite3)
@@ -442,6 +483,8 @@ qt_add_executable(archivist-qt
     src/App/Domains/Home/home_store.h
     src/App/Domains/Onboarding/onboarding_store.cpp
     src/App/Domains/Onboarding/onboarding_store.h
+    src/App/Domains/Account/account_store.cpp
+    src/App/Domains/Account/account_store.h
     src/App/Domains/Capabilities/capability_store.cpp
     src/App/Domains/Capabilities/capability_store.h
     src/App/Domains/Tutorials/tutorial_store.cpp
@@ -510,6 +553,7 @@ qt_add_qml_module(archivist-qt
         qml/App/Tutorials/TutorialLink.qml
         qml/App/Tutorials/TutorialTarget.qml
         qml/App/Settings/AIProviders/AIConnectionPanel.qml
+        qml/App/Settings/Account/AccountPanel.qml
         qml/App/Workbench/WorkbenchShell/WorkbenchShell.qml
         qml/App/Workbench/WorkbenchShell/EdgeSpring.qml
         qml/App/Workbench/WorkbenchShell/ActivityRail/ActivityRail.qml
@@ -762,6 +806,23 @@ if(ARCHIVIST_BUILD_TESTS)
         target_compile_definitions(core-app-profile-test PRIVATE ARCHIVIST_TEST_REPOSITORY_ROOT="${ARCHIVIST_REPOSITORY_ROOT}")
     endif()
     add_test(NAME core-app-profile-test COMMAND core-app-profile-test)
+
+    qt_add_executable(core-identity-test tests/core_identity_test.cpp)
+    target_link_libraries(core-identity-test PRIVATE archivist-core Qt6::Network Qt6::Test)
+    set_target_properties(core-identity-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-identity-test COMMAND core-identity-test)
+
+    if(ARCHIVIST_DEV_TOOLS)
+        qt_add_executable(account-store-test
+            tests/account_store_test.cpp
+            src/App/Domains/Account/account_store.cpp
+            src/App/Domains/Account/account_store.h
+        )
+        target_include_directories(account-store-test PRIVATE src)
+        target_link_libraries(account-store-test PRIVATE archivist-core Qt6::Test)
+        set_target_properties(account-store-test PROPERTIES MACOSX_BUNDLE FALSE)
+        add_test(NAME account-store-test COMMAND account-store-test)
+    endif()
 
     qt_add_executable(core-database-location-test tests/core_database_location_test.cpp)
     target_link_libraries(core-database-location-test PRIVATE archivist-core Qt6::Test)
