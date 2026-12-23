@@ -383,7 +383,7 @@ private slots:
         const qint64 reserved = budget(id, QStringLiteral("reservedMicros"));
         QVERIFY(reserved > 0);
         TaskModel::Outcome lost{false, {}, -1, -1, QStringLiteral("Timed out")};
-        lost->mayBeBilled = true;
+        lost.mayBeBilled = true;
         answer(0, lost);
         QTRY_COMPARE(status(id), TaskLifecycle::failed);
         QCOMPARE(budget(id, QStringLiteral("chargedMicros")), reserved);
