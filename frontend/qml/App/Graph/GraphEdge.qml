@@ -68,24 +68,6 @@ Item {
             u * u * u * startY + 3 * u * u * t * c1Y + 3 * u * t * t * c2Y + t * t * t * endY)
     }
 
-    // How far a world-layer point is from the curve, in pixels.
-    function distanceTo(x, y) {
-        var best = 1e9
-        var previous = pointAt(0)
-        for (var step = 1; step <= 20; step += 1) {
-            var next = pointAt(step / 20)
-            var dx = next.x - previous.x
-            var dy = next.y - previous.y
-            var length = dx * dx + dy * dy
-            var t = length > 0 ? Math.max(0, Math.min(1, ((x - previous.x) * dx + (y - previous.y) * dy) / length)) : 0
-            var px = previous.x + t * dx - x
-            var py = previous.y + t * dy - y
-            best = Math.min(best, Math.sqrt(px * px + py * py))
-            previous = next
-        }
-        return best
-    }
-
     opacity: dimmed ? 0.28 : 1
     z: selected ? 3 : hovered ? 2 : 0
 
@@ -205,9 +187,45 @@ Item {
         hoverEnabled: true
         acceptedButtons: Qt.LeftButton | Qt.RightButton
         cursorShape: Qt.PointingHandCursor
-        containmentMask: QtObject {
-            function contains(point) {
-                return root.distanceTo(hit.x + point.x, hit.y + point.y) <= 9 / Math.max(0.5, root.viewport.zoom)
+        // Only a band around the curve takes the pointer, not the whole
+        // rectangle the curve spans: what lies beside the line stays
+        // reachable. The mask is an item, which every Qt 6 honours.
+        containmentMask: band
+
+        Shape {
+            id: band
+
+            // The curve sampled, widened by `reach` px on each side.
+            readonly property real reach: 9 / Math.max(0.5, root.viewport.zoom)
+            readonly property var outline: {
+                var left = []
+                var right = []
+                var steps = 14
+                for (var index = 0; index <= steps; index += 1) {
+                    var at = root.pointAt(index / steps)
+                    var ahead = root.pointAt(Math.min(1, (index + 0.5) / steps))
+                    var behind = root.pointAt(Math.max(0, (index - 0.5) / steps))
+                    var dx = ahead.x - behind.x
+                    var dy = ahead.y - behind.y
+                    var length = Math.max(0.001, Math.sqrt(dx * dx + dy * dy))
+                    var nx = -dy / length * reach
+                    var ny = dx / length * reach
+                    left.push(Qt.point(at.x + nx - hit.x, at.y + ny - hit.y))
+                    right.unshift(Qt.point(at.x - nx - hit.x, at.y - ny - hit.y))
+                }
+                var points = left.concat(right)
+                points.push(left[0])
+                return points
+            }
+
+            anchors.fill: parent
+            containsMode: Shape.FillContains
+
+            ShapePath {
+                strokeColor: "transparent"
+                fillColor: "transparent"
+
+                PathPolyline { path: band.outline }
             }
         }
         onClicked: function(mouse) {

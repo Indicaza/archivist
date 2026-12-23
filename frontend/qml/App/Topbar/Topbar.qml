@@ -152,9 +152,11 @@ Rectangle {
             id: studioMenu
 
             parent: Overlay.overlay
-            x: Math.round(studioButton.mapToItem(null, 0, 0).x + studioButton.width / 2 - width / 2)
+            // Under its button, and never past the window's edges. The top
+            // bar spans the window, so the button's x is the overlay's x.
+            x: Math.round(Math.max(8, Math.min(root.width - width - 8, studioButton.x + studioButton.width / 2 - width / 2)))
             y: root.height + 6
-            width: 252
+            width: 320
             padding: 6
             closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
