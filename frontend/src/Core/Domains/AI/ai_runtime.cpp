@@ -10,8 +10,6 @@
 #include "Core/Domains/Observatory/live_events.h"
 #include "Core/Domains/Retrieval/embedding_client.h"
 #include "Core/Domains/Retrieval/hybrid_retrieval.h"
-#include "Core/Domains/Studio/studio_gateway.h"
-#include "Core/Domains/Studio/studio_tools.h"
 #include "Core/Domains/Workspace/workspace_gateway.h"
 #include "Core/Domains/Worktrees/worktree_repository.h"
 #include "Core/Support/callback_route.h"
@@ -1872,8 +1870,10 @@ ChatRunJob::ToolPlan ChatRunJob::planTools(int initialRetrievalSourceCount, cons
     // and a message asking for a team of agents opens one. The tools edit
     // the draft through the Studio's own commands; they cannot read private
     // agent conversations or allow spending.
-    m_studioSnapshot = StudioTools::snapshot();
-    m_studioToolsOffered = Studio::Gateway::installed() && (!m_studioSnapshot.isEmpty() || StudioTools::asksForStudio(userContent));
+    const AITools::StudioHooks studio = AITools::studioHooks();
+    const bool studioReachable = studio.available && studio.available();
+    m_studioSnapshot = studioReachable && studio.snapshot ? studio.snapshot() : QString();
+    m_studioToolsOffered = studioReachable && (!m_studioSnapshot.isEmpty() || (studio.askedFor && studio.askedFor(userContent)));
     if (m_studioToolsOffered) {
         AITools::Availability studioOnly;
         studioOnly.discovery = false;

@@ -41,6 +41,26 @@ QList<Definition> &catalog()
 }
 }
 
+namespace
+{
+StudioHooks &installedStudioHooks()
+{
+    static StudioHooks hooks;
+    return hooks;
+}
+}
+
+// Set once at startup, before the AI runtime starts (like the families).
+void setStudioHooks(StudioHooks hooks)
+{
+    installedStudioHooks() = std::move(hooks);
+}
+
+StudioHooks studioHooks()
+{
+    return installedStudioHooks();
+}
+
 void registerToolFamily(ToolFamily family)
 {
     if (!family || registeredFamilies().contains(family)) {

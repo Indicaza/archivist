@@ -70,6 +70,21 @@ struct Context
     std::function<QVariantMap(const QVariantMap &request)> workspace;
 };
 
+// What the runtime asks a domain whose tools are offered by the state of
+// the live app instead of a setting (the Studio). The domain installs these
+// when it registers its tools, so AI never includes it.
+struct StudioHooks
+{
+    // The Studio can be reached (its store installed the gateway).
+    std::function<bool()> available;
+    // The message asks for a team of agents or the Studio by name.
+    std::function<bool(const QString &message)> askedFor;
+    // The open draft as text for the prompt; "" when none is open.
+    std::function<QString()> snapshot;
+};
+void setStudioHooks(StudioHooks hooks);
+[[nodiscard]] StudioHooks studioHooks();
+
 struct Availability
 {
     bool discovery = true;

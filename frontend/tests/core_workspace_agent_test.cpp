@@ -589,7 +589,14 @@ private slots:
 
     void templatesAreVersionedRecipes()
     {
-        QCOMPARE(Compose::templates().size(), 5);
+        QCOMPARE(Compose::templates().size(), 7);
+        // The Studio's two arrangements are templates like any other.
+        QStringList ids;
+        for (const Compose::Template &recipe : Compose::templates()) {
+            ids.append(recipe.id);
+        }
+        QVERIFY(ids.contains(QStringLiteral("studio_workbench")));
+        QVERIFY(ids.contains(QStringLiteral("studio_immersive")));
         WorkspaceModel model(counter());
         for (const Compose::Template &recipe : Compose::templates()) {
             QVERIFY(recipe.version >= 1);

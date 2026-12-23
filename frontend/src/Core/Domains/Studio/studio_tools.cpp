@@ -318,6 +318,11 @@ namespace StudioTools
 void registerStudioTools()
 {
     AITools::registerToolFamily(studioTools);
+    AITools::setStudioHooks({
+        []() { return Studio::Gateway::installed(); },
+        [](const QString &message) { return asksForStudio(message); },
+        []() { return snapshot(); },
+    });
 }
 
 bool asksForStudio(const QString &message)
