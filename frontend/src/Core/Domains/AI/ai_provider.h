@@ -33,6 +33,9 @@ struct OpenAIConfig
     QUrl baseUrl; // ends with /v1
     // Chat Completions instead of the Responses API.
     bool chatCompletions = false;
+    // Whether a request that got there but was never answered may be sent
+    // again. It may have been billed, so work under a spending cap says no.
+    bool resendUnanswered = true;
 };
 
 // OPENAI_API_KEY / OPENAI_BASE_URL from the environment, then backend/.env
@@ -62,6 +65,15 @@ void setLocalBaseUrl(const QString &url);
 
 [[nodiscard]] OpenAIConfig configFor(const QString &provider, const QString &databasePath);
 [[nodiscard]] bool isKnownProvider(const QString &provider);
+[[nodiscard]] QStringList knownProviders();
+// What code outside this file needs to know about a provider, so nothing
+// else compares provider names. An unknown provider counts as paid: money
+// rules fail closed.
+[[nodiscard]] bool isPaid(const QString &provider);
+[[nodiscard]] bool usesChatCompletions(const QString &provider);
+// Whether the model thinks before it answers, and so returns reasoning
+// items that must be sent back with its tool calls (Responses API).
+[[nodiscard]] bool isReasoningModel(const QString &provider, const QString &model);
 // "OpenAI" or "The local model server", for error messages.
 [[nodiscard]] QString displayName(const QString &provider);
 
@@ -95,7 +107,10 @@ struct StreamStats
     int longGaps = 0;          // waits of 1 s or more
     int inputTokens = -1;      // as the provider reported them, if it did
     int outputTokens = -1;
-    int status = 0;            // HTTP status of the last attempt
+    int status = 0;            // HTTP status of the last attempt (always collected)
+    // False when the last attempt never reached the provider (no
+    // connection), so it can't have been billed. Always collected.
+    bool reachedProvider = true;
 };
 
 // One streamed POST /responses round (or /chat/completions for a local
@@ -120,6 +135,10 @@ signals:
     void textDelta(const QString &delta);
     // {callId, name, arguments (raw JSON text)}
     void functionCall(const QVariantMap &call);
+    // Responses API: every finished output item exactly as the provider sent
+    // it (reasoning, messages, function calls), in order. A stateless
+    // request (store: false) sends them back on the next round.
+    void outputItem(const QJsonObject &item);
     void finished(const QString &responseId);
     void failed(const QString &message);
 

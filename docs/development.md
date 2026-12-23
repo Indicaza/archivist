@@ -42,6 +42,8 @@ One command per task. The aliases in the last column still work for older notes 
 | Stop the app this checkout launched | `npm run dev:stop` | |
 | Checks before a PR | `npm run check:fast`, then `npm run check:pre-pr` | |
 | Native tests | `npm run test:native` (add `-- -R <regex>` for some) | `test:library-index` runs the Library index tests |
+| Validate or run an Agent harness file ([agents/README.md](../agents/README.md)) | `npm run harness -- validate <file>` or `npm run harness -- run <file> --library <folder>` | |
+| Check the example harness with real models (random fixture, pass/fail per run) | `npm run harness:acceptance -- --allow-paid --max-spend 1.50` | paid; uses the OpenAI connection saved in Archivist. `-- --scripted` runs the same check free, against a scripted server |
 | Desktop smoke check | `npm run smoke` | |
 | Check installed language tools | `npm run lsp:doctor` | |
 | Install optional language tools | `npm run lsp:install` | |

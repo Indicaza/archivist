@@ -7,9 +7,9 @@
 // What a model request may cost, before it is sent.
 //
 // Local models are free. A paid model's price comes from its model catalog
-// entry ("pricing": {inputMicrosPerMillionTokens, outputMicrosPerMillionTokens});
-// providers don't publish prices through their APIs, so most entries have
-// none, and then the price is unknown. The runner never sends a paid request
+// entry ("pricing": {inputMicrosPerMillionTokens, outputMicrosPerMillionTokens}),
+// else from Archivist's dated list prices (Models/model_prices.h); otherwise
+// it is unknown. The runner never sends a paid request
 // at an unknown price: the task waits for a person instead.
 namespace TaskPricing
 {
@@ -17,6 +17,10 @@ struct Price
 {
     qint64 inputMicrosPerMillion = 0;
     qint64 outputMicrosPerMillion = 0;
+    // Above this many prompt tokens the long rates apply (0: never).
+    qint64 longContextAbove = 0;
+    qint64 longInputMicrosPerMillion = 0;
+    qint64 longOutputMicrosPerMillion = 0;
 };
 
 // `modelCachePath` is ai-model-cache.json.

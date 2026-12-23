@@ -18,7 +18,7 @@
 //   title                short label (required)
 //   objective            what done looks like, in words (required)
 //   context[]            notes the assignee needs (not a transcript)
-//   references[]         {kind: file|artifact|task|decision|note, ref, summary}
+//   references[]         {kind: file|artifact|task|decision|note|tool_call, ref, summary}
 //   constraints[]        rules the work must keep
 //   role                 the part the assignee plays ("reviewer")
 //   ownership[]          what it owns while it works (paths, components)
@@ -33,7 +33,8 @@
 // Result v1
 //   summary              the work completed (required)
 //   decisions[]          choices made and why
-//   artifacts[]          {kind, ref, summary} produced
+//   artifacts[]          {kind, ref, summary} produced; kind tool_call cites an
+//                        executor record by call id (task_executor.h)
 //   verification[]       {check, outcome: passed|failed|skipped, details}
 //   outstandingIssues[]  what is still wrong or unknown
 //   followUps[]          work it suggests next

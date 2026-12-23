@@ -1,0 +1,155 @@
+#include "personality_assets.h"
+
+#include "Core/Support/json_values.h"
+
+#include <QDir>
+#include <QFile>
+#include <QRegularExpression>
+#include <QStringList>
+
+namespace
+{
+const QRegularExpression &idPattern()
+{
+    static const QRegularExpression pattern(QStringLiteral("^[a-z0-9][a-z0-9-]{0,63}$"));
+    return pattern;
+}
+
+bool fail(QString *error, const QString &message)
+{
+    if (error) {
+        *error = message;
+    }
+    return false;
+}
+}
+
+namespace PersonalityAssets
+{
+std::optional<QVariantMap> parse(const QString &input, QString *error)
+{
+    QString text = input;
+    text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    text.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+
+    const QStringList lines = text.split(QLatin1Char('\n'));
+    if (lines.isEmpty() || lines.first().trimmed() != QStringLiteral("---")) {
+        fail(error, QStringLiteral("A personality starts with a --- header line."));
+        return std::nullopt;
+    }
+
+    QVariantMap header;
+    qsizetype end = -1;
+    for (qsizetype index = 1; index < lines.size(); ++index) {
+        const QString line = lines.at(index);
+        if (line.trimmed() == QStringLiteral("---")) {
+            end = index;
+            break;
+        }
+        if (line.trimmed().isEmpty() || line.trimmed().startsWith(QLatin1Char('#'))) {
+            continue;
+        }
+        const qsizetype colon = line.indexOf(QLatin1Char(':'));
+        if (colon <= 0) {
+            fail(error, QStringLiteral("Header line %1 isn't \"key: value\".").arg(index + 1));
+            return std::nullopt;
+        }
+        const QString key = line.left(colon).trimmed();
+        if (header.contains(key)) {
+            fail(error, QStringLiteral("The header sets \"%1\" twice.").arg(key));
+            return std::nullopt;
+        }
+        header.insert(key, line.mid(colon + 1).trimmed());
+    }
+
+    if (end < 0) {
+        fail(error, QStringLiteral("The header has no closing --- line."));
+        return std::nullopt;
+    }
+
+    for (auto key = header.constBegin(); key != header.constEnd(); ++key) {
+        static const QStringList known{
+            QStringLiteral("id"), QStringLiteral("version"), QStringLiteral("title"), QStringLiteral("role"), QStringLiteral("summary"),
+        };
+        if (!known.contains(key.key())) {
+            fail(error, QStringLiteral("Unknown header key \"%1\" (known: %2).").arg(key.key(), known.join(QStringLiteral(", "))));
+            return std::nullopt;
+        }
+    }
+
+    const QString id = header.value(QStringLiteral("id")).toString();
+    if (!idPattern().match(id).hasMatch()) {
+        fail(error, QStringLiteral("id must be lowercase letters, digits and -, up to 64 characters."));
+        return std::nullopt;
+    }
+
+    bool ok = false;
+    const int version = header.value(QStringLiteral("version")).toString().toInt(&ok);
+    if (!ok || version < 1) {
+        fail(error, QStringLiteral("version must be a whole number of at least 1."));
+        return std::nullopt;
+    }
+
+    const QString instructions = lines.mid(end + 1).join(QLatin1Char('\n')).trimmed();
+    if (instructions.isEmpty()) {
+        fail(error, QStringLiteral("The personality has no text below its header."));
+        return std::nullopt;
+    }
+    if (instructions.size() > 50000) {
+        fail(error, QStringLiteral("The personality is longer than 50,000 characters."));
+        return std::nullopt;
+    }
+
+    return QVariantMap{
+        {QStringLiteral("id"), id},
+        {QStringLiteral("version"), version},
+        {QStringLiteral("title"), header.value(QStringLiteral("title")).toString()},
+        {QStringLiteral("role"), header.value(QStringLiteral("role")).toString()},
+        {QStringLiteral("summary"), header.value(QStringLiteral("summary")).toString()},
+        {QStringLiteral("instructions"), instructions},
+        {QStringLiteral("sha256"), JsonValues::sha256Hex(text.toUtf8())},
+    };
+}
+
+std::optional<QVariantMap> load(const QString &directory, const QString &id, QString *error)
+{
+    if (!idPattern().match(id).hasMatch()) {
+        fail(error, QStringLiteral("\"%1\" isn't a personality id.").arg(id));
+        return std::nullopt;
+    }
+
+    QFile file(QDir(directory).filePath(id + QStringLiteral(".md")));
+    if (!file.open(QIODevice::ReadOnly)) {
+        fail(error, QStringLiteral("Personality \"%1\" wasn't found in %2.").arg(id, QDir::toNativeSeparators(directory)));
+        return std::nullopt;
+    }
+
+    QString reason;
+    auto personality = parse(QString::fromUtf8(file.readAll()), &reason);
+    if (!personality) {
+        fail(error, QStringLiteral("%1.md: %2").arg(id, reason));
+        return std::nullopt;
+    }
+    if (personality->value(QStringLiteral("id")).toString() != id) {
+        fail(error, QStringLiteral("%1.md says its id is \"%2\".").arg(id, personality->value(QStringLiteral("id")).toString()));
+        return std::nullopt;
+    }
+    return personality;
+}
+
+QVariantMap agentFields(const QVariantMap &personality)
+{
+    QVariantMap fields{{QStringLiteral("systemInstructions"), personality.value(QStringLiteral("instructions"))}};
+    QVariantMap profession;
+    if (!personality.value(QStringLiteral("role")).toString().isEmpty()) {
+        profession.insert(QStringLiteral("jobTitle"), personality.value(QStringLiteral("role")));
+    }
+    if (!personality.value(QStringLiteral("summary")).toString().isEmpty()) {
+        profession.insert(QStringLiteral("mission"), personality.value(QStringLiteral("summary")));
+    }
+    if (!profession.isEmpty()) {
+        fields.insert(QStringLiteral("profession"), profession);
+    }
+    return fields;
+}
+}

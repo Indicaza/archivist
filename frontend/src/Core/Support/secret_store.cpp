@@ -10,6 +10,13 @@
 
 namespace
 {
+// Guarded by storeMutex().
+bool &readOnly()
+{
+    static bool value = false;
+    return value;
+}
+
 // The settings file holds the secret unencrypted, so only its owner may read
 // it. QSettings creates it with the umask (usually 0644) and keeps whatever
 // permissions it has when it rewrites it. On Windows QSettings uses the
@@ -39,7 +46,7 @@ QString settingsRead(const QString &account)
     const QString secret = settings.value(QStringLiteral("secrets/") + account).toString();
 
     // Older builds left the file readable by everyone.
-    if (!secret.isEmpty()) {
+    if (!secret.isEmpty() && !readOnly()) {
         protectSettingsFile(settings);
     }
 
@@ -488,7 +495,7 @@ QString read(const QString &name)
         return {};
     }
 
-    if (asked && store->available()) {
+    if (!readOnly() && asked && store->available()) {
         QString error;
         bool verified = false;
 
@@ -509,6 +516,12 @@ QString read(const QString &name)
 bool write(const QString &name, const QString &secret, QString *error)
 {
     const QMutexLocker locker(&storeMutex());
+    if (readOnly()) {
+        if (error) {
+            *error = QStringLiteral("This process may only read saved keys.");
+        }
+        return false;
+    }
     const QString account = AppProfile::secretAccount(name);
     Backend *store = protectedStore();
 
@@ -545,9 +558,24 @@ bool write(const QString &name, const QString &secret, QString *error)
     return true;
 }
 
+void setReadOnly()
+{
+    const QMutexLocker locker(&storeMutex());
+    readOnly() = true;
+}
+
+void clearReadOnlyForTesting()
+{
+    const QMutexLocker locker(&storeMutex());
+    readOnly() = false;
+}
+
 void remove(const QString &name)
 {
     const QMutexLocker locker(&storeMutex());
+    if (readOnly()) {
+        return;
+    }
     const QString account = AppProfile::secretAccount(name);
     sessionSecrets().remove(account);
     readCache().remove(account);

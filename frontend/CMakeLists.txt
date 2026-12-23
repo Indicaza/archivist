@@ -49,10 +49,22 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Agents/agent_versions.cpp
     src/Core/Domains/Agents/agent_versions.h
     src/Core/Domains/Agents/context_compiler_catalog.h
+    src/Core/Domains/Agents/personality_assets.cpp
+    src/Core/Domains/Agents/personality_assets.h
     src/Core/Domains/Orchestration/agent_tasks.cpp
     src/Core/Domains/Orchestration/agent_tasks.h
+    src/Core/Domains/Orchestration/harness_connections.cpp
+    src/Core/Domains/Orchestration/harness_connections.h
+    src/Core/Domains/Orchestration/harness_profile.cpp
+    src/Core/Domains/Orchestration/harness_runs.cpp
+    src/Core/Domains/Orchestration/harness_profile.h
+    src/Core/Domains/Orchestration/harness_runs.h
+    src/Core/Domains/Orchestration/harness_spec.cpp
+    src/Core/Domains/Orchestration/harness_spec.h
     src/Core/Domains/Orchestration/task_contracts.cpp
     src/Core/Domains/Orchestration/task_contracts.h
+    src/Core/Domains/Orchestration/task_executor.cpp
+    src/Core/Domains/Orchestration/task_executor.h
     src/Core/Domains/Orchestration/task_lifecycle.cpp
     src/Core/Domains/Orchestration/task_lifecycle.h
     src/Core/Domains/Orchestration/task_model.cpp
@@ -225,6 +237,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Libraries/library_text_chunker.h
     src/Core/Domains/Models/model_catalog_cache.cpp
     src/Core/Domains/Models/model_catalog_cache.h
+    src/Core/Domains/Models/model_prices.cpp
+    src/Core/Domains/Models/model_prices.h
     src/Core/Domains/Models/model_retirements.cpp
     src/Core/Domains/Models/model_retirements.h
     src/Core/Domains/Themes/code_theme.cpp
@@ -934,6 +948,38 @@ if(ARCHIVIST_BUILD_TESTS)
     set_target_properties(core-task-runner-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-task-runner-test COMMAND core-task-runner-test)
 
+    # Developer tool: validate or run a harness file (agents/README.md).
+    qt_add_executable(archivist-harness tools/archivist-harness/main.cpp)
+    target_link_libraries(archivist-harness PRIVATE archivist-core)
+    set_target_properties(archivist-harness PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)
+
+    qt_add_executable(core-agent-harness-test tests/core_agent_harness_test.cpp)
+    target_link_libraries(core-agent-harness-test PRIVATE archivist-core Qt6::Test)
+    # Reads the shipped personalities and harness in agents/.
+    target_compile_definitions(core-agent-harness-test PRIVATE ARCHIVIST_TEST_REPOSITORY_ROOT="${ARCHIVIST_REPOSITORY_ROOT}")
+    set_target_properties(core-agent-harness-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-agent-harness-test COMMAND core-agent-harness-test)
+
+    qt_add_executable(core-agent-security-test tests/core_agent_security_test.cpp)
+    target_link_libraries(core-agent-security-test PRIVATE archivist-core Qt6::Test)
+    target_compile_definitions(core-agent-security-test PRIVATE ARCHIVIST_TEST_REPOSITORY_ROOT="${ARCHIVIST_REPOSITORY_ROOT}")
+    set_target_properties(core-agent-security-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-agent-security-test COMMAND core-agent-security-test)
+
+    qt_add_executable(core-harness-connections-test tests/core_harness_connections_test.cpp)
+    target_link_libraries(core-harness-connections-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-harness-connections-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-harness-connections-test COMMAND core-harness-connections-test)
+
+    # The acceptance procedure end to end against a scripted OpenAI server:
+    # the real tool, the real protocol, no key and no cost.
+    find_program(ARCHIVIST_NODE_EXECUTABLE node)
+    if(ARCHIVIST_NODE_EXECUTABLE)
+        add_test(NAME harness-acceptance-scripted COMMAND ${ARCHIVIST_NODE_EXECUTABLE}
+            ${ARCHIVIST_REPOSITORY_ROOT}/scripts/harness-acceptance.mjs --scripted --binary $<TARGET_FILE:archivist-harness>)
+        set_tests_properties(harness-acceptance-scripted PROPERTIES TIMEOUT 180)
+    endif()
+
     qt_add_executable(core-task-tools-test tests/core_task_tools_test.cpp)
     target_link_libraries(core-task-tools-test PRIVATE archivist-core Qt6::Test)
     set_target_properties(core-task-tools-test PROPERTIES MACOSX_BUNDLE FALSE)
@@ -1210,8 +1256,11 @@ if(ARCHIVIST_BUILD_TESTS)
             set_target_properties(${archivist_target} PROPERTIES WIN32_EXECUTABLE FALSE)
             # Every test that can reach the core runs in a disposable
             # profile: never the person's Keychain, settings or AI key.
+            # archivist-harness is a tool, not a test: a person runs it with
+            # their own connections (harness_connections.h), and CTest gives
+            # it a profile and a scripted key.
             get_target_property(archivist_target_links ${archivist_target} LINK_LIBRARIES)
-            if("archivist-core" IN_LIST archivist_target_links)
+            if("archivist-core" IN_LIST archivist_target_links AND NOT archivist_target STREQUAL "archivist-harness")
                 target_sources(${archivist_target} PRIVATE tests/support/test_profile_guard.cpp)
             endif()
         endif()
