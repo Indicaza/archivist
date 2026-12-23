@@ -17,8 +17,9 @@
 //   ARCHIVIST_CMAKE_GENERATOR generator (default Ninja); multi-config
 //                             generators such as Visual Studio get --config
 //   ARCHIVIST_COMPILER_LAUNCHER compiler cache: ccache, sccache, a path, or
-//                             "none". Default: ccache, else sccache, when
-//                             one is on PATH. Compiles are then shared
+//                             "none". Default on macOS and Linux: ccache,
+//                             else sccache, when one is on PATH; on Windows
+//                             only when named. Compiles are then shared
 //                             across build directories and worktrees.
 //
 // A build directory whose cache came from a different source path,
@@ -113,14 +114,19 @@ export function resolveConfiguration(presetName, { root = defaultRoot, source, q
 }
 
 // The compiler cache to put in front of the compiler, or "". Only Ninja and
-// Makefile generators honour CMAKE_CXX_COMPILER_LAUNCHER.
-export function compilerLauncher(env = process.env, generator = "Ninja", find = which) {
+// Makefile generators honour CMAKE_CXX_COMPILER_LAUNCHER. On Windows it must
+// be named: tool bundles there (Strawberry Perl, old MinGW kits) put stale
+// ccache builds on PATH that break the build.
+export function compilerLauncher(env = process.env, generator = "Ninja", find = which, platform = process.platform) {
   const requested = (env.ARCHIVIST_COMPILER_LAUNCHER ?? "").trim();
   if (/^(none|off|0)$/i.test(requested) || isMultiConfig(generator)) {
     return "";
   }
   if (requested) {
     return path.isAbsolute(requested) ? requested : find(requested) || "";
+  }
+  if (platform === "win32") {
+    return "";
   }
   return find("ccache") || find("sccache") || "";
 }

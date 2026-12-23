@@ -65,7 +65,7 @@ function makeCheckout(tests) {
 function run(checkout, extra = []) {
   const result = spawnSync(process.execPath, [script, "--root", checkout.root, "--source", checkout.source, ...extra], {
     encoding: "utf8",
-    env: { ...process.env, ARCHIVIST_NO_HOMEBREW: "1", CMAKE_PREFIX_PATH: "", CXX: "" },
+    env: { ...process.env, ARCHIVIST_NO_HOMEBREW: "1", ARCHIVIST_COMPILER_LAUNCHER: "none", CMAKE_PREFIX_PATH: "", CXX: "" },
   });
   return { status: result.status, output: result.stdout + result.stderr };
 }

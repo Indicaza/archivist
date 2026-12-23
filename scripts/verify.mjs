@@ -11,7 +11,8 @@
 //                build/ folder, so the next run of any commit rebuilds only
 //                what changed
 //
-// The worktree lives next to this checkout, in ../archivist-worktrees/<slot>.
+// The worktree lives next to this checkout, in ../archivist-worktrees/<slot>,
+// and only one run uses a slot at a time (a second one is refused).
 // It fetches origin, checks out the commit detached, confirms HEAD is that
 // exact SHA, reinstalls npm packages only when package-lock.json changed,
 // and runs builds and tests at low priority with no console windows. The
@@ -108,9 +109,46 @@ function hash(file) {
   }
 }
 
+// One run per slot at a time: two sessions sharing a worktree would check
+// out over each other's build. A lock left by a process that has exited is
+// taken over. Returns a function that releases it.
+export function lockSlot(lockFile, pid = process.pid) {
+  fs.mkdirSync(path.dirname(lockFile), { recursive: true });
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      fs.writeFileSync(lockFile, String(pid), { flag: "wx" });
+      return () => fs.rmSync(lockFile, { force: true });
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      const owner = Number.parseInt(fs.readFileSync(lockFile, "utf8"), 10);
+      let alive = false;
+      try {
+        process.kill(owner, 0);
+        alive = true;
+      } catch (probe) {
+        alive = probe.code === "EPERM";
+      }
+      if (alive) {
+        throw new Error(`slot ${path.basename(lockFile, ".lock")} is in use by process ${owner}; pass --slot <name> to verify in another worktree.`);
+      }
+      fs.rmSync(lockFile, { force: true });
+    }
+  }
+  throw new Error(`could not lock ${lockFile}`);
+}
+
 async function main() {
   const options = parseArguments(process.argv.slice(2));
   const worktree = path.resolve(checkout, "..", "archivist-worktrees", options.slot);
+  const release = lockSlot(`${worktree}.lock`);
+  try {
+    return await verify(options, worktree);
+  } finally {
+    release();
+  }
+}
+
+async function verify(options, worktree) {
 
   git(["fetch", "--quiet", "origin"]);
   // A branch name means origin's copy, so a stale local branch never wins.
