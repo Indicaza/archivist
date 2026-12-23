@@ -12,6 +12,7 @@
 #include "Core/Domains/Retrieval/hybrid_retrieval.h"
 #include "Core/Domains/Workspace/workspace_gateway.h"
 #include "Core/Domains/Worktrees/worktree_repository.h"
+#include "Core/Support/callback_route.h"
 #include "Core/Support/core_values.h"
 #include "Core/Support/js_compat.h"
 #include "Core/Support/json_values.h"
@@ -2705,7 +2706,6 @@ bool AIRuntime::ready() const
 
 void AIRuntime::invoke(std::function<QVariant(AIWorker &)> job, QObject *context, Callback done, const char *operation)
 {
-    QPointer<QObject> guarded(context);
     // For the Observatory: how long the job waited for the AI thread, how
     // long it ran there, and how long its result waited for the caller.
     const qint64 queuedNs = LiveEvents::recording() ? LiveEvents::nowNs() : -1;
@@ -2721,10 +2721,11 @@ void AIRuntime::invoke(std::function<QVariant(AIWorker &)> job, QObject *context
         return;
     }
 
+    const CallbackRoute route = CallbackRoute::to(context);
     AIWorker *worker = m_worker;
     QMetaObject::invokeMethod(
         worker,
-        [worker, job = std::move(job), guarded, done = std::move(done), queuedNs, callerParent, operation]() {
+        [worker, job = std::move(job), route, done = std::move(done), queuedNs, callerParent, operation]() {
             CoreResult result;
             const quint64 call = LiveEvents::beginAt(queuedNs, QStringLiteral("ai"), QString::fromLatin1(operation), {}, callerParent);
             if (call) {
@@ -2745,15 +2746,15 @@ void AIRuntime::invoke(std::function<QVariant(AIWorker &)> job, QObject *context
             }
             LiveEvents::end(call, result.ok ? 1 : 0);
 
-            if (done && guarded) {
+            if (done && route) {
                 const qint64 postedNs = call ? LiveEvents::nowNs() : -1;
-                QMetaObject::invokeMethod(guarded.data(), [done, result, postedNs, call]() {
+                route.post([done, result, postedNs, call]() {
                     if (postedNs >= 0) {
                         LiveEvents::span(QStringLiteral("ai"), QStringLiteral("callback-delay"), postedNs, LiveEvents::nowNs(), -1, {}, call);
                     }
                     LiveEvents::ParentScope parent(call);
                     done(result);
-                }, Qt::QueuedConnection);
+                }, []() {});
             }
         },
         Qt::QueuedConnection

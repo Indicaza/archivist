@@ -277,6 +277,7 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Home/home_items.h
     src/Core/Domains/Documents/document_buffers.cpp
     src/Core/Domains/Documents/document_buffers.h
+    src/Core/Support/callback_route.h
     src/Core/Support/core_values.h
     src/Core/Support/js_compat.h
     src/Core/Support/file_identity.cpp

@@ -6,6 +6,7 @@
 #include <QCryptographicHash>
 #include <sqlite3.h>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -674,6 +675,52 @@ private slots:
         }
 
         QVERIFY(badSql);
+    }
+
+    // A store may be destroyed while its jobs finish on another thread (a
+    // window closes, a test ends). The worker must not touch it, and its
+    // callback must not run. Before the fix this crashed within a few
+    // hundred rounds.
+    void aContextMayBeDestroyedWhileItsJobsFinish()
+    {
+        QTemporaryDir directory;
+        CoreRuntime runtime;
+        QVERIFY(runtime.start(directory.filePath(QStringLiteral("archivist.db"))));
+
+        int late = 0;
+        for (int round = 0; round < 4000; ++round) {
+            {
+                QObject context;
+                for (int job = 0; job < 4; ++job) {
+                    runtime.run([](CoreDatabase &) { return QVariant(1); }, &context, [&late](const CoreResult &) { ++late; });
+                }
+                if (round % 10 == 0) {
+                    runtime.write([](CoreDatabase &) { return QVariant(1); }, &context, [&late](const CoreResult &) { ++late; });
+                }
+                // Vary where in the job's life the context goes away.
+                QElapsedTimer spin;
+                spin.start();
+                while (spin.nsecsElapsed() < (round % 100) * 1000) {
+                }
+            }
+            if (round % 100 == 0) {
+                QCoreApplication::processEvents();
+            }
+        }
+
+        // A context that stays alive still gets its results, on its thread.
+        int delivered = 0;
+        QThread *callbackThread = nullptr;
+        const auto done = [&](const CoreResult &result) {
+            QVERIFY(result.ok);
+            callbackThread = QThread::currentThread();
+            ++delivered;
+        };
+        runtime.run([](CoreDatabase &) { return QVariant(1); }, this, done);
+        runtime.write([](CoreDatabase &) { return QVariant(1); }, this, done);
+        QTRY_COMPARE_WITH_TIMEOUT(delivered, 2, 20000);
+        QCOMPARE(callbackThread, QThread::currentThread());
+        QCOMPARE(late, 0);
     }
 
     void writesOnTheWriterThreadAndReportsBack()
