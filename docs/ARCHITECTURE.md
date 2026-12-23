@@ -115,7 +115,9 @@ WebSocket server in the app.
 | Libraries, files, chunks and keyword index | `archivist.db`: `libraries`, `library_files`, `library_chunks`, `library_chunk_search`, `library_scans`, `library_worktrees` | Libraries, Worktrees |
 | Collections | `collections`, `collection_items`, `collection_agents` | Collections |
 | Chats and messages | `chats`, `messages`, `message_search`, `chat_agents`, `chat_file_attachments` | Chats |
-| Agents | `agents` | Agents |
+| Agents | `agents`, `agent_versions` | Agents |
+| Delegated tasks, their tool calls and harness runs | `agent_tasks`, `agent_task_events`, `agent_task_reservations`, `agent_task_dependencies`, `agent_task_tool_calls`, `agent_harness_runs`, `agent_harness_members` | Orchestration (see `frontend/src/Core/Domains/Orchestration/AGENT_FOUNDATION.md`) |
+| Personality and harness files | `agents/` in the repository | edited by people; read by Orchestration |
 | AI runs, tools and edits | `ai_runs`, `ai_run_events`, `ai_tool_executions`, `context_runs`, `ai_edit_proposals`, `ai_edit_operations` | AI |
 | Semantic index | `embedding_vectors`, `embedding_sources`, `embedding_jobs`, `embedding_usage`, `semantic_library_settings` | Retrieval |
 | Living Wiki and Librarians | `knowledge_*` tables | Knowledge |

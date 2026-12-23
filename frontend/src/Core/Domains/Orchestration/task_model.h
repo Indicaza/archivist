@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QJsonObject>
+#include <QList>
+#include <QVariantMap>
 #include <QObject>
 #include <QPointer>
 #include <QString>
@@ -22,6 +24,9 @@ public:
         int inputTokens = -1;
         int outputTokens = -1;
         QString message;
+        // Tools the model asked to run this round: {callId, name,
+        // arguments (raw JSON text)}. Empty when it answered.
+        QList<QVariantMap> toolCalls;
     };
     using Callback = std::function<void(const Outcome &)>;
 
@@ -51,5 +56,6 @@ private:
     QString m_databasePath;
     QPointer<OpenAIResponseStream> m_stream;
     QString m_text;
+    QList<QVariantMap> m_toolCalls;
     Callback m_done;
 };

@@ -2,6 +2,8 @@
 
 Archivist is growing from one assistant per Chat into an organisation of Agents that take assignments, delegate within their authority, spend within a budget and return verified results, while the person keeps talking to Archivist and can redirect, pause or stop any of it. This guide records what exists, what this domain adds, and the phased plan toward swarms, the Agent Monitor and user profiles.
 
+The agent foundation (schema 27: tasks that use tools, delegate along harness connections, wait without polling and pass review gates; personality files and harness-as-code) is specified in [AGENT_FOUNDATION.md](AGENT_FOUNDATION.md).
+
 The direction, in one line: **a durable, typed, observable task runtime first; builders, monitors and layouts are views over it.** Nothing here is specific to software. Git worktrees are one isolation mechanism a task can use, not the definition of a task.
 
 ## What exists today (audit, December 2026)
@@ -88,7 +90,8 @@ claim      the oldest queued task, if fewer than `concurrency` (2) are running; 
 price      local: free; paid: the catalog price, or the task waits for a person (price_unknown)
 cap        the Agent's maxOutputTokens, else the runner's 4096, so every request has a ceiling
 reserve    prompt estimate + full output cap at the price; refused -> waiting_input (budget_exhausted)
-send       instructions + assignment, one round, no tools (nothing it does touches files)
+send       instructions + assignment; since schema 27 a turn has rounds with the tools the task is granted
+           (read-only Library tools, agents_delegate in a harness), see AGENT_FOUNDATION.md
 settle     tokens as reported (else estimated) at the price; a failure with no output is released, not charged
 result     Result v1 parsed and submitted; invalid or unanswered -> failAttempt with the reason saved to the
            checkpoint, which the next attempt's prompt quotes
@@ -141,6 +144,7 @@ Each phase ends with a thin vertical slice a person can try in the app, and each
 | 1c (done) | AI surface: `tasks_*` tools (assign, list, inspect, pause, resume, cancel, answer, accept, request changes) through the tool executor with `tasks.delegate` and approval rules. The `agents.*` and `tasks.*` registry capabilities move to 1d, because a capability must point at a real control | Archivist can assign work from a conversation; nothing bypasses `agent_tasks` |
 | 1d (done) | Agent builder in the editor: permissions (including Assign tasks), spending cap, attempts and delegation limits; version history with what changed; export and import as `.archivist-agent.json`; `agents.builder` capabilities registered against those controls | An Agent's policy is edited, saved as a new version, exported and re-imported without touching JSON |
 | 1d.2 | Conversational drafting: "create a pragmatic senior engineer..." produces a proposed definition the person reviews in the editor before anything is saved | Three specialised Agents created conversationally, edited by hand, exported and re-imported |
+| 1f (agent foundation) | Tools for tasks under their grants, executor evidence, harness files, personality files, park and continue, review gates, shutdown strategies ([AGENT_FOUNDATION.md](AGENT_FOUNDATION.md)) | `core-agent-harness-test`: three Agents cooperate through the runner with a real tool |
 | 1e | Playground: run an Agent on a sample assignment against a disposable worktree or scratch Library with edits proposal-only and a small cap | A test run can't change real files or spend past its cap, and its transcript and result are inspectable |
 
 ### Phase 2: swarms with enforced relationships
@@ -178,10 +182,10 @@ Each phase ends with a thin vertical slice a person can try in the app, and each
 | The AI thread runs one Chat loop today; adding task loops could starve Chat replies | 1b schedules tasks with a concurrency limit and gives Chat replies priority; measured with the Observatory |
 | No provider pricing data | Costs are recorded as estimates with their source; a cap is enforced on the estimate, confirmed amounts replace it when reported |
 | Two run tables (`ai_runs` for Chat, `agent_tasks` for work) | Deliberate for now: a Chat reply is a conversation turn, a task is assigned work. 1b records each task round as an `ai_runs`-style event stream on the task; unifying the tables is revisited after 1b with real data rather than designed up front |
-| Permissions catalogue vs tool permission levels | 1c maps each tool to the permission it needs; until then tasks don't run tools |
+| Permissions catalogue vs tool permission levels | The task executor (`task_executor.cpp`, schema 27) maps each tool a task may use to the permission it needs and checks it on every call |
 | Worktrees are not sandboxes | Phase 3 treats credentials, network and shared resources separately from change isolation |
 | Schema churn while designs settle | Every change is an additive migration; blueprint and profile tables wait until their phase |
 
 ## Testing
 
-`core-orchestration-test` covers policies, versions, portability, contracts, lifecycle, delegation, permissions, money, retries, recovery, dependencies, pause/resume/cancel and events. Run it with `npm run test:native -- -R core-orchestration`. `core-task-runner-test` covers the runner and `core-task-tools-test` the Chat tools.
+`core-orchestration-test` covers policies, versions, portability, contracts, lifecycle, delegation, permissions, money, retries, recovery, dependencies, pause/resume/cancel and events. Run it with `npm run test:native -- -R core-orchestration`. `core-task-runner-test` covers the runner and `core-task-tools-test` the Chat tools. `core-agent-harness-test` covers harnesses, the task executor, review gates, continuation, recovery and shutdown (`npm run test:native -- -R core-agent-harness`).

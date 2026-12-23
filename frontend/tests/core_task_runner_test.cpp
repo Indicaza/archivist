@@ -273,6 +273,43 @@ private slots:
         QCOMPARE(openai.paths.value(0), QStringLiteral("/v1/responses"));
     }
 
+    // A tool call in the stream reaches the runner, so a task can use tools.
+    void theProviderModelReportsToolCalls()
+    {
+        FakeOpenAI openai;
+        qputenv("OPENAI_API_KEY", "test-key");
+        qputenv("OPENAI_BASE_URL", openai.baseUrl().toUtf8());
+        const auto event = [](const QString &type, QJsonObject fields) {
+            fields.insert(QStringLiteral("type"), type);
+            return fields;
+        };
+        openai.responses.append(FakeOpenAI::sse({
+            event(QStringLiteral("response.created"), {{QStringLiteral("response"), QJsonObject{{QStringLiteral("id"), QStringLiteral("r2")}}}}),
+            event(QStringLiteral("response.output_item.done"), {{QStringLiteral("item"), QJsonObject{
+                {QStringLiteral("type"), QStringLiteral("function_call")},
+                {QStringLiteral("call_id"), QStringLiteral("call-7")},
+                {QStringLiteral("name"), QStringLiteral("read_file")},
+                {QStringLiteral("arguments"), QStringLiteral("{\"fileId\":\"a.md\"}")},
+            }}}),
+            event(QStringLiteral("response.completed"), {{QStringLiteral("response"), QJsonObject{{QStringLiteral("id"), QStringLiteral("r2")}}}}),
+        }));
+
+        QNetworkAccessManager network;
+        ProviderTaskModel model(&network, m_database.path());
+        std::optional<TaskModel::Outcome> outcome;
+        model.send(QStringLiteral("openai"), QJsonObject{{QStringLiteral("model"), QStringLiteral("gpt-priced")}, {QStringLiteral("stream"), true}},
+                   [&](const TaskModel::Outcome &result) { outcome = result; });
+        QTRY_VERIFY(outcome.has_value());
+        qunsetenv("OPENAI_API_KEY");
+        qunsetenv("OPENAI_BASE_URL");
+
+        QVERIFY2(outcome->ok, qPrintable(outcome->message));
+        QCOMPARE(outcome->toolCalls.size(), 1);
+        QCOMPARE(outcome->toolCalls.first().value(QStringLiteral("callId")).toString(), QStringLiteral("call-7"));
+        QCOMPARE(outcome->toolCalls.first().value(QStringLiteral("name")).toString(), QStringLiteral("read_file"));
+        QCOMPARE(outcome->toolCalls.first().value(QStringLiteral("arguments")).toString(), QStringLiteral("{\"fileId\":\"a.md\"}"));
+    }
+
     // --- Running ----------------------------------------------------------
 
     void runsAQueuedTaskToACompletedResult()

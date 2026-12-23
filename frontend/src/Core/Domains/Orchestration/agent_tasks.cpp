@@ -25,7 +25,8 @@ const QString taskColumns = QStringLiteral(
     "contract_version, assignment_json, permissions_json, status, status_reason, paused_from, result_json, "
     "checkpoint_json, attempt, max_attempts, budget_limit_micros, budget_reserved_micros, "
     "budget_allocated_micros, spent_charged_micros, spent_estimated_micros, spent_confirmed_micros, "
-    "input_tokens, output_tokens, origin_chat_id, library_id, created_at, updated_at, started_at, finished_at"
+    "input_tokens, output_tokens, origin_chat_id, library_id, created_at, updated_at, started_at, finished_at, "
+    "harness_run_id, member_id"
 );
 
 [[noreturn]] void refuse(const QString &code, const QString &message, QVariantMap details = {})
@@ -134,6 +135,8 @@ QVariantMap mapTask(CoreDatabase &database, const QVariantMap &row)
          }},
         {QStringLiteral("originChatId"), nullable(row.value(QStringLiteral("origin_chat_id")))},
         {QStringLiteral("libraryId"), nullable(row.value(QStringLiteral("library_id")))},
+        {QStringLiteral("harnessRunId"), nullable(row.value(QStringLiteral("harness_run_id")))},
+        {QStringLiteral("memberId"), nullable(row.value(QStringLiteral("member_id")))},
         {QStringLiteral("createdAt"), row.value(QStringLiteral("created_at"))},
         {QStringLiteral("updatedAt"), row.value(QStringLiteral("updated_at"))},
         {QStringLiteral("startedAt"), nullable(row.value(QStringLiteral("started_at")))},
@@ -239,6 +242,16 @@ QString dependencyState(CoreDatabase &database, const QString &taskId)
 
 void moveTo(CoreDatabase &database, const QVariantMap &task, const QString &to, const QString &reason);
 
+int unfinishedChildren(CoreDatabase &database, const QString &taskId)
+{
+    return database
+        .prepare(QStringLiteral("SELECT COUNT(*) FROM agent_tasks WHERE parent_task_id = ? "
+                                "AND status NOT IN ('completed', 'failed', 'cancelled')"))
+        .bind(1, taskId)
+        .scalar()
+        .toInt();
+}
+
 // What finishing a task sets off: money still held for it is charged, what
 // it didn't spend goes back to its parent, and tasks waiting on it move on.
 void finished(CoreDatabase &database, const QString &taskId)
@@ -299,6 +312,18 @@ void finished(CoreDatabase &database, const QString &taskId)
                  {QStringLiteral("spentMicros"), spent},
                  {QStringLiteral("returnedMicros"), std::max<qint64>(0, cap - spent)}}
             );
+        }
+    }
+
+    // A parent that parked until its delegated work finished continues once
+    // the last sub-task is done (its next round reads their results).
+    if (parentId.typeId() != QMetaType::Nullptr) {
+        const auto parent = AgentTasks::taskById(database, parentId.toString());
+        if (parent && statusOf(*parent) == TaskLifecycle::waitingDependencies
+            && unfinishedChildren(database, parentId.toString()) == 0
+            && dependencyState(database, parentId.toString()) == QStringLiteral("met")) {
+            appendEvent(database, parentId.toString(), QStringLiteral("task.delegates_finished"), {{QStringLiteral("lastChildTaskId"), taskId}});
+            moveTo(database, *parent, TaskLifecycle::queued, QStringLiteral("delegates_finished"));
         }
     }
 
@@ -459,20 +484,27 @@ QVariantList toList(const QStringList &values)
     return list;
 }
 
-void checkDelegation(CoreDatabase &database, const QVariantMap &parent)
+// `runtime`: the runtime itself attaches the task (a review the harness
+// requires), not the parent's Agent, so the parent needn't be running or hold
+// tasks.delegate. Every size limit still applies.
+void checkDelegation(CoreDatabase &database, const QVariantMap &parent, bool runtime)
 {
     const AgentTasks::Limits hard = AgentTasks::limits();
     const QString parentId = idOf(parent);
     const int depth = parent.value(QStringLiteral("depth")).toInt() + 1;
 
-    if (statusOf(parent) != TaskLifecycle::running) {
+    if (runtime && TaskLifecycle::isTerminal(statusOf(parent))) {
+        refuse(QStringLiteral("DELEGATION_REFUSED"), QStringLiteral("A finished task can't take on more work."));
+    }
+
+    if (!runtime && statusOf(parent) != TaskLifecycle::running) {
         refuse(
             QStringLiteral("DELEGATION_REFUSED"),
             QStringLiteral("Only a running task can delegate; this one is %1.").arg(statusOf(parent))
         );
     }
 
-    if (!toStrings(parent.value(QStringLiteral("permissions"))).contains(AgentPolicy::tasksDelegate)) {
+    if (!runtime && !toStrings(parent.value(QStringLiteral("permissions"))).contains(AgentPolicy::tasksDelegate)) {
         refuse(QStringLiteral("DELEGATION_REFUSED"), QStringLiteral("The parent task isn't allowed to delegate (tasks.delegate)."));
     }
 
@@ -485,7 +517,10 @@ void checkDelegation(CoreDatabase &database, const QVariantMap &parent)
     while (true) {
         const int distance = depth - ancestor.value(QStringLiteral("depth")).toInt();
         const int allowed = pinnedPolicy(database, ancestor).value(QStringLiteral("maxDelegationDepth")).toInt();
-        if (distance > allowed) {
+        // A runtime-attached task (a review the harness requires) wasn't
+        // chosen by any ancestor's Agent, so their delegation depth doesn't
+        // bound it; the hard depth limit above still does.
+        if (!runtime && distance > allowed) {
             refuse(
                 QStringLiteral("DELEGATION_REFUSED"),
                 QStringLiteral("Task \"%1\" allows delegation %2 level(s) below it.")
@@ -505,8 +540,9 @@ void checkDelegation(CoreDatabase &database, const QVariantMap &parent)
             .bind(1, parentId)
             .scalar()
             .toInt();
-    const int childCap =
-        std::min(hard.maxChildrenPerTask, pinnedPolicy(database, parent).value(QStringLiteral("maxDelegatedTasks")).toInt());
+    const int childCap = runtime
+        ? hard.maxChildrenPerTask
+        : std::min(hard.maxChildrenPerTask, pinnedPolicy(database, parent).value(QStringLiteral("maxDelegatedTasks")).toInt());
     if (children >= childCap) {
         refuse(
             QStringLiteral("DELEGATION_REFUSED"),
@@ -568,7 +604,7 @@ QVariantMap createTask(CoreDatabase &database, const QVariantMap &input)
         const QString parentId = input.value(QStringLiteral("parentTaskId")).toString();
         if (!parentId.isEmpty()) {
             parent = requireTask(database, parentId);
-            checkDelegation(database, *parent);
+            checkDelegation(database, *parent, input.value(QStringLiteral("runtimeDelegation")).toBool());
         }
 
         // Permissions: never more than the Agent's or the parent's.
@@ -686,7 +722,24 @@ QVariantMap createTask(CoreDatabase &database, const QVariantMap &input)
             waiting = waiting || status != TaskLifecycle::completed;
         }
 
-        const QVariantMap version = AgentVersions::pin(database, agentId);
+        // A harness locks the version each member runs; otherwise the task
+        // pins the Agent's latest definition.
+        QVariantMap version;
+        const QString lockedVersionId = input.value(QStringLiteral("agentVersionId")).toString();
+        if (!lockedVersionId.isEmpty()) {
+            const auto locked = AgentVersions::versionById(database, lockedVersionId);
+            if (!locked || locked->value(QStringLiteral("agentId")).toString() != agentId) {
+                refuse(QStringLiteral("AGENT_UNAVAILABLE"), QStringLiteral("The locked Agent version doesn't belong to %1.").arg(agentName));
+            }
+            version = *locked;
+        } else {
+            version = AgentVersions::pin(database, agentId);
+        }
+        // A sub-task stays in its parent's harness run unless told otherwise.
+        const QString harnessRunId = !input.value(QStringLiteral("harnessRunId")).toString().isEmpty()
+            ? input.value(QStringLiteral("harnessRunId")).toString()
+            : parent ? parent->value(QStringLiteral("harnessRunId")).toString() : QString();
+        const QString memberId = input.value(QStringLiteral("memberId")).toString();
         // A person approves it before it runs (the assigning Agent's policy
         // asked for that); otherwise it waits for dependencies or queues.
         const bool approval = input.value(QStringLiteral("requiresApproval")).toBool();
@@ -698,7 +751,8 @@ QVariantMap createTask(CoreDatabase &database, const QVariantMap &input)
             .prepare(QStringLiteral(
                 "INSERT INTO agent_tasks (id, root_task_id, parent_task_id, depth, agent_id, agent_version_id, "
                 "idempotency_key, title, contract_version, assignment_json, permissions_json, status, max_attempts, "
-                "budget_limit_micros, origin_chat_id, library_id, status_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                "budget_limit_micros, origin_chat_id, library_id, status_reason, harness_run_id, member_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             ))
             .bind(1, taskId)
             .bind(2, rootId)
@@ -717,6 +771,8 @@ QVariantMap createTask(CoreDatabase &database, const QVariantMap &input)
             .bind(15, isNullish(input.value(QStringLiteral("originChatId"))) ? QVariant() : input.value(QStringLiteral("originChatId")))
             .bind(16, isNullish(input.value(QStringLiteral("libraryId"))) ? QVariant() : input.value(QStringLiteral("libraryId")))
             .bind(17, approval ? QVariant(QStringLiteral("approval_required")) : QVariant())
+            .bind(18, harnessRunId.isEmpty() ? QVariant() : QVariant(harnessRunId))
+            .bind(19, memberId.isEmpty() ? QVariant() : QVariant(memberId))
             .run();
 
         for (const QString &dependencyId : dependsOn) {
@@ -755,7 +811,12 @@ QVariantMap createTask(CoreDatabase &database, const QVariantMap &input)
             {{QStringLiteral("status"), status},
              {QStringLiteral("agentVersion"), version.value(QStringLiteral("version"))},
              {QStringLiteral("permissions"), toList(permissions)},
-             {QStringLiteral("limitMicros"), limit.typeId() == QMetaType::Nullptr ? QVariant::fromValue(nullptr) : limit}}
+             {QStringLiteral("limitMicros"), limit.typeId() == QMetaType::Nullptr ? QVariant::fromValue(nullptr) : limit},
+             {QStringLiteral("agentId"), agentId},
+             {QStringLiteral("agentVersionId"), version.value(QStringLiteral("id"))},
+             {QStringLiteral("parentTaskId"), parent ? QVariant(parentId) : QVariant::fromValue(nullptr)},
+             {QStringLiteral("harnessRunId"), harnessRunId.isEmpty() ? QVariant::fromValue(nullptr) : QVariant(harnessRunId)},
+             {QStringLiteral("memberId"), memberId.isEmpty() ? QVariant::fromValue(nullptr) : QVariant(memberId)}}
         );
 
         return {{QStringLiteral("task"), requireTask(database, taskId)}, {QStringLiteral("created"), true}};
@@ -829,6 +890,15 @@ QVariantList unfinishedTasks(CoreDatabase &database)
     );
 }
 
+void recordEvent(CoreDatabase &database, const QString &taskId, const QString &eventType, const QVariantMap &payload)
+{
+    atomically(database, [&] {
+        requireTask(database, taskId);
+        appendEvent(database, taskId, eventType, payload);
+        return 0;
+    });
+}
+
 QVariantList events(CoreDatabase &database, const QString &taskId, int afterSequence)
 {
     QVariantList list;
@@ -878,8 +948,83 @@ QVariantMap start(CoreDatabase &database, const QString &taskId)
             return requireTask(database, taskId);
         }
 
-        moveTo(database, task, TaskLifecycle::running, {});
-        database.prepare(QStringLiteral("UPDATE agent_tasks SET attempt = attempt + 1 WHERE id = ?")).bind(1, taskId).run();
+        // Continuing after delegated work finished, or after a deliberate
+        // shutdown, is the same attempt, not a retry: nothing failed.
+        QVariantMap checkpoint = task.value(QStringLiteral("checkpoint")).toMap();
+        const bool continuing = checkpoint.value(QStringLiteral("continuation")).toBool();
+        moveTo(database, task, TaskLifecycle::running, continuing ? QStringLiteral("continuing") : QString());
+        if (continuing) {
+            checkpoint.remove(QStringLiteral("continuation"));
+            database.prepare(QStringLiteral("UPDATE agent_tasks SET checkpoint_json = ? WHERE id = ?"))
+                .bind(1, toJson(checkpoint))
+                .bind(2, taskId)
+                .run();
+        } else {
+            database.prepare(QStringLiteral("UPDATE agent_tasks SET attempt = attempt + 1 WHERE id = ?")).bind(1, taskId).run();
+        }
+        return requireTask(database, taskId);
+    });
+}
+
+QVariantMap awaitDelegates(CoreDatabase &database, const QString &taskId)
+{
+    return atomically(database, [&] {
+        const QVariantMap task = requireStatus(database, taskId, {TaskLifecycle::running}, QStringLiteral("park"));
+        const int pending = unfinishedChildren(database, taskId);
+        if (pending == 0) {
+            refuse(QStringLiteral("INVALID_TRANSITION"), QStringLiteral("The task has no unfinished sub-tasks to wait for."));
+        }
+        QVariantMap checkpoint = task.value(QStringLiteral("checkpoint")).toMap();
+        checkpoint.insert(QStringLiteral("continuation"), true);
+        database
+            .prepare(QStringLiteral("UPDATE agent_tasks SET checkpoint_json = ?, updated_at = %1 WHERE id = ?").arg(nowSql))
+            .bind(1, toJson(checkpoint))
+            .bind(2, taskId)
+            .run();
+        appendEvent(database, taskId, QStringLiteral("task.awaiting_delegates"), {{QStringLiteral("pending"), pending}});
+        moveTo(database, requireTask(database, taskId), TaskLifecycle::waitingDependencies, QStringLiteral("awaiting_delegates"));
+        return requireTask(database, taskId);
+    });
+}
+
+QVariantMap suspend(CoreDatabase &database, const QString &taskId, const QString &reason)
+{
+    return atomically(database, [&] {
+        requireStatus(database, taskId, {TaskLifecycle::running}, QStringLiteral("suspend"));
+
+        // A request in flight may already be billed.
+        for (const QVariantMap &reservation :
+             database
+                 .prepare(QStringLiteral("SELECT id, amount_micros FROM agent_task_reservations WHERE task_id = ? AND status = 'open'"))
+                 .bind(1, taskId)
+                 .all()) {
+            settle(
+                database,
+                reservation.value(QStringLiteral("id")).toString(),
+                {{QStringLiteral("estimatedMicros"), reservation.value(QStringLiteral("amount_micros"))},
+                 {QStringLiteral("note"), QStringLiteral("suspended: charged the reservation as an estimate")}}
+            );
+        }
+
+        const QVariantMap task = requireTask(database, taskId);
+        if (statusOf(task) != TaskLifecycle::running) {
+            return task; // settling crossed the cap: it waits for a person
+        }
+        QVariantMap checkpoint = task.value(QStringLiteral("checkpoint")).toMap();
+        checkpoint.insert(QStringLiteral("continuation"), true);
+        database
+            .prepare(QStringLiteral("UPDATE agent_tasks SET checkpoint_json = ?, updated_at = %1 WHERE id = ?").arg(nowSql))
+            .bind(1, toJson(checkpoint))
+            .bind(2, taskId)
+            .run();
+        const int pending = unfinishedChildren(database, taskId);
+        appendEvent(database, taskId, QStringLiteral("task.suspended"), {{QStringLiteral("reason"), reason}, {QStringLiteral("pendingDelegates"), pending}});
+        moveTo(
+            database,
+            requireTask(database, taskId),
+            pending > 0 ? TaskLifecycle::waitingDependencies : TaskLifecycle::queued,
+            pending > 0 ? QStringLiteral("awaiting_delegates") : (reason.isEmpty() ? QStringLiteral("suspended") : reason)
+        );
         return requireTask(database, taskId);
     });
 }
@@ -1134,7 +1279,11 @@ QVariantMap resume(CoreDatabase &database, const QString &taskId)
                 to = from;
             } else if (from == TaskLifecycle::waitingDependencies) {
                 const QString state = dependencyState(database, idOf(member));
-                to = state == QStringLiteral("met") ? TaskLifecycle::queued : TaskLifecycle::waitingDependencies;
+                // A parent parked for its delegates keeps waiting for them;
+                // finishing the last one queues it (finished()).
+                to = state == QStringLiteral("met") && unfinishedChildren(database, idOf(member)) == 0
+                    ? TaskLifecycle::queued
+                    : TaskLifecycle::waitingDependencies;
             }
 
             moveTo(database, member, to, QStringLiteral("resumed"));

@@ -17,6 +17,7 @@ proposals and `workspace_*` arrangement tools. The rest of the app uses only
 | `ai_tools_workspace.cpp` | Workspace adapter | seven `workspace_*` tools; the only tools file that includes Workspace headers |
 | `ai_tools_help.cpp` | Lessons and capabilities adapter | `help_lessons`: Archivist's own lessons for "how do I ..." questions (see the [Tutorials README](../Tutorials/README.md)); `help_capabilities`: what the app can do and whether it can now (see the [Capabilities README](../Capabilities/README.md)) |
 | `../Orchestration/task_tools.{h,cpp}` | Tasks adapter (registered) | `tasks_assign`, `tasks_list`, `tasks_get`, `tasks_steer`: assigning and steering delegated Agent tasks, offered only to an Agent with `tasks.delegate` (see [ORCHESTRATION.md](../Orchestration/ORCHESTRATION.md#assigning-from-a-chat-1c)) |
+| `../Orchestration/task_executor.{h,cpp}` | Task execution | the same read-only Library `Definition`s, run for delegated tasks under the task's grants (`library.read`, its Library as the only scope), recorded in `agent_task_tool_calls`; plus `agents_delegate` inside a harness (see [AGENT_FOUNDATION.md](../Orchestration/AGENT_FOUNDATION.md)) |
 | `ai_tools.cpp` | Execution | parse → permission → run → cancellation → `ai_tool_executions` row and `tool.*` events |
 
 Dependency direction (no cycles):

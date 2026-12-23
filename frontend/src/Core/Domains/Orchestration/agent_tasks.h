@@ -38,7 +38,8 @@
 // statusReason, pausedFrom, result, checkpoint, attempt, maxAttempts,
 // dependsOn[], budget {limitMicros, reservedMicros, allocatedMicros,
 // chargedMicros, estimatedMicros, confirmedMicros, availableMicros},
-// usage {inputTokens, outputTokens}, originChatId, libraryId, createdAt,
+// usage {inputTokens, outputTokens}, originChatId, libraryId, harnessRunId,
+// memberId, createdAt,
 // updatedAt, startedAt, finishedAt. Money is integer micro-USD; a null
 // limit (and available) means no cap was set.
 //
@@ -62,6 +63,12 @@ struct Limits
 // ceilingPermissions (a root task's permission ceiling: the assigning
 // Agent's permissions) and requiresApproval (start in waiting_input,
 // reason approval_required, until a person calls approve()).
+// agentVersionId locks the Agent version (else the latest is pinned).
+// harnessRunId and memberId place it in a harness run (a sub-task inherits
+// its parent's run). runtimeDelegation: the runtime attaches this sub-task
+// itself (a review a harness connection requires), so the parent needn't be
+// running or hold tasks.delegate; every size, permission and budget limit
+// still applies. Never set from a model's input.
 // -> {task, created}; created is false when idempotencyKey matched a task.
 QVariantMap createTask(CoreDatabase &database, const QVariantMap &input);
 
@@ -76,6 +83,9 @@ QVariantMap requireTask(CoreDatabase &database, const QString &taskId);
 // Every unfinished task, oldest first.
 [[nodiscard]] QVariantList unfinishedTasks(CoreDatabase &database);
 // {id, taskId, sequence, eventType, payload, createdAt}
+// Appends an event to a task's history (tool.*, round.*, harness.*). For
+// the runtime's own records; payloads carry ids and facts, not content.
+void recordEvent(CoreDatabase &database, const QString &taskId, const QString &eventType, const QVariantMap &payload = {});
 [[nodiscard]] QVariantList events(CoreDatabase &database, const QString &taskId, int afterSequence = 0);
 // The Agent definition the task runs with (its pinned version).
 [[nodiscard]] QVariantMap pinnedAgent(CoreDatabase &database, const QString &taskId);
@@ -86,6 +96,17 @@ QVariantMap requireTask(CoreDatabase &database, const QString &taskId);
 // goes to waiting_input (budget_exhausted) instead; check the status.
 QVariantMap start(CoreDatabase &database, const QString &taskId);
 QVariantMap saveCheckpoint(CoreDatabase &database, const QString &taskId, const QVariantMap &checkpoint);
+// running -> waiting_dependencies (awaiting_delegates) while sub-tasks it
+// delegated are unfinished. Costs nothing while it waits: when the last one
+// finishes the task is queued again (delegates_finished), and that start is
+// a continuation of the same attempt, not a retry.
+QVariantMap awaitDelegates(CoreDatabase &database, const QString &taskId);
+// A deliberate shutdown's checkpoint: running -> queued (suspended), or
+// waiting_dependencies when it has delegated work unfinished. Money held for
+// a request in flight is charged as an estimate, and the next start
+// continues the same attempt instead of counting a retry. Unlike crash
+// recovery (recoverInterrupted), it never spends an attempt.
+QVariantMap suspend(CoreDatabase &database, const QString &taskId, const QString &reason = {});
 // running or queued -> waiting_input; `reason` defaults to "question".
 QVariantMap requestInput(CoreDatabase &database, const QString &taskId, const QString &question, const QString &reason = {});
 QVariantMap provideInput(CoreDatabase &database, const QString &taskId, const QString &answer);

@@ -185,6 +185,9 @@ const QStringList referenceKinds{
     QStringLiteral("task"),
     QStringLiteral("decision"),
     QStringLiteral("note"),
+    // A call the executor ran for this task (task_executor.h); ref is its
+    // call id. The runtime, not the model, decides whether it matches.
+    QStringLiteral("tool_call"),
 };
 
 std::optional<QVariant> reference(Reader &reader, const QVariant &value, const QString &path)

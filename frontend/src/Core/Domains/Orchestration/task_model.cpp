@@ -27,6 +27,7 @@ void ProviderTaskModel::send(const QString &provider, const QJsonObject &body, C
 {
     m_done = std::move(done);
     m_text.clear();
+    m_toolCalls.clear();
 
     if (!AIProvider::isKnownProvider(provider)) {
         deliver({false, {}, -1, -1, QStringLiteral("Unknown provider \"%1\".").arg(provider)});
@@ -41,12 +42,13 @@ void ProviderTaskModel::send(const QString &provider, const QJsonObject &body, C
 
     m_stream = new OpenAIResponseStream(m_network, config, body, this);
     connect(m_stream, &OpenAIResponseStream::textDelta, this, [this](const QString &delta) { m_text += delta; });
+    connect(m_stream, &OpenAIResponseStream::functionCall, this, [this](const QVariantMap &call) { m_toolCalls.append(call); });
     connect(m_stream, &OpenAIResponseStream::finished, this, [this](const QString &) {
         const StreamStats stats = m_stream ? m_stream->stats() : StreamStats{};
         if (m_stream) {
             m_stream->deleteLater();
         }
-        deliver({true, m_text, stats.inputTokens, stats.outputTokens, {}});
+        deliver({true, m_text, stats.inputTokens, stats.outputTokens, {}, m_toolCalls});
     });
     connect(m_stream, &OpenAIResponseStream::failed, this, [this](const QString &message) {
         const StreamStats stats = m_stream ? m_stream->stats() : StreamStats{};
