@@ -59,6 +59,8 @@ class StudioStore final : public QObject
     Q_OBJECT
 
     Q_PROPERTY(bool open READ isOpen NOTIFY draftChanged)
+    // "swarm" or "agent": which Studio the open draft belongs to.
+    Q_PROPERTY(QString kind READ kind NOTIFY draftChanged)
     Q_PROPERTY(QString draftId READ draftId NOTIFY draftChanged)
     Q_PROPERTY(QString title READ title NOTIFY documentChanged)
     Q_PROPERTY(QString description READ description NOTIFY documentChanged)
@@ -185,6 +187,13 @@ public:
     Q_INVOKABLE void archiveDraft(const QString &draftId);
     // The draft opened most recently, "" when there is none.
     Q_INVOKABLE QString recentDraftId() const;
+    // Opens the Agent Studio ("agent") or the Swarm Studio ("swarm") on the
+    // most recent draft of that kind; with none, a new agent, or the start
+    // screen for a swarm. Then asks the workspace to show the Studio.
+    Q_INVOKABLE void enter(const QString &kind);
+    // Asks the workspace to put the previous arrangement back.
+    Q_INVOKABLE void leave();
+    [[nodiscard]] QString kind() const { return m_kind; }
 
     // --- The one way to change the draft ----------------------------------
     // -> {ok, code, message, summary, touched[]}
@@ -278,6 +287,7 @@ signals:
     void errorMessageChanged();
     // The workspace should show the Studio (mode: workbench or immersive).
     void studioRequested(const QString &mode);
+    void leaveRequested();
     void runFinished(const QString &runId, const QString &status);
     // A reference changed (for a brief highlight on its card).
     void touched(const QStringList &references, const QString &origin);

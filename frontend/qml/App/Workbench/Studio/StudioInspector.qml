@@ -21,6 +21,8 @@ Item {
     readonly property string agentId: hasAgent ? String(agent.id) : ""
     readonly property bool bound: hasAgent && agent.bound === true
     readonly property int pad: theme.px(compact ? 12 : 14)
+    // How tall the page wants to be, for a host that sizes itself to it.
+    readonly property real pageHeight: scroll.contentHeight
     readonly property int many: Studio.selection.length
     property string problem: ""
 

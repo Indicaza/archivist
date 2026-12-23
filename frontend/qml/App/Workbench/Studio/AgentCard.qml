@@ -25,6 +25,8 @@ Item {
     // A connect drag is over this card: it would become the target.
     property bool targeted: false
     property bool dimmed: false
+    // A lone agent leads nobody: the host hides the badge then.
+    property bool showLead: true
     // Briefly true after something changed this agent.
     property bool touched: false
     // The pointer inside the card, each from -1 to 1.
@@ -301,6 +303,9 @@ Item {
             text: String(root.agent.role || "").length > 0 ? String(root.agent.role) : "No role yet"
             color: String(root.agent.role || "").length > 0 ? root.theme.mutedText : Qt.rgba(root.theme.mutedText.r, root.theme.mutedText.g, root.theme.mutedText.b, 0.6)
             elide: Text.ElideRight
+            wrapMode: Text.WordWrap
+            maximumLineCount: 2
+            lineHeight: 1.08
             font.family: root.theme.bodyFontFamily
             font.pixelSize: root.theme.textCaptionSize
         }
@@ -315,7 +320,7 @@ Item {
             spacing: 5
 
             Rectangle {
-                visible: root.agent.coordinator === true
+                visible: root.agent.coordinator === true && root.showLead
                 width: leadText.implicitWidth + 12
                 height: 17
                 radius: 8.5

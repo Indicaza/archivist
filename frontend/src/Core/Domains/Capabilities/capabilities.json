@@ -9,7 +9,8 @@
     { "id": "terminal-open", "summary": "A terminal view exists.", "unmet": "No terminal is open." },
     { "id": "settings-open", "summary": "Settings is open.", "unmet": "Settings is closed." },
     { "id": "settings-ai-providers", "summary": "Settings is showing AI Providers.", "unmet": "Settings isn't showing AI Providers." },
-    { "id": "ai-connected", "summary": "An AI connection passed its check.", "unmet": "No AI connection has passed its check." }
+    { "id": "ai-connected", "summary": "An AI connection passed its check.", "unmet": "No AI connection has passed its check." },
+    { "id": "studio-open", "summary": "The Studio is showing.", "unmet": "The Studio isn't showing." }
   ],
   "capabilities": [
     {
@@ -321,6 +322,75 @@
           "permission": "person",
           "reversibility": "persistent",
           "sideEffects": "Runs one task that may spend up to its cap on a paid model. Nothing it produces is applied."
+        }
+      ]
+    },
+    {
+      "id": "studio",
+      "title": "Agent and Swarm Studio",
+      "summary": "Design one agent or a team of agents on a canvas, as YAML, in an inspector or by asking in the conversation; talk to a draft agent privately and test the draft without touching your own conversations.",
+      "owner": "Studio",
+      "keywords": ["studio", "swarm", "agent studio", "team", "department", "harness", "yaml", "canvas", "graph", "relationship", "variant", "personality", "test agents", "immersive", "workbench", "template"],
+      "actions": [
+        {
+          "id": "studio.open",
+          "title": "Open the Studio",
+          "summary": "Arrange the workspace for designing a swarm or a single agent. Your previous arrangement comes back when you leave.",
+          "instruction": "Click Studio in the top bar and choose Swarm Studio or Agent Studio.",
+          "target": "topbar.studio",
+          "fallback": "Press Ctrl+Alt+A, or ask in the conversation for a team of agents.",
+          "produces": "studio-open",
+          "permission": "person",
+          "reversibility": "undoable",
+          "sideEffects": "Rearranges panels for the Studio and opens your most recent draft. Leaving puts the panels back; drafts are kept."
+        },
+        {
+          "id": "studio.layout.switch",
+          "title": "Switch between Workbench and Immersive",
+          "summary": "Workbench shows the canvas with the YAML and the inspector; Immersive gives the canvas the room and keeps a compact inspector over it.",
+          "instruction": "Click Workbench or Immersive in the canvas header.",
+          "target": "studio.layout",
+          "fallback": "Ask in the conversation to switch the Studio to immersive or workbench.",
+          "requires": ["studio-open"],
+          "permission": "person",
+          "reversibility": "undoable",
+          "sideEffects": "Rearranges the Studio's panels. The draft, the selection and conversations stay as they are."
+        },
+        {
+          "id": "studio.test",
+          "title": "Test the draft",
+          "summary": "Run the draft on an objective in a disposable profile, repeat it, or compare variants, then read outcomes, usage and errors.",
+          "instruction": "Click Test this draft in the canvas header, write an objective and run it.",
+          "target": "studio.test",
+          "fallback": "Open the Tests tab beside YAML.",
+          "requires": ["studio-open"],
+          "permission": "person",
+          "reversibility": "persistent",
+          "sideEffects": "Starts runs in an isolated test profile. A paid provider is used only after you allow spending with a limit; nothing reaches your own conversations, memories or Libraries."
+        },
+        {
+          "id": "studio.template.save",
+          "title": "Save the arrangement as a workspace template",
+          "summary": "Keep the current arrangement of Studio panels as a template you can apply again.",
+          "instruction": "Click Save this arrangement in the canvas header.",
+          "target": "studio.saveTemplate",
+          "fallback": "Ask in the conversation to save this workspace as a template.",
+          "requires": ["studio-open"],
+          "permission": "person",
+          "reversibility": "persistent",
+          "sideEffects": "Writes a template file in your profile's workspace-templates folder. It holds panels and views, never agents or conversations."
+        },
+        {
+          "id": "studio.leave",
+          "title": "Leave the Studio",
+          "summary": "Put the workspace back as it was before the Studio.",
+          "instruction": "Click Leave the Studio in the canvas header.",
+          "target": "studio.leave",
+          "fallback": "Press Ctrl+Alt+A, or choose Leave the Studio from Studio in the top bar.",
+          "requires": ["studio-open"],
+          "permission": "person",
+          "reversibility": "undoable",
+          "sideEffects": "Puts the previous panels back. The draft stays saved and reopens next time."
         }
       ]
     }

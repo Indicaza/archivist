@@ -104,18 +104,58 @@ FocusScope {
         cameraY = clampY(worldY)
     }
 
-    // Shows a world rectangle with room around it (padding in px).
+    // Pixels of the view covered by something floating over it (a palette,
+    // a header, an inspector). Fitting keeps clear of them.
+    property real insetLeft: 0
+    property real insetTop: 0
+    property real insetRight: 0
+    property real insetBottom: 0
+
+    // Shows a world rectangle with room around it (padding in px), inside
+    // the part of the view the insets leave free.
     function fitRect(x, y, w, h, padding, animated) {
         var pad = padding === undefined ? 72 : padding
-        var availableW = Math.max(120, width - pad * 2)
-        var availableH = Math.max(120, height - pad * 2)
+        var freeW = Math.max(160, width - insetLeft - insetRight)
+        var freeH = Math.max(160, height - insetTop - insetBottom)
+        var availableW = Math.max(120, freeW - pad * 2)
+        var availableH = Math.max(120, freeH - pad * 2)
         var target = Math.min(availableW / Math.max(1, w * unit), availableH / Math.max(1, h * unit))
         // Fitting never zooms in past 1:1; a single card stays card-sized.
         target = clampZoom(Math.min(1, target))
+        // The rectangle's centre lands in the middle of the free area.
+        var shiftX = ((insetLeft + freeW / 2) - width / 2) / (unit * target)
+        var shiftY = ((insetTop + freeH / 2) - height / 2) / (unit * target)
         if (animated === false) {
-            jumpTo(x + w / 2, y + h / 2, target)
+            jumpTo(x + w / 2 - shiftX, y + h / 2 - shiftY, target)
         } else {
-            flyTo(x + w / 2, y + h / 2, target)
+            flyTo(x + w / 2 - shiftX, y + h / 2 - shiftY, target)
+        }
+    }
+
+    // Pans just enough to bring a world rectangle into the free area.
+    function reveal(x, y, w, h, margin) {
+        var room = margin === undefined ? 16 : margin
+        var ppu = pixelsPerUnit
+        var left = width / 2 + (x - cameraX) * ppu
+        var top = height / 2 + (y - cameraY) * ppu
+        var right = left + w * ppu
+        var bottom = top + h * ppu
+        var dx = 0
+        var dy = 0
+        if (right > width - insetRight - room) {
+            dx = right - (width - insetRight - room)
+        }
+        if (left - dx < insetLeft + room) {
+            dx = left - (insetLeft + room)
+        }
+        if (bottom > height - insetBottom - room) {
+            dy = bottom - (height - insetBottom - room)
+        }
+        if (top - dy < insetTop + room) {
+            dy = top - (insetTop + room)
+        }
+        if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+            flyTo(cameraX + dx / ppu, cameraY + dy / ppu, zoom)
         }
     }
 

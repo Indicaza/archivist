@@ -722,17 +722,18 @@ Item {
 
     function enterStudio(mode) {
         var layout = mode === "immersive" ? "immersive" : "workbench"
-        if (!Studio.open) {
-            var recent = Studio.recentDraftId()
-            if (recent.length > 0) {
-                Studio.openDraft(recent)
-            }
-        }
         Studio.layoutMode = layout
         // The Studio lives in the workspace: leave Home for it.
         Shell.returnToWorkspace()
-        return Docking.applyTemplate("studio_" + layout, String(ChatStore.selectedChatId || ""))
+        // The Studio's own header says where you are and how to leave, so
+        // the "arranged the workspace" notice would only cover the work.
+        studioArranging = true
+        var result = Docking.applyTemplate("studio_" + layout, String(ChatStore.selectedChatId || ""))
+        studioArranging = false
+        return result
     }
+
+    property bool studioArranging: false
 
     // The conversation asked for the Studio (a new team, a saved draft, or
     // a change of layout). Only the main window answers.
@@ -742,6 +743,12 @@ Item {
 
         function onStudioRequested(mode) {
             root.enterStudio(mode)
+        }
+
+        function onLeaveRequested() {
+            if (root.inStudio) {
+                root.leaveStudio()
+            }
         }
     }
 
@@ -2203,6 +2210,9 @@ Item {
         // An agent rearranged things for the person: say what, and offer
         // the way back.
         function onAgentArranged(summary) {
+            if (root.studioArranging) {
+                return
+            }
             toast.show(summary.length > 0 ? summary : "Rearranged the workspace", "Undo", function() {
                 if (Docking.undoAgentChange()) {
                     toast.show("Put back")
@@ -2596,26 +2606,35 @@ Item {
             StudioContextChips {
                 id: studioChips
 
-                parent: chatSurface.parent
+                // With no conversation yet, the bar and a private agent
+                // conversation still belong to the Studio's Chat panel.
+                readonly property Item emptyPanel: !chatSurface.visible && root.inStudio ? root.studioChatPanel() : null
+                readonly property bool overChat: chatSurface.visible
+                readonly property real frameX: overChat ? chatSurface.frameX : emptyPanel ? emptyPanel.x + 1 : 0
+                readonly property real frameY: overChat ? chatSurface.frameY : emptyPanel ? emptyPanel.y + root.theme.editorTabHeight : 0
+                readonly property real frameWidth: overChat ? chatSurface.width : emptyPanel ? Math.max(0, emptyPanel.width - 2) : 0
+                readonly property real frameHeight: overChat ? chatSurface.frameHeight : emptyPanel ? Math.max(0, emptyPanel.height - root.theme.editorTabHeight - 1) : 0
+
+                parent: overChat ? chatSurface.parent : area
                 z: 3
-                x: chatSurface.frameX
-                y: chatSurface.frameY
-                width: chatSurface.width
+                x: frameX
+                y: frameY
+                width: frameWidth
                 theme: root.theme
-                visible: chatSurface.visible && Studio.open && root.inStudio
-                opacity: chatSurface.opacity
+                visible: Studio.open && root.inStudio && (overChat || emptyPanel !== null)
+                opacity: overChat ? chatSurface.opacity : 1
             }
 
             StudioTalk {
-                parent: chatSurface.parent
+                parent: studioChips.parent
                 z: 2
-                x: chatSurface.x
-                y: chatSurface.y
-                width: chatSurface.width
-                height: chatSurface.height
+                x: studioChips.frameX
+                y: studioChips.frameY + studioChips.height
+                width: studioChips.frameWidth
+                height: Math.max(0, studioChips.frameHeight - studioChips.height)
                 theme: root.theme
                 visible: studioChips.visible && Studio.talkTarget.length > 0
-                opacity: chatSurface.opacity
+                opacity: studioChips.opacity
             }
 
             // The live conversation, placed over its chat view.

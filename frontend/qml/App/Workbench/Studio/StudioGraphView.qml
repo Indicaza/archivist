@@ -3,6 +3,7 @@ import QtQuick.Controls
 import Archivist.Services 1.0
 import "../../Graph"
 import "../../Icons"
+import "../../Tutorials"
 
 // The swarm on the canvas. This view only shows the Studio draft and turns
 // gestures into the shared commands (Studio.apply); it keeps no copy of the
@@ -148,6 +149,27 @@ Item {
         return minX === Infinity ? null : Qt.rect(minX, minY, maxX - minX, maxY - minY)
     }
 
+    // True while the camera is where a whole-graph fit left it: then the
+    // graph is framed again when something floating appears or goes, and
+    // left alone once you have moved the camera yourself.
+    property bool autoFramed: false
+    property bool framing: false
+
+    Timer {
+        id: framingDone
+
+        interval: spatial.cameraDuration + 80
+        onTriggered: root.framing = false
+    }
+
+    function frame(rect, animated, whole) {
+        framing = true
+        framingDone.restart()
+        canvas.fitRect(rect.x, rect.y, rect.width, rect.height, Math.min(56, Math.min(canvas.width, canvas.height) * 0.09), animated)
+        autoFramed = whole
+        rememberCamera.restart()
+    }
+
     // Fits the selection when there is one, else the whole graph.
     function fit(animated) {
         var chosen = selectedAgentIds()
@@ -156,8 +178,26 @@ Item {
             canvas.centerOnOrigin()
             return
         }
-        canvas.fitRect(rect.x, rect.y, rect.width, rect.height, Math.min(96, Math.min(canvas.width, canvas.height) * 0.16), animated)
-        rememberCamera.restart()
+        frame(rect, animated, chosen.length === 0)
+    }
+
+    // The zoom a whole-graph fit would land on, in the room now free.
+    function framedZoom() {
+        var rect = graphRect(null)
+        if (rect === null) {
+            return 1
+        }
+        var pad = Math.min(56, Math.min(canvas.width, canvas.height) * 0.09)
+        var freeW = Math.max(120, canvas.width - canvas.insetLeft - canvas.insetRight - pad * 2)
+        var freeH = Math.max(120, canvas.height - canvas.insetTop - canvas.insetBottom - pad * 2)
+        return Math.min(1, freeW / Math.max(1, rect.width * spatial.unit), freeH / Math.max(1, rect.height * spatial.unit))
+    }
+
+    function fitAll(animated) {
+        var rect = graphRect(null)
+        if (rect !== null) {
+            frame(rect, animated, true)
+        }
     }
 
     function nudge(dx, dy) {
@@ -221,9 +261,32 @@ Item {
     function restoreCamera() {
         var camera = Studio.camera
         if (camera.set === true) {
+            pendingFit = false
             canvas.jumpTo(Number(camera.x), Number(camera.y), Number(camera.zoom))
         } else {
-            fit(false)
+            // The panel may still be growing into place: fit once it rests.
+            pendingFit = true
+            settle.restart()
+        }
+    }
+
+    property bool pendingFit: false
+
+    onWidthChanged: if (pendingFit) settle.restart()
+    onHeightChanged: if (pendingFit) settle.restart()
+
+    Timer {
+        id: settle
+
+        interval: 240
+        onTriggered: {
+            if (root.pendingFit && root.width > 40 && root.height > 40) {
+                root.pendingFit = false
+                root.fitAll(false)
+                if (!root.autoFramed) {
+                    root.fit(false)
+                }
+            }
         }
     }
 
@@ -292,10 +355,22 @@ Item {
         bounds: Qt.rect(Number(Studio.bounds.x || -100), Number(Studio.bounds.y || -100), Number(Studio.bounds.width || 200), Number(Studio.bounds.height || 200))
         boxSelect: Studio.tool === "select"
         interactive: Studio.open
+        // What floats over the canvas; fitting keeps the graph clear of it.
+        insetLeft: palette.visible ? palette.x + palette.width : 0
+        insetTop: header.visible ? header.y + header.height : 0
+        insetRight: floating.shown ? root.width - floating.x : 0
+        insetBottom: root.theme.px(8)
 
-        onCameraMoved: rememberCamera.restart()
+        onCameraMoved: {
+            if (!root.framing) {
+                root.autoFramed = false
+            }
+            rememberCamera.restart()
+        }
         onPanningChanged: {
-            if (!panning) {
+            if (panning) {
+                root.autoFramed = false
+            } else {
                 rememberCamera.restart()
             }
         }
@@ -577,6 +652,7 @@ Item {
                     pointerX: node.pointerX
                     pointerY: node.pointerY
                     activity: String(Studio.activity[node.itemId] || "")
+                    showLead: Studio.agentCount > 1
                     targeted: root.connectTarget === node.itemId
                         || (root.connectFrom.length > 0 && root.connectFrom !== node.itemId && node.hovered)
                     dimmed: root.connectFrom.length > 0 && root.connectFrom !== node.itemId && !targeted
@@ -871,24 +947,32 @@ Item {
                 checked: root.immersive
                 tip: "Immersive: the conversation and a large canvas"
                 onClicked: root.layoutRequested("immersive")
+
+                TutorialTarget { targetId: "studio.layout" }
             }
             StudioButton {
                 theme: root.theme
                 iconName: "play"
                 tip: "Test this draft"
                 onClicked: root.testRequested("")
+
+                TutorialTarget { targetId: "studio.test" }
             }
             StudioButton {
                 theme: root.theme
                 iconName: "save"
                 tip: "Save this arrangement of panels as a workspace template"
                 onClicked: root.templateRequested()
+
+                TutorialTarget { targetId: "studio.saveTemplate" }
             }
             StudioButton {
                 theme: root.theme
                 iconName: "close"
                 tip: "Leave the Studio and put the workspace back"
                 onClicked: root.leaveRequested()
+
+                TutorialTarget { targetId: "studio.leave" }
             }
         }
     }
@@ -953,15 +1037,57 @@ Item {
 
         readonly property bool wanted: root.immersive && Studio.open && Studio.selection.length === 1 && root.dragIds.length === 0
         property bool dismissed: false
+        readonly property bool shown: wanted && !dismissed
+
+        // The card it describes is never left underneath it.
+        onShownChanged: {
+            if (shown || root.autoFramed) {
+                revealSelection.restart()
+            }
+        }
+
+        Timer {
+            id: revealSelection
+
+            interval: 30
+            onTriggered: {
+                if (root.autoFramed && root.framedZoom() >= 0.7) {
+                    root.fitAll(true)
+                    return
+                }
+                if (!floating.shown) {
+                    return
+                }
+                var room = root.theme.px(20)
+                var ids = root.selectedAgentIds()
+                var rect = ids.length > 0 ? root.graphRect(ids) : null
+                // The whole graph when it fits beside the panel, else the
+                // card being inspected.
+                var all = root.graphRect(null)
+                var ppu = canvas.pixelsPerUnit
+                if (all !== null
+                        && all.width * ppu <= canvas.width - canvas.insetLeft - canvas.insetRight - room * 2
+                        && all.height * ppu <= canvas.height - canvas.insetTop - canvas.insetBottom - room * 2) {
+                    rect = all
+                }
+                if (rect !== null) {
+                    canvas.reveal(rect.x, rect.y, rect.width, rect.height, room)
+                }
+            }
+        }
 
         anchors.top: parent.top
         anchors.right: parent.right
-        anchors.bottom: readout.top
         anchors.margins: root.theme.px(12)
         anchors.topMargin: root.theme.px(54)
+        // Clear of the shelf handle on the window's edge.
+        anchors.rightMargin: root.theme.px(38)
         width: Math.min(root.theme.px(340), root.width * 0.44)
+        // As tall as what it shows, up to the room above the readout.
+        height: Math.max(root.theme.px(120), Math.min(readout.y - y - root.theme.px(12),
+            (floatingLoader.item ? floatingLoader.item.pageHeight : root.theme.px(300)) + root.theme.px(28)))
         visible: opacity > 0.01
-        opacity: wanted && !dismissed ? 1 : 0
+        opacity: shown ? 1 : 0
         radius: root.theme.radiusLarge
         color: Qt.rgba(spatial.glassBottom.r, spatial.glassBottom.g, spatial.glassBottom.b, 0.97)
         border.width: 1
@@ -985,9 +1111,11 @@ Item {
         }
 
         Loader {
+            id: floatingLoader
+
             anchors.fill: parent
             anchors.margins: 1
-            anchors.topMargin: root.theme.px(4)
+            anchors.topMargin: root.theme.px(26)
             active: floating.wanted
 
             sourceComponent: StudioInspector {
@@ -998,10 +1126,20 @@ Item {
             }
         }
 
+        Text {
+            x: root.theme.px(13)
+            y: root.theme.px(9)
+            text: "SELECTION"
+            color: root.theme.mutedText
+            font.family: root.theme.bodyFontFamily
+            font.pixelSize: root.theme.typeEyebrow
+            font.letterSpacing: 0.8
+        }
+
         StudioButton {
             anchors.right: parent.right
             anchors.top: parent.top
-            anchors.margins: root.theme.px(6)
+            anchors.margins: root.theme.px(4)
             theme: root.theme
             width: root.theme.px(22)
             height: root.theme.px(22)

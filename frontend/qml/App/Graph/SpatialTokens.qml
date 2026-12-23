@@ -26,7 +26,7 @@ QtObject {
     readonly property color surfaceLift: "#151311"       // the centre, where the key light lands
     readonly property color surfaceEdge: "#050505"       // shadow gathered at the rim
     readonly property color minorLine: "#ffffff"
-    readonly property real minorOpacity: 0.05
+    readonly property real minorOpacity: 0.07
     readonly property color majorLine: "#c4564a"
     readonly property real majorOpacity: 0.13
     readonly property color axisLine: "#e0604f"
@@ -34,7 +34,7 @@ QtObject {
     readonly property real axisWidth: 1.6                // px
     // Lines fade out as they crowd together: fully drawn above `full`
     // pixels between lines, gone below `none`.
-    readonly property real fadeFull: 16
+    readonly property real fadeFull: 14
     readonly property real fadeNone: 6
 
     // ---- the three lights --------------------------------------------

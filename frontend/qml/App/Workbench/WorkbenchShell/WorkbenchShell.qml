@@ -1252,7 +1252,10 @@ Rectangle {
         // Settles into place as it appears.
         scale: root.lerp(0.985, 1, root.phase(root.compactEase, 0.55, 1))
         transformOrigin: Item.Bottom
+        // A private Studio conversation has its own composer in the Chat
+        // panel; this one steps aside so a message can't go to the wrong place.
         visible: !root.workspaceHidden && root.compactEase > 0
+            && !(Studio.talkTarget.length > 0 && workspaceLoader.item && workspaceLoader.item.inStudio === true)
         enabled: root.compactChat
         // Below the side panel (15): the sidebar covers the bubble and its
         // shadow as it moves, never the other way round.

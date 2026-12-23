@@ -323,6 +323,37 @@ QString StudioStore::recentDraftId() const
     return m_drafts.isEmpty() ? QString() : m_drafts.first().toMap().value(QStringLiteral("id")).toString();
 }
 
+void StudioStore::enter(const QString &kind)
+{
+    const QString wanted = kind == QStringLiteral("agent") ? QStringLiteral("agent") : QStringLiteral("swarm");
+    if (!isOpen() || m_kind != wanted) {
+        QString recent;
+        for (const QVariant &draft : std::as_const(m_drafts)) {
+            if (draft.toMap().value(QStringLiteral("kind")).toString() == wanted) {
+                recent = draft.toMap().value(QStringLiteral("id")).toString();
+                break;
+            }
+        }
+        if (!recent.isEmpty()) {
+            openDraft(recent);
+        } else if (wanted == QStringLiteral("agent")) {
+            createDraft(QString(), wanted);
+        } else {
+            closeDraft();
+        }
+    }
+    // One agent is the whole subject of the Agent Studio: show it.
+    if (isOpen() && m_kind == QStringLiteral("agent") && m_selection.isEmpty() && m_nodes.count() == 1) {
+        select(QStringLiteral("@") + m_nodes.get(0).value(QStringLiteral("id")).toString());
+    }
+    emit studioRequested(m_layoutMode);
+}
+
+void StudioStore::leave()
+{
+    emit leaveRequested();
+}
+
 QString StudioStore::createDraft(const QString &title, const QString &kind)
 {
     const QString name = title.trimmed().isEmpty() ? (kind == QStringLiteral("agent") ? QStringLiteral("New agent") : QStringLiteral("New swarm")) : title.trimmed();

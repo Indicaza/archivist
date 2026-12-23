@@ -103,22 +103,26 @@ Item {
                 width: 7
                 height: 7
                 radius: 3.5
-                color: root.hasError ? root.theme.danger : root.pending ? root.theme.warning : root.theme.success
+                color: !Studio.open ? root.theme.mutedText : root.hasError ? root.theme.danger : root.pending ? root.theme.warning : root.theme.success
             }
             Text {
                 anchors.verticalCenter: parent.verticalCenter
                 text: !Studio.open ? "No draft open"
                     : root.notice.length > 0 ? root.notice
-                    : root.hasError ? "Line " + root.error.line + ": not applied, the draft is unchanged"
+                    : root.hasError ? "Line " + root.error.line + ": not applied"
                     : root.pending ? "Typing…"
                     : "In step with the draft"
                 color: root.hasError ? root.theme.danger : root.theme.mutedText
+                width: Math.min(implicitWidth, Math.max(0, bar.width - barActions.width - root.theme.px(40)))
+                elide: Text.ElideRight
                 font.family: root.theme.bodyFontFamily
                 font.pixelSize: root.theme.typeEyebrow
             }
         }
 
         Row {
+            id: barActions
+
             anchors.right: parent.right
             anchors.rightMargin: root.theme.px(8)
             anchors.verticalCenter: parent.verticalCenter
