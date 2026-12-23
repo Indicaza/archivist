@@ -59,6 +59,7 @@
 #include "Core/Domains/AI/ai_runtime.h"
 #include "Core/Domains/AI/ai_settings.h"
 #include "Core/Domains/Knowledge/knowledge_service.h"
+#include "Core/Domains/Orchestration/agent_draft_tool.h"
 #include "Core/Domains/Orchestration/task_service.h"
 #include "Core/Domains/Orchestration/task_tools.h"
 #include "Core/Domains/Retrieval/semantic_index_service.h"
@@ -248,6 +249,7 @@ int main(int argc, char *argv[])
     // their own thread, against the same database.
     // Tool families from domains AI doesn't include, before it starts.
     TaskTools::registerTaskTools();
+    AgentDraftTool::registerAgentDraftTool();
     AIRuntime aiRuntime;
 
     {

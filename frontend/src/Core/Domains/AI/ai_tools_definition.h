@@ -36,6 +36,9 @@ inline const QString helpMode = QStringLiteral("help");
 // Assigning and steering delegated Agent tasks (Orchestration/task_tools):
 // offered only when the run's Agent holds tasks.delegate.
 inline const QString tasksMode = QStringLiteral("tasks");
+// Drafting an Agent from a description (Orchestration/agent_draft_tool):
+// offered when a message asks to create or design an Agent. Saves nothing.
+inline const QString agentsMode = QStringLiteral("agents");
 
 struct Definition
 {

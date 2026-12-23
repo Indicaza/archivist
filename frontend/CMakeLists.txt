@@ -77,6 +77,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Orchestration/task_runner.h
     src/Core/Domains/Orchestration/task_service.cpp
     src/Core/Domains/Orchestration/task_service.h
+    src/Core/Domains/Orchestration/agent_draft_tool.cpp
+    src/Core/Domains/Orchestration/agent_draft_tool.h
     src/Core/Domains/Orchestration/task_tools.cpp
     src/Core/Domains/Orchestration/task_tools.h
     src/Core/Domains/Context/budget_ledger.cpp
