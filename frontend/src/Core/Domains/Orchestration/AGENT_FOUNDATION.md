@@ -137,7 +137,7 @@ Side effects today are read-only Library tools and task creation (idempotent). B
 
 ## Hardening (PR 204)
 
-A second pass over this slice, against a brief that asked for adversarial tests rather than prompt-level promises. Each finding below was reproduced by a test before the fix, and each enforcement was then removed once more to confirm a test fails ([mutation checks](#mutation-checks)).
+A second pass over this slice, against a brief that asked for adversarial tests rather than prompt-level promises. The findings came from auditing the code, and their tests were written with or after the fixes. To show the tests catch regressions, 20 enforcements were then removed one at a time ([mutation checks](#mutation-checks)).
 
 ### Findings and root causes
 
@@ -201,7 +201,7 @@ Pools, nested harnesses and run-time connections remain as described in [Fixed a
 
 ### Mutation checks
 
-Each enforcement was removed in a scratch build and the three suites run. All 20 were caught: ceiling ignored; policy from the current row; runner paid check removed; review slots not reserved; evidence scope widened; excerpt never checked; reviewer share ignored; unavailable review not rejected; runner claims outside its run; usage estimate from the first prompt; depth capped at 1; editor edits overwritten; resume without earlier work; `informs` accepted; any folder accepted as a profile; app quit leaves tasks running; path-suffix matching restored; objective budget above the run; observer view passes payloads through; report exposes raw events.
+Each enforcement was removed in a scratch build and the three suites run. Two (policy from the current row, report exposes raw events) were missed at first, so their tests were strengthened. All 20 are now caught: ceiling ignored; policy from the current row; runner paid check removed; review slots not reserved; evidence scope widened; excerpt never checked; reviewer share ignored; unavailable review not rejected; runner claims outside its run; usage estimate from the first prompt; depth capped at 1; editor edits overwritten; resume without earlier work; `informs` accepted; any folder accepted as a profile; app quit leaves tasks running; path-suffix matching restored; objective budget above the run; observer view passes payloads through; report exposes raw events.
 
 ### Real-model acceptance
 
