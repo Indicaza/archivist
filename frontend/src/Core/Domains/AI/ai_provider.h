@@ -108,8 +108,8 @@ struct StreamStats
     int inputTokens = -1;      // as the provider reported them, if it did
     int outputTokens = -1;
     int status = 0;            // HTTP status of the last attempt (always collected)
-    // False when the last attempt never reached the provider (no
-    // connection), so it can't have been billed. Always collected.
+    // False when the last attempt was never sent (no connection), so it
+    // can't have been billed. Always collected.
     bool reachedProvider = true;
 };
 
@@ -163,6 +163,7 @@ private:
     QMap<int, QVariantMap> m_chatToolCalls;
     int m_attempt = 0;
     bool m_streaming = false;
+    bool m_requestSent = false;
     bool m_done = false;
 
     // Observatory tracing (see StreamStats).

@@ -485,6 +485,10 @@ void OpenAIResponseStream::send()
         m_reply = m_network->post(request, body);
         body->setParent(m_reply);
     }
+    // Qt says when it starts writing the request (HTTP/1 and HTTP/2). Which
+    // error a connection that never opened ends with differs by platform.
+    m_requestSent = false;
+    connect(m_reply, &QNetworkReply::requestSent, this, [this]() { m_requestSent = true; });
     connect(m_reply, &QNetworkReply::readyRead, this, &OpenAIResponseStream::handleData);
     connect(m_reply, &QNetworkReply::finished, this, &OpenAIResponseStream::handleFinished);
 }
@@ -675,15 +679,7 @@ void OpenAIResponseStream::handleFinished()
 
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     m_stats.status = status;
-    switch (reply->error()) {
-    case QNetworkReply::ConnectionRefusedError:
-    case QNetworkReply::HostNotFoundError:
-    case QNetworkReply::SslHandshakeFailedError:
-        m_stats.reachedProvider = false;
-        break;
-    default:
-        m_stats.reachedProvider = true;
-    }
+    m_stats.reachedProvider = m_requestSent || status != 0;
     // A transfer timeout aborts the reply with OperationCanceledError; our
     // own abort() disconnects first, so it never gets here.
     const auto networkError = [reply]() {

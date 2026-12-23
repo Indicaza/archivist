@@ -227,7 +227,7 @@ Sixteen of these enforcements were removed one at a time and the suites run; eve
 
 `npm run harness:acceptance -- --allow-paid --max-spend 1.50` runs the shipped harness on the person's OpenAI connection, each run on a Library with a random launch date and a decoy, and checks the report against that fixture (the real date, not the decoy; an accepted, artifact-grounded worker result; a completed review; recorded usage; cost within the cap; no key in any file the run wrote). `--scripted` runs the same procedure against a scripted Responses API server that rejects what the real one would (a wrong key, a tool call without its reasoning), plus two controls: a worker that makes up a date fails, and nothing is sent without permission. It is a native test, so CI runs it free on every platform.
 
-**Status: outstanding** until it is run with real models. The scripted run says nothing about how well a model does the work.
+**Status: passed** 3 of 3 runs on 2026-12-23 (macOS, `main` at e3f1187, `gpt-6.1-terra` for every member, at most $0.15 in all). The scripted run says nothing about how well a model does the work.
 
 ## Observatory contract
 
@@ -273,7 +273,7 @@ An Agent proposing changes to itself is the next step on this path: a proposal p
 - Tasks get read-only Library tools and `agents_delegate`. Edit proposals, the workspace and shell/build tools are not offered: proposals belong to a Chat a person watches, and builds need worktree isolation (Phase 3).
 - `informs` connections are refused until they are implemented.
 - A result whose review can't be created (budget, limits) is rejected (`review_unavailable`), failing closed.
-- Acceptance with real models is outstanding ([see above](#acceptance-with-real-models)); deterministic tests use a scripted model.
+- Acceptance with real models has been run with one model on one small task ([see above](#acceptance-with-real-models)); deterministic tests use a scripted model.
 - Only read-only Library tools have artifacts; when write tools arrive they need idempotency keys and their own evidence kind.
 - Identities are one per harness member; spawning several identities from one definition, persistent memory and conversation-driven personality revisions are later work.
 - The Agent Monitor, anchors and the visual builder are out of scope; `report()` is their data source.
