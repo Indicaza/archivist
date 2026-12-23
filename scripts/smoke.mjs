@@ -744,6 +744,7 @@ function parseArguments(argv) {
       return next;
     };
     if (argument === "--app") options.app = path.resolve(value());
+    else if (argument === "--build-dir") options.buildDirectory = path.resolve(value());
     else if (argument === "--repeat") options.repeat = Math.max(1, Number.parseInt(value(), 10) || 1);
     else if (argument === "--timeout") options.timeoutMs = Number.parseInt(value(), 10);
     else if (argument === "--ready-timeout") options.readyTimeoutMs = Number.parseInt(value(), 10);
@@ -764,9 +765,9 @@ async function main() {
     process.exit(2);
   }
   const root = options.root ?? defaultRoot;
-  const app = options.app ?? process.env.ARCHIVIST_SMOKE_APP ?? resolveAppExecutable(root);
+  const app = options.app ?? process.env.ARCHIVIST_SMOKE_APP ?? resolveAppExecutable(root, options.buildDirectory);
   if (!app || !fs.existsSync(app)) {
-    console.error(`No Archivist build to test. Looked for:\n  ${(app ? [app] : appExecutableCandidates(root)).join("\n  ")}\nRun npm run build first, or pass --app <path>.`);
+    console.error(`No Archivist build to test. Looked for:\n  ${(app ? [app] : appExecutableCandidates(root, options.buildDirectory)).join("\n  ")}\nRun npm run build first, or pass --app <path> or --build-dir <dir>.`);
     process.exit(1);
   }
 

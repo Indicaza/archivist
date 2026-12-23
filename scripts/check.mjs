@@ -72,6 +72,8 @@ const scriptTests = [
   "scripts/test-harness-acceptance.mjs",
   "scripts/test-check-tutorials.mjs",
   "scripts/test-tutorial-player.mjs",
+  "scripts/test-ci-scope.mjs",
+  "scripts/test-verify.mjs",
 ];
 
 // Each step: a name, the commands to run in order, and optionally a
@@ -125,11 +127,11 @@ function steps(mode, options) {
       run: () => diffHygiene([committedBase(options).mergeBase, "HEAD"]),
     },
   ];
+  // One build directory for the app and the tests, so nothing compiles twice.
   const native = [
-    { name: "Native build", commands: [[node, "scripts/native-build.mjs", "debug"]] },
-    { name: "QML service metadata", commands: [[node, "scripts/qml-types.mjs", "--check"]] },
-    { name: "Native tests", commands: [[node, "scripts/native-test.mjs"]] },
-    { name: "Desktop smoke", commands: [[node, "scripts/smoke.mjs"]] },
+    { name: "Native build and tests", commands: [[node, "scripts/native-test.mjs", "--with-app"]] },
+    { name: "QML service metadata", commands: [[node, "scripts/qml-types.mjs", "--check", "--build-dir", "build/frontend-test"]] },
+    { name: "Desktop smoke", commands: [[node, "scripts/smoke.mjs", "--build-dir", "build/frontend-test"]] },
   ];
   return mode === "pre-pr" ? [...fast, ...native] : fast;
 }

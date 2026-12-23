@@ -67,6 +67,8 @@
     "check:fast": "node scripts/check.mjs fast",
     "check:pre-pr": "node scripts/check.mjs pre-pr",
     "test:native": "node scripts/native-test.mjs",
+    "verify": "node scripts/verify.mjs",
+    "ci:scope": "node scripts/ci-scope.mjs",
     "harness": "node scripts/harness.mjs",
     "harness:acceptance": "node scripts/harness-acceptance.mjs",
     "observatory": "node scripts/observatory/cli.mjs",

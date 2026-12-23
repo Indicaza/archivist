@@ -22,11 +22,13 @@ npm run check:fast      # always
 npm run check:pre-pr    # when you changed C++, QML, CMake or the editor bundle
 ```
 
+`npm run verify -- <commit>` checks an exact commit on your machine in a separate, incremental worktree; see [AGENTS.md](AGENTS.md#verify-on-a-machine).
+
 Never skip, disable or loosen a test to get a green run.
 
 ## What a pull request records
 
-CI builds and tests on macOS, Ubuntu and Windows, but it can't use the app. Each PR body says:
+CI builds and tests on Ubuntu for every PR, and on macOS and Windows when the change is platform-sensitive or labelled `full-ci` (and after every merge), but it can't use the app. Each PR body says:
 
 - **What changed and why**, in a few sentences, and anything a reviewer should look at closely (a behaviour change, a risky spot).
 - **Evidence**: the commit, the OS you ran on, the exact commands and their pass/fail/skip counts. A platform you couldn't run is listed as "awaiting OS verification", not left out.
@@ -55,7 +57,7 @@ The native core owns the database schema, and shipped migrations are frozen.
 
 ## Review
 
-- A PR needs all six required checks green (portable and native, on macOS, Ubuntu and Windows; see [Platforms](docs/platforms.md#required-checks)) and a review before it merges.
+- A PR needs the `CI result` check green (it sums up every CI job that ran; see [Platforms](docs/platforms.md#required-checks)) and a review before it merges.
 - Reviewers check that the change stays in scope, the test would catch a regression, and the evidence matches the claims.
 - Only maintainers merge to `main`, delete branches or change repository settings.
 

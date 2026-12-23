@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { buildArguments, configureArguments, resolveConfiguration, toolEnvironment } from "./native-config.mjs";
+import { buildArguments, compilerLauncher, configureArguments, resolveConfiguration, toolEnvironment } from "./native-config.mjs";
 
 const script = path.join(path.dirname(fileURLToPath(import.meta.url)), "native-config.mjs");
 const has = (command) => spawnSync(command, ["--version"], { stdio: "ignore" }).status === 0;
@@ -49,6 +49,8 @@ function run(checkout, args, env = {}) {
     env: {
       ...process.env,
       ARCHIVIST_NO_HOMEBREW: "1",
+      // Hermetic: no compiler cache from the machine running the tests.
+      ARCHIVIST_COMPILER_LAUNCHER: "none",
       CMAKE_PREFIX_PATH: "",
       CXX: "",
       CMAKE_TOOLCHAIN_FILE: "",
@@ -217,4 +219,16 @@ test("native tools on Windows never see npm's node_modules/.bin shims", () => {
   assert.deepEqual(toolEnvironment(env, "win32"), { Path: "C:\\Windows\\system32;C:\\Tools", OTHER: "x" });
   const posix = { PATH: "/repo/node_modules/.bin:/usr/bin" };
   assert.equal(toolEnvironment(posix, "darwin"), posix);
+});
+
+test("a compiler cache on PATH is used on macOS and Linux, and only when named on Windows", () => {
+  const find = (name) => (name === "ccache" ? "/usr/bin/ccache" : "");
+  assert.equal(compilerLauncher({}, "Ninja", find, "darwin"), "/usr/bin/ccache");
+  assert.equal(compilerLauncher({}, "Ninja", find, "win32"), "");
+  assert.equal(compilerLauncher({ ARCHIVIST_COMPILER_LAUNCHER: "ccache" }, "Ninja", find, "win32"), "/usr/bin/ccache");
+  assert.equal(compilerLauncher({ ARCHIVIST_COMPILER_LAUNCHER: "none" }, "Ninja", find, "linux"), "");
+  assert.equal(compilerLauncher({}, "Visual Studio 17 2022", find, "linux"), "");
+  const config = { ...resolveConfiguration("debug", { root: "/repo", env: { ARCHIVIST_NO_HOMEBREW: "1" } }), launcher: "/usr/bin/ccache" };
+  assert.ok(configureArguments(config).includes("-DCMAKE_CXX_COMPILER_LAUNCHER=/usr/bin/ccache"));
+  assert.ok(configureArguments(config).includes("-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>"));
 });

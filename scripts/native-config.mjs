@@ -16,6 +16,11 @@
 //   CXX                       C++ compiler for a fresh configure
 //   ARCHIVIST_CMAKE_GENERATOR generator (default Ninja); multi-config
 //                             generators such as Visual Studio get --config
+//   ARCHIVIST_COMPILER_LAUNCHER compiler cache: ccache, sccache, a path, or
+//                             "none". Default on macOS and Linux: ccache,
+//                             else sccache, when one is on PATH; on Windows
+//                             only when named. Compiles are then shared
+//                             across build directories and worktrees.
 //
 // A build directory whose cache came from a different source path,
 // generator, build type, compiler or toolchain is stale: it is removed and
@@ -90,6 +95,7 @@ export function resolveConfiguration(presetName, { root = defaultRoot, source, q
   }
 
   const generator = env.ARCHIVIST_CMAKE_GENERATOR || "Ninja";
+  const compiler = env.CXX ? realPath(env.CXX) : "";
   const sourceDirectory = path.resolve(source ?? path.join(root, "frontend"));
   return {
     name: presetName,
@@ -101,9 +107,28 @@ export function resolveConfiguration(presetName, { root = defaultRoot, source, q
     multiConfig: isMultiConfig(generator),
     prefixes: [...new Set(prefixes)],
     toolchain: env.ARCHIVIST_CMAKE_TOOLCHAIN_FILE || env.CMAKE_TOOLCHAIN_FILE || "",
-    compiler: env.CXX ? realPath(env.CXX) : "",
+    compiler,
+    launcher: compilerLauncher(env, generator),
     definitions: preset.definitions,
   };
+}
+
+// The compiler cache to put in front of the compiler, or "". Only Ninja and
+// Makefile generators honour CMAKE_CXX_COMPILER_LAUNCHER. On Windows it must
+// be named: tool bundles there (Strawberry Perl, old MinGW kits) put stale
+// ccache builds on PATH that break the build.
+export function compilerLauncher(env = process.env, generator = "Ninja", find = which, platform = process.platform) {
+  const requested = (env.ARCHIVIST_COMPILER_LAUNCHER ?? "").trim();
+  if (/^(none|off|0)$/i.test(requested) || isMultiConfig(generator)) {
+    return "";
+  }
+  if (requested) {
+    return path.isAbsolute(requested) ? requested : find(requested) || "";
+  }
+  if (platform === "win32") {
+    return "";
+  }
+  return find("ccache") || find("sccache") || "";
 }
 
 export function configureArguments(config) {
@@ -121,6 +146,14 @@ export function configureArguments(config) {
   }
   if (config.compiler) {
     args.push(`-DCMAKE_CXX_COMPILER=${config.compiler}`);
+  }
+  // Always passed, so turning the cache off also clears it from the cache.
+  args.push(`-DCMAKE_CXX_COMPILER_LAUNCHER=${config.launcher ?? ""}`);
+  if (config.launcher) {
+    args.push(`-DCMAKE_OBJCXX_COMPILER_LAUNCHER=${config.launcher}`);
+    // MSVC's default /Zi writes a shared .pdb that no compiler cache can
+    // reuse; embed debug info in each object (/Z7) instead.
+    args.push("-DCMAKE_POLICY_DEFAULT_CMP0141=NEW", "-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>");
   }
   for (const [name, value] of Object.entries(config.definitions)) {
     args.push(`-D${name}=${value}`);
@@ -219,8 +252,9 @@ export function cacheState(config, { structuralOnly = false } = {}) {
     return { state: "reconfigure", reason: "no configure record" };
   }
   if (JSON.stringify(fingerprint.prefixes) !== JSON.stringify(config.prefixes)
-    || JSON.stringify(fingerprint.definitions) !== JSON.stringify(config.definitions)) {
-    return { state: "reconfigure", reason: "search prefixes or options changed" };
+    || JSON.stringify(fingerprint.definitions) !== JSON.stringify(config.definitions)
+    || (fingerprint.launcher ?? "") !== (config.launcher ?? "")) {
+    return { state: "reconfigure", reason: "search prefixes, options or compiler cache changed" };
   }
   return { state: "valid", reason: "" };
 }
@@ -247,8 +281,16 @@ export function toolEnvironment(env = process.env, platform = process.platform) 
   return { ...env, [key]: kept.join(";") };
 }
 
+// The environment for configure and build commands: toolEnvironment, plus
+// CCACHE_BASEDIR so ccache hashes paths relative to the checkout and two
+// worktrees (or build directories) of one commit share cache entries.
+export function buildEnvironment(env = process.env, platform = process.platform) {
+  const tools = toolEnvironment(env, platform);
+  return tools.CCACHE_BASEDIR ? tools : { ...tools, CCACHE_BASEDIR: defaultRoot };
+}
+
 function cmake(args, options = {}) {
-  const result = spawnSync("cmake", args, { stdio: "inherit", env: toolEnvironment(), ...options });
+  const result = spawnSync("cmake", args, { stdio: "inherit", env: buildEnvironment(), ...options });
   if (result.error) {
     throw new Error(result.error.code === "ENOENT"
       ? "CMake was not found on PATH. Run npm run doctor for setup help."
@@ -284,6 +326,7 @@ export function configure(config, { ifNeeded = false, fresh = false, log = conso
       version: fingerprintVersion,
       prefixes: config.prefixes,
       definitions: config.definitions,
+      launcher: config.launcher ?? "",
     }, null, 2)}\n`,
   );
   return 0;

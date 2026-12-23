@@ -1,6 +1,6 @@
 # Platforms
 
-Archivist is developed on macOS, and Linux and Windows are checked in CI on every pull request. [Development](development.md#quick-start) has the quick start for each. This page lists the systems we test on and what each one needs. Run `npm run doctor` to see what your machine has and how to fix anything that's missing. It's read-only: it installs nothing and writes only to a temporary directory.
+Archivist is developed on macOS. CI checks Ubuntu on every pull request, and macOS and Windows on platform-sensitive pull requests, after every merge and nightly. [Development](development.md#quick-start) has the quick start for each. This page lists the systems we test on and what each one needs. Run `npm run doctor` to see what your machine has and how to fix anything that's missing. It's read-only: it installs nothing and writes only to a temporary directory.
 
 These are initial test targets, not a list of supported systems. Other versions may work, but nobody has checked them yet.
 
@@ -122,22 +122,29 @@ The terminal uses `pwsh`, then `powershell`, then `%ComSpec%`. `npm run dev` and
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs on pull requests to `main` and `m1/**` and on pushes to `main`:
+`.github/workflows/ci.yml` is built for fast pull-request feedback; full cross-platform verification runs after merge and on a schedule.
 
-| Job | Runner | What it runs |
+| Job | When | What it runs |
 | --- | --- | --- |
-| Portable checks | Ubuntu 24.04, macOS 15, Windows Server 2025 | `npm ci`, then `check:fast`, including whitespace on the PR's commits |
-| Native, macOS | macOS 15 (Apple silicon) | Qt 6.8.3, doctor, `npm run build`, native tests, `npm run smoke -- --repeat 2` |
-| Native, Ubuntu | Ubuntu 24.04 | Same, with tests on the offscreen platform, then `npm run smoke -- --repeat 2` under Xvfb |
-| Native, Windows | Windows Server 2025, MSVC | Same, with SQLite from vcpkg and the smoke on the runner's desktop session. When the build fails, it compiles everything it can and lists the remaining compiler errors by file in the job summary (`scripts/compile-errors.mjs`); when a test fails, it reruns it alone and prints its QtTest report |
+| Scope | always (seconds) | `scripts/ci-scope.mjs` decides which jobs the change needs (below) |
+| Portable checks (Ubuntu) | always | `npm ci`, then `check:fast`, including whitespace on the PR's commits |
+| Native build and tests (Ubuntu) | unless the change is only docs or portable script tests | Qt 6.8.3, doctor, IDE bundle, then `native-test.mjs --with-app`: the app and every test compile once in `build/frontend-test` with ccache, CTest runs them in parallel with a 300 s per-test limit; QML type check; `smoke --repeat 2` under Xvfb |
+| Portable checks and native build and tests (macOS, Windows) | platform-sensitive PRs, the `full-ci` label, every push to `main`, release tags (`v*`), nightly, manual runs | the same on macOS 15 and Windows Server 2025 (MSVC, SQLite from vcpkg). On Windows a failed build lists every compile error by file, and a failed test is rerun alone (at most a minute) to print its QtTest report |
+| CI result | always | fails when any job that ran failed or was cancelled |
+
+**What counts as platform-sensitive** (`npm run ci:scope` shows the decision and reasons): files named for a platform (`*_mac*`, `*_windows*`, `*_posix*`, `.mm`, entitlements), packaging, CI files, CMake, `package.json` and the lockfile, the build and verification scripts, `frontend/src/Core/Database/` (migrations and data integrity), anything about secrets, permissions, security, profiles, processes, terminals or paths, and any changed file that branches on the OS (`Q_OS_*`, `_WIN32`, `__APPLE__`, `process.platform`). Everything else is verified on Ubuntu before merge and on all three systems right after it; a nightly run covers `main` again.
+
+**Speed.** A new push cancels the run it supersedes. Compiles persist between runs in ccache (`hendrikmuhs/ccache-action`, 500 MB per system); MSVC builds use embedded debug info (`/Z7`) so they can be cached. Qt and npm packages are cached. Jobs have bounded timeouts (scope 5 min, portable 15, native 45, each smoke 10, Windows diagnostics 10 to 15).
 
 CI pins Qt 6.8.3, the oldest version Archivist supports. Each job uploads its logs when it fails. No secrets or AI provider keys are used.
 
 ### Required checks
 
-These six job names are what a branch-protection rule would require. Each one fails the PR when any of its steps fails; no job and no step has `continue-on-error`, so nothing can fail quietly.
+Require one check: **`CI result`**. It depends on every other job, passes when each one succeeded or was not needed, and fails when any job that ran failed or was cancelled; no job and no step has `continue-on-error`, so nothing can fail quietly. Requiring the per-system jobs instead would leave PRs waiting for macOS and Windows checks that a docs or Ubuntu-only run never starts.
 
-| Check name | Tests | Smoke | Last recorded (2026-12-22, PR 201) |
+The jobs it sums up keep their names: `Portable checks (Ubuntu|macOS|Windows)` and `Native build and tests (Ubuntu|macOS|Windows)`.
+
+| Job | Tests | Smoke | Last recorded (2026-12-22, PR 201) |
 | --- | --- | --- | --- |
 | `Portable checks (Ubuntu)` | `check:fast` | none | pass |
 | `Portable checks (macOS)` | `check:fast` | none | pass |
@@ -168,14 +175,14 @@ Some test cases skip themselves by design: the language-server "missing" case wh
 
 **Build times.** CI builds from a clean checkout with a cached Qt: about 2.5 minutes for `npm run build` on Ubuntu and Windows and under 2 minutes on macOS (Apple silicon). A warm `npm run build` with nothing changed took 46 s on the Linux container (most of it the IDE bundle check). A warm Windows build took 18 s on Zach's PC (PR 199). Warm builds on macOS: awaiting OS verification.
 
-**Branch protection (proposal, for the owner).** `main` has no protection today. Require the six checks above on `main`, using their exact names, and require branches to be up to date before merging. Applying the rule is a repository setting and is left to the owner; the exact settings are in [Branch protection](#branch-protection).
+**Branch protection (proposal, for the owner).** `main` has no protection today. Require the `CI result` check on `main`, and require branches to be up to date before merging. Applying the rule is a repository setting and is left to the owner; the exact settings are in [Branch protection](#branch-protection).
 
 ### Branch protection
 
 In GitHub: Settings → Rules → Rulesets → New branch ruleset (or Settings → Branches → Add rule), targeting `main`:
 
 - Require a pull request before merging (approvals can stay at 0 while there are two maintainers).
-- Require status checks to pass, with "Require branches to be up to date" on, and add the six check names from [Required checks](#required-checks) exactly as written.
+- Require status checks to pass, with "Require branches to be up to date" on, and add the `CI result` check from [Required checks](#required-checks) exactly as written.
 - Block force pushes and deletions.
 
 Or with the GitHub CLI, as the owner:
@@ -183,10 +190,7 @@ Or with the GitHub CLI, as the owner:
 ```sh
 gh api -X PUT repos/Indicaza/archivist/branches/main/protection --input - <<'JSON'
 {
-  "required_status_checks": { "strict": true, "contexts": [
-    "Portable checks (Ubuntu)", "Portable checks (macOS)", "Portable checks (Windows)",
-    "Native build and tests (macOS)", "Native build and tests (Ubuntu)", "Native build and tests (Windows)"
-  ] },
+  "required_status_checks": { "strict": true, "contexts": ["CI result"] },
   "enforce_admins": false,
   "required_pull_request_reviews": null,
   "restrictions": null,
