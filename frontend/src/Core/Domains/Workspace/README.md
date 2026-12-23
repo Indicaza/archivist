@@ -482,7 +482,7 @@ defaults.
 ## Agents and the workspace
 
 People ask for arrangements in plain words ("open these files beside our
-conversation", "make the code bigger", "put everything back"). Seven AI tools
+conversation", "make the code bigger", "put everything back"). Eight AI tools
 carry those requests; none of them mention anchors or ids.
 
 ### Composing a workspace
@@ -564,6 +564,24 @@ workspace should look like instead of how to get there:
 - **Result.** It's compact: the panels with their sizes and what they show,
   `resources` and `adjusted`.
 - **Background chats** get a staged suggestion, as with every other tool.
+
+### Workspace templates
+
+A layout says where panels are. A template (`Compose::Template`) is a
+recipe: named slots, what each may hold, the items to open in them and the
+tree that arranges them. It names kinds ("chat", "studio"), never ids, so
+it binds to whatever is current when it is applied.
+
+- Built in: the list at the top of `workspace_compose.cpp`
+  (`studio_workbench` and `studio_immersive` among them).
+- A person's own: `<profile>/workspace-templates/<id>.json`, versioned and
+  editable by hand. `WorkspaceStore::saveTemplate` captures the current
+  arrangement (`Compose::captureTemplate`); a file that doesn't validate is
+  listed under `templateProblems` and never applied.
+- `workspace_template` (list, apply, save, define, delete) is the
+  conversation's way in. Applying one goes through the same compose path as
+  any other request, as a temporary arrangement that Put back reverses, so
+  locks, preferences and background-agent rules hold.
 
 ### How a turn is routed
 

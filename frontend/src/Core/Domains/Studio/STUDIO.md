@@ -1,0 +1,150 @@
+# Agent and Swarm Studio
+
+Where a person designs one agent or a team of agents: on a canvas, as YAML,
+in an inspector, or by asking in the conversation. All four edit the same
+draft through the same validated commands, so they can't disagree.
+
+Open it from **Studio** in the top bar (Ctrl+Alt+A), or ask the
+conversation for a team ("set up a research department").
+
+## The pieces
+
+| Piece | Where | Role |
+| --- | --- | --- |
+| Document and commands | `studio_document.{h,cpp}` | The `archivist.studio` document (a harness plus presentation and variants), `validate()`, `graph()`, and `StudioCommands::apply`: the only way a draft changes |
+| YAML | `studio_yaml.{h,cpp}` | A small, strict YAML reader and writer with line and column errors |
+| Storage | `studio_repository.{h,cpp}`, migration `0028.sql` | Drafts, saved versions, private agent conversations, runs |
+| Lab | `studio_lab.{h,cpp}` | Runs a draft or one of its agents in a disposable profile on its own thread |
+| Gateway | `studio_gateway.{h,cpp}` | How code off the UI thread (the AI tools) asks the store for something |
+| AI tools | `studio_tools.{h,cpp}` | `studio_read`, `studio_session`, `studio_edit`, `studio_test` |
+| Store | `App/Domains/Studio/studio_store*.{h,cpp}` (QML `Studio`) | The open draft in memory: revision, undo history, selection, conversations, runs, spending |
+| Canvas primitives | `qml/App/Graph/` | Grid, viewport, node, edge, port, tool palette, design tokens. Nothing about agents |
+| Studio surfaces | `qml/App/Workbench/Studio/` | The graph view, agent card, inspector, YAML view, tests view, private conversation, context chips |
+| Workspace templates | `Core/Domains/Workspace/workspace_compose.cpp`, `App/Domains/Workspace/workspace_store_templates.cpp` | The Workbench and Immersive arrangements, and a person's own |
+
+```text
+canvas    inspector    YAML    conversation (studio_edit)
+   \          |          |          /
+    +------ StudioStore::applyAll(commands, origin, expectedRevision)
+                         |
+              StudioCommands::apply   validates, refuses or returns a new document
+                         |
+        one document  →  undo history  →  queued database write
+```
+
+## The document
+
+```yaml
+contract: archivist.studio
+version: 1
+harness:            # exactly the archivist.harness contract (agents/README.md)
+  id: research-desk
+  coordinator: lead
+  members: [...]
+  connections: [...]
+personalities:      # each agent's role, summary and personality text
+  reviewer: {role: "...", text: "..."}
+sketch:             # relationships the runtime can't execute yet; never run
+  connections: [...]
+variants:           # named alternatives of a personality, role or summary
+  reviewer.personality:
+    - {name: thorough, value: "..."}
+    - {name: concise, value: "..."}
+presentation:       # where cards sit, the camera, snapping; never part of what runs
+  nodes: {lead: {x: 0, y: -15}}
+  camera: {x: 0, y: 0, zoom: 1}
+```
+
+- `harness` and `personalities` are what runs. `definitionHash` covers the
+  definition (harness, personalities, sketch, variants) and never
+  `presentation`, so moving a card or panning doesn't make a draft
+  "changed" or a version stale.
+- A relationship the runtime can't execute (`informs`, or a shape the
+  harness rules refuse) is kept under `sketch`, drawn dashed, labelled
+  "sketch only" and never sent to the runtime. It isn't pretended to work.
+- Keys that look like credentials, and values that look like provider keys,
+  are refused everywhere a document enters (YAML, import, commands) with
+  `CREDENTIAL_REFUSED`. Models are named by provider and model id only.
+
+## Rules
+
+- **One writer.** Every surface calls `Studio.apply` / `applyAll`. A batch
+  is all-or-nothing. `document.replace` (the YAML editor) and `layout.view`
+  (the camera) are refused from the conversation's tools.
+- **Invalid text never destroys a draft.** YAML that doesn't parse or
+  validate leaves the draft as it was and reports the line.
+- **Stale edits fail closed.** An edit from the conversation carries the
+  revision it read; a different revision returns `STALE_DRAFT` and changes
+  nothing.
+- **Runs are pinned.** A run copies the document it starts with. Editing
+  the draft afterwards doesn't change a run in progress.
+- **Tests are isolated.** The lab runs in a new temporary profile with an
+  empty scratch Library. Nothing is read from or written to the person's
+  conversations, memories or Libraries.
+- **Spending is the person's.** A draft on a paid provider is refused
+  (`PAID_NOT_AUTHORIZED`) until the person allows spending with a limit in
+  the Tests view. `StudioStore::authorizeSpending` is not reachable through
+  the gateway or any tool. Tests use a scripted model and cost nothing.
+- **Selection is not authorization.** Selecting an agent puts `@agent`
+  references on the conversation as removable chips. It never exposes that
+  agent's private conversation: no gateway action or tool returns
+  `studio_messages`.
+- **Activity is real.** A card lights and a line pulses only from the
+  runner's task events, never from a timer.
+
+## Conversations
+
+The Studio's Chat panel has two kinds of recipient, shown in the bar above
+it:
+
+- **Designer**: the ordinary conversation, with the draft's state and the
+  `studio_*` tools. It edits the draft with the person.
+- **An agent** (`Talk` on a card or in the inspector, or "let me talk to
+  the reviewer"): a private conversation with that agent as drafted, run in
+  the lab. It has its own composer and history, kept per agent in
+  `studio_conversations`; the main composer steps aside while it is open.
+
+## Layouts and templates
+
+A **layout** is where panels are. A **template** is a recipe: named slots
+and what each holds, bound to the current draft when it is applied, so it
+names no ids. `studio_workbench` and `studio_immersive` are built in. A
+person's own are JSON files in `<profile>/workspace-templates/`, saved from
+the canvas header or by asking the conversation (`workspace_template`).
+
+Entering the Studio applies a template as a temporary arrangement; leaving
+puts the previous arrangement back. Locks and preferences are honoured by
+the same compose path every other arrangement uses.
+
+## Files meant to be edited by hand
+
+| To change | Edit |
+| --- | --- |
+| Grid, lights, card glass, relationship colours, motion | `qml/App/Graph/SpatialTokens.qml` |
+| How an agent card looks | `qml/App/Workbench/Studio/AgentCard.qml` |
+| The built-in Studio arrangements | the template list at the top of `workspace_compose.cpp` |
+| What the conversation is told about the Studio | the tool descriptions in `studio_tools.cpp` |
+| The commands and their help text | `StudioCommands::catalog()` in `studio_document.cpp` |
+| A draft | its YAML, in the Studio or exported as `.studio.yaml` |
+
+## Tests
+
+| Test | Covers |
+| --- | --- |
+| `core-studio-test` | YAML, the document, every command, validation, sketches, variants, references |
+| `core-studio-lab-test` | Planning a run, isolation, authorization, cancellation, failure, with a scripted model |
+| `studio-store-test` | The store over a real database: one history across surfaces, stale and invalid edits, privacy of agent conversations, spending, pinned runs, restart, variants, the tools' refusals |
+| `core-ai-tool-contracts-test` | The tools' schemas (snapshot) |
+
+Run one with `npm run test:native -- -R '^studio-store-test$'`.
+
+## Limits
+
+- Only `delegates` and `reviews` execute, in the shapes the harness rules
+  allow. Everything else is a sketch.
+- A test's Library is empty. Agents that need the person's files can't be
+  tested against them yet.
+- A real-model run needs the person to allow spending in the Tests view;
+  nothing automated does it.
+- The canvas is 2D drawn with depth (shadow, bevel, tilt). There is no 3D
+  scene.
