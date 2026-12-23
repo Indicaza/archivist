@@ -7,7 +7,8 @@
 //   node scripts/qml-types.mjs --build-dir build/frontend-test
 //
 // Build first: it runs `archivist-qt --qml-types`. CI and check:pre-pr run
-// --check after building the app (the test build does not build the app).
+// --check --build-dir build/frontend-test after `native-test --with-app`
+// has built the app and the tests in that one directory.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";

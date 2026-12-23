@@ -41,7 +41,9 @@ One command per task. The aliases in the last column still work for older notes 
 | Follow the desktop log | `npm run dev:logs:follow` (`dev:logs` prints the end) | |
 | Stop the app this checkout launched | `npm run dev:stop` | |
 | Checks before a PR | `npm run check:fast`, then `npm run check:pre-pr` | |
-| Native tests | `npm run test:native` (add `-- -R <regex>` for some) | `test:library-index` runs the Library index tests |
+| Native tests | `npm run test:native` (add `-- -R <regex>` to build and run only those; `-- --with-app` also builds the app in the same directory) | `test:library-index` runs the Library index tests |
+| Verify an exact commit in a separate incremental worktree | `npm run verify -- <commit> -R <regex>`, or `-- <commit> --full` for app, tests, QML types and smoke ([AGENTS.md](../AGENTS.md#verify-on-a-machine)) | |
+| See which CI jobs a change gets | `npm run ci:scope -- --event pull_request --base origin/main` | |
 | Validate or run an Agent harness file ([agents/README.md](../agents/README.md)) | `npm run harness -- validate <file>` or `npm run harness -- run <file> --library <folder>` | |
 | Check the example harness with real models (random fixture, pass/fail per run) | `npm run harness:acceptance -- --allow-paid --max-spend 1.50` | paid; uses the OpenAI connection saved in Archivist. `-- --scripted` runs the same check free, against a scripted server |
 | Desktop smoke check | `npm run smoke` | |
@@ -136,7 +138,7 @@ Two commands cover the repository's checks. They work the same from PowerShell, 
 
 ```sh
 npm run check:fast     # everything except the desktop build: about 2 minutes
-npm run check:pre-pr   # check:fast, then the native build, native tests and the desktop smoke check
+npm run check:pre-pr   # check:fast, then the app and native tests built once in build/frontend-test, QML types and the desktop smoke check
 ```
 
 `check:fast` runs these in order:

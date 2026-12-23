@@ -28,9 +28,29 @@ Durable guidance for coding agents (Claude, Codex and others). People follow the
 
 ## How to deliver a change
 
-- Keep each change to one item. Split large work into parts that each build and pass.
+- Keep each change to one item. Split large work into parts that each build and pass. Don't widen the task: no unrelated features, refactors or architecture changes.
 - Add a regression test or a repeatable smoke check with the change. Prove it catches the bug: it should fail with the fix reverted.
-- Run the focused tests while you work, then `npm run check:fast` before you open a PR, and `npm run check:pre-pr` when you touched native code and can build it.
+- Run the focused tests while you work, then `npm run check:fast` before you open a PR. Run `npm run check:pre-pr` or `npm run verify -- <commit> --full` only when native code changed and the focused tests pass.
+
+## Build and verify fast
+
+Time, compute and tokens are engineering constraints. Verify with the smallest check that proves the change, then widen.
+
+1. **Read the failure first.** Open the failing step's log or the test's output and find the cause before you rebuild anything. Fix the root cause; never rerun CI hoping for green.
+2. **Run only what covers the change.** `npm run test:native -- -R '^core-agents-test$'` builds just that test's program, not every test. Use `node --test scripts/test-<name>.mjs` for a script.
+3. **Never compile twice.** `node scripts/native-test.mjs --with-app` builds the app and the tests in one directory (`build/frontend-test`); `qml-types.mjs` and `smoke.mjs` take `--build-dir build/frontend-test`. Builds are incremental and use ccache or sccache when either is on PATH (`ARCHIVIST_COMPILER_LAUNCHER=none` turns it off).
+4. **Don't wait on CI for what a machine can tell you.** Pull request CI is Ubuntu-only unless the change is platform-sensitive (see [Platforms](docs/platforms.md#continuous-integration)); add the `full-ci` label to a PR to run macOS and Windows as well.
+
+### Verify on a machine
+
+Zach's Mac and Windows PC are the native verification machines. Reach them through a remote session, never by asking Zach to build. On each one, from the main checkout:
+
+```sh
+npm run verify -- <branch-or-sha> -R '<test regex>'   # focused: only the programs those tests run
+npm run verify -- <branch-or-sha> --full              # app + every test once, QML types, desktop smoke
+```
+
+`verify` checks out the exact commit in a persistent worktree (`../archivist-worktrees/verify`, never Zach's own working tree), confirms HEAD is that SHA, reuses the worktree's build folder and the compiler cache so only changed files rebuild, reinstalls npm packages only when `package-lock.json` changed, and runs at low priority with no console windows. It ends with the SHA, the platform, each command's time and `VERIFY PASSED` or `VERIFY FAILED`; quote that in the PR. Run the Mac and the PC at the same time when both are needed. Use another `--slot <name>` for a second commit in parallel on one machine. If a machine can't be reached, say so once and fall back to CI with the `full-ci` label. Don't install new remote infrastructure or self-hosted runners without asking Zach.
 - The PR body records the commit, the OS, the commands you ran, pass/fail/skip counts and any missing evidence. See [CONTRIBUTING.md](CONTRIBUTING.md#what-a-pull-request-records).
 - Commit generated files with the change that needs them, using their generator (see [CONTRIBUTING.md](CONTRIBUTING.md#generated-files)). Never hand-edit them.
 

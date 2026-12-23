@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { summarizeJUnit } from "./native-test.mjs";
+import { ctestCommands, summarizeJUnit, targetsForTests } from "./native-test.mjs";
 
 const script = path.join(path.dirname(fileURLToPath(import.meta.url)), "native-test.mjs");
 const frontendLists = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "frontend", "CMakeLists.txt");
@@ -114,6 +114,56 @@ describe("native-test", { skip: nativeTools }, () => {
     const result = run(checkout, ["-R", "nothing-matches"]);
     assert.equal(result.status, 1);
     assert.match(result.output, /lists no tests .*matching nothing-matches/);
+  });
+
+  test("a filtered run builds only the tests it runs", () => {
+    // broken-test does not compile: a focused run that built everything would fail.
+    const checkout = makeCheckout([["alpha-test", "return 0;"], ["broken-test", "this is not C++"]]);
+    const result = run(checkout, ["-R", "^alpha-test$"]);
+    assert.equal(result.status, 0, result.output);
+    assert.match(result.output, /native-test: building alpha-test\n/);
+    assert.match(result.output, /Native tests: 1 passed, 0 failed, 0 skipped \(of 1 registered\)/);
+  });
+
+  test("--with-app builds the app in the test build directory", () => {
+    const checkout = makeCheckout([["alpha-test", "return 0;"]]);
+    const result = run(checkout, ["--with-app"]);
+    assert.equal(result.status, 0, result.output);
+    assert.match(result.output, /native-test: building archivist-tests, archivist-qt/);
+    const app = path.join(checkout.root, "build", "frontend-test", process.platform === "win32" ? "archivist-qt.exe" : "archivist-qt");
+    assert.ok(fs.existsSync(app), app);
+  });
+
+  test("a hung test fails at the default timeout instead of holding the run", () => {
+    const checkout = makeCheckout([["alpha-test", "return 0;"], ["hung-test", "for (volatile int spin = 1; spin;) {} return 0;"]]);
+    const started = Date.now();
+    const result = run(checkout, ["--timeout", "2"]);
+    assert.notEqual(result.status, 0);
+    assert.match(result.output, /failed: hung-test/);
+    assert.ok(Date.now() - started < 60_000, "the run stopped at the timeout");
+  });
+});
+
+describe("targetsForTests", () => {
+  const build = path.resolve("/repo/build/frontend-test");
+  test("maps each test to the programs it runs or names", () => {
+    assert.deepEqual(targetsForTests([
+      { name: "a", command: [path.join(build, "core-a-test")] },
+      { name: "b", command: [path.join(build, "core-b-test.exe")] },
+      { name: "harness", command: [path.resolve("/usr/bin/node"), "/repo/scripts/x.mjs", "--binary", path.join(build, "archivist-harness")] },
+    ], build), ["archivist-harness", "core-a-test", "core-b-test"]);
+  });
+  test("reads commands from CTestTestfile.cmake", () => {
+    const commands = ctestCommands([
+      'add_test([=[core-a-test]=] "/b/core-a-test")',
+      'set_tests_properties([=[core-a-test]=] PROPERTIES TIMEOUT "60")',
+      'add_test([=[harness]=] "/usr/bin/node" "/repo/scripts/x.mjs" "--scripted" "--binary" "/b/archivist-harness")',
+    ].join("\n"));
+    assert.deepEqual(commands.get("core-a-test"), ["/b/core-a-test"]);
+    assert.deepEqual(commands.get("harness"), ["/usr/bin/node", "/repo/scripts/x.mjs", "--scripted", "--binary", "/b/archivist-harness"]);
+  });
+  test("a test that names no built program means build everything", () => {
+    assert.equal(targetsForTests([{ name: "x", command: [path.resolve("/usr/bin/true")] }], build), null);
   });
 });
 

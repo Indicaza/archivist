@@ -1,19 +1,33 @@
-# Archivist CI: portable checks and native build-and-test jobs on macOS,
-# Ubuntu and Windows. Each job runs independently; a failure in one never
-# hides another, and every job is required: nothing may fail quietly (see
-# docs/platforms.md). No secrets or AI provider keys are used.
+# Archivist CI (docs/platforms.md#ci).
+#
+# Pull requests get fast feedback: portable checks and the native build,
+# tests and desktop smoke on Ubuntu. macOS and Windows join automatically
+# when scripts/ci-scope.mjs finds platform code, build or CI files,
+# migrations, permissions, secrets, processes or paths in the change, or
+# when the pull request has the `full-ci` label. Every push to main, every
+# release tag, the nightly run and manual runs test all three systems.
+#
+# One job, `CI result`, sums up the run; it is the check to require. A job
+# that was not needed is skipped, never quietly passed: any job that runs
+# and fails fails the run. No secrets or AI provider keys are used.
 name: CI
 
 on:
   pull_request:
     branches: [main, "m1/**"]
+    types: [opened, synchronize, reopened, labeled]
   push:
     branches: [main]
+    tags: ["v*"]
+  schedule:
+    # Nightly, all systems, from main.
+    - cron: "17 7 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# A new push cancels the run it supersedes.
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -24,22 +38,37 @@ env:
   QT_VERSION: "6.8.3"
   QT_MODULES: "qtwebengine qtwebchannel qtpositioning qtpdf"
   ARCHIVIST_NO_HOMEBREW: "1"
+  # Per-test limit for tests without their own TIMEOUT (scripts/native-test.mjs).
+  ARCHIVIST_TEST_TIMEOUT: "300"
 
 jobs:
+  scope:
+    name: Scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      native: ${{ steps.scope.outputs.native }}
+      cross_platform: ${{ steps.scope.outputs.cross_platform }}
+      systems: ${{ steps.scope.outputs.systems }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A pull request's merge commit and its base.
+          fetch-depth: 2
+      - id: scope
+        env:
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: node scripts/ci-scope.mjs --event "$GITHUB_EVENT_NAME" --labels "$LABELS" --github-output "$GITHUB_OUTPUT"
+
   portable:
-    name: Portable checks (${{ matrix.name }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    name: Portable checks (${{ matrix.system }})
+    needs: scope
+    runs-on: ${{ matrix.system == 'macOS' && 'macos-15' || matrix.system == 'Windows' && 'windows-2025' || 'ubuntu-24.04' }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: Ubuntu
-            os: ubuntu-24.04
-          - name: macOS
-            os: macos-15
-          - name: Windows
-            os: windows-2025
+        system: ${{ fromJSON(needs.scope.outputs.systems) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -54,30 +83,23 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: portable-logs-${{ matrix.name }}
+          name: portable-logs-${{ matrix.system }}
           path: runtime/logs/
           if-no-files-found: ignore
 
   native:
-    name: Native build and tests (${{ matrix.name }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    name: Native build and tests (${{ matrix.system }})
+    needs: scope
+    if: needs.scope.outputs.native == 'true'
+    runs-on: ${{ matrix.system == 'macOS' && 'macos-15' || matrix.system == 'Windows' && 'windows-2025' || 'ubuntu-24.04' }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: macOS
-            os: macos-15
-            qt-arch: clang_64
-            qt-host: mac
-          - name: Ubuntu
-            os: ubuntu-24.04
-            qt-arch: linux_gcc_64
-            qt-host: linux
-          - name: Windows
-            os: windows-2025
-            qt-arch: win64_msvc2022_64
-            qt-host: windows
+        system: ${{ fromJSON(needs.scope.outputs.systems) }}
+    env:
+      QT_ARCH: ${{ matrix.system == 'macOS' && 'clang_64' || matrix.system == 'Windows' && 'win64_msvc2022_64' || 'linux_gcc_64' }}
+      QT_HOST: ${{ matrix.system == 'macOS' && 'mac' || matrix.system == 'Windows' && 'windows' || 'linux' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -113,13 +135,21 @@ jobs:
         with:
           arch: x64
 
+      # Compiles persist between runs; scripts/native-config.mjs finds ccache
+      # on PATH and puts it in front of the compiler.
+      - name: Compiler cache
+        uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
+        with:
+          key: native-${{ matrix.system }}
+          max-size: 500M
+
       - name: Install Qt ${{ env.QT_VERSION }}
         uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
         with:
           version: ${{ env.QT_VERSION }}
-          host: ${{ matrix.qt-host }}
+          host: ${{ env.QT_HOST }}
           target: desktop
-          arch: ${{ matrix.qt-arch }}
+          arch: ${{ env.QT_ARCH }}
           modules: ${{ env.QT_MODULES }}
           cache: true
 
@@ -130,30 +160,35 @@ jobs:
       - run: npm ci
       - name: npm run doctor
         run: node scripts/doctor.mjs
-      - name: Build (IDE bundle and desktop app)
-        run: npm run build
+      - name: IDE bundle
+        run: npm run build:ide
+      # The app and every test compile once, in build/frontend-test, then
+      # CTest runs the tests in parallel with a per-test timeout.
+      - name: Build app and tests, run native tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: node scripts/native-test.mjs --with-app
       # Ninja stops at the first failure; keep going once so the job summary
       # lists every source file that fails on Windows.
       - name: List remaining compile errors (Windows)
         if: failure() && runner.os == 'Windows'
+        timeout-minutes: 15
         shell: bash
         run: |
-          cmake --build build/frontend-debug -- -k 0 > build/compile-keep-going.log 2>&1 || true
+          cmake --build build/frontend-test -- -k 0 > build/compile-keep-going.log 2>&1 || true
           node scripts/compile-errors.mjs build/compile-keep-going.log --markdown | tee -a "$GITHUB_STEP_SUMMARY"
       # The committed QML tooling metadata matches the app's C++ types (M1 9b).
       - name: QML service metadata
         env:
           QT_QPA_PLATFORM: offscreen
-        run: node scripts/qml-types.mjs --check
-      - name: Native tests
-        env:
-          QT_QPA_PLATFORM: offscreen
-        run: node scripts/native-test.mjs
+        run: node scripts/qml-types.mjs --check --build-dir build/frontend-test
       # CTest shows no output for a failing Windows test, so run each failed
-      # test once more on its own and print its report and exit code (a
-      # Windows status such as 0xC0000135 names a missing DLL).
+      # test once more on its own, for at most a minute, and print its
+      # report and exit code (a Windows status such as 0xC0000135 names a
+      # missing DLL).
       - name: Show failing tests (Windows)
         if: failure() && runner.os == 'Windows'
+        timeout-minutes: 10
         shell: pwsh
         env:
           QT_QPA_PLATFORM: offscreen
@@ -169,12 +204,18 @@ jobs:
               # Without a console window (as on this runner) QtTest sends its
               # report to the debugger, not stdout, so write it to a file.
               $log = Join-Path $env:RUNNER_TEMP "$($case.name).txt"
-              & $exe -o "$log,txt" 2>&1 | Select-Object -Last 40 | ForEach-Object { Write-Host $_ }
-              $code = $LASTEXITCODE
+              $process = Start-Process -FilePath $exe -ArgumentList '-o', "`"$log,txt`"" -NoNewWindow -PassThru
+              $null = $process.Handle  # keeps ExitCode readable after exit
+              if ($process.WaitForExit(60000)) {
+                $code = $process.ExitCode
+                Write-Host ('exit code {0} (0x{0:X8})' -f $code)
+              } else {
+                $process.Kill($true)
+                Write-Host 'Still running after 60 s: stopped (a hang, not a crash).'
+              }
               if (Test-Path $log) {
                 Get-Content $log | Where-Object { $_ -notmatch '^(PASS|QDEBUG|QINFO) ' } | Select-Object -Last 150 | ForEach-Object { Write-Host $_ }
               }
-              Write-Host ('exit code {0} (0x{0:X8})' -f $code)
             } else {
               Write-Host "Not found: $exe"
             }
@@ -183,35 +224,61 @@ jobs:
       # The built app in two throwaway profiles, on the runner's own display.
       - name: Desktop smoke (macOS)
         if: runner.os == 'macOS'
-        run: node scripts/smoke.mjs --repeat 2
+        timeout-minutes: 10
+        run: node scripts/smoke.mjs --repeat 2 --build-dir build/frontend-test
       # The built app on a virtual X display (xcb, not offscreen), twice.
       - name: Desktop smoke (Linux, Xvfb)
         if: runner.os == 'Linux'
+        timeout-minutes: 10
         run: |
           # Ubuntu 24.04 blocks the unprivileged user namespaces WebEngine's
           # sandbox uses; allow them on this throwaway runner instead of
           # turning the sandbox off.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-          xvfb-run -a -s "-screen 0 1440x900x24" node scripts/smoke.mjs --repeat 2
-      # The built app on the runner's desktop session, twice. It used to
-      # draw no frame because the smoke started the app hidden (fixed in
-      # PR 199); it now gates the job like the other platforms.
+          xvfb-run -a -s "-screen 0 1440x900x24" node scripts/smoke.mjs --repeat 2 --build-dir build/frontend-test
+      # The built app on the runner's desktop session, twice.
       - name: Desktop smoke (Windows)
         if: runner.os == 'Windows'
+        timeout-minutes: 10
         env:
           # Logs the graphics backend and adapter Qt Quick picked.
           QSG_INFO: "1"
-        run: node scripts/smoke.mjs --repeat 2
+        run: node scripts/smoke.mjs --repeat 2 --build-dir build/frontend-test
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: native-logs-${{ matrix.qt-host }}
+          name: native-logs-${{ matrix.system }}
           path: |
-            build/frontend-debug/CMakeFiles/CMakeOutput.log
-            build/frontend-debug/CMakeFiles/CMakeError.log
-            build/frontend-debug/CMakeFiles/CMakeConfigureLog.yaml
+            build/frontend-test/CMakeFiles/CMakeOutput.log
+            build/frontend-test/CMakeFiles/CMakeError.log
+            build/frontend-test/CMakeFiles/CMakeConfigureLog.yaml
             build/frontend-test/Testing/Temporary/
             build/frontend-test/archivist-ctest-junit.xml
             runtime/logs/
             build/compile-keep-going.log
           if-no-files-found: ignore
+
+  # The one check to require in branch protection: it fails when any job
+  # that ran failed or was cancelled, and passes when the rest succeeded or
+  # were not needed.
+  result:
+    name: CI result
+    needs: [scope, portable, native]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Sum up
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | node -e '
+            const needs = JSON.parse(require("fs").readFileSync(0, "utf8"));
+            let ok = true;
+            for (const [job, { result }] of Object.entries(needs)) {
+              console.log(`${job}: ${result}`);
+              if (!["success", "skipped"].includes(result)) ok = false;
+            }
+            if (needs.scope.result !== "success") ok = false;
+            process.exit(ok ? 0 : 1);
+          '
