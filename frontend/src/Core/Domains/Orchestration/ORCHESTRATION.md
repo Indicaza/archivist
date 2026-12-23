@@ -51,6 +51,7 @@ Code:
 | `Orchestration/task_model.{h,cpp}` | One model request; `ProviderTaskModel` streams it through `AIProvider` |
 | `Orchestration/task_runner.{h,cpp}` | Claims queued tasks up to a concurrency limit, reserves each request's ceiling, settles from reported usage, submits or retries, and aborts a request the moment its task stops running |
 | `Orchestration/task_service.{h,cpp}` | The runner on its own `ArchivistTasks` thread; `main.cpp` starts it after the AI runtime, and starting recovers interrupted tasks |
+| `Orchestration/agent_draft_tool.{h,cpp}` | `agents_draft`: Archivist proposes an Agent from a description; the link opens it in the editor, and nothing is saved until the person creates it |
 | `Orchestration/task_tools.{h,cpp}` | The `tasks_*` AI tools a Chat uses to assign and steer tasks; registered with the AI tool catalog from `main.cpp` |
 | `tests/core_orchestration_test.cpp`, `tests/core_task_runner_test.cpp`, `tests/core_task_tools_test.cpp` | Every guard below, and the runner against a scripted model and a fake OpenAI server |
 
@@ -131,6 +132,34 @@ dependencies between Chat-assigned tasks wait for Phase 2: a dependency must be 
 
 A person grants `tasks.delegate` with **Assign tasks** in the Agent editor's Permissions and budget. Approval rules (`approvalRequired`) are kept as loaded but have no control yet: until the Agent Monitor (Phase 4) gives a person somewhere to approve a held task, the editor doesn't offer a hold nobody could release.
 
+### Drafting an Agent in a conversation (1d.2)
+
+```text
+offered     when the message asks to create, design, draft or set up an Agent (any Agent may offer it: it saves nothing)
+checks      the proposal goes through AgentRepository::draftAgent, the same validation as creating one
+result      the normalized draft and archivist://agent-draft/<executionId>; the draft lives only in that execution's output
+the link    opens the Agent editor filled in (AgentStore.openDraft), from any view; only a completed agents_draft opens
+creating    the person reviews, edits and clicks Create Agent; closing the editor discards it
+permissions the model may propose them; the person sees each one ticked or not before anything exists
+```
+
+### The playground (1e)
+
+The Agent editor's **Try it** runs the saved Agent on a sample assignment. A trial is an ordinary task (`agent_playground.h`), so it goes through the same runner, ledger and guards as any other:
+
+```text
+permissions  capped at library.read and models.paid: a trial never proposes edits, arranges panels or delegates
+cap          required, more than $0 and at most $2 (default $0.10); a paid model still needs models.paid
+attempts     one; no review step, so a valid result completes it
+assignment   the person's objective, an optional "done when" as the single criterion (else "The answer does
+             what was asked."), and a context line saying nothing it produces is applied
+approval     a policy that asks for approval holds the trial until the person clicks Approve in the section
+view         status, spend against the cap, tokens, the result's summary, each criterion met or not, open
+             issues, and the last attempt's error
+```
+
+A task's tools ([AGENT_FOUNDATION.md](AGENT_FOUNDATION.md)) are Library reads, offered only when the task has a Library in scope, plus delegation under `tasks.delegate`. A trial has no Library and no `tasks.delegate`, so it is offered no tools and can't touch files; the ceiling keeps edits and delegation out if either changes. A disposable worktree or scratch Library waits for worktree coordination (Phase 3). The task's events and checkpoint are kept; a transcript view arrives with the Agent Monitor (Phase 4).
+
 ## Phased plan
 
 Each phase ends with a thin vertical slice a person can try in the app, and each item is its own PR that builds and passes on its own.
@@ -143,9 +172,9 @@ Each phase ends with a thin vertical slice a person can try in the app, and each
 | 1b (done) | Task runner: an `AgentTaskRuntime` on the AI thread that claims queued tasks, runs the pinned Agent through the existing tool loop with assignment-scoped context (not the Chat transcript), reserves and settles money per round, checkpoints, and maps results through Result v1. Chat runs stay as they are | A task created from code runs on a local model, survives closing its Chat, can be cancelled mid-round, and a killed app recovers it |
 | 1c (done) | AI surface: `tasks_*` tools (assign, list, inspect, pause, resume, cancel, answer, accept, request changes) through the tool executor with `tasks.delegate` and approval rules. The `agents.*` and `tasks.*` registry capabilities move to 1d, because a capability must point at a real control | Archivist can assign work from a conversation; nothing bypasses `agent_tasks` |
 | 1d (done) | Agent builder in the editor: permissions (including Assign tasks), spending cap, attempts and delegation limits; version history with what changed; export and import as `.archivist-agent.json`; `agents.builder` capabilities registered against those controls | An Agent's policy is edited, saved as a new version, exported and re-imported without touching JSON |
-| 1d.2 | Conversational drafting: "create a pragmatic senior engineer..." produces a proposed definition the person reviews in the editor before anything is saved | Three specialised Agents created conversationally, edited by hand, exported and re-imported |
+| 1d.2 (done) | Conversational drafting: "create a pragmatic senior engineer..." produces a proposed definition the person reviews in the editor before anything is saved | Three specialised Agents created conversationally, edited by hand, exported and re-imported |
 | 1f (agent foundation) | Tools for tasks under their grants, executor evidence, harness files, personality files, park and continue, review gates, shutdown strategies ([AGENT_FOUNDATION.md](AGENT_FOUNDATION.md)) | `core-agent-harness-test`: three Agents cooperate through the runner with a real tool |
-| 1e | Playground: run an Agent on a sample assignment against a disposable worktree or scratch Library with edits proposal-only and a small cap | A test run can't change real files or spend past its cap, and its transcript and result are inspectable |
+| 1e (done) | Playground: run the saved Agent on a sample assignment, read-only, one attempt, under a small cap, from the Agent editor. A disposable worktree or scratch Library moves to Phase 3 and the transcript view to Phase 4 | A test run can't change real files or spend past its cap, and its result, spend and error are inspectable |
 
 ### Phase 2: swarms with enforced relationships
 

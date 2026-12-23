@@ -4,6 +4,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
 #include <functional>
@@ -21,6 +22,9 @@ class AgentStore final : public QObject
     // The version timeline of the Agent last passed to loadVersions().
     Q_PROPERTY(QVariantList versions READ versions NOTIFY versionsChanged)
     Q_PROPERTY(QString versionsAgentId READ versionsAgentId NOTIFY versionsChanged)
+    // The playground trial last started here (AgentPlayground::trial), kept
+    // up to date while it runs. Empty when there is none.
+    Q_PROPERTY(QVariantMap trial READ trial NOTIFY trialChanged)
 
 public:
     explicit AgentStore(QObject *parent = nullptr);
@@ -33,6 +37,7 @@ public:
     [[nodiscard]] QString errorMessage() const;
     [[nodiscard]] QVariantList versions() const;
     [[nodiscard]] QString versionsAgentId() const;
+    [[nodiscard]] QVariantMap trial() const;
 
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void refreshArchived();
@@ -52,6 +57,17 @@ public:
     Q_INVOKABLE void importAgent(const QString &fileUrl);
     // {folder, file} URLs for the export dialog: Documents/<name>.archivist-agent.json.
     Q_INVOKABLE QVariantMap suggestedExportFile(const QString &agentName) const;
+    // An Agent Archivist drafted in chat (the agents_draft execution id from
+    // an archivist://agent-draft/ link). Emits draftOpened with the proposal;
+    // nothing is saved until the person creates it in the editor.
+    Q_INVOKABLE void openDraft(const QString &executionId);
+    // Playground: run the Agent on a sample assignment as a capped,
+    // read-only, one-attempt task (agent_playground.h).
+    Q_INVOKABLE void tryAgent(const QString &agentId, const QString &objective, const QString &doneWhen, double capDollars);
+    // Release a trial held for the approval its Agent's policy requires.
+    Q_INVOKABLE void approveTrial();
+    Q_INVOKABLE void cancelTrial();
+    Q_INVOKABLE void clearTrial();
 
 signals:
     void agentsChanged();
@@ -69,6 +85,8 @@ signals:
     void versionsChanged();
     void agentExported(const QString &agentId, const QString &path);
     void agentImported(const QVariantMap &agent);
+    void draftOpened(const QVariantMap &draft);
+    void trialChanged();
 
 private:
     using CoreJob = std::function<QVariant(CoreDatabase &)>;
@@ -91,6 +109,11 @@ private:
     bool m_loadingArchived = false;
     bool m_mutating = false;
     QString m_errorMessage;
+    void pollTrial();
+    void setTrial(const QVariantMap &trial);
+
+    QVariantMap m_trial;
+    QTimer *m_trialTimer = nullptr;
     QVariantList m_versions;
     QString m_versionsAgentId;
 };

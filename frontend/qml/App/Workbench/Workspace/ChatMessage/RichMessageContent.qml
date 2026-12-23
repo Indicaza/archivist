@@ -303,6 +303,18 @@ Item {
             return
         }
 
+        // An Agent Archivist drafted (agents_draft) opens in the Agent
+        // editor for the person to review; nothing is saved until they
+        // create it there. Only a completed draft opens.
+        const draftPrefix = "archivist://agent-draft/"
+        if (lowerTarget.indexOf(draftPrefix) === 0) {
+            const executionId = target.slice(draftPrefix.length)
+            if (/^[0-9a-fA-F-]{36}$/.test(executionId)) {
+                AgentStore.openDraft(executionId)
+            }
+            return
+        }
+
         const allowed = lowerTarget.indexOf("https://") === 0
             || lowerTarget.indexOf("http://") === 0
             || lowerTarget.indexOf("mailto:") === 0

@@ -4,6 +4,7 @@
 #include "Core/Domains/Agents/agent_policy.h"
 #include "Core/Domains/Agents/agent_repository.h"
 #include "Core/Domains/Chats/chat_repository.h"
+#include "Core/Domains/Orchestration/agent_draft_tool.h"
 #include "Core/Domains/Orchestration/agent_tasks.h"
 #include "Core/Domains/Orchestration/task_lifecycle.h"
 #include "Core/Domains/Orchestration/task_prompt.h"
@@ -134,6 +135,7 @@ private slots:
     {
         TaskTools::registerTaskTools();
         TaskTools::registerTaskTools();
+        AgentDraftTool::registerAgentDraftTool();
     }
 
     void init()
@@ -377,6 +379,101 @@ private slots:
         const QVariantMap accepted = execute(call, QStringLiteral("tasks_steer"),
                                              {{QStringLiteral("taskId"), taskId}, {QStringLiteral("action"), QStringLiteral("accept")}, {QStringLiteral("message"), QStringLiteral("Good.")}});
         QCOMPARE(accepted.value(QStringLiteral("task")).toMap().value(QStringLiteral("status")).toString(), TaskLifecycle::completed);
+    }
+
+    QVariantMap draftInput()
+    {
+        return {
+            {QStringLiteral("name"), QStringLiteral("Security Reviewer")},
+            {QStringLiteral("description"), QStringLiteral("Reviews changes for security problems.")},
+            {QStringLiteral("jobTitle"), QStringLiteral("Senior security engineer")},
+            {QStringLiteral("mission"), QStringLiteral("Find what an attacker would find first.")},
+            {QStringLiteral("personality"), QStringLiteral("Pragmatic")},
+            {QStringLiteral("voice"), QString()},
+            {QStringLiteral("doctrine"), QString()},
+            {QStringLiteral("responseStyle"), QString()},
+            {QStringLiteral("systemInstructions"), QString()},
+            {QStringLiteral("expertise"), QVariantList{QStringLiteral("Threat modelling"), QStringLiteral("Code review")}},
+            {QStringLiteral("responsibilities"), QVariantList{}},
+            {QStringLiteral("successCriteria"), QVariantList{}},
+            {QStringLiteral("limitations"), QVariantList{QStringLiteral("Never edits files itself")}},
+            {QStringLiteral("permissions"), QVariantList{AgentPolicy::libraryRead}},
+            {QStringLiteral("verbosity"), QStringLiteral("concise")},
+        };
+    }
+
+    // agents_draft proposes and saves nothing; its link finds the proposal,
+    // and only a completed agents_draft execution's.
+    void draftProposesAnAgentWithoutSavingIt()
+    {
+        const auto names = [](const AITools::Availability &availability) {
+            QStringList list;
+            for (const QVariant &tool : AITools::providerTools(availability)) {
+                list.append(tool.toMap().value(QStringLiteral("name")).toString());
+            }
+            return list;
+        };
+        AITools::Availability standard;
+        QVERIFY(!names(standard).contains(AgentDraftTool::toolId));
+        AITools::Availability drafts;
+        drafts.discovery = false;
+        drafts.fullFileRead = false;
+        drafts.verification = false;
+        drafts.agentDrafts = true;
+        QCOMPARE(names(drafts), QStringList{AgentDraftTool::toolId});
+
+        const Call call = lead();
+        const int before = AgentRepository::activeAgents(m_database).size();
+        AITools::Context context;
+        context.database = &m_database;
+        context.runId = call.runId;
+        context.chatId = call.chatId;
+        const QVariantMap execution = AITools::execute(context, AgentDraftTool::toolId, draftInput());
+        const QVariantMap output = execution.value(QStringLiteral("output")).toMap();
+        QCOMPARE(AgentRepository::activeAgents(m_database).size(), before);
+        QCOMPARE(output.value(QStringLiteral("saved")).toBool(), false);
+
+        const QString executionId = execution.value(QStringLiteral("id")).toString();
+        QCOMPARE(output.value(QStringLiteral("link")).toString(), AgentDraftTool::linkPrefix + executionId);
+
+        const QVariantMap draft = output.value(QStringLiteral("draft")).toMap();
+        QCOMPARE(draft.value(QStringLiteral("name")).toString(), QStringLiteral("Security Reviewer"));
+        QCOMPARE(draft.value(QStringLiteral("profession")).toMap().value(QStringLiteral("expertise")).toStringList().size(), 2);
+        QCOMPARE(draft.value(QStringLiteral("outputContract")).toMap().value(QStringLiteral("verbosity")).toString(), QStringLiteral("concise"));
+        QCOMPARE(draft.value(QStringLiteral("policy")).toMap().value(QStringLiteral("permissions")).toStringList(), QStringList{AgentPolicy::libraryRead});
+        // Empty fields are left out, not stored as blanks.
+        QVERIFY(!draft.contains(QStringLiteral("doctrine")));
+        QVERIFY(!draft.value(QStringLiteral("identity")).toMap().contains(QStringLiteral("voice")));
+
+        const auto opened = AgentDraftTool::draftFromExecution(m_database, executionId);
+        QVERIFY(opened);
+        QCOMPARE(opened->value(QStringLiteral("name")).toString(), QStringLiteral("Security Reviewer"));
+
+        // Another tool's execution, or an unknown id, opens nothing.
+        const QVariantMap listed = AITools::execute(context, QStringLiteral("tasks_list"), QVariantMap{{QStringLiteral("filter"), QStringLiteral("all")}});
+        QVERIFY(!AgentDraftTool::draftFromExecution(m_database, listed.value(QStringLiteral("id")).toString()));
+        QVERIFY(!AgentDraftTool::draftFromExecution(m_database, newId()));
+    }
+
+    void draftRefusesWhatCreatingWouldRefuse()
+    {
+        const Call call = lead();
+        QString code;
+        QVariantMap input = draftInput();
+        input.insert(QStringLiteral("permissions"), QVariantList{QStringLiteral("files.delete")});
+        execute(call, AgentDraftTool::toolId, input, &code);
+        QCOMPARE(code, QStringLiteral("invalid_input"));
+
+        input = draftInput();
+        input.insert(QStringLiteral("name"), QString());
+        execute(call, AgentDraftTool::toolId, input, &code);
+        QCOMPARE(code, QStringLiteral("invalid_input"));
+
+        // A failed draft opens nothing.
+        const QVariantList executions = AITools::executionsByRun(m_database, call.runId);
+        for (const QVariant &value : executions) {
+            QVERIFY(!AgentDraftTool::draftFromExecution(m_database, value.toMap().value(QStringLiteral("id")).toString()));
+        }
     }
 
     void unknownOrAmbiguousAgentIsInvalid()

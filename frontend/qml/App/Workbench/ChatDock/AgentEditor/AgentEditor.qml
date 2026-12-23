@@ -448,32 +448,28 @@ Popup {
         })
     }
 
-    function openForEdit(agent) {
-        AgentStore.clearError()
-        editing = true
-        editingAgent = agent || ({})
-        resetConfirmations()
+    // The editable fields from an Agent (or a draft shaped like one).
+    function fillFields(agent) {
+        var identity = agent.identity || ({})
+        var profession = agent.profession || ({})
+        var output = agent.outputContract || ({})
 
-        var identity = editingAgent.identity || ({})
-        var profession = editingAgent.profession || ({})
-        var output = editingAgent.outputContract || ({})
-
-        nameField.text = stringValue(editingAgent.name)
-        descriptionField.text = stringValue(editingAgent.description)
+        nameField.text = stringValue(agent.name)
+        descriptionField.text = stringValue(agent.description)
         jobTitleField.text = stringValue(profession.jobTitle)
         personalityField.text = stringValue(identity.personality)
         temperamentField.text = stringValue(identity.temperament)
         voiceField.text = stringValue(identity.voice)
         backstoryField.text = stringValue(identity.backstory)
         missionField.text = stringValue(profession.mission)
-        doctrineField.text = stringValue(editingAgent.doctrine)
+        doctrineField.text = stringValue(agent.doctrine)
         expertiseField.text = listText(profession.expertise)
         responsibilitiesField.text = listText(profession.responsibilities)
         successCriteriaField.text = listText(profession.successCriteria)
         limitationsField.text = listText(profession.limitations)
         responseStyleField.text = stringValue(output.responseStyle)
 
-        var verbosity = stringValue(output.verbosity)
+        var verbosity = stringValue(output.verbosity || "balanced")
         verbosityField.currentIndex = Math.max(
             0,
             ["concise", "balanced", "detailed"].indexOf(verbosity)
@@ -483,12 +479,35 @@ Popup {
         codePreferencesField.text = listText(output.codeOutputPreferences)
         citationField.text = stringValue(output.citationRequirements)
         followUpField.text = stringValue(output.followUpBehavior)
-        systemInstructionsField.text = stringValue(editingAgent.systemInstructions)
+        systemInstructionsField.text = stringValue(agent.systemInstructions)
+        policySection.load(agent.policy)
+    }
+
+    function openForEdit(agent) {
+        AgentStore.clearError()
+        editing = true
+        editingAgent = agent || ({})
+        resetConfirmations()
+        fillFields(editingAgent)
         loadGeneration(editingAgent.generation)
         loadContext()
-        policySection.load(editingAgent.policy)
         AgentStore.loadVersions(String(editingAgent.id || ""))
 
+        open()
+    }
+
+    // An Agent Archivist drafted in chat: a new Agent, filled in, that
+    // exists only once the person clicks Create Agent.
+    function openForDraft(draft) {
+        AgentStore.clearError()
+        editing = false
+        editingAgent = ({})
+        resetConfirmations()
+        resetFields()
+        fillFields(draft || ({}))
+        loadGeneration((draft || ({})).generation || null)
+        loadContext()
+        noticeMessage = "Drafted by Archivist. Nothing is saved until you click Create Agent."
         open()
     }
 
@@ -1674,6 +1693,13 @@ Popup {
                     theme: editorRoot.theme
                     formEnabled: editorRoot.formEnabled
                     paidProvider: !editorRoot.isLocalProvider
+                }
+
+                AgentPlaygroundSection {
+                    visible: editorRoot.editing && !editorRoot.archived
+                    theme: editorRoot.theme
+                    agentId: editorRoot.editing ? String(editorRoot.editingAgent.id || "") : ""
+                    formEnabled: editorRoot.formEnabled
                 }
 
                 AgentVersionsSection {

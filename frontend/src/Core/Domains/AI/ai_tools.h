@@ -83,6 +83,9 @@ struct Availability
     // tasks_*: assign and steer delegated Agent tasks (registered by
     // Orchestration; empty until it registers).
     bool tasks = false;
+    // agents_draft: propose an Agent definition for the person to review
+    // (registered by Orchestration; empty until it registers).
+    bool agentDrafts = false;
 };
 
 // listModelAvailableAITools: [{name, description, parameters}], sorted by id.

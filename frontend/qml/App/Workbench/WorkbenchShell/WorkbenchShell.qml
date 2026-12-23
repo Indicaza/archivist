@@ -8,6 +8,7 @@ import "MotionTuner"
 import "../Workspace"
 import "../Dock"
 import "../WorkbenchDock"
+import "../ChatDock/AgentEditor"
 import "../ArtifactDrawer"
 import "../CompactChat"
 import "../Home"
@@ -1419,5 +1420,21 @@ Rectangle {
         libraryFileCount:
             LibraryStore.files.length
         z: 50
+    }
+
+    // Agents Archivist drafts in chat (agents_draft links) open here, over
+    // whichever view the conversation is in, for the person to review.
+    AgentEditor {
+        id: draftAgentEditor
+
+        theme: root.theme
+    }
+
+    Connections {
+        target: AgentStore
+
+        function onDraftOpened(draft) {
+            draftAgentEditor.openForDraft(draft)
+        }
     }
 }

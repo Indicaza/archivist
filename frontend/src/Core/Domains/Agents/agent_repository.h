@@ -26,6 +26,9 @@ namespace AgentRepository
 // the current value; nested objects merge into the current ones.
 // `modelCachePath` is ai-model-cache.json; empty means next to the database.
 QVariantMap createAgent(CoreDatabase &database, const QVariantMap &input, const QString &modelCachePath = {});
+// The create body checked exactly as createAgent checks it, normalized, and
+// not saved: a proposal a person reviews in the editor before creating it.
+[[nodiscard]] QVariantMap draftAgent(CoreDatabase &database, const QVariantMap &input, const QString &modelCachePath = {});
 QVariantMap updateAgent(
     CoreDatabase &database,
     const QString &agentId,
