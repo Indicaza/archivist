@@ -310,6 +310,17 @@
           "permission": "person",
           "reversibility": "persistent",
           "sideEffects": "Creates a new Agent from the file."
+        },
+        {
+          "id": "agents.playground",
+          "title": "Try an Agent",
+          "summary": "Run the saved Agent on a sample task: read-only, one attempt, under a small spending cap.",
+          "instruction": "Open the Agent in the editor, write a sample task under Try it, set the cap and click Run trial.",
+          "target": "agentEditor.playground",
+          "fallback": "Try it is near the bottom of the Edit Agent editor.",
+          "permission": "person",
+          "reversibility": "persistent",
+          "sideEffects": "Runs one task that may spend up to its cap on a paid model. Nothing it produces is applied."
         }
       ]
     }

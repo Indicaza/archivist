@@ -79,6 +79,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Orchestration/task_service.h
     src/Core/Domains/Orchestration/agent_draft_tool.cpp
     src/Core/Domains/Orchestration/agent_draft_tool.h
+    src/Core/Domains/Orchestration/agent_playground.cpp
+    src/Core/Domains/Orchestration/agent_playground.h
     src/Core/Domains/Orchestration/task_tools.cpp
     src/Core/Domains/Orchestration/task_tools.h
     src/Core/Domains/Context/budget_ledger.cpp
@@ -640,6 +642,7 @@ qt_add_qml_module(archivist-qt
         qml/App/Workbench/ChatDock/ChatEditor/ChatEditor.qml
         qml/App/Workbench/ChatDock/AgentEditor/AgentEditor.qml
         qml/App/Workbench/ChatDock/AgentEditor/AgentPolicySection.qml
+        qml/App/Workbench/ChatDock/AgentEditor/AgentPlaygroundSection.qml
         qml/App/Workbench/ChatDock/AgentEditor/AgentVersionsSection.qml
         qml/App/Workbench/IdeHost/IdeHost.qml
         qml/App/Workbench/Observatory/ObservatoryView.qml

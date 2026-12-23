@@ -5,6 +5,9 @@
 #include "Core/Domains/Agents/agent_repository.h"
 #include "Core/Domains/Agents/agent_versions.h"
 #include "Core/Domains/Orchestration/agent_draft_tool.h"
+#include "Core/Domains/Orchestration/agent_playground.h"
+#include "Core/Domains/Orchestration/agent_tasks.h"
+#include "Core/Domains/Orchestration/task_lifecycle.h"
 #include "Core/core_runtime.h"
 
 #include <QDir>
@@ -41,7 +44,11 @@ QVariantList withoutAgent(const QVariantList &agents, const QString &agentId)
 
 AgentStore::AgentStore(QObject *parent)
     : QObject(parent)
+    , m_trialTimer(new QTimer(this))
 {
+    // A trial runs on the task thread; its state is read back while it runs.
+    m_trialTimer->setInterval(750);
+    connect(m_trialTimer, &QTimer::timeout, this, &AgentStore::pollTrial);
 }
 
 QVariantList AgentStore::agents() const
@@ -157,6 +164,99 @@ void AgentStore::importAgent(const QString &fileUrl)
             const QVariantMap agent = value.toMap();
             upsertActiveAgent(agent);
             emit agentImported(agent);
+        }
+    );
+}
+
+QVariantMap AgentStore::trial() const
+{
+    return m_trial;
+}
+
+void AgentStore::setTrial(const QVariantMap &trial)
+{
+    m_trial = trial;
+    const QString status = trial.value(QStringLiteral("status")).toString();
+    if (trial.isEmpty() || TaskLifecycle::isTerminal(status)) {
+        m_trialTimer->stop();
+    } else if (!m_trialTimer->isActive()) {
+        m_trialTimer->start();
+    }
+    emit trialChanged();
+}
+
+void AgentStore::tryAgent(const QString &agentId, const QString &objective, const QString &doneWhen, double capDollars)
+{
+    if (m_mutating || agentId.isEmpty()) {
+        return;
+    }
+
+    const qint64 limit = qint64(qRound64(capDollars * 100.0)) * 10000;
+    mutate(
+        [agentId, objective, doneWhen, limit](CoreDatabase &database) {
+            const QVariantMap task = AgentPlayground::start(database, agentId, objective, doneWhen, limit);
+            return QVariant(AgentPlayground::trial(database, task.value(QStringLiteral("id")).toString()));
+        },
+        [this](const QVariant &value) { setTrial(value.toMap()); }
+    );
+}
+
+void AgentStore::approveTrial()
+{
+    const QString taskId = m_trial.value(QStringLiteral("id")).toString();
+    if (m_mutating || taskId.isEmpty()) {
+        return;
+    }
+
+    mutate(
+        [taskId](CoreDatabase &database) {
+            AgentTasks::approve(database, taskId);
+            return QVariant(AgentPlayground::trial(database, taskId));
+        },
+        [this](const QVariant &value) { setTrial(value.toMap()); }
+    );
+}
+
+void AgentStore::cancelTrial()
+{
+    const QString taskId = m_trial.value(QStringLiteral("id")).toString();
+    if (m_mutating || taskId.isEmpty() || TaskLifecycle::isTerminal(m_trial.value(QStringLiteral("status")).toString())) {
+        return;
+    }
+
+    mutate(
+        [taskId](CoreDatabase &database) {
+            AgentTasks::cancel(database, taskId, QStringLiteral("Stopped in the playground."));
+            return QVariant(AgentPlayground::trial(database, taskId));
+        },
+        [this](const QVariant &value) { setTrial(value.toMap()); }
+    );
+}
+
+void AgentStore::clearTrial()
+{
+    if (TaskLifecycle::isTerminal(m_trial.value(QStringLiteral("status")).toString()) || m_trial.isEmpty()) {
+        setTrial({});
+    }
+}
+
+void AgentStore::pollTrial()
+{
+    CoreRuntime *core = CoreRuntime::active();
+    const QString taskId = m_trial.value(QStringLiteral("id")).toString();
+    if (!core || taskId.isEmpty()) {
+        m_trialTimer->stop();
+        return;
+    }
+
+    core->read(
+        [taskId](CoreDatabase &database) { return QVariant(AgentPlayground::trial(database, taskId)); },
+        this,
+        [this, taskId](const CoreResult &result) {
+            // A newer trial may have replaced this one meanwhile.
+            if (result.ok && m_trial.value(QStringLiteral("id")).toString() == taskId) {
+                setTrial(result.value.toMap());
+            }
         }
     );
 }

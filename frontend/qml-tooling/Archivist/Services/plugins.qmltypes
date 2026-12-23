@@ -168,6 +168,7 @@ Module {
         Property { name: "errorMessage"; type: "QString"; isReadonly: true; notify: "errorMessageChanged" }
         Property { name: "versions"; type: "QVariantList"; isReadonly: true; notify: "versionsChanged" }
         Property { name: "versionsAgentId"; type: "QString"; isReadonly: true; notify: "versionsChanged" }
+        Property { name: "trial"; type: "QVariantMap"; isReadonly: true; notify: "trialChanged" }
         Signal {
             name: "agentsChanged"
         }
@@ -226,6 +227,9 @@ Module {
         Signal {
             name: "draftOpened"
             Parameter { name: "draft"; type: "QVariantMap" }
+        }
+        Signal {
+            name: "trialChanged"
         }
         Method {
             name: "refresh"
@@ -291,6 +295,22 @@ Module {
         Method {
             name: "openDraft"
             Parameter { name: "executionId"; type: "QString" }
+        }
+        Method {
+            name: "tryAgent"
+            Parameter { name: "agentId"; type: "QString" }
+            Parameter { name: "objective"; type: "QString" }
+            Parameter { name: "doneWhen"; type: "QString" }
+            Parameter { name: "capDollars"; type: "double" }
+        }
+        Method {
+            name: "approveTrial"
+        }
+        Method {
+            name: "cancelTrial"
+        }
+        Method {
+            name: "clearTrial"
         }
     }
 

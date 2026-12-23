@@ -2,7 +2,9 @@
 #include "Core/Domains/Agents/agent_portable.h"
 #include "Core/Domains/Agents/agent_repository.h"
 #include "Core/Domains/Agents/agent_versions.h"
+#include "Core/Domains/Orchestration/agent_playground.h"
 #include "Core/Domains/Orchestration/agent_tasks.h"
+#include "Core/Domains/Orchestration/task_executor.h"
 #include "Core/Domains/Orchestration/task_contracts.h"
 #include "Core/Domains/Orchestration/task_lifecycle.h"
 #include "Core/Support/core_values.h"
@@ -436,6 +438,43 @@ private slots:
         );
         QCOMPARE(budget(capped, QStringLiteral("limitMicros")), 500000);
         QCOMPARE(budget(capped, QStringLiteral("availableMicros")), 500000);
+    }
+
+    void playgroundTrialsAreReadOnlyCappedAndTriedOnce()
+    {
+        const QVariantMap writer = agent(QStringLiteral("Writer"));
+        const QString objective = QStringLiteral("Summarise the release notes.");
+
+        QCOMPARE(
+            codeFrom(errorFrom([&] { AgentPlayground::start(m_database, id(writer), QStringLiteral("   "), {}, 100000); })),
+            QStringLiteral("INVALID_ASSIGNMENT")
+        );
+        QCOMPARE(
+            codeFrom(errorFrom([&] { AgentPlayground::start(m_database, id(writer), objective, {}, 0); })),
+            QStringLiteral("BUDGET_REFUSED")
+        );
+        QCOMPARE(
+            codeFrom(errorFrom([&] {
+                AgentPlayground::start(m_database, id(writer), objective, {}, AgentPlayground::maximumLimitMicros + 1);
+            })),
+            QStringLiteral("BUDGET_REFUSED")
+        );
+
+        const QVariantMap task = AgentPlayground::start(m_database, id(writer), objective, QStringLiteral("Three bullet points."), 100000);
+        QCOMPARE(status(task), TaskLifecycle::queued);
+        QCOMPARE(budget(task, QStringLiteral("limitMicros")), 100000);
+        QCOMPARE(task.value(QStringLiteral("maxAttempts")).toInt(), 1);
+        // The Agent holds propose-edits and arrange; a trial keeps only reading.
+        QCOMPARE(task.value(QStringLiteral("permissions")).toStringList(), QStringList{AgentPolicy::libraryRead});
+        // No Library in scope and no delegation: a trial is offered no tools.
+        QVERIFY(TaskExecutor::toolsFor(m_database, AgentTasks::requireTask(m_database, id(task))).isEmpty());
+
+        const QVariantMap view = AgentPlayground::trial(m_database, id(task));
+        QCOMPARE(view.value(QStringLiteral("agentId")).toString(), id(writer));
+        QCOMPARE(view.value(QStringLiteral("title")).toString(), QStringLiteral("Try: ") + objective);
+        QCOMPARE(view.value(QStringLiteral("status")).toString(), TaskLifecycle::queued);
+        QVERIFY(view.contains(QStringLiteral("lastError")));
+        QVERIFY(view.value(QStringLiteral("result")).toMap().isEmpty());
     }
 
     void anIdempotencyKeyReturnsTheExistingTask()
