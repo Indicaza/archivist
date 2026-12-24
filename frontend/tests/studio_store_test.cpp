@@ -204,6 +204,21 @@ private slots:
 
     // --- One draft, three ways in ------------------------------------------
 
+    // Audit finding 5: the Studio's YAML text taken at an older revision is
+    // refused instead of replacing a newer canvas or conversation edit.
+    void staleYamlNeverOverwritesANewerEdit()
+    {
+        openTeam();
+        const int base = m_store->revision();
+        QString text = m_store->yaml();
+        QVERIFY(m_store->apply(command(QStringLiteral("agent.set"), {{QStringLiteral("id"), QStringLiteral("writer")}, {QStringLiteral("field"), QStringLiteral("role")}, {QStringLiteral("value"), QStringLiteral("Newer role")}})).value(QStringLiteral("ok")).toBool());
+        text.replace(QStringLiteral("name: Writer"), QStringLiteral("name: Renamed in YAML"));
+        const Map stale = m_store->applyYaml(text, base);
+        QCOMPARE(stale.value(QStringLiteral("code")).toString(), QStringLiteral("STALE_YAML"));
+        QCOMPARE(m_store->agent(QStringLiteral("writer")).value(QStringLiteral("role")).toString(), QStringLiteral("Newer role"));
+        QVERIFY(m_store->applyYaml(text, m_store->revision()).value(QStringLiteral("ok")).toBool());
+    }
+
     void everySurfaceEditsTheSameDraftAndSharesOneHistory()
     {
         openTeam();

@@ -54,7 +54,7 @@ Column {
         onChosen: function(id) {
             root.view = id
             if (id === "yaml") {
-                yamlEdit.text = AgentDraftStore.yaml()
+                yamlPanel.pull()
             }
         }
     }
@@ -132,12 +132,61 @@ Column {
     }
 
     // ---- YAML ----
+    // The draft as text, taken at a revision. While the text is unchanged
+    // it follows the draft; once edited, a change made elsewhere (a field,
+    // the conversation, undo) is never overwritten by it: applying asks
+    // which one to keep.
     Column {
+        id: yamlPanel
+
+        property string problem: ""
+        property int base: -1
+        property string taken: ""
+        property bool applying: false
+        property bool conflict: false
+        readonly property bool edited: yamlEdit.text !== taken
+
+        function pull() {
+            taken = AgentDraftStore.yaml()
+            yamlEdit.text = taken
+            base = AgentDraftStore.revision
+            conflict = false
+            problem = ""
+        }
+
+        function apply(over) {
+            applying = true
+            var result = AgentDraftStore.applyYaml(yamlEdit.text, over ? AgentDraftStore.revision : base)
+            applying = false
+            if (result.ok === false && String(result.code) === "STALE_YAML") {
+                conflict = true
+                problem = ""
+                return
+            }
+            problem = result.ok === false ? String(result.message || "") + (result.line ? " (line " + result.line + ")" : "") : ""
+            if (result.ok !== false) {
+                pull()
+            }
+        }
+
         width: parent.width
         spacing: root.theme.px(6)
         visible: root.view === "yaml"
 
-        property string problem: ""
+        Connections {
+            target: AgentDraftStore
+
+            function onDefinitionChanged() {
+                if (yamlPanel.applying || root.view !== "yaml") {
+                    return
+                }
+                if (!yamlPanel.edited) {
+                    yamlPanel.pull()
+                } else if (AgentDraftStore.revision !== yamlPanel.base) {
+                    yamlPanel.conflict = true
+                }
+            }
+        }
 
         Rectangle {
             width: parent.width
@@ -171,37 +220,55 @@ Column {
                 }
             }
         }
+        Text {
+            width: parent.width
+            visible: yamlPanel.conflict
+            wrapMode: Text.WordWrap
+            text: "The draft changed somewhere else while you were editing this text. Nothing was overwritten."
+            color: root.theme.warning
+            font.family: root.theme.bodyFontFamily
+            font.pixelSize: root.theme.typeMicro
+        }
         Row {
             spacing: root.theme.px(6)
 
             StudioButton {
                 theme: root.theme
+                visible: !yamlPanel.conflict
                 label: "Apply YAML"
                 tone: "accent"
-                enabled: !root.readOnly
-                onClicked: {
-                    var result = AgentDraftStore.applyYaml(yamlEdit.text)
-                    parent.parent.problem = result.ok === false ? String(result.message || "") + (result.line ? " (line " + result.line + ")" : "") : ""
-                    if (result.ok !== false) {
-                        yamlEdit.text = AgentDraftStore.yaml()
-                    }
-                }
+                enabled: !root.readOnly && yamlPanel.edited
+                onClicked: yamlPanel.apply(false)
             }
             StudioButton {
                 theme: root.theme
+                visible: yamlPanel.conflict
+                label: "Use the draft's"
+                tip: "Drop this text and show the draft as it is now"
+                onClicked: yamlPanel.pull()
+            }
+            StudioButton {
+                theme: root.theme
+                visible: yamlPanel.conflict
+                tone: "accent"
+                label: "Apply mine over it"
+                tip: "Replace the newer draft with this text (you can undo it)"
+                enabled: !root.readOnly
+                onClicked: yamlPanel.apply(true)
+            }
+            StudioButton {
+                theme: root.theme
+                visible: !yamlPanel.conflict
                 label: "Reload"
                 tip: "Show the draft as it is now"
-                onClicked: {
-                    yamlEdit.text = AgentDraftStore.yaml()
-                    parent.parent.problem = ""
-                }
+                onClicked: yamlPanel.pull()
             }
         }
         Text {
             width: parent.width
-            visible: parent.problem.length > 0
+            visible: yamlPanel.problem.length > 0
             wrapMode: Text.WordWrap
-            text: parent.problem
+            text: yamlPanel.problem
             color: root.theme.danger
             font.family: root.theme.bodyFontFamily
             font.pixelSize: root.theme.typeMicro

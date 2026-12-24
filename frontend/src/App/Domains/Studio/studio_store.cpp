@@ -830,8 +830,14 @@ QVariantMap StudioStore::applyAll(const QVariantList &commands, const QString &o
     return out;
 }
 
-QVariantMap StudioStore::applyYaml(const QString &text)
+QVariantMap StudioStore::applyYaml(const QString &text, int baseRevision)
 {
+    if (baseRevision >= 0 && baseRevision != m_revision) {
+        Map stale = reply(false, QStringLiteral("STALE_YAML"),
+                          QStringLiteral("The draft changed while you were editing the YAML. Nothing was applied."));
+        stale.insert(QStringLiteral("revision"), m_revision);
+        return stale;
+    }
     if (!isOpen()) {
         return reply(false, QStringLiteral("NO_DRAFT"), QStringLiteral("No Studio draft is open."));
     }

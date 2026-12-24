@@ -426,8 +426,14 @@ QString AgentDraftStore::yaml() const
     return isOpen() ? StudioYaml::write(m_definition, yamlOrder()) : QString();
 }
 
-QVariantMap AgentDraftStore::applyYaml(const QString &text)
+QVariantMap AgentDraftStore::applyYaml(const QString &text, int baseRevision)
 {
+    if (baseRevision >= 0 && baseRevision != m_revision) {
+        Map stale = reply(false, QStringLiteral("STALE_YAML"),
+                          QStringLiteral("The draft changed while you were editing the YAML. Nothing was applied."));
+        stale.insert(QStringLiteral("revision"), m_revision);
+        return stale;
+    }
     StudioYaml::Error error;
     const auto parsed = StudioYaml::parse(text, &error);
     if (!parsed) {

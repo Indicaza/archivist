@@ -347,6 +347,13 @@ Module {
             name: "applyYaml"
             type: "QVariantMap"
             Parameter { name: "text"; type: "QString" }
+            Parameter { name: "baseRevision"; type: "int" }
+        }
+        Method {
+            name: "applyYaml"
+            type: "QVariantMap"
+            isCloned: true
+            Parameter { name: "text"; type: "QString" }
         }
         Method {
             name: "restoreVersion"
@@ -3393,6 +3400,13 @@ Module {
         Method {
             name: "applyYaml"
             type: "QVariantMap"
+            Parameter { name: "text"; type: "QString" }
+            Parameter { name: "baseRevision"; type: "int" }
+        }
+        Method {
+            name: "applyYaml"
+            type: "QVariantMap"
+            isCloned: true
             Parameter { name: "text"; type: "QString" }
         }
         Method {

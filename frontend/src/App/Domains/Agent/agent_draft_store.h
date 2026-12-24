@@ -147,7 +147,11 @@ public:
     // The draft as YAML (the canonical definition), and back.
     Q_INVOKABLE QString yaml() const;
     // {ok, message?, line?}
-    Q_INVOKABLE QVariantMap applyYaml(const QString &text);
+    // baseRevision: the revision the text was taken at. When the draft
+    // has changed since (another view, the conversation, undo), the text is
+    // refused (STALE_YAML) instead of overwriting the newer change; pass
+    // the current revision to apply it over them on purpose. -1 skips it.
+    Q_INVOKABLE QVariantMap applyYaml(const QString &text, int baseRevision = -1);
     // A version's definition (from the versions timeline) as the draft.
     Q_INVOKABLE QVariantMap restoreVersion(const QVariantMap &versionDefinition, int version);
 

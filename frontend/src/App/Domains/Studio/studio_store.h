@@ -209,7 +209,11 @@ public:
     // Several commands as one undo step; all or nothing.
     Q_INVOKABLE QVariantMap applyAll(const QVariantList &commands, const QString &origin = QStringLiteral("person"), int expectedRevision = -1);
     // -> {ok, line, column, message}. Invalid text leaves the draft alone.
-    Q_INVOKABLE QVariantMap applyYaml(const QString &text);
+    // baseRevision: the revision the text was taken at. When the draft
+    // has changed since (another view, the conversation, undo), the text is
+    // refused (STALE_YAML) instead of overwriting the newer change; pass
+    // the current revision to apply it over them on purpose. -1 skips it.
+    Q_INVOKABLE QVariantMap applyYaml(const QString &text, int baseRevision = -1);
     Q_INVOKABLE void undo();
     Q_INVOKABLE void redo();
 

@@ -178,6 +178,37 @@ private slots:
         m_store->close(true);
     }
 
+    // Audit finding 5: YAML text taken at an older revision never replaces
+    // a newer draft unasked, permissions included; applying it over the
+    // newer draft is an explicit choice, and can be undone.
+    void staleYamlNeverOverwritesANewerEdit()
+    {
+        QVERIFY(m_store->openNew(QStringLiteral("blank"), chat).value(QStringLiteral("ok")).toBool());
+        const int base = m_store->revision();
+        QString text = m_store->yaml();
+        text.replace(QStringLiteral("role: \"\""), QStringLiteral("role: From the YAML"));
+        QVERIFY(text.contains(QStringLiteral("From the YAML")));
+
+        // Meanwhile the person removes a permission in the editor.
+        QStringList permissions = m_store->definition().value(QStringLiteral("policy")).toMap().value(QStringLiteral("permissions")).toStringList();
+        QVERIFY(!permissions.isEmpty());
+        const QString removed = permissions.takeFirst();
+        QVERIFY(m_store->set(QStringLiteral("permissions"), permissions).value(QStringLiteral("ok")).toBool());
+
+        const Map stale = m_store->applyYaml(text, base);
+        QCOMPARE(stale.value(QStringLiteral("code")).toString(), QStringLiteral("STALE_YAML"));
+        QVERIFY(!m_store->definition().value(QStringLiteral("policy")).toMap().value(QStringLiteral("permissions")).toStringList().contains(removed));
+        QVERIFY(m_store->definition().value(QStringLiteral("role")).toString().isEmpty());
+
+        // Applied on purpose, over the newer draft: one undo step back.
+        const Map over = m_store->applyYaml(text, m_store->revision());
+        QVERIFY2(over.value(QStringLiteral("ok")).toBool(), qPrintable(over.value(QStringLiteral("message")).toString()));
+        QCOMPARE(m_store->definition().value(QStringLiteral("role")).toString(), QStringLiteral("From the YAML"));
+        m_store->undo();
+        QVERIFY(!m_store->definition().value(QStringLiteral("policy")).toMap().value(QStringLiteral("permissions")).toStringList().contains(removed));
+        m_store->close(true);
+    }
+
     void aSaveThatStartedBeforeAnotherIsRefusedAndKeepsBoth()
     {
         const Map agent = saveAgent(QStringLiteral("Scout"), QStringLiteral("Finds things."));
