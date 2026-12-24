@@ -44,8 +44,13 @@ Item {
     // A saved Agent is edited as itself, in the shared draft (the same one
     // the Workbench editor shows), so its edits carry across both.
     onBoundAgentIdChanged: {
+        // Later, not while bindings that read the draft are evaluating.
         if (boundAgentId.length > 0) {
-            AgentDraftStore.openAgent(boundAgentId, String(Studio.chatId || ""))
+            Qt.callLater(function() {
+                if (root.boundAgentId.length > 0) {
+                    AgentDraftStore.openAgent(root.boundAgentId, String(Studio.chatId || ""))
+                }
+            })
         }
     }
 
@@ -369,6 +374,7 @@ Item {
                 AgentDefinitionEditor {
                     id: definitionEditor
 
+                    showPortrait: false
                     theme: root.theme
                     width: page.width
                     visible: !root.bound || (AgentDraftStore.isOpen && AgentDraftStore.agentId === root.boundAgentId)

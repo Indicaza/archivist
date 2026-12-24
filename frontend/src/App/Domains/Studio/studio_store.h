@@ -182,6 +182,8 @@ public:
 
     // --- Drafts -----------------------------------------------------------
     Q_INVOKABLE void refreshDrafts();
+    // A saved Agent changed: cards of members bound to it show it again.
+    void refreshBoundAgents();
     // -> the new draft's id. kind: "swarm" or "agent" (one starter agent).
     Q_INVOKABLE QString createDraft(const QString &title, const QString &kind = QStringLiteral("swarm"));
     // A new Agent Studio draft whose one member is a saved Agent (bound to

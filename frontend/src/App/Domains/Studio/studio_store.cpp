@@ -562,6 +562,13 @@ void StudioStore::archiveDraft(const QString &draftId)
 
 // --- The document -----------------------------------------------------------
 
+void StudioStore::refreshBoundAgents()
+{
+    if (isOpen()) {
+        setDocument(m_document, false);
+    }
+}
+
 void StudioStore::setDocument(const QVariantMap &document, bool definitionChanged)
 {
     const Map oldPresentation = m_document.value(QStringLiteral("presentation")).toMap();
@@ -572,7 +579,28 @@ void StudioStore::setDocument(const QVariantMap &document, bool definitionChange
         m_definitionHash = StudioDocument::definitionHash(m_document);
     }
     const Map graph = StudioDocument::graph(m_document, m_validation);
-    const List nodes = graph.value(QStringLiteral("nodes")).toList();
+    List nodes = graph.value(QStringLiteral("nodes")).toList();
+    // A member bound to a saved Agent shows that Agent's role and model:
+    // the document doesn't hold them (they belong to the Agent).
+    if (CoreRuntime *core = CoreRuntime::active()) {
+        for (QVariant &item : nodes) {
+            Map node = item.toMap();
+            const QString agentId = node.value(QStringLiteral("agentId")).toString();
+            if (agentId.isEmpty()) {
+                continue;
+            }
+            try {
+                if (const auto agent = AgentRepository::agentById(core->reader(), agentId)) {
+                    const Map generation = agent->value(QStringLiteral("generation")).toMap();
+                    node.insert(QStringLiteral("role"), agent->value(QStringLiteral("role")));
+                    node.insert(QStringLiteral("provider"), generation.value(QStringLiteral("provider")));
+                    node.insert(QStringLiteral("model"), generation.value(QStringLiteral("model")));
+                    item = node;
+                }
+            } catch (const std::exception &) {
+            }
+        }
+    }
     m_nodes.sync(nodes);
     m_edges.sync(graph.value(QStringLiteral("edges")).toList());
 

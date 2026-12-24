@@ -2574,6 +2574,7 @@ QVariantMap graph(const QVariantMap &document, const Validation &validation)
             {QStringLiteral("model"), engine.value(QStringLiteral("model")).toString()},
             {QStringLiteral("coordinator"), harness.value(QStringLiteral("coordinator")).toString() == id},
             {QStringLiteral("bound"), !current.value(QStringLiteral("agentId")).toString().isEmpty()},
+            {QStringLiteral("agentId"), current.value(QStringLiteral("agentId")).toString()},
             {QStringLiteral("permissions"), current.value(QStringLiteral("permissions")).toList()},
             {QStringLiteral("scopes"), current.value(QStringLiteral("memory")).toMap().value(QStringLiteral("libraries")).toList()},
             {QStringLiteral("x"), placed ? at.value(QStringLiteral("x")).toDouble() : fallback.value(id).x()},

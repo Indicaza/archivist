@@ -23,6 +23,8 @@ Column {
     property bool showDelegation: true
     property bool showMemory: true
     property bool showAdvanced: true
+    // Off where the surface already shows who this is (the Studio inspector).
+    property bool showPortrait: true
     // Advanced reads the draft store (YAML, versions) only for its drafts.
     property bool draftStore: false
     property string agentId: ""
@@ -136,7 +138,8 @@ Column {
 
             readonly property color hue: root.theme.agentHue(root.hueKey)
 
-            width: root.theme.px(44)
+            visible: root.showPortrait
+            width: visible ? root.theme.px(44) : 0
             height: width
             radius: root.theme.px(12)
             color: Qt.rgba(hue.r, hue.g, hue.b, 0.2)
@@ -154,7 +157,7 @@ Column {
         }
 
         Column {
-            width: parent.width - portrait.width - parent.spacing
+            width: parent.width - (portrait.visible ? portrait.width + parent.spacing : 0)
             spacing: root.theme.px(8)
 
             Row {

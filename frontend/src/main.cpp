@@ -342,7 +342,6 @@ int main(int argc, char *argv[])
     if (coreRuntime.ready()) {
         agentDraftStore.start(coreRuntime.databasePath(), AppProfile::dataLocation());
     }
-    QObject::connect(&agentDraftStore, &AgentDraftStore::agentSaved, &agentStore, [&agentStore] { agentStore.refresh(); });
     AgentDrafts::Gateway::install([&agentDraftStore](const QVariantMap &request) {
         if (QThread::currentThread() == agentDraftStore.thread()) {
             return agentDraftStore.handleRequest(request);
@@ -358,6 +357,10 @@ int main(int argc, char *argv[])
     // The Agent and Swarm Studio: one draft that the canvas, the YAML, the
     // inspectors and Archivist's tools all edit, and the lab that tries it.
     StudioStore studioStore;
+    QObject::connect(&agentDraftStore, &AgentDraftStore::agentSaved, &agentStore, [&agentStore, &studioStore] {
+        agentStore.refresh();
+        studioStore.refreshBoundAgents();
+    });
     if (coreRuntime.ready()) {
         studioStore.start(coreRuntime.databasePath(), AppProfile::dataLocation());
     }
