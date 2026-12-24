@@ -1,0 +1,556 @@
+// Hats and learned user intelligence (Core/Domains/UserIntelligence): the
+// schema and its migration, the context contract, and what actually reaches
+// the provider. The runtime cases inspect the requests a scripted provider
+// received, never only database rows or UI state.
+#include "Core/Database/core_database.h"
+#include "Core/Domains/AI/ai_runtime.h"
+#include "Core/Domains/AI/context_compilers.h"
+#include "Core/Domains/Agents/agent_behavior.h"
+#include "Core/Domains/Agents/agent_defaults.h"
+#include "Core/Domains/Agents/agent_repository.h"
+#include "Core/Domains/Chats/chat_repository.h"
+#include "Core/Domains/Models/model_catalog_cache.h"
+#include "Core/Domains/Orchestration/agent_tasks.h"
+#include "Core/Domains/Orchestration/task_prompt.h"
+#include "Core/Domains/UserIntelligence/user_context.h"
+#include "Core/Domains/UserIntelligence/user_hats.h"
+#include "Core/Domains/UserIntelligence/user_learning.h"
+#include "Core/Domains/UserIntelligence/user_observations.h"
+#include "Core/Support/core_values.h"
+#include "Core/Support/secret_store.h"
+#include "Core/core_error.h"
+#include "support/fake_openai.h"
+
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QTemporaryDir>
+#include <QtTest>
+
+using namespace CoreValues;
+
+class CoreUserIntelligenceTest final : public QObject
+{
+    Q_OBJECT
+
+private:
+    QTemporaryDir m_directory;
+    QString m_databasePath;
+
+    static QJsonObject event(const QString &type, QJsonObject fields = {})
+    {
+        fields.insert(QStringLiteral("type"), type);
+        return fields;
+    }
+    static QByteArray textTurn(const QString &responseId, const QString &text)
+    {
+        return FakeOpenAI::sse({
+            event(QStringLiteral("response.created"), {{QStringLiteral("response"), QJsonObject{{QStringLiteral("id"), responseId}}}}),
+            event(QStringLiteral("response.output_text.delta"), {{QStringLiteral("delta"), text}}),
+            event(QStringLiteral("response.completed"), {{QStringLiteral("response"), QJsonObject{{QStringLiteral("id"), responseId}}}}),
+        });
+    }
+
+    CoreResult call(const std::function<void(AIRuntime::Callback)> &start)
+    {
+        CoreResult result;
+        bool done = false;
+        start([&](const CoreResult &value) {
+            result = value;
+            done = true;
+        });
+        [&]() { QTRY_VERIFY_WITH_TIMEOUT(done, 10000); }();
+        return result;
+    }
+
+    // One reply, start to end.
+    bool runTurn(AIRuntime &runtime, const QString &chatId, const QString &message)
+    {
+        bool finished = false;
+        bool completed = false;
+        const auto connection = connect(&runtime, &AIRuntime::runEvent, this, [&](const QVariantMap &value) {
+            const QString type = value.value(QStringLiteral("eventType")).toString();
+            if (type == QStringLiteral("run.completed") || type == QStringLiteral("run.failed")) {
+                finished = true;
+                completed = type == QStringLiteral("run.completed");
+            }
+        });
+        const CoreResult started = call([&](AIRuntime::Callback done) { runtime.startChatRun(chatId, message, this, done); });
+        if (started.ok) {
+            [&]() { QTRY_VERIFY_WITH_TIMEOUT(finished, 15000); }();
+        }
+        disconnect(connection);
+        return started.ok && completed;
+    }
+
+    static QString inputText(const QJsonObject &request)
+    {
+        QStringList parts;
+        for (const QJsonValue &value : request.value(QStringLiteral("input")).toArray()) {
+            parts << value.toObject().value(QStringLiteral("role")).toString() + QStringLiteral(": ")
+                    + value.toObject().value(QStringLiteral("content")).toString();
+        }
+        return parts.join(QLatin1Char('\n'));
+    }
+
+    QString newChat(CoreDatabase &database, const QVariantMap &extra = {})
+    {
+        QVariantMap input{{QStringLiteral("title"), QStringLiteral("Talk")}};
+        for (auto it = extra.cbegin(); it != extra.cend(); ++it) {
+            input.insert(it.key(), it.value());
+        }
+        return ChatRepository::createChat(database, input).value(QStringLiteral("id")).toString();
+    }
+
+private slots:
+    void initTestCase()
+    {
+        QStandardPaths::setTestModeEnabled(true);
+        QCoreApplication::setOrganizationName(QStringLiteral("ArchivistTest"));
+        QCoreApplication::setApplicationName(QStringLiteral("core-user-intelligence-test"));
+        QCOMPARE(SecretStore::locationName(), QStringLiteral("test profile settings"));
+        QVERIFY(qEnvironmentVariableIsEmpty("OPENAI_API_KEY"));
+    }
+
+    void init()
+    {
+        QVERIFY(m_directory.isValid());
+        m_databasePath = m_directory.filePath(newId() + QStringLiteral(".db"));
+        QFile::remove(ModelCatalogCache::cachePathForDatabase(m_databasePath));
+        CoreDatabase database;
+        database.open(m_databasePath);
+        database.runMigrations();
+    }
+
+    // ---- schema ----
+
+    void upgradeGivesEveryoneOneDefaultHatAndKeepsTheirChats()
+    {
+        CoreDatabase database;
+        database.open(m_databasePath);
+        const QVariantList hats = UserHats::hats(database);
+        QCOMPARE(hats.size(), 1);
+        const QVariantMap everyday = hats.first().toMap();
+        QVERIFY(everyday.value(QStringLiteral("isDefault")).toBool());
+        QVERIFY(isUuid(everyday.value(QStringLiteral("id")).toString()));
+        QCOMPARE(UserHats::activeHatId(database), everyday.value(QStringLiteral("id")).toString());
+        // Learning is opt-in.
+        QVERIFY(!UserHats::profile(database).value(QStringLiteral("settings")).toMap().value(QStringLiteral("learningEnabled")).toBool());
+        QVERIFY(!UserHats::learningEnabled(database, everyday.value(QStringLiteral("id")).toString()));
+        // New conversations land in the active Hat.
+        const QString chatId = newChat(database);
+        QCOMPARE(UserHats::chatHatId(database, chatId), everyday.value(QStringLiteral("id")).toString());
+    }
+
+    void aHatKeepsItsIdentityThroughEveryChange()
+    {
+        CoreDatabase database;
+        database.open(m_databasePath);
+        const QVariantMap architect = UserHats::createHat(database, {
+            {QStringLiteral("name"), QStringLiteral("Software architect")},
+            {QStringLiteral("communication"), QStringLiteral("Terse. Diagrams over prose.")},
+        });
+        const QString id = architect.value(QStringLiteral("id")).toString();
+        const QVariantMap renamed = UserHats::updateHat(database, id, {
+            {QStringLiteral("name"), QStringLiteral("Systems architect")},
+            {QStringLiteral("settings"), QVariantMap{{QStringLiteral("shareWithDelegates"), true}}},
+        });
+        QCOMPARE(renamed.value(QStringLiteral("id")).toString(), id);
+        QCOMPARE(renamed.value(QStringLiteral("communication")).toString(), QStringLiteral("Terse. Diagrams over prose."));
+        QVERIFY(renamed.value(QStringLiteral("settings")).toMap().value(QStringLiteral("shareWithDelegates")).toBool());
+        QVERIFY(renamed.value(QStringLiteral("settings")).toMap().value(QStringLiteral("learning")).toBool());
+
+        const QVariantMap copy = UserHats::duplicateHat(database, id);
+        QVERIFY(copy.value(QStringLiteral("id")).toString() != id);
+        QCOMPARE(copy.value(QStringLiteral("name")).toString(), QStringLiteral("Systems architect copy"));
+
+        bool refused = false;
+        try {
+            UserHats::updateHat(database, id, {{QStringLiteral("name"), QStringLiteral("  ")}});
+        } catch (const CoreError &) {
+            refused = true;
+        }
+        QVERIFY(refused);
+    }
+
+    void archivingAndDeletingNeverMoveConversations()
+    {
+        CoreDatabase database;
+        database.open(m_databasePath);
+        const QString everyday = UserHats::defaultHatId(database);
+        const QString writer = UserHats::createHat(database, {{QStringLiteral("name"), QStringLiteral("Creative writer")}}).value(QStringLiteral("id")).toString();
+        UserHats::setActiveHat(database, writer);
+        const QString chatId = newChat(database);
+        QCOMPARE(UserHats::chatHatId(database, chatId), writer);
+
+        // Archiving: the chat keeps it; the menu falls back to the default.
+        UserHats::archiveHat(database, writer);
+        QCOMPARE(UserHats::activeHatId(database), everyday);
+        QCOMPARE(UserHats::chatHatId(database, chatId), writer);
+        QCOMPARE(UserHats::hats(database, true).size(), 1);
+        bool refused = false;
+        try {
+            UserHats::setActiveHat(database, writer);
+        } catch (const CoreError &) {
+            refused = true;
+        }
+        QVERIFY(refused);
+        UserHats::restoreHat(database, writer);
+        UserHats::setActiveHat(database, writer);
+
+        UserObservations::addObservation(database, {{QStringLiteral("hatId"), writer}, {QStringLiteral("content"), QStringLiteral("Likes second person.")}});
+        UserHats::deleteHat(database, writer);
+        QCOMPARE(UserHats::activeHatId(database), everyday);
+        // Kept, without a Hat, and a later reply won't bind it to another.
+        QCOMPARE(UserHats::chatHatId(database, chatId), QStringLiteral("none"));
+        QCOMPARE(UserHats::bindChatToActiveHat(database, chatId), QStringLiteral("none"));
+        QCOMPARE(UserObservations::observations(database, {}, true).size(), 0);
+
+        for (const auto &operation : {std::function<void()>([&] { UserHats::deleteHat(database, everyday); }),
+                                      std::function<void()>([&] { UserHats::archiveHat(database, everyday); })}) {
+            bool blocked = false;
+            try {
+                operation();
+            } catch (const CoreError &) {
+                blocked = true;
+            }
+            QVERIFY(blocked);
+        }
+    }
+
+    void learnedNotesAreSuggestionsUntilThePersonKeepsThem()
+    {
+        CoreDatabase database;
+        database.open(m_databasePath);
+        const QString hat = UserHats::defaultHatId(database);
+        const QVariantList written = UserObservations::recordLearned(database, hat, {
+            QVariantMap{{QStringLiteral("category"), QStringLiteral("response-style")}, {QStringLiteral("content"), QStringLiteral("Prefers short answers.")},
+                        {QStringLiteral("confidence"), 0.7}, {QStringLiteral("evidence"), QVariantList{QVariantMap{{QStringLiteral("messageId"), QStringLiteral("m1")}}}}},
+            // Sensitive traits are never kept, whatever the model said.
+            QVariantMap{{QStringLiteral("category"), QStringLiteral("interest")}, {QStringLiteral("content"), QStringLiteral("Is religious and goes to church.")},
+                        {QStringLiteral("confidence"), 0.9}},
+            QVariantMap{{QStringLiteral("category"), QStringLiteral("made-up")}, {QStringLiteral("content"), QStringLiteral("Anything.")}},
+        });
+        QCOMPARE(written.size(), 1);
+        const QVariantMap note = written.first().toMap();
+        QCOMPARE(note.value(QStringLiteral("status")).toString(), QStringLiteral("suggested"));
+        QCOMPARE(note.value(QStringLiteral("origin")).toString(), QStringLiteral("learned"));
+        QCOMPARE(note.value(QStringLiteral("scope")).toString(), QStringLiteral("hat"));
+        QVERIFY(UserObservations::approvedFor(database, hat).isEmpty());
+
+        // Seen again: more evidence, not a duplicate.
+        UserObservations::recordLearned(database, hat, {QVariantMap{
+            {QStringLiteral("category"), QStringLiteral("response-style")}, {QStringLiteral("content"), QStringLiteral("prefers short answers")},
+            {QStringLiteral("confidence"), 0.6}, {QStringLiteral("evidence"), QVariantList{QVariantMap{{QStringLiteral("messageId"), QStringLiteral("m2")}}}}}});
+        QCOMPARE(UserObservations::observations(database, hat, true).size(), 1);
+        QCOMPARE(UserObservations::observations(database, hat, true).first().toMap().value(QStringLiteral("evidence")).toList().size(), 2);
+
+        // Rewriting makes it the person's own words.
+        const QVariantMap edited = UserObservations::updateObservation(database, note.value(QStringLiteral("id")).toString(), {
+            {QStringLiteral("content"), QStringLiteral("Prefers short answers with the code first.")}});
+        QCOMPARE(edited.value(QStringLiteral("origin")).toString(), QStringLiteral("person"));
+        QCOMPARE(edited.value(QStringLiteral("status")).toString(), QStringLiteral("approved"));
+        QCOMPARE(UserObservations::approvedFor(database, hat).size(), 1);
+
+        // Clearing learned notes keeps the person's.
+        UserObservations::recordLearned(database, hat, {QVariantMap{
+            {QStringLiteral("category"), QStringLiteral("workflow")}, {QStringLiteral("content"), QStringLiteral("Reviews diffs before merging.")},
+            {QStringLiteral("evidence"), QVariantList{QVariantMap{{QStringLiteral("messageId"), QStringLiteral("m3")}}}}}});
+        QCOMPARE(UserObservations::clearLearned(database, hat), 1);
+        QCOMPARE(UserObservations::observations(database, hat, true).size(), 1);
+    }
+
+    // ---- the context contract ----
+
+    void contextSeparatesAuthoredHatAndLearnedLayers()
+    {
+        CoreDatabase database;
+        database.open(m_databasePath);
+        UserHats::updateProfile(database, {{QStringLiteral("communication"), QStringLiteral("Plain English, no jargon without a gloss.")}});
+        const QString architect = UserHats::createHat(database, {
+            {QStringLiteral("name"), QStringLiteral("Software architect")},
+            {QStringLiteral("about"), QStringLiteral("Principal engineer on a C++ desktop app.")},
+            {QStringLiteral("communication"), QStringLiteral("Terse bullet points. Lead with trade-offs.")},
+        }).value(QStringLiteral("id")).toString();
+        const QString writer = UserHats::createHat(database, {
+            {QStringLiteral("name"), QStringLiteral("Creative writer")},
+            {QStringLiteral("communication"), QStringLiteral("Warm, flowing prose. Offer imagery.")},
+        }).value(QStringLiteral("id")).toString();
+        UserObservations::addObservation(database, {{QStringLiteral("hatId"), architect}, {QStringLiteral("category"), QStringLiteral("response-style")},
+                                                    {QStringLiteral("content"), QStringLiteral("Wants code before explanation.")}});
+        UserObservations::recordLearned(database, architect, {QVariantMap{
+            {QStringLiteral("category"), QStringLiteral("expertise")}, {QStringLiteral("content"), QStringLiteral("Unverified guess about Rust.")},
+            {QStringLiteral("evidence"), QVariantList{QVariantMap{{QStringLiteral("messageId"), QStringLiteral("x")}}}}}});
+
+        const UserContext::Prepared asArchitect = UserContext::prepare(database, architect, UserContext::Purpose::Conversation, QStringLiteral("Design the cache"));
+        QVERIFY(asArchitect.instructions.contains(QStringLiteral("Plain English")));
+        QVERIFY(asArchitect.instructions.contains(QStringLiteral("Terse bullet points")));
+        QVERIFY(asArchitect.instructions.contains(QStringLiteral("they don't change who you are")));
+        QVERIFY(!asArchitect.instructions.contains(QStringLiteral("Warm, flowing prose")));
+        QVERIFY(asArchitect.observations.contains(QStringLiteral("Wants code before explanation.")));
+        QVERIFY(!asArchitect.observations.contains(QStringLiteral("Unverified guess"))); // a suggestion is never sent
+        QVERIFY(asArchitect.observations.startsWith(QStringLiteral("<archivist-user-observations>")));
+        QVERIFY(!asArchitect.instructions.contains(QStringLiteral("Wants code before explanation.")));
+        QCOMPARE(asArchitect.manifest.value(QStringLiteral("hatId")).toString(), architect);
+        QVERIFY(!asArchitect.manifest.value(QStringLiteral("items")).toList().isEmpty());
+
+        const UserContext::Prepared asWriter = UserContext::prepare(database, writer, UserContext::Purpose::Conversation, QStringLiteral("Design the cache"));
+        QVERIFY(asWriter.instructions.contains(QStringLiteral("Warm, flowing prose")));
+        QVERIFY(asWriter.instructions.contains(QStringLiteral("Plain English")));
+        QVERIFY(!asWriter.instructions.contains(QStringLiteral("Principal engineer")));
+        QVERIFY(asWriter.observations.isEmpty()); // the architect's notes stay there
+
+        // Delegates: nothing unless the Hat shares, and never About me or notes.
+        QVERIFY(UserContext::prepare(database, architect, UserContext::Purpose::Delegated, {}).instructions.contains(QStringLiteral("Plain English")) == false);
+        UserHats::updateHat(database, architect, {{QStringLiteral("settings"), QVariantMap{{QStringLiteral("shareWithDelegates"), true}}}});
+        const UserContext::Prepared delegated = UserContext::prepare(database, architect, UserContext::Purpose::Delegated, {});
+        QVERIFY(delegated.instructions.contains(QStringLiteral("Terse bullet points")));
+        QVERIFY(!delegated.instructions.contains(QStringLiteral("Principal engineer")));
+        QVERIFY(delegated.observations.isEmpty());
+    }
+
+    void longPreferencesStayWithinTheBudget()
+    {
+        CoreDatabase database;
+        database.open(m_databasePath);
+        const QString hat = UserHats::createHat(database, {
+            {QStringLiteral("name"), QStringLiteral("Researcher")},
+            {QStringLiteral("about"), QString(3900, QLatin1Char('a'))},
+            {QStringLiteral("workingStyle"), QString(3900, QLatin1Char('b'))},
+            {QStringLiteral("communication"), QStringLiteral("Cite sources.")},
+        }).value(QStringLiteral("id")).toString();
+        const UserContext::Prepared prepared = UserContext::prepare(database, hat, UserContext::Purpose::Conversation, {});
+        QVERIFY(prepared.instructions.contains(QStringLiteral("Cite sources.")));
+        QVERIFY(ContextCompilers::estimateTokens(prepared.instructions) < 900);
+    }
+
+    void recallAcrossChatsNeverCrossesHats()
+    {
+        CoreDatabase database;
+        database.open(m_databasePath);
+        const QString writer = UserHats::createHat(database, {{QStringLiteral("name"), QStringLiteral("Creative writer")}}).value(QStringLiteral("id")).toString();
+        const QString agentId = AgentDefaults::defaultAgentId;
+        const QString work = newChat(database);
+        const QString private_ = newChat(database, {{QStringLiteral("hatId"), writer}});
+        const QString current = newChat(database);
+        for (const QString &chatId : {work, private_}) {
+            const QVariantMap message = ChatRepository::insertMessage(database, chatId, QStringLiteral("user"), QStringLiteral("the zeppelin manuscript"), QStringLiteral("complete"));
+            database.prepare(QStringLiteral("UPDATE messages SET agent_id = ? WHERE id = ?")).bind(1, agentId).bind(2, message.value(QStringLiteral("id"))).run();
+        }
+        const QVariantList found = ContextCompilers::searchChatMessages(database, QStringLiteral("zeppelin"), current, 10, true, agentId)
+                                       .value(QStringLiteral("candidates")).toList();
+        QStringList chats;
+        for (const QVariant &candidate : found) {
+            chats << candidate.toMap().value(QStringLiteral("metadata")).toMap().value(QStringLiteral("chatId")).toString();
+        }
+        QVERIFY2(chats.contains(work), qPrintable(chats.join(QLatin1Char(','))));
+        QVERIFY(!chats.contains(private_));
+    }
+
+    // ---- what reaches the provider ----
+
+    void switchingHatsChangesRepliesButNotTheAgentOrOlderConversations()
+    {
+        QString architect;
+        QString writer;
+        QString architectChat;
+        QString agentText;
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            architect = UserHats::createHat(database, {{QStringLiteral("name"), QStringLiteral("Software architect")},
+                                                       {QStringLiteral("communication"), QStringLiteral("Terse bullet points.")}}).value(QStringLiteral("id")).toString();
+            writer = UserHats::createHat(database, {{QStringLiteral("name"), QStringLiteral("Creative writer")},
+                                                    {QStringLiteral("communication"), QStringLiteral("Warm, flowing prose.")}}).value(QStringLiteral("id")).toString();
+            UserObservations::addObservation(database, {{QStringLiteral("hatId"), architect}, {QStringLiteral("category"), QStringLiteral("response-style")},
+                                                        {QStringLiteral("content"), QStringLiteral("Wants code before explanation.")}});
+            UserHats::setActiveHat(database, architect);
+            architectChat = newChat(database);
+            agentText = AgentBehavior::compile(*AgentRepository::agentById(database, AgentDefaults::defaultAgentId)).text;
+        }
+
+        FakeOpenAI openai;
+        qputenv("OPENAI_API_KEY", "test-key");
+        qputenv("OPENAI_BASE_URL", openai.baseUrl().toUtf8());
+        AIRuntime runtime;
+        QVERIFY(runtime.start(m_databasePath));
+
+        openai.responses.append(textTurn(QStringLiteral("r1"), QStringLiteral("- one")));
+        QVERIFY(runTurn(runtime, architectChat, QStringLiteral("How should I cache this?")));
+        const QJsonObject first = openai.requests.last();
+        const QString firstInstructions = first.value(QStringLiteral("instructions")).toString();
+        // The Agent's identity comes first and stays whole.
+        QVERIFY(firstInstructions.startsWith(agentText));
+        QVERIFY(firstInstructions.contains(QStringLiteral("Terse bullet points.")));
+        QVERIFY(!firstInstructions.contains(QStringLiteral("Warm, flowing prose.")));
+        // The kept note travels as a quoted user-role note before the request, not as system text.
+        const QJsonArray input = first.value(QStringLiteral("input")).toArray();
+        QVERIFY(input.size() >= 2);
+        QCOMPARE(input.at(input.size() - 2).toObject().value(QStringLiteral("role")).toString(), QStringLiteral("user"));
+        QVERIFY(input.at(input.size() - 2).toObject().value(QStringLiteral("content")).toString().contains(QStringLiteral("Wants code before explanation.")));
+        QVERIFY(input.last().toObject().value(QStringLiteral("content")).toString().contains(QStringLiteral("How should I cache this?")));
+        QVERIFY(!firstInstructions.contains(QStringLiteral("Wants code before explanation.")));
+
+        // Switch: new conversations use the writer Hat; the old one keeps its own.
+        QString writerChat;
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            UserHats::setActiveHat(database, writer);
+            writerChat = newChat(database);
+        }
+        openai.responses.append(textTurn(QStringLiteral("r2"), QStringLiteral("Once upon a time")));
+        QVERIFY(runTurn(runtime, writerChat, QStringLiteral("Describe the harbour at dawn.")));
+        const QString writerInstructions = openai.requests.last().value(QStringLiteral("instructions")).toString();
+        QVERIFY(writerInstructions.startsWith(agentText));
+        QVERIFY(writerInstructions.contains(QStringLiteral("Warm, flowing prose.")));
+        QVERIFY(!writerInstructions.contains(QStringLiteral("Terse bullet points.")));
+        QVERIFY(!inputText(openai.requests.last()).contains(QStringLiteral("Wants code before explanation.")));
+
+        openai.responses.append(textTurn(QStringLiteral("r3"), QStringLiteral("- two")));
+        QVERIFY(runTurn(runtime, architectChat, QStringLiteral("And invalidation?")));
+        QVERIFY(openai.requests.last().value(QStringLiteral("instructions")).toString().contains(QStringLiteral("Terse bullet points.")));
+
+        // The run records its Hat, and the manifest shows what was used.
+        CoreDatabase database;
+        database.open(m_databasePath);
+        QCOMPARE(database.prepare(QStringLiteral("SELECT hat_id FROM ai_runs WHERE chat_id = ? LIMIT 1")).bind(1, writerChat).scalar().toString(), writer);
+        const QString assistantId = database.prepare(QStringLiteral("SELECT assistant_message_id FROM ai_runs WHERE chat_id = ? ORDER BY started_at DESC LIMIT 1"))
+                                        .bind(1, architectChat).scalar().toString();
+        const QVariantMap contextRun = ChatRepository::contextRun(database, architectChat, assistantId);
+        const QVariantMap userContext = contextRun.value(QStringLiteral("manifest")).toMap().value(QStringLiteral("userContext")).toMap();
+        QVERIFY2(!userContext.isEmpty(), qPrintable(QStringList(contextRun.keys()).join(QLatin1Char(','))));
+        QCOMPARE(userContext.value(QStringLiteral("hatId")).toString(), architect);
+        bool listed = false;
+        for (const QVariant &item : userContext.value(QStringLiteral("items")).toList()) {
+            listed = listed || (item.toMap().value(QStringLiteral("source")).toString() == QStringLiteral("observation")
+                                && item.toMap().value(QStringLiteral("status")).toString() == QStringLiteral("included"));
+        }
+        QVERIFY(listed);
+        qunsetenv("OPENAI_API_KEY");
+        qunsetenv("OPENAI_BASE_URL");
+    }
+
+    void delegatedWorkKeepsTheHatItWasAssignedUnder()
+    {
+        CoreDatabase database;
+        database.open(m_databasePath);
+        const QString architect = UserHats::createHat(database, {{QStringLiteral("name"), QStringLiteral("Software architect")},
+                                                                 {QStringLiteral("about"), QStringLiteral("Private: working on Project Falcon.")},
+                                                                 {QStringLiteral("communication"), QStringLiteral("Terse bullet points.")},
+                                                                 {QStringLiteral("settings"), QVariantMap{{QStringLiteral("shareWithDelegates"), true}}}})
+                                      .value(QStringLiteral("id")).toString();
+        UserHats::setActiveHat(database, architect);
+        const QString chatId = newChat(database);
+        const QVariantMap task = AgentTasks::createTask(database, {
+            {QStringLiteral("agentId"), AgentDefaults::defaultAgentId},
+            {QStringLiteral("originChatId"), chatId},
+            {QStringLiteral("assignment"), QVariantMap{{QStringLiteral("title"), QStringLiteral("Review")}, {QStringLiteral("objective"), QStringLiteral("Review the design.")},
+                                                       {QStringLiteral("acceptanceCriteria"), QVariantList{QStringLiteral("Done")}}}},
+        }).value(QStringLiteral("task")).toMap();
+        QCOMPARE(task.value(QStringLiteral("hatId")).toString(), architect);
+
+        // The person switches; the task is unchanged.
+        UserHats::setActiveHat(database, UserHats::defaultHatId(database));
+        const QVariantMap again = *AgentTasks::taskById(database, task.value(QStringLiteral("id")).toString());
+        QCOMPARE(again.value(QStringLiteral("hatId")).toString(), architect);
+
+        TaskPrompt::Turn turn;
+        turn.userContext = UserContext::prepare(database, again.value(QStringLiteral("hatId")).toString(), UserContext::Purpose::Delegated, {}).instructions;
+        const QVariantMap definition = AgentTasks::pinnedAgent(database, again.value(QStringLiteral("id")).toString());
+        const QString instructions = TaskPrompt::instructions(definition, turn);
+        QVERIFY(instructions.startsWith(AgentBehavior::compile(definition).text.trimmed()));
+        QVERIFY(instructions.contains(QStringLiteral("Terse bullet points.")));
+        QVERIFY(!instructions.contains(QStringLiteral("Project Falcon")));
+    }
+
+    void learningIsOptInBoundedAndOnlySuggests()
+    {
+        QString hat;
+        QString chatId;
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            hat = UserHats::defaultHatId(database);
+            chatId = newChat(database);
+        }
+        FakeOpenAI openai;
+        qputenv("OPENAI_API_KEY", "test-key");
+        qputenv("OPENAI_BASE_URL", openai.baseUrl().toUtf8());
+        AIRuntime runtime;
+        QVERIFY(runtime.start(m_databasePath));
+
+        // Off: a correction gets a reply and nothing else.
+        openai.responses.append(textTurn(QStringLiteral("a1"), QStringLiteral("Long answer.")));
+        QVERIFY(runTurn(runtime, chatId, QStringLiteral("Explain the build.")));
+        openai.responses.append(textTurn(QStringLiteral("a2"), QStringLiteral("Short.")));
+        QVERIFY(runTurn(runtime, chatId, QStringLiteral("Too long. From now on keep answers short please.")));
+        QTest::qWait(300);
+        QCOMPARE(openai.requests.size(), 2);
+
+        // On: the next reply is followed by one bounded learning request.
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            UserHats::updateProfile(database, {{QStringLiteral("settings"), QVariantMap{{QStringLiteral("learningEnabled"), true}}}});
+        }
+        QList<QVariantMap> learned;
+        connect(&runtime, &AIRuntime::learningEvent, this, [&](const QVariantMap &value) { learned.append(value); });
+        openai.responses.append(textTurn(QStringLiteral("a3"), QStringLiteral("Done.")));
+        openai.responses.append(textTurn(QStringLiteral("l1"),
+            QStringLiteral(R"({"observations":[{"category":"response-style","content":"Prefers short answers.","confidence":0.8,"messages":[2]},)"
+                           R"({"category":"interest","content":"Has an illness.","confidence":0.9,"messages":[1]},)"
+                           R"({"category":"workflow","content":"Unsupported claim.","confidence":0.9,"messages":[]}]})")));
+        QVERIFY(runTurn(runtime, chatId, QStringLiteral("Now the tests.")));
+        QTRY_COMPARE_WITH_TIMEOUT(learned.size(), 1, 10000);
+        QCOMPARE(openai.requests.size(), 4);
+        const QJsonObject learning = openai.requests.last();
+        QVERIFY(learning.value(QStringLiteral("instructions")).toString().contains(QStringLiteral("Never infer or record health")));
+        QVERIFY(learning.value(QStringLiteral("max_output_tokens")).toInt() <= UserLearning::maxOutputTokens);
+        QVERIFY(learning.value(QStringLiteral("tools")).toArray().isEmpty());
+        QVERIFY(inputText(learning).contains(QStringLiteral("From now on keep answers short")));
+        QCOMPARE(learned.first().value(QStringLiteral("written")).toInt(), 1);
+
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            const QVariantList notes = UserObservations::observations(database, hat, true);
+            QCOMPARE(notes.size(), 1);
+            const QVariantMap note = notes.first().toMap();
+            QCOMPARE(note.value(QStringLiteral("status")).toString(), QStringLiteral("suggested"));
+            QCOMPARE(note.value(QStringLiteral("evidence")).toList().first().toMap().value(QStringLiteral("chatId")).toString(), chatId);
+            // A suggestion never reaches a model.
+            QVERIFY(UserContext::prepare(database, hat, UserContext::Purpose::Conversation, {}).observations.isEmpty());
+        }
+
+        // Read once: the next reply does not trigger another pass.
+        openai.responses.append(textTurn(QStringLiteral("a4"), QStringLiteral("Ok.")));
+        QVERIFY(runTurn(runtime, chatId, QStringLiteral("Thanks.")));
+        QTest::qWait(300);
+        QCOMPARE(openai.requests.size(), 5);
+
+        // A provider failure keeps nothing and leaves the messages unread.
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            UserObservations::clearLearned(database, hat);
+        }
+        openai.statuses = {200, 400};
+        openai.responses.append(textTurn(QStringLiteral("a5"), QStringLiteral("Sure.")));
+        learned.clear();
+        QVERIFY(runTurn(runtime, chatId, QStringLiteral("Please don't use headings, always plain paragraphs.")));
+        QTRY_COMPARE_WITH_TIMEOUT(learned.size(), 1, 10000);
+        QVERIFY(!learned.first().value(QStringLiteral("error")).toString().isEmpty());
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            QVERIFY(UserObservations::observations(database, hat, true).isEmpty());
+            QVERIFY(!UserLearning::pending(database, chatId).messages.isEmpty());
+        }
+        qunsetenv("OPENAI_API_KEY");
+        qunsetenv("OPENAI_BASE_URL");
+    }
+};
+
+QTEST_GUILESS_MAIN(CoreUserIntelligenceTest)
+#include "core_user_intelligence_test.moc"

@@ -71,7 +71,7 @@ ALTER TABLE chats ADD COLUMN learned_through TEXT;
 -- nothing written in it, active, and every existing conversation in it.
 INSERT INTO user_hats (id, name, icon, is_default, sort_order)
 VALUES (lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))), 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(lower(hex(randomblob(2))), 2) || '-' || lower(hex(randomblob(6))),
-        'Everyday', 'user', 1, 0);
+        'Everyday', '', 1, 0);
 
 INSERT INTO user_profile (id, active_hat_id) SELECT 1, id FROM user_hats WHERE is_default = 1;
 

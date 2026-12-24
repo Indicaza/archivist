@@ -555,6 +555,8 @@ qt_add_executable(archivist-qt
     src/App/Domains/Onboarding/onboarding_store.h
     src/App/Domains/Account/account_store.cpp
     src/App/Domains/Account/account_store.h
+    src/App/Domains/Account/hat_store.cpp
+    src/App/Domains/Account/hat_store.h
     src/App/Domains/Capabilities/capability_store.cpp
     src/App/Domains/Capabilities/capability_store.h
     src/App/Domains/Tutorials/tutorial_store.cpp
@@ -720,6 +722,10 @@ qt_add_qml_module(archivist-qt
         qml/App/Agents/AgentAdvancedSection.qml
         qml/App/Agents/AgentTryPanel.qml
         qml/App/Agents/AgentPortrait.qml
+        qml/App/Hats/HatEditor.qml
+        qml/App/Hats/HatKnowledge.qml
+        qml/App/Hats/HatMenu.qml
+        qml/App/Hats/HatPortrait.qml
         qml/App/Agents/AgentSectionHeading.qml
         qml/App/Workbench/Studio/StudioYamlView.qml
         qml/App/Workbench/Studio/StudioRunsView.qml
@@ -1204,6 +1210,11 @@ if(ARCHIVIST_BUILD_TESTS)
     target_link_libraries(core-retrieval-test PRIVATE archivist-core Qt6::Network Qt6::Test)
     set_target_properties(core-retrieval-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-retrieval-test COMMAND core-retrieval-test)
+
+    qt_add_executable(core-user-intelligence-test tests/core_user_intelligence_test.cpp)
+    target_link_libraries(core-user-intelligence-test PRIVATE archivist-core Qt6::Network Qt6::Test)
+    set_target_properties(core-user-intelligence-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-user-intelligence-test COMMAND core-user-intelligence-test)
 
     qt_add_executable(core-knowledge-test tests/core_knowledge_test.cpp)
     target_link_libraries(core-knowledge-test PRIVATE archivist-core Qt6::Network Qt6::Test)

@@ -6,6 +6,7 @@ import "../Icons"
 import "../Workbench/Dock"
 import "../Settings"
 import "../Tutorials"
+import "../Hats"
 
 Rectangle {
     id: root
@@ -283,6 +284,26 @@ Rectangle {
         helpPopup.open()
     }
 
+    HatMenu {
+        id: hatMenu
+
+        parent: Overlay.overlay
+        theme: root.theme
+        // Under the portrait, right-aligned to the window's edge.
+        x: Math.round(Math.max(8, root.width - width - root.theme.px(16)))
+        y: root.height + 6
+        onEditRequested: function(kind, hatId, section) {
+            if (kind === "profile") hatEditor.openProfile(section)
+            else hatEditor.openHat(hatId, section)
+        }
+    }
+
+    HatEditor {
+        id: hatEditor
+
+        theme: root.theme
+    }
+
     HelpPopup {
         id: helpPopup
 
@@ -404,40 +425,65 @@ Rectangle {
             TutorialTarget { targetId: "topbar.settings" }
         }
 
-        Rectangle {
-            Layout.preferredWidth: root.theme.topbarAvatarSize
-            Layout.preferredHeight: root.theme.topbarAvatarSize
-            radius: width / 2
-            border.width: 1
-            border.color: "#3c3656"
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: "#9d8ae8" }
-                GradientStop { position: 0.45; color: "#6f70ca" }
-                GradientStop { position: 1.0; color: "#2b6f69" }
-            }
+        // The person's identity: the Hat they are wearing. Opens the
+        // profile menu (switch Hats, edit, what Archivist knows).
+        Item {
+            id: hatButton
+
+            Layout.preferredWidth: root.theme.topbarAvatarSize + root.theme.px(6)
+            Layout.preferredHeight: root.theme.topbarAvatarSize + root.theme.px(6)
+            activeFocusOnTab: true
+            Accessible.role: Accessible.Button
+            Accessible.name: "Hat: " + String(Hats.activeHat.name || "")
+            Keys.onSpacePressed: hatMenu.opened ? hatMenu.close() : hatMenu.open()
+            Keys.onReturnPressed: hatMenu.opened ? hatMenu.close() : hatMenu.open()
 
             Rectangle {
-                x: 6
-                y: 4
-                width: 7
-                height: 5
-                radius: 4
-                color: "#70ffffff"
-                rotation: -18
+                anchors.fill: parent
+                radius: width / 2
+                color: "transparent"
+                border.width: hatButton.activeFocus ? 1 : 0
+                border.color: root.theme.accent
+            }
+
+            HatPortrait {
+                anchors.centerIn: parent
+                theme: root.theme
+                size: root.theme.topbarAvatarSize
+                name: String(Hats.activeHat.name || "")
+                icon: String(Hats.activeHat.icon || "")
+                colorKey: String(Hats.activeHat.color || "")
+                ring: hatMenu.opened
+                scale: avatarHover.hovered && !hatMenu.opened ? 1.06 : 1.0
+
+                Behavior on scale { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+            }
+
+            // Suggestions waiting for review.
+            Rectangle {
+                visible: Hats.pendingSuggestions > 0
+                anchors.right: parent.right
+                anchors.top: parent.top
+                width: root.theme.px(8)
+                height: width
+                radius: width / 2
+                color: root.theme.accentBright
+                border.width: 1
+                border.color: root.theme.topbarBg
             }
 
             HoverHandler {
                 id: avatarHover
+
+                cursorShape: Qt.PointingHandCursor
+            }
+            TapHandler {
+                onTapped: hatMenu.opened ? hatMenu.close() : hatMenu.open()
             }
 
-            scale: avatarHover.hovered ? 1.08 : 1.0
-
-            Behavior on scale {
-                NumberAnimation {
-                    duration: 180
-                    easing.type: Easing.OutCubic
-                }
-            }
+            ToolTip.visible: avatarHover.hovered && !hatMenu.opened
+            ToolTip.delay: 500
+            ToolTip.text: "Wearing " + String(Hats.activeHat.name || "") + (Hats.pendingSuggestions > 0 ? " · " + Hats.pendingSuggestions + " to review" : "")
         }
     }
 }

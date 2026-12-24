@@ -23,6 +23,7 @@
 #include <qqml.h>
 
 #include "App/Domains/Account/account_store.h"
+#include "App/Domains/Account/hat_store.h"
 #include "App/Domains/Agent/agent_draft_store.h"
 #include "App/Domains/Agent/agent_store.h"
 #include "Core/Domains/Agents/agent_draft_gateway.h"
@@ -336,6 +337,9 @@ int main(int argc, char *argv[])
     }
 
     AgentStore agentStore;
+    HatStore hatStore;
+    hatStore.refresh();
+    QObject::connect(&aiRuntime, &AIRuntime::learningEvent, &hatStore, &HatStore::handleLearningEvent);
     // The Agent being edited, wherever it is edited: the Workbench editor,
     // the Studio inspector or the conversation beside it.
     AgentDraftStore agentDraftStore;
@@ -505,6 +509,7 @@ int main(int argc, char *argv[])
     registerQmlService(&wiki);
     registerQmlService(&accountStore);
     registerQmlService(&agentStore);
+    registerQmlService(&hatStore);
     registerQmlService(&agentDraftStore);
     registerQmlService(&studioStore);
     registerQmlService(&collectionStore);
