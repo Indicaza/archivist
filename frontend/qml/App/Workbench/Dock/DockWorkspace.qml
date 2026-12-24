@@ -2620,12 +2620,25 @@ Item {
     Shortcut {
         sequences: ["Ctrl+S"]
         context: Qt.ApplicationShortcut
+        // A dialog in the overlay (the Hat or agent editor) owns Save while
+        // it has focus; two enabled shortcuts on one key fire neither.
+        enabled: !root.focusInOverlay(root.Window.activeFocusItem)
         onActivated: {
             var view = Docking.view(Docking.focusedViewId)
             if (view.resource && view.resource.kind === "document") {
                 Documents.save(view.resource.id)
             }
         }
+    }
+
+    function focusInOverlay(item) {
+        var overlay = root.Overlay.overlay
+        for (var it = item; it; it = it.parent) {
+            if (it === overlay) {
+                return true
+            }
+        }
+        return false
     }
 
     // ---- drawing ---------------------------------------------------------
