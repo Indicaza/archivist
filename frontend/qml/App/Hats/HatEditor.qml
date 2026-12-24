@@ -199,7 +199,7 @@ Popup {
         target: Hats
 
         function onHatCreated(hat) {
-            if (!root.visible || !root.isNew) return
+            if (!root.opened || !root.isNew) return
             root.hatId = String(hat.id)
             Hats.setActiveHat(String(hat.id))
             root.reset()
@@ -207,7 +207,7 @@ Popup {
             noticeTimer.restart()
         }
         function onHatSaved(hat) {
-            if (!root.visible || String(hat.id) !== root.hatId) return
+            if (!root.opened || String(hat.id) !== root.hatId) return
             root.reset()
             root.notice = "Saved. Replies use it from your next message."
             noticeTimer.restart()
@@ -216,7 +216,8 @@ Popup {
             if (root.visible && hatId === root.hatId) root.close()
         }
         function onProfileChanged() {
-            if (root.visible && root.isProfile && !root.dirty) root.reset()
+            // Not while closing: reset() reopens, and a switch refreshes the profile.
+            if (root.opened && root.isProfile && !root.dirty) root.reset()
         }
     }
 
