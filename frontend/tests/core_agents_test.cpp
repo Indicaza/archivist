@@ -1,4 +1,8 @@
+#include "Core/Domains/Agents/agent_behavior.h"
 #include "Core/Domains/Agents/agent_defaults.h"
+#include "Core/Domains/Agents/agent_portable.h"
+#include "Core/Domains/Agents/agent_schemas.h"
+#include "Core/Domains/Agents/agent_versions.h"
 #include "Core/Domains/Agents/agent_repository.h"
 #include "Core/Domains/Agents/context_compiler_catalog.h"
 #include "Core/Support/core_values.h"
@@ -363,6 +367,61 @@ private slots:
         QVERIFY(agent.contains(QStringLiteral("legacy")));
         // Repeatable: a second pass finds nothing to do.
         QCOMPARE(AgentRepository::upgradeLegacyDefinitions(m_database), 0);
+    }
+
+    // Audit finding 3: a version pinned before format 2, an Agent stored in
+    // format 1 and a format 1 export all keep every word of their personality,
+    // profession, role, doctrine and instructions, including an old job title
+    // longer than a role may be now, and the stored version never changes.
+    void pinnedAndImportedFormatOneDefinitionsKeepTheirBehaviour()
+    {
+        const QString longTitle = QStringLiteral("Senior counsel for cross-border tax, ") + QString(QStringLiteral("treaties and transfer pricing, ")).repeated(10) + QStringLiteral("END-OF-TITLE");
+        QVERIFY(longTitle.size() > AgentSchemas::maximumRoleLength);
+        const QVariantMap formatOne{
+            {QStringLiteral("name"), QStringLiteral("Counsel")},
+            {QStringLiteral("identity"), QVariantMap{{QStringLiteral("personality"), QStringLiteral("PERSONA-wry")}, {QStringLiteral("backstory"), QStringLiteral("BACKSTORY-geneva")}}},
+            {QStringLiteral("profession"), QVariantMap{{QStringLiteral("jobTitle"), longTitle}, {QStringLiteral("mission"), QStringLiteral("MISSION-clarity")}, {QStringLiteral("expertise"), QVariantList{QStringLiteral("EXPERTISE-treaties")}}}},
+            {QStringLiteral("doctrine"), QStringLiteral("DOCTRINE-cite")},
+            {QStringLiteral("outputContract"), QVariantMap{{QStringLiteral("citationRequirements"), QStringLiteral("CITATIONS-statute")}}},
+            {QStringLiteral("systemInstructions"), QStringLiteral("SYSTEM-never-guess")},
+        };
+        const QStringList words{QStringLiteral("MISSION-clarity"), QStringLiteral("EXPERTISE-treaties"), QStringLiteral("DOCTRINE-cite"), QStringLiteral("CITATIONS-statute"), QStringLiteral("SYSTEM-never-guess"), QStringLiteral("END-OF-TITLE")};
+        const auto keepsEverything = [&](const QVariantMap &definition) {
+            const QString role = definition.value(QStringLiteral("role")).toString();
+            const QString personality = definition.value(QStringLiteral("personality")).toMap().value(QStringLiteral("text")).toString();
+            const QString instructions = definition.value(QStringLiteral("instructions")).toString();
+            QVERIFY2(!role.isEmpty() && role.size() <= AgentSchemas::maximumRoleLength, qPrintable(role));
+            QVERIFY(role.startsWith(QStringLiteral("Senior counsel")));
+            QVERIFY2(personality.contains(QStringLiteral("PERSONA-wry")) && personality.contains(QStringLiteral("BACKSTORY-geneva")), qPrintable(personality));
+            for (const QString &word : words) {
+                QVERIFY2(instructions.contains(word), qPrintable(word + QStringLiteral(" missing from: ") + instructions));
+            }
+            // What a run is told is what the definition says.
+            const QString compiled = AgentBehavior::compile(definition).text;
+            for (const QString &word : words + QStringList{QStringLiteral("PERSONA-wry")}) {
+                QVERIFY2(compiled.contains(word), qPrintable(word));
+            }
+        };
+
+        try {
+        // A version pinned before the upgrade.
+        const QString agentId = AgentRepository::createAgent(m_database, {{QStringLiteral("name"), QStringLiteral("Counsel")}}, m_cachePath).value(QStringLiteral("id")).toString();
+        const QString stored = QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(formatOne)).toJson(QJsonDocument::Compact));
+        const QString versionId = newId();
+        m_database.prepare(QStringLiteral("INSERT INTO agent_versions (id, agent_id, version, definition_json, definition_hash) VALUES (?, ?, 99, ?, ?)"))
+            .bind(1, versionId).bind(2, agentId).bind(3, stored).bind(4, QString(64, QLatin1Char('a'))).run();
+        const QVariantMap pinned = AgentVersions::versionById(m_database, versionId)->value(QStringLiteral("definition")).toMap();
+        keepsEverything(pinned);
+        QCOMPARE(m_database.prepare(QStringLiteral("SELECT definition_json FROM agent_versions WHERE id = ?")).bind(1, versionId).scalar().toString(), stored);
+        // Restoring it is a valid save.
+        QVariantMap restore = AgentPortable::definition(pinned);
+        const QVariantMap restored = AgentRepository::updateAgent(m_database, agentId, restore, m_cachePath);
+        keepsEverything(AgentPortable::definition(restored));
+
+        // A format 1 export.
+        const QVariantMap imported = AgentPortable::importAgent(m_database, {{QStringLiteral("format"), QStringLiteral("archivist.agent")}, {QStringLiteral("formatVersion"), 1}, {QStringLiteral("definition"), formatOne}}, m_cachePath);
+        keepsEverything(AgentPortable::definition(imported));
+        } catch (const CoreError &error) { QFAIL(qPrintable(error.message())); }
     }
 
     void duplicatesArchivesRestoresAndDeletes()

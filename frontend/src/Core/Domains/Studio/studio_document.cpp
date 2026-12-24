@@ -839,8 +839,8 @@ Result agentAdd(const Map &document, const Map &command)
     if (name.isEmpty() && id.isEmpty()) {
         return refused(QStringLiteral("INVALID_COMMAND"), QStringLiteral("A new agent needs a name."));
     }
-    if (name.size() > 200) {
-        return refused(QStringLiteral("INVALID_COMMAND"), QStringLiteral("An agent's name can be 200 characters at most."));
+    if (name.size() > AgentSchemas::maximumNameLength) {
+        return refused(QStringLiteral("INVALID_COMMAND"), QStringLiteral("An agent's name can be %1 characters at most.").arg(AgentSchemas::maximumNameLength));
     }
     const QStringList taken = StudioDocument::memberIds(document);
     if (taken.size() >= HarnessSpec::maximumMembers) {
@@ -1085,8 +1085,8 @@ Result agentSet(const Map &document, const Map &command)
 
     if (field == QStringLiteral("name")) {
         const QString next = oneLine(value.toString());
-        if (next.isEmpty() || next.size() > 200) {
-            return refused(QStringLiteral("INVALID_COMMAND"), QStringLiteral("A name is 1 to 200 characters."));
+        if (next.isEmpty() || next.size() > AgentSchemas::maximumNameLength) {
+            return refused(QStringLiteral("INVALID_COMMAND"), QStringLiteral("A name is 1 to %1 characters.").arg(AgentSchemas::maximumNameLength));
         }
         if (next == name) {
             return refused(QStringLiteral("NO_CHANGE"), QStringLiteral("That is already its name."));
@@ -1937,6 +1937,11 @@ std::optional<QString> shapeProblem(const Map &document)
         if (!isMap(item)) {
             return QStringLiteral("Each entry of harness.members must be a block of keys.");
         }
+        if (item.toMap().value(QStringLiteral("name")).toString().size() > AgentSchemas::maximumNameLength) {
+            return QStringLiteral("harness.members.%1.name is longer than %2 characters.")
+                .arg(item.toMap().value(QStringLiteral("id")).toString())
+                .arg(AgentSchemas::maximumNameLength);
+        }
     }
     const QVariant connections = document.value(kHarness).toMap().value(kConnections);
     if (!isNull(connections) && !isList(connections)) {
@@ -1974,6 +1979,16 @@ std::optional<QString> shapeProblem(const Map &document)
                 }
                 if (field.key() != QStringLiteral("version") && !isNull(field.value()) && field.value().typeId() != QMetaType::QString) {
                     return QStringLiteral("personalities.%1.%2 must be text.").arg(entry.key(), field.key());
+                }
+                // The same limits as a saved Agent (agent_schemas.h), so
+                // what the YAML holds can always be saved as one.
+                const int limit = field.key() == QStringLiteral("text") ? AgentSchemas::maximumPersonalityLength
+                    : field.key() == QStringLiteral("instructions")     ? AgentSchemas::maximumInstructionsLength
+                    : field.key() == QStringLiteral("role")             ? AgentSchemas::maximumRoleLength
+                    : field.key() == QStringLiteral("summary")          ? 500
+                                                                        : 200;
+                if (field.key() != QStringLiteral("version") && field.value().toString().size() > limit) {
+                    return QStringLiteral("personalities.%1.%2 is longer than %3 characters.").arg(entry.key(), field.key()).arg(limit);
                 }
             }
         }

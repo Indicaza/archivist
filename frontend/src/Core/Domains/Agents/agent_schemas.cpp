@@ -363,7 +363,7 @@ std::optional<QVariantMap> agentInput(const QVariantMap &input, QString *error)
         return std::nullopt;
     };
     const QList<QPair<QString, Normalizer>> fields{
-        {QStringLiteral("name"), requiredString(1, 120)},
+        {QStringLiteral("name"), requiredString(1, maximumNameLength)},
         {QStringLiteral("role"), nullableTrimmedString(maximumRoleLength)},
         {QStringLiteral("instructions"), nullableTrimmedString(maximumInstructionsLength)},
         {QStringLiteral("generation"), partialObject(&AgentSchemas::generation)},

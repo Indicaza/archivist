@@ -16,6 +16,7 @@ namespace AgentSchemas
 [[nodiscard]] std::optional<QVariantMap> generation(const QVariant &value, bool partial);
 [[nodiscard]] std::optional<QVariantMap> context(const QVariant &value);
 
+inline constexpr int maximumNameLength = 120;
 inline constexpr int maximumRoleLength = 200;
 inline constexpr int maximumPersonalityLength = 20000;
 inline constexpr int maximumInstructionsLength = 50000;

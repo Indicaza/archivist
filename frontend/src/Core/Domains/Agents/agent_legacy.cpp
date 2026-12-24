@@ -1,5 +1,7 @@
 #include "agent_legacy.h"
 
+#include "agent_schemas.h"
+
 #include <QRegularExpression>
 #include <QVariantList>
 
@@ -290,6 +292,21 @@ Consolidated consolidate(const QVariantMap &legacy, bool builtIn)
             sections.append({heading, body});
         }
     };
+    // A job title longer than a role can be (old titles took 500
+    // characters) is shortened for the role line and kept whole here.
+    if (result.role.size() > AgentSchemas::maximumRoleLength || result.role.contains(QLatin1Char('\n'))) {
+        section(QStringLiteral("Role"), result.role);
+        QString line = result.role.section(QLatin1Char('\n'), 0, 0).simplified();
+        if (line.size() > AgentSchemas::maximumRoleLength) {
+            line = line.left(AgentSchemas::maximumRoleLength - 1);
+            const int space = line.lastIndexOf(QLatin1Char(' '));
+            if (space > AgentSchemas::maximumRoleLength / 2) {
+                line = line.left(space);
+            }
+            line += QChar(0x2026);
+        }
+        result.role = line;
+    }
     if (!description.isEmpty()) {
         result.carried.append(QStringLiteral("description"));
     }
