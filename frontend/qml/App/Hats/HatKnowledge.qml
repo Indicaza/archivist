@@ -97,9 +97,9 @@ Column {
         fill: false
         current: root.filter
         options: [
-            { id: "review", label: root.reviewCount > 0 ? "To review · " + root.reviewCount : "To review" },
-            { id: "approved", label: root.approvedCount > 0 ? "Kept · " + root.approvedCount : "Kept" },
-            { id: "inactive", label: "Set aside", tip: "Rejected and archived notes. Never used." },
+            { id: "review", label: root.reviewCount > 0 ? "To review  " + root.reviewCount : "To review" },
+            { id: "approved", label: root.approvedCount > 0 ? "Kept  " + root.approvedCount : "Kept" },
+            { id: "inactive", label: "Set aside", tip: "Never used" },
         ]
         onChosen: function(id) { root.filter = id }
     }
@@ -110,9 +110,8 @@ Column {
         visible: root.shown.length === 0
         wrapMode: Text.WordWrap
         text: root.filter === "review"
-            ? (root.learningOn ? "No suggestions right now. Archivist suggests notes after a few conversations; only the ones you keep are used."
-                               : "Learning is off. Turn it on under Memory and access, or write a note below.")
-            : root.filter === "approved" ? "Nothing kept yet. Notes you write or keep shape replies" + (root.hatId.length > 0 ? " in this Hat." : " in every Hat.")
+            ? (root.learningOn ? "Nothing to review." : "Learning is off.")
+            : root.filter === "approved" ? "Nothing kept yet."
             : "Nothing set aside."
         color: root.theme.mutedText
         font.family: root.theme.bodyFontFamily
@@ -165,67 +164,44 @@ Column {
                     }
                 }
 
-                // Where it came from, how sure, and where it applies.
-                Flow {
+                // Where it came from and where it applies, in one quiet line;
+                // the messages it came from on hover.
+                Text {
+                    id: meta
+
+                    readonly property var evidence: note.modelData.evidence || []
+
                     width: parent.width
-                    spacing: root.theme.px(6)
+                    elide: Text.ElideRight
+                    text: {
+                        var parts = [note.learned ? (note.status === "suggested" ? "Suggested" : "Learned") : "You wrote this"]
+                        parts.push(root.categoryLabel(String(note.modelData.category)))
+                        if (note.global && root.hatId.length > 0) parts.push("every Hat")
+                        if (evidence.length > 0) parts.push(evidence.length === 1 ? "from 1 message" : "from " + evidence.length + " messages")
+                        if (note.status === "rejected") parts.push("rejected")
+                        return parts.join(" · ")
+                    }
+                    color: note.status === "suggested" ? root.theme.accentBright : root.theme.mutedText
+                    font.family: root.theme.bodyFontFamily
+                    font.pixelSize: root.theme.typeMicro
 
-                    Repeater {
-                        model: {
-                            var chips = []
-                            chips.push({
-                                text: note.learned ? (note.status === "suggested" ? "Suggested by Archivist" : "Learned") : "Written by you",
-                                tone: note.learned && note.status === "suggested" ? "accent" : "muted",
-                            })
-                            if (note.learned) chips.push({ text: root.confidenceLabel(Number(note.modelData.confidence)), tone: "muted" })
-                            chips.push({ text: root.categoryLabel(String(note.modelData.category)), tone: "muted" })
-                            chips.push({ text: note.global ? "Every Hat" : (root.hatName.length > 0 ? "Only " + root.hatName : "This Hat"), tone: "muted" })
-                            var evidence = note.modelData.evidence || []
-                            if (evidence.length > 0) {
-                                var lines = []
-                                for (var index = 0; index < Math.min(3, evidence.length); index += 1) lines.push("“" + String(evidence[index].excerpt || "") + "”")
-                                chips.push({ text: evidence.length === 1 ? "From 1 message" : "From " + evidence.length + " messages", tone: "muted", tip: lines.join("\n") })
-                            }
-                            if (note.status === "rejected") chips.push({ text: "Rejected", tone: "danger" })
-                            if (note.status === "archived") chips.push({ text: "Archived", tone: "muted" })
-                            return chips
-                        }
-
-                        delegate: Rectangle {
-                            id: chip
-
-                            required property var modelData
-
-                            height: root.theme.px(20)
-                            width: chipText.implicitWidth + root.theme.px(14)
-                            radius: height / 2
-                            color: modelData.tone === "accent" ? root.theme.accentSoft : "transparent"
-                            border.width: 1
-                            border.color: modelData.tone === "accent" ? Qt.rgba(root.theme.accent.r, root.theme.accent.g, root.theme.accent.b, 0.5)
-                                : modelData.tone === "danger" ? Qt.rgba(root.theme.danger.r, root.theme.danger.g, root.theme.danger.b, 0.5)
-                                : root.theme.quietBorder
-
-                            Text {
-                                id: chipText
-
-                                anchors.centerIn: parent
-                                text: String(chip.modelData.text)
-                                color: chip.modelData.tone === "accent" ? root.theme.accentBright
-                                    : chip.modelData.tone === "danger" ? root.theme.danger : root.theme.mutedText
-                                font.family: root.theme.bodyFontFamily
-                                font.pixelSize: root.theme.typeMicro
-                            }
-
-                            HoverHandler { id: chipHover }
-                            ToolTip.visible: chipHover.hovered && String(chip.modelData.tip || "").length > 0
-                            ToolTip.delay: 400
-                            ToolTip.text: String(chip.modelData.tip || "")
-                        }
+                    HoverHandler { id: metaHover }
+                    ToolTip.visible: metaHover.hovered && evidence.length > 0
+                    ToolTip.delay: 700
+                    ToolTip.text: {
+                        var lines = []
+                        for (var index = 0; index < Math.min(3, evidence.length); index += 1) lines.push("“" + String(evidence[index].excerpt || "") + "”")
+                        return lines.join("\n")
                     }
                 }
 
                 Row {
                     spacing: root.theme.px(6)
+                    // Kept and set-aside notes show their actions under the pointer only.
+                    opacity: note.status === "suggested" || noteHover.hovered ? 1 : 0
+                    enabled: opacity > 0.5
+
+                    Behavior on opacity { NumberAnimation { duration: root.theme.motionFast } }
 
                     StudioButton {
                         theme: root.theme
@@ -246,14 +222,13 @@ Column {
                     StudioButton {
                         theme: root.theme
                         visible: note.status === "approved" && root.hatId.length > 0
-                        label: note.global ? "Only this Hat" : "Use in every Hat"
+                        label: note.global ? "Only here" : "Every Hat"
                         tip: note.global ? "Keep it to " + root.hatName : "Let every Hat use it"
                         onClicked: Hats.setObservationScope(String(note.modelData.id), note.global ? "hat" : "global", root.hatId)
                     }
                     StudioButton {
                         theme: root.theme
                         visible: note.status === "approved"
-                        iconName: "archive"
                         label: "Set aside"
                         tip: "Stop using it, without deleting it"
                         onClicked: Hats.setObservationStatus(String(note.modelData.id), "archived")
@@ -285,17 +260,8 @@ Column {
             id: newNote
 
             theme: root.theme
-            width: parent.width - categorySelect.width - addButton.width - parent.spacing * 2
-            placeholder: root.hatId.length > 0 ? "Add something Archivist should know in this Hat" : "Add something Archivist should always know"
-        }
-        StudioSelect {
-            id: categorySelect
-
-            theme: root.theme
-            width: root.theme.px(150)
-            options: root.categoryOptions
-            current: "collaboration"
-            onChosen: function(id) { current = id }
+            width: parent.width - addButton.width - parent.spacing
+            placeholder: "Add a note"
         }
         StudioButton {
             id: addButton
@@ -307,7 +273,7 @@ Column {
             enabled: newNote.text.trim().length > 0
             onClicked: {
                 if (newNote.text.trim().length === 0) return
-                Hats.addObservation(root.hatId, categorySelect.current, newNote.text.trim())
+                Hats.addObservation(root.hatId, "collaboration", newNote.text.trim())
                 newNote.setText("")
                 root.filter = "approved"
             }
@@ -330,7 +296,7 @@ Column {
                 label: Hats.learningStatus === "learning" ? "Learning…" : "Learn now"
                 busy: Hats.learningStatus === "learning"
                 enabled: root.learningOn && Hats.learningStatus !== "learning"
-                tip: root.learningOn ? "Read this Hat's recent conversations now" : "Turn learning on under Memory and access first"
+                tip: root.learningOn ? "Read recent conversations now" : "Learning is off"
                 onClicked: Hats.learnNow(root.hatId)
             }
             Text {

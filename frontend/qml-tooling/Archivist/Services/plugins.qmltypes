@@ -2400,6 +2400,7 @@ Module {
         Property { name: "busy"; type: "bool"; isReadonly: true; notify: "busyChanged" }
         Property { name: "learningStatus"; type: "QString"; isReadonly: true; notify: "learningStatusChanged" }
         Property { name: "errorMessage"; type: "QString"; isReadonly: true; notify: "errorMessageChanged" }
+        Property { name: "revision"; type: "int"; isReadonly: true; notify: "hatsChanged" }
         Signal {
             name: "hatsChanged"
         }
@@ -2433,6 +2434,10 @@ Module {
         Signal {
             name: "hatDeleted"
             Parameter { name: "hatId"; type: "QString" }
+        }
+        Signal {
+            name: "pickerRequested"
+            Parameter { name: "chatId"; type: "QString" }
         }
         Method {
             name: "refresh"
@@ -2482,6 +2487,29 @@ Module {
         Method {
             name: "setActiveHat"
             Parameter { name: "hatId"; type: "QString" }
+        }
+        Method {
+            name: "chatHat"
+            type: "QString"
+            Parameter { name: "chatId"; type: "QString" }
+        }
+        Method {
+            name: "wearInChat"
+            Parameter { name: "chatId"; type: "QString" }
+            Parameter { name: "hatId"; type: "QString" }
+        }
+        Method {
+            name: "importImage"
+            type: "QString"
+            Parameter { name: "file"; type: "QUrl" }
+        }
+        Method {
+            name: "openPicker"
+            Parameter { name: "chatId"; type: "QString" }
+        }
+        Method {
+            name: "openPicker"
+            isCloned: true
         }
         Method {
             name: "updateProfile"

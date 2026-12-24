@@ -284,17 +284,36 @@ Rectangle {
         helpPopup.open()
     }
 
-    HatMenu {
-        id: hatMenu
+    ProfileMenu {
+        id: profileMenu
 
         parent: Overlay.overlay
         theme: root.theme
         // Under the portrait, right-aligned to the window's edge.
-        x: Math.round(Math.max(8, root.width - width - root.theme.px(16)))
+        x: Math.round(Math.max(8, root.width - width - root.theme.px(12)))
         y: root.height + 6
+        onHatsRequested: hatPicker.openFor("")
+        onAboutRequested: hatEditor.openProfile("")
+        onSettingsRequested: function(section) { root.openSettings(section) }
+    }
+
+    // One Hat picker for the whole window: the profile menu and every
+    // composer open it through Hats.openPicker(chatId).
+    HatPicker {
+        id: hatPicker
+
+        theme: root.theme
         onEditRequested: function(kind, hatId, section) {
             if (kind === "profile") hatEditor.openProfile(section)
             else hatEditor.openHat(hatId, section)
+        }
+    }
+
+    Connections {
+        target: Hats
+
+        function onPickerRequested(chatId) {
+            hatPicker.openFor(chatId)
         }
     }
 
@@ -425,65 +444,16 @@ Rectangle {
             TutorialTarget { targetId: "topbar.settings" }
         }
 
-        // The person's identity: the Hat they are wearing. Opens the
-        // profile menu (switch Hats, edit, what Archivist knows).
-        Item {
-            id: hatButton
+        // The person, with the Hat they are wearing on the portrait's edge.
+        ProfileButton {
+            id: profileButton
 
-            Layout.preferredWidth: root.theme.topbarAvatarSize + root.theme.px(6)
-            Layout.preferredHeight: root.theme.topbarAvatarSize + root.theme.px(6)
-            activeFocusOnTab: true
-            Accessible.role: Accessible.Button
-            Accessible.name: "Hat: " + String(Hats.activeHat.name || "")
-            Keys.onSpacePressed: hatMenu.opened ? hatMenu.close() : hatMenu.open()
-            Keys.onReturnPressed: hatMenu.opened ? hatMenu.close() : hatMenu.open()
-
-            Rectangle {
-                anchors.fill: parent
-                radius: width / 2
-                color: "transparent"
-                border.width: hatButton.activeFocus ? 1 : 0
-                border.color: root.theme.accent
-            }
-
-            HatPortrait {
-                anchors.centerIn: parent
-                theme: root.theme
-                size: root.theme.topbarAvatarSize
-                name: String(Hats.activeHat.name || "")
-                icon: String(Hats.activeHat.icon || "")
-                colorKey: String(Hats.activeHat.color || "")
-                ring: hatMenu.opened
-                scale: avatarHover.hovered && !hatMenu.opened ? 1.06 : 1.0
-
-                Behavior on scale { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
-            }
-
-            // Suggestions waiting for review.
-            Rectangle {
-                visible: Hats.pendingSuggestions > 0
-                anchors.right: parent.right
-                anchors.top: parent.top
-                width: root.theme.px(8)
-                height: width
-                radius: width / 2
-                color: root.theme.accentBright
-                border.width: 1
-                border.color: root.theme.topbarBg
-            }
-
-            HoverHandler {
-                id: avatarHover
-
-                cursorShape: Qt.PointingHandCursor
-            }
-            TapHandler {
-                onTapped: hatMenu.opened ? hatMenu.close() : hatMenu.open()
-            }
-
-            ToolTip.visible: avatarHover.hovered && !hatMenu.opened
-            ToolTip.delay: 500
-            ToolTip.text: "Wearing " + String(Hats.activeHat.name || "") + (Hats.pendingSuggestions > 0 ? " · " + Hats.pendingSuggestions + " to review" : "")
+            Layout.preferredWidth: implicitWidth
+            Layout.preferredHeight: implicitHeight
+            theme: root.theme
+            menuOpen: profileMenu.opened
+            onMenuRequested: profileMenu.opened ? profileMenu.close() : profileMenu.open()
+            onPickerRequested: hatPicker.openFor("")
         }
     }
 }

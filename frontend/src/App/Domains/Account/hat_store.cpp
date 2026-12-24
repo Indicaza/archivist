@@ -5,6 +5,12 @@
 #include "Core/Domains/UserIntelligence/user_hats.h"
 #include "Core/Domains/UserIntelligence/user_observations.h"
 
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QSet>
+#include <QUuid>
+
 namespace
 {
 const QString unavailable = QStringLiteral("Archivist's database isn't available.");
@@ -75,8 +81,8 @@ void HatStore::refresh()
     // Small tables: read directly on the UI thread so the menu is never empty.
     try {
         CoreDatabase &database = core->reader();
-        m_hats = UserHats::hats(database, false);
-        m_archivedHats = UserHats::hats(database, true);
+        m_hats = withImageUrls(UserHats::hats(database, false));
+        m_archivedHats = withImageUrls(UserHats::hats(database, true));
         m_profile = UserHats::profile(database);
         m_activeHatId = m_profile.value(QStringLiteral("activeHatId")).toString();
         if (!m_observationsHatId.isEmpty()) {
@@ -91,6 +97,7 @@ void HatStore::refresh()
         setError(QString::fromUtf8(error.what()));
         return;
     }
+    ++m_revision;
     emit hatsChanged();
     emit profileChanged();
     emit observationsChanged();
@@ -130,7 +137,114 @@ void HatStore::createHat(const QVariantMap &input)
 void HatStore::updateHat(const QString &hatId, const QVariantMap &input)
 {
     mutate([hatId, input](CoreDatabase &database) { return QVariant(UserHats::updateHat(database, hatId, input)); },
-           [this](const QVariant &hat) { emit hatSaved(hat.toMap()); }, "hat-update");
+           [this](const QVariant &hat) {
+               removeUnusedImages();
+               emit hatSaved(hat.toMap());
+           }, "hat-update");
+}
+
+QString HatStore::chatHat(const QString &chatId) const
+{
+    CoreRuntime *core = CoreRuntime::active();
+    if (!core || chatId.isEmpty()) {
+        return {};
+    }
+    try {
+        const QString hatId = UserHats::chatHatId(core->reader(), chatId);
+        return hatId == QStringLiteral("none") ? QString() : hatId;
+    } catch (const std::exception &) {
+        return {};
+    }
+}
+
+void HatStore::wearInChat(const QString &chatId, const QString &hatId)
+{
+    if (chatId.isEmpty()) {
+        setActiveHat(hatId);
+        return;
+    }
+    mutate([chatId, hatId](CoreDatabase &database) {
+        UserHats::setChatHat(database, chatId, hatId);
+        return QVariant(UserHats::setActiveHat(database, hatId));
+    }, [this](const QVariant &hat) { emit hatSwitched(hat.toMap()); }, "hat-wear-in-chat");
+}
+
+void HatStore::openPicker(const QString &chatId)
+{
+    emit pickerRequested(chatId);
+}
+
+QString HatStore::imagesDirectory() const
+{
+    CoreRuntime *core = CoreRuntime::active();
+    if (!core || core->databasePath().isEmpty()) {
+        return {};
+    }
+    return QFileInfo(core->databasePath()).absoluteDir().filePath(QStringLiteral("hat-images"));
+}
+
+QVariantList HatStore::withImageUrls(const QVariantList &hats) const
+{
+    const QString directory = imagesDirectory();
+    QVariantList result;
+    for (const QVariant &value : hats) {
+        QVariantMap hat = value.toMap();
+        const QString image = hat.value(QStringLiteral("image")).toString();
+        const QString path = image.isEmpty() || directory.isEmpty() ? QString() : QDir(directory).filePath(image);
+        hat.insert(QStringLiteral("imageUrl"), !path.isEmpty() && QFileInfo::exists(path) ? QUrl::fromLocalFile(path).toString() : QString());
+        result.append(hat);
+    }
+    return result;
+}
+
+QString HatStore::importImage(const QUrl &file)
+{
+    clearError();
+    const QString source = file.isLocalFile() ? file.toLocalFile() : file.toString();
+    const QFileInfo info(source);
+    const QString suffix = info.suffix().toLower();
+    static const QStringList allowed = {QStringLiteral("png"), QStringLiteral("jpg"), QStringLiteral("jpeg"),
+                                        QStringLiteral("webp"), QStringLiteral("gif")};
+    if (!info.isFile() || !allowed.contains(suffix)) {
+        setError(QStringLiteral("Choose a PNG, JPEG, WebP or GIF picture."));
+        return {};
+    }
+    if (info.size() > 8 * 1024 * 1024) {
+        setError(QStringLiteral("That picture is over 8 MB."));
+        return {};
+    }
+    const QString directory = imagesDirectory();
+    if (directory.isEmpty() || !QDir().mkpath(directory)) {
+        setError(QStringLiteral("Couldn't save the picture in this profile."));
+        return {};
+    }
+    const QString name = QUuid::createUuid().toString(QUuid::WithoutBraces) + QLatin1Char('.') + suffix;
+    if (!QFile::copy(source, QDir(directory).filePath(name))) {
+        setError(QStringLiteral("Couldn't copy that picture."));
+        return {};
+    }
+    return name;
+}
+
+// Pictures are Archivist's own copies; once no Hat uses one, it goes.
+void HatStore::removeUnusedImages()
+{
+    const QString directory = imagesDirectory();
+    if (directory.isEmpty() || !QDir(directory).exists()) {
+        return;
+    }
+    QSet<QString> used;
+    for (const QVariantList *list : {&m_hats, &m_archivedHats}) {
+        for (const QVariant &value : *list) {
+            used.insert(value.toMap().value(QStringLiteral("image")).toString());
+        }
+    }
+    const QDir dir(directory);
+    for (const QString &name : dir.entryList(QDir::Files)) {
+        if (!used.contains(name)) {
+            QFile::remove(dir.filePath(name));
+        }
+    }
 }
 
 void HatStore::duplicateHat(const QString &hatId)
@@ -154,7 +268,10 @@ void HatStore::deleteHat(const QString &hatId)
     mutate([hatId](CoreDatabase &database) {
         UserHats::deleteHat(database, hatId);
         return QVariant(hatId);
-    }, [this](const QVariant &id) { emit hatDeleted(id.toString()); }, "hat-delete");
+    }, [this](const QVariant &id) {
+        removeUnusedImages();
+        emit hatDeleted(id.toString());
+    }, "hat-delete");
 }
 
 void HatStore::setActiveHat(const QString &hatId)

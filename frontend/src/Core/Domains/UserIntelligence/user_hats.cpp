@@ -4,6 +4,7 @@
 #include "Core/Support/core_values.h"
 
 #include <QJsonDocument>
+#include <QRegularExpression>
 #include <QJsonObject>
 
 using namespace CoreValues;
@@ -12,7 +13,7 @@ namespace
 {
 const QString nowSql = QStringLiteral("strftime('%Y-%m-%dT%H:%M:%fZ', 'now')");
 const QString hatColumns = QStringLiteral(
-    "id, name, icon, color, description, about, working_style, communication, settings_json, "
+    "id, name, icon, image, color, description, about, working_style, communication, settings_json, "
     "sort_order, is_default, archived_at, created_at, updated_at"
 );
 
@@ -37,6 +38,18 @@ QVariantMap hatSettings(const QVariantMap &stored)
     };
 }
 
+// A Hat's picture is a file name in the profile's hat-images folder (the App
+// copies the chosen picture there); never a path, so it can't point elsewhere.
+QString imageName(const QVariant &value)
+{
+    const QString name = value.toString().trimmed();
+    static const QRegularExpression valid(QStringLiteral("^[A-Za-z0-9-]{1,64}\\.(png|jpg|jpeg|webp|gif)$"));
+    if (!name.isEmpty() && !valid.match(name).hasMatch()) {
+        throw CoreError(QStringLiteral("That picture can't be used."));
+    }
+    return name;
+}
+
 QVariantMap profileSettings(const QVariantMap &stored)
 {
     return {
@@ -50,6 +63,7 @@ QVariantMap mapHat(const QVariantMap &row)
         {QStringLiteral("id"), row.value(QStringLiteral("id"))},
         {QStringLiteral("name"), row.value(QStringLiteral("name"))},
         {QStringLiteral("icon"), row.value(QStringLiteral("icon"))},
+        {QStringLiteral("image"), row.value(QStringLiteral("image"))},
         {QStringLiteral("color"), row.value(QStringLiteral("color"))},
         {QStringLiteral("description"), row.value(QStringLiteral("description"))},
         {QStringLiteral("about"), row.value(QStringLiteral("about"))},
@@ -139,8 +153,8 @@ QVariantMap createHat(CoreDatabase &database, const QVariantMap &input)
     const int order = database.prepare(QStringLiteral("SELECT COALESCE(MAX(sort_order), 0) + 1 FROM user_hats")).scalar().toInt();
     database
         .prepare(QStringLiteral(
-            "INSERT INTO user_hats (id, name, icon, color, description, about, working_style, communication, settings_json, sort_order) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            "INSERT INTO user_hats (id, name, icon, color, description, about, working_style, communication, settings_json, sort_order, image) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         ))
         .bind(1, id)
         .bind(2, requiredName(input.value(QStringLiteral("name"))))
@@ -152,6 +166,7 @@ QVariantMap createHat(CoreDatabase &database, const QVariantMap &input)
         .bind(8, cleanText(input.value(QStringLiteral("communication")), textLimit, QStringLiteral("How I like AI to communicate")))
         .bind(9, toJson(hatSettings(input.value(QStringLiteral("settings")).toMap())))
         .bind(10, order)
+        .bind(11, imageName(input.value(QStringLiteral("image"))))
         .run();
     return requireHat(database, id);
 }
@@ -173,6 +188,10 @@ QVariantMap updateHat(CoreDatabase &database, const QString &hatId, const QVaria
     }
     text(QStringLiteral("icon"), QStringLiteral("icon"), 40, QStringLiteral("The icon"));
     text(QStringLiteral("color"), QStringLiteral("color"), 16, QStringLiteral("The colour"));
+    if (input.contains(QStringLiteral("image"))) {
+        sets.append(QStringLiteral("image = ?"));
+        values.append(imageName(input.value(QStringLiteral("image"))));
+    }
     text(QStringLiteral("description"), QStringLiteral("description"), descriptionLimit, QStringLiteral("The description"));
     text(QStringLiteral("about"), QStringLiteral("about"), textLimit, QStringLiteral("About me"));
     text(QStringLiteral("workingStyle"), QStringLiteral("working_style"), textLimit, QStringLiteral("How I like to work"));
@@ -364,5 +383,18 @@ QString bindChatToActiveHat(CoreDatabase &database, const QString &chatId)
     const QString hatId = activeHatId(database);
     database.prepare(QStringLiteral("UPDATE chats SET hat_id = ? WHERE id = ? AND hat_id IS NULL")).bind(1, hatId).bind(2, chatId).run();
     return chatHatId(database, chatId);
+}
+
+QString setChatHat(CoreDatabase &database, const QString &chatId, const QString &hatId)
+{
+    const QVariantMap hat = requireHat(database, hatId);
+    if (!hat.value(QStringLiteral("archivedAt")).toString().isEmpty()) {
+        throw CoreError(QStringLiteral("Restore the Hat before wearing it."));
+    }
+    database.prepare(QStringLiteral("UPDATE chats SET hat_id = ? WHERE id = ?")).bind(1, hatId).bind(2, chatId).run();
+    if (database.changes() == 0) {
+        throw CoreError(QStringLiteral("Conversation not found."));
+    }
+    return hatId;
 }
 }

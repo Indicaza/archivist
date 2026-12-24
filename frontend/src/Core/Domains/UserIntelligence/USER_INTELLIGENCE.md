@@ -28,7 +28,9 @@ conversations, runs, tasks and learned notes attached.
 
 ## Schema (migration 34)
 
-- `user_hats`: name, icon (an AppIcon name, or "" for the initial), colour,
+- `user_hats`: name, icon (an AppIcon name, or "" for the initial), image (a
+  bare file name in the profile's `hat-images/` folder; the App copies the
+  chosen picture there and removes copies no Hat uses), colour,
   description, the three authored texts (`about`, `working_style`,
   `communication`), `settings_json` (`learning`, `shareWithDelegates`),
   `is_default` (exactly one), `archived_at`.
@@ -121,16 +123,25 @@ the manifest records it the same way.
 
 ## UI
 
-- `qml/App/Topbar/Topbar.qml`: the portrait at the top right is the active
-  Hat; a dot marks suggestions to review.
-- `qml/App/Hats/HatMenu.qml`: the Hat being worn, the others, Edit, New, and
-  About me and what Archivist knows. Arrow keys and Return work.
-- `qml/App/Hats/HatEditor.qml`: one centered page for a Hat or for About me
-  (global), in the Agent editor's style: identity, About me, How I like to
-  work, How I like AI to communicate, What Archivist has learned, Memory and
-  access, and on About me the archived Hats.
-- `qml/App/Hats/HatKnowledge.qml`: notes by review state, with origin,
-  confidence, category, scope and evidence on each.
+- `qml/App/Topbar/ProfileButton.qml`: the person's portrait top right, with
+  the worn Hat as a small portrait on its upper-right edge (a dot marks
+  suggestions to review). The portrait opens the profile menu; the Hat opens
+  the Hat picker.
+- `qml/App/Topbar/ProfileMenu.qml`: who is signed in, Hat, About you,
+  Settings, Account. Room for more personal entries.
+- `qml/App/Hats/HatPicker.qml`: the one Hat picker, opened from the profile
+  menu, the Hat badge and every composer (`Hats.openPicker(chatId)`). From a
+  conversation, picking a Hat also makes it that conversation's Hat for its
+  next replies (`UserHats::setChatHat`); earlier runs keep theirs.
+- `qml/App/Hats/HatButton.qml` and `HatTip.qml`: a pressable Hat portrait
+  that lifts under the pointer and settles back, with a small tip (name and
+  one line) after a 0.7 s rest, shown at once when moving between tips and
+  dismissed by a press. The composers show one above Send.
+- `qml/App/Hats/HatEditor.qml`: a Hat's face (picture or icon, colour, name,
+  one line), three short fields, then Learned and More (learning, sharing,
+  duplicate, archive, delete; archived Hats on About you).
+- `qml/App/Hats/HatKnowledge.qml`: notes by review state, one quiet line of
+  origin, category and scope each, evidence on hover.
 - `App/Domains/Account/hat_store.*` (`Hats` in QML).
 
 Tests: `tests/core_user_intelligence_test.cpp`.

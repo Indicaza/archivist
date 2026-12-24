@@ -2,6 +2,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QUrl>
 #include <QVariantList>
 #include <QVariantMap>
 #include <functional>
@@ -32,6 +33,8 @@ class HatStore final : public QObject
     // "" | "learning" | a short result line after a pass.
     Q_PROPERTY(QString learningStatus READ learningStatus NOTIFY learningStatusChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorMessageChanged)
+    // Bumps on every refresh, so bindings that call chatHat() re-read.
+    Q_PROPERTY(int revision READ revision NOTIFY hatsChanged)
 
 public:
     explicit HatStore(QObject *parent = nullptr);
@@ -48,6 +51,7 @@ public:
     [[nodiscard]] bool busy() const { return m_busy; }
     [[nodiscard]] QString learningStatus() const { return m_learningStatus; }
     [[nodiscard]] QString errorMessage() const { return m_errorMessage; }
+    [[nodiscard]] int revision() const { return m_revision; }
 
     Q_INVOKABLE void refresh();
     Q_INVOKABLE QVariantMap hatById(const QString &hatId) const;
@@ -63,6 +67,17 @@ public:
     Q_INVOKABLE void restoreHat(const QString &hatId);
     Q_INVOKABLE void deleteHat(const QString &hatId);
     Q_INVOKABLE void setActiveHat(const QString &hatId);
+    // The Hat a conversation uses ("" when it has none).
+    Q_INVOKABLE QString chatHat(const QString &chatId) const;
+    // Wear a Hat from inside a conversation: it becomes the active Hat and
+    // this conversation's Hat for its next replies.
+    Q_INVOKABLE void wearInChat(const QString &chatId, const QString &hatId);
+    // Copies a picture the person chose into the profile's hat-images folder
+    // and returns its stored name ("" and errorMessage on failure).
+    Q_INVOKABLE QString importImage(const QUrl &file);
+    // The Hat picker is one dialog, opened from the profile menu and the
+    // composer; chatId is the conversation it was opened from, if any.
+    Q_INVOKABLE void openPicker(const QString &chatId = QString());
 
     Q_INVOKABLE void updateProfile(const QVariantMap &input);
     Q_INVOKABLE void setLearningEnabled(bool enabled);
@@ -92,6 +107,7 @@ signals:
     void hatSaved(const QVariantMap &hat);
     void hatSwitched(const QVariantMap &hat);
     void hatDeleted(const QString &hatId);
+    void pickerRequested(const QString &chatId);
 
 private:
     using Job = std::function<QVariant(CoreDatabase &)>;
@@ -99,6 +115,9 @@ private:
     void setError(const QString &message);
     void setLearningStatus(const QString &status);
     void countPending();
+    [[nodiscard]] QString imagesDirectory() const;
+    QVariantList withImageUrls(const QVariantList &hats) const;
+    void removeUnusedImages();
 
     QVariantList m_hats;
     QVariantList m_archivedHats;
@@ -110,4 +129,5 @@ private:
     bool m_busy = false;
     QString m_learningStatus;
     QString m_errorMessage;
+    int m_revision = 0;
 };

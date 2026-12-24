@@ -66,4 +66,7 @@ QVariantMap updateProfile(CoreDatabase &database, const QVariantMap &input);
 // A conversation with no Hat yet (made before Hats, or by a surface that
 // doesn't pick one) joins the active Hat on its first run, and keeps it.
 QString bindChatToActiveHat(CoreDatabase &database, const QString &chatId);
+// The person chose another Hat for this conversation: its next replies use it.
+// Earlier runs keep the Hat they recorded. Refuses an archived Hat.
+QString setChatHat(CoreDatabase &database, const QString &chatId, const QString &hatId);
 }

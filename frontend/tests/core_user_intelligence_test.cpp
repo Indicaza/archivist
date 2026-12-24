@@ -218,6 +218,47 @@ private slots:
         }
     }
 
+    void aConversationCanChangeItsHatAndAHatCanHaveAPicture()
+    {
+        CoreDatabase database;
+        database.open(m_databasePath);
+        const QString everyday = UserHats::defaultHatId(database);
+        const QString chatId = newChat(database);
+        QCOMPARE(UserHats::chatHatId(database, chatId), everyday);
+        const QString writer = UserHats::createHat(database, {
+            {QStringLiteral("name"), QStringLiteral("Creative writer")},
+            {QStringLiteral("image"), QStringLiteral("0b6f6a6e-1111-4c2a-9a55-000000000001.png")},
+        }).value(QStringLiteral("id")).toString();
+        QCOMPARE(UserHats::requireHat(database, writer).value(QStringLiteral("image")).toString(),
+                 QStringLiteral("0b6f6a6e-1111-4c2a-9a55-000000000001.png"));
+
+        // Worn from inside the conversation: its next replies use it.
+        UserHats::setChatHat(database, chatId, writer);
+        QCOMPARE(UserHats::chatHatId(database, chatId), writer);
+        QCOMPARE(UserHats::bindChatToActiveHat(database, chatId), writer);
+
+        // A picture is a bare file name, never a path.
+        for (const QString &bad : {QStringLiteral("../secret.png"), QStringLiteral("/etc/passwd"), QStringLiteral("a.exe")}) {
+            bool refused = false;
+            try {
+                UserHats::updateHat(database, writer, {{QStringLiteral("image"), bad}});
+            } catch (const CoreError &) {
+                refused = true;
+            }
+            QVERIFY2(refused, qPrintable(bad));
+        }
+        QCOMPARE(UserHats::updateHat(database, writer, {{QStringLiteral("image"), QString()}}).value(QStringLiteral("image")).toString(), QString());
+
+        UserHats::archiveHat(database, writer);
+        bool refused = false;
+        try {
+            UserHats::setChatHat(database, chatId, writer);
+        } catch (const CoreError &) {
+            refused = true;
+        }
+        QVERIFY(refused);
+    }
+
     void learnedNotesAreSuggestionsUntilThePersonKeepsThem()
     {
         CoreDatabase database;

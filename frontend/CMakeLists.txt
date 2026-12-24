@@ -616,6 +616,8 @@ qt_add_qml_module(archivist-qt
         qml/App/Files/Renderers/DocumentLoadingState.qml
         qml/App/Topbar/Topbar.qml
         qml/App/Topbar/CodeThemePicker.qml
+        qml/App/Topbar/ProfileButton.qml
+        qml/App/Topbar/ProfileMenu.qml
         qml/App/Dialogs/AppDialog.qml
         qml/App/Dialogs/DialogSection.qml
         qml/App/Settings/SettingsDialog.qml
@@ -724,8 +726,11 @@ qt_add_qml_module(archivist-qt
         qml/App/Agents/AgentPortrait.qml
         qml/App/Hats/HatEditor.qml
         qml/App/Hats/HatKnowledge.qml
-        qml/App/Hats/HatMenu.qml
+        qml/App/Hats/HatButton.qml
+        qml/App/Hats/HatPicker.qml
         qml/App/Hats/HatPortrait.qml
+        qml/App/Hats/HatTip.qml
+        qml/App/Hats/HatTipClock.js
         qml/App/Agents/AgentSectionHeading.qml
         qml/App/Workbench/Studio/StudioYamlView.qml
         qml/App/Workbench/Studio/StudioRunsView.qml
