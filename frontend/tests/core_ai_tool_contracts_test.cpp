@@ -11,6 +11,7 @@
 #include "Core/Domains/AI/ai_run_repository.h"
 #include "Core/Domains/AI/ai_tools.h"
 #include "Core/Domains/Agents/agent_defaults.h"
+#include "Core/Domains/Agents/agent_policy.h"
 #include "Core/Domains/Chats/chat_repository.h"
 #include "Core/Domains/Libraries/library_files.h"
 #include "Core/Domains/Libraries/library_repository.h"
@@ -113,6 +114,7 @@ private:
         context.runId = m_runId;
         context.chatId = m_chatId;
         context.libraryId = m_libraryId;
+        context.grantedPermissions = AgentPolicy::defaults().value(QStringLiteral("permissions")).toStringList();
         context.emitEvent = [&events](const QString &type, const QVariantMap &payload) {
             events.append(QVariantMap{{QStringLiteral("type"), type}, {QStringLiteral("payload"), payload}});
         };
@@ -197,6 +199,7 @@ private:
         context.runId = m_runId;
         context.chatId = m_chatId;
         context.libraryId = m_libraryId;
+        context.grantedPermissions = AgentPolicy::defaults().value(QStringLiteral("permissions")).toStringList();
         context.emitEvent = [&events](const QString &type, const QVariantMap &payload) {
             events.append(QVariantMap{{QStringLiteral("type"), type}, {QStringLiteral("payload"), stable(payload)}});
         };
@@ -245,6 +248,8 @@ private:
             kinds.insert(id, QVariantMap{
                 {QStringLiteral("mutationProposal"), AITools::isMutationProposalTool(id)},
                 {QStringLiteral("workspace"), AITools::isWorkspaceTool(id)},
+                // The agent editor permission it needs ("" for none).
+                {QStringLiteral("agentPermission"), AITools::requiredAgentPermission(id).value_or(QStringLiteral("<unmapped>"))},
             });
             failures.insert(id, QVariantMap{
                 {QStringLiteral("notAnObject"), failedExecution(id, 42)},

@@ -92,6 +92,7 @@ private:
         context.runId = call.runId;
         context.chatId = call.chatId;
         context.workspaceExplicit = call.explicitTurn;
+        context.grantedPermissions = {AgentPolicy::tasksDelegate};
         try {
             return AITools::execute(context, toolId, input).value(QStringLiteral("output")).toMap();
         } catch (const AITools::ToolError &error) {
@@ -450,6 +451,8 @@ private slots:
         QCOMPARE(opened->value(QStringLiteral("name")).toString(), QStringLiteral("Security Reviewer"));
 
         // Another tool's execution, or an unknown id, opens nothing.
+        // The draft ran with no permissions at all; listing tasks needs tasks.delegate.
+        context.grantedPermissions = {AgentPolicy::tasksDelegate};
         const QVariantMap listed = AITools::execute(context, QStringLiteral("tasks_list"), QVariantMap{{QStringLiteral("filter"), QStringLiteral("all")}});
         QVERIFY(!AgentDraftTool::draftFromExecution(m_database, listed.value(QStringLiteral("id")).toString()));
         QVERIFY(!AgentDraftTool::draftFromExecution(m_database, newId()));

@@ -2,6 +2,8 @@
 // the provider-facing discovery rules (which tools an Availability offers).
 #include "ai_tools_definition.h"
 
+#include "Core/Domains/Agents/agent_policy.h"
+
 #include <QSet>
 
 #include <algorithm>
@@ -102,6 +104,75 @@ QVariantList providerTools(const Availability &availability)
     }
 
     return result;
+}
+
+namespace
+{
+std::optional<QString> requiredPermission(const Definition &tool)
+{
+    const bool reads = tool.permission == readOnlyPermission;
+    const bool changes = tool.permission == safeLocalMutationPermission;
+
+    if (tool.executionMode == directMode && reads) {
+        return AgentPolicy::libraryRead;
+    }
+    if (tool.executionMode == proposalMode && changes) {
+        return AgentPolicy::libraryProposeEdits;
+    }
+    if (tool.executionMode == workspaceMode && (reads || changes)) {
+        return AgentPolicy::workspaceArrange;
+    }
+    if (tool.executionMode == tasksMode && (reads || changes)) {
+        return AgentPolicy::tasksDelegate;
+    }
+    // Archivist's own lessons, and a draft the person reviews before
+    // anything is saved.
+    if ((tool.executionMode == helpMode || tool.executionMode == agentsMode) && reads) {
+        return QString();
+    }
+    return std::nullopt;
+}
+
+QString toolName(const QVariant &tool)
+{
+    return tool.toMap().value(QStringLiteral("name")).toString();
+}
+}
+
+std::optional<QString> requiredAgentPermission(const QString &toolId)
+{
+    const Definition *tool = findTool(toolId);
+    return tool ? requiredPermission(*tool) : std::nullopt;
+}
+
+QVariantList permittedTools(const QVariantList &tools, const QStringList &granted)
+{
+    QVariantList result;
+    for (const QVariant &tool : tools) {
+        const auto needed = requiredAgentPermission(toolName(tool));
+        if (needed && (needed->isEmpty() || granted.contains(*needed))) {
+            result.append(tool);
+        }
+    }
+    return result;
+}
+
+QStringList missingPermissions(const QVariantList &tools, const QStringList &granted)
+{
+    QSet<QString> missing;
+    for (const QVariant &tool : tools) {
+        const auto needed = requiredAgentPermission(toolName(tool));
+        if (needed && !needed->isEmpty() && !granted.contains(*needed)) {
+            missing.insert(*needed);
+        }
+    }
+    QStringList ordered;
+    for (const QString &id : AgentPolicy::permissionIds()) {
+        if (missing.contains(id)) {
+            ordered.append(id);
+        }
+    }
+    return ordered;
 }
 
 bool isMutationProposalTool(const QString &toolId)

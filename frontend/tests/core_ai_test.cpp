@@ -1,6 +1,7 @@
 #include <sqlite3.h>
 #include "Core/Domains/AI/ai_run_repository.h"
 #include "Core/Domains/AI/ai_tools.h"
+#include "Core/Domains/AI/ai_tools_definition.h"
 #include "Core/Domains/Capabilities/capability_registry.h"
 #include "Core/Domains/Tutorials/lesson_composer.h"
 #include "Core/Domains/Tutorials/tutorial_catalog.h"
@@ -11,6 +12,7 @@
 #include "Core/Domains/Retrieval/library_retrieval.h"
 #include "Core/Domains/Libraries/library_files.h"
 #include "Core/Domains/Agents/agent_defaults.h"
+#include "Core/Domains/Agents/agent_policy.h"
 #include "Core/Domains/Chats/chat_repository.h"
 #include "Core/Domains/Libraries/library_repository.h"
 #include "Core/Support/core_values.h"
@@ -59,6 +61,8 @@ private:
         context.chatId = m_chatId;
         context.libraryId = m_libraryId;
         context.emitEvent = [this](const QString &type, const QVariantMap &) { m_events.append(type); };
+        // What the built-in agent may do when nobody changed its policy.
+        context.grantedPermissions = AgentPolicy::defaults().value(QStringLiteral("permissions")).toStringList();
         return context;
     }
 
@@ -406,6 +410,99 @@ private slots:
         AITools::Availability withEdits;
         withEdits.mutationProposals = true;
         QCOMPARE(AITools::providerTools(withEdits).size(), 11);
+    }
+
+    // The executor asks the agent's own permissions (the ones the agent
+    // editor shows), never a level only the code knows about.
+    void toolsNeedTheAgentPermissionsTheEditorShows()
+    {
+        writeFile(QStringLiteral("alpha.txt"), "line one\n");
+        LibraryFiles::scan(m_database, m_libraryId);
+        const QString runId = newRun().value(QStringLiteral("id")).toString();
+        const QStringList visible = AgentPolicy::permissionIds();
+
+        // Every tool needs one visible permission, or none.
+        for (const QString &id : AITools::toolIds()) {
+            if (id == QStringLiteral("zz_unmapped_change")) {
+                continue; // aToolWithNoVisiblePermissionIsRefused's deliberate stray
+            }
+            const auto needed = AITools::requiredAgentPermission(id);
+            QVERIFY2(needed.has_value(), qPrintable(id));
+            QVERIFY2(needed->isEmpty() || visible.contains(*needed), qPrintable(id + QStringLiteral(" needs ") + *needed));
+        }
+        QCOMPARE(*AITools::requiredAgentPermission(QStringLiteral("read_file")), AgentPolicy::libraryRead);
+        QCOMPARE(*AITools::requiredAgentPermission(QStringLiteral("patch_file")), AgentPolicy::libraryProposeEdits);
+        QCOMPARE(*AITools::requiredAgentPermission(QStringLiteral("workspace_view")), AgentPolicy::workspaceArrange);
+        QCOMPARE(*AITools::requiredAgentPermission(QStringLiteral("help_lessons")), QString());
+
+        // Read-only agent: reads run, an edit proposal is refused by name.
+        AITools::Context context = toolContext(runId);
+        context.grantedPermissions = {AgentPolicy::libraryRead};
+        QCOMPARE(AITools::execute(context, QStringLiteral("read_file"), QVariantMap{{QStringLiteral("fileId"), QStringLiteral("alpha.txt")}})
+                     .value(QStringLiteral("status")).toString(),
+                 QStringLiteral("completed"));
+        try {
+            AITools::execute(context, QStringLiteral("create_file"), QVariantMap{{QStringLiteral("path"), QStringLiteral("new.txt")}, {QStringLiteral("content"), QStringLiteral("x")}});
+            QFAIL("create_file ran without library.propose_edits");
+        } catch (const AITools::ToolError &error) {
+            QCOMPARE(error.code(), QStringLiteral("permission_denied"));
+            QVERIFY2(error.message().contains(QStringLiteral("\"Propose edits\" permission (library.propose_edits)")), qPrintable(error.message()));
+            QVERIFY2(error.message().contains(QStringLiteral("agent editor")), qPrintable(error.message()));
+            QCOMPARE(error.details().value(QStringLiteral("requiredPermission")).toString(), AgentPolicy::libraryProposeEdits);
+        }
+        QVERIFY(!QFileInfo::exists(QDir(m_root).filePath(QStringLiteral("new.txt"))));
+
+        // No permissions at all: even reads are refused, help still runs.
+        context.grantedPermissions = {};
+        try {
+            AITools::execute(context, QStringLiteral("read_file"), QVariantMap{{QStringLiteral("fileId"), QStringLiteral("alpha.txt")}});
+            QFAIL("read_file ran without library.read");
+        } catch (const AITools::ToolError &error) {
+            QCOMPARE(error.code(), QStringLiteral("permission_denied"));
+        }
+
+        // Offering follows the same rule.
+        AITools::Availability everything;
+        everything.mutationProposals = true;
+        everything.workspace = true;
+        const QVariantList all = AITools::providerTools(everything);
+        const QVariantList readOnly = AITools::permittedTools(all, {AgentPolicy::libraryRead});
+        QCOMPARE(readOnly.size(), 6);
+        QCOMPARE(AITools::missingPermissions(all, {AgentPolicy::libraryRead}),
+                 (QStringList{AgentPolicy::libraryProposeEdits, AgentPolicy::workspaceArrange}));
+        QCOMPARE(AITools::permittedTools(all, AgentPolicy::defaults().value(QStringLiteral("permissions")).toStringList()).size(), all.size());
+    }
+
+    // A tool family whose mode no visible permission covers (the Studio's
+    // tools hit this) is refused with a reason, never silently allowed.
+    void aToolWithNoVisiblePermissionIsRefused()
+    {
+        AITools::registerToolFamily([]() {
+            AITools::Definition hidden;
+            hidden.id = QStringLiteral("zz_unmapped_change");
+            hidden.name = QStringLiteral("Unmapped change");
+            hidden.description = QStringLiteral("A tool no permission covers.");
+            hidden.permission = AITools::safeLocalMutationPermission;
+            hidden.executionMode = QStringLiteral("unmapped");
+            hidden.schema = {{QStringLiteral("type"), QStringLiteral("object")}, {QStringLiteral("properties"), QVariantMap()},
+                             {QStringLiteral("required"), QVariantList()}, {QStringLiteral("additionalProperties"), false}};
+            hidden.parse = [](const QVariant &input) { return input.toMap(); };
+            hidden.run = [](const QVariantMap &, AITools::Context &) { return QVariantMap{{QStringLiteral("ran"), true}}; };
+            return QList<AITools::Definition>{hidden};
+        });
+        QVERIFY(!AITools::requiredAgentPermission(QStringLiteral("zz_unmapped_change")).has_value());
+
+        const QString runId = newRun().value(QStringLiteral("id")).toString();
+        AITools::Context context = toolContext(runId);
+        context.grantedPermissions = AgentPolicy::permissionIds();
+        try {
+            AITools::execute(context, QStringLiteral("zz_unmapped_change"), QVariantMap());
+            QFAIL("a tool with no visible permission ran");
+        } catch (const AITools::ToolError &error) {
+            QCOMPARE(error.code(), QStringLiteral("permission_denied"));
+            QVERIFY2(error.message().contains(QStringLiteral("isn't tied to any agent permission")), qPrintable(error.message()));
+        }
+        QCOMPARE(AITools::permittedTools({QVariantMap{{QStringLiteral("name"), QStringLiteral("zz_unmapped_change")}}}, AgentPolicy::permissionIds()).size(), 0);
     }
 
     // help_lessons answers "how do I ..." from Archivist's own lessons, with

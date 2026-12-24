@@ -1657,6 +1657,82 @@ private slots:
         QCOMPARE(reported, proposals);
     }
 
+    // The agent editor's permissions decide what a chat reply may do: a tool
+    // whose permission the agent lacks isn't offered, and the model is told
+    // which permission to turn on. A paid provider needs models.paid.
+    void agentPermissionsDecideTheChatTools()
+    {
+        const auto setPermissions = [this](const QStringList &permissions) {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            const QString agentId = ChatRepository::chatById(database, m_chatId)->value(QStringLiteral("agentId")).toString();
+            QVariantList list;
+            for (const QString &permission : permissions) {
+                list.append(permission);
+            }
+            AgentRepository::updateAgent(database, agentId, {{QStringLiteral("policy"), QVariantMap{{QStringLiteral("permissions"), list}}}});
+        };
+        const QStringList proposals{
+            QStringLiteral("create_directory"), QStringLiteral("create_file"), QStringLiteral("move_file"),
+            QStringLiteral("patch_file"), QStringLiteral("rename_file"),
+        };
+        const QByteArray reply = textTurn(QStringLiteral("resp_1"), QStringLiteral("I can't."));
+        const QString ask = QStringLiteral("Create a file called plan.md with the harbour notes.");
+        const auto instructions = [](const ProviderTurn &turn) {
+            return turn.requests.value(0).value(QStringLiteral("instructions")).toString();
+        };
+        const auto offered = [](const ProviderTurn &turn) {
+            QStringList names;
+            for (const QJsonValue &tool : turn.requests.value(0).value(QStringLiteral("tools")).toArray()) {
+                names.append(tool.toObject().value(QStringLiteral("name")).toString());
+            }
+            return names;
+        };
+
+        // Without "Propose edits" the edit tools aren't offered, and the
+        // model knows which permission is missing.
+        setPermissions({QStringLiteral("library.read"), QStringLiteral("models.paid")});
+        ProviderTurn turn = providerTurn(ask, {reply});
+        QCOMPARE(turn.tools(), QStringList());
+        QVERIFY2(instructions(turn).contains(QStringLiteral("\"Propose edits\" (library.propose_edits)")), qPrintable(instructions(turn)));
+        QCOMPARE(turn.payload(QStringLiteral("model.started")).value(QStringLiteral("mutationProposalRequested")).toBool(), false);
+        // Nor any workspace tool, without "Arrange the workspace".
+        for (const QString &name : offered(turn)) {
+            QVERIFY2(!name.startsWith(QStringLiteral("workspace_")), qPrintable(name));
+        }
+
+        // Turned on, the same message gets them.
+        setPermissions({QStringLiteral("library.read"), QStringLiteral("library.propose_edits"), QStringLiteral("models.paid")});
+        turn = providerTurn(ask, {reply});
+        QCOMPARE(turn.tools(), proposals);
+        QVERIFY(!instructions(turn).contains(QStringLiteral("library.propose_edits")));
+
+        // Without "Use paid models" nothing is sent to OpenAI.
+        setPermissions({QStringLiteral("library.read")});
+        FakeOpenAI openai;
+        QVERIFY(openai.server.isListening());
+        qputenv("OPENAI_API_KEY", "test-key");
+        qputenv("OPENAI_BASE_URL", openai.baseUrl().toUtf8());
+        AIRuntime runtime;
+        QVERIFY(runtime.start(m_databasePath));
+        QVariantMap failure;
+        connect(&runtime, &AIRuntime::runEvent, this, [&](const QVariantMap &value) {
+            if (value.value(QStringLiteral("eventType")).toString() == QStringLiteral("run.failed")) {
+                failure = value.value(QStringLiteral("payload")).toMap();
+            }
+        });
+        const CoreResult started = call([&](AIRuntime::Callback done) { runtime.startChatRun(m_chatId, QStringLiteral("Hi"), this, done); });
+        QString message = started.errorMessage;
+        if (started.ok) {
+            QTRY_VERIFY_WITH_TIMEOUT(!failure.isEmpty(), 10000);
+            message = QString::fromUtf8(QJsonDocument::fromVariant(failure).toJson(QJsonDocument::Compact));
+        }
+        QVERIFY2(message.contains(QStringLiteral("Use paid models")), qPrintable(message));
+        QVERIFY(openai.requests.isEmpty());
+        qunsetenv("OPENAI_API_KEY");
+        qunsetenv("OPENAI_BASE_URL");
+    }
+
     // M1 7b (G8): after retrieval the tool limit is one round. Calls made at
     // the limit still run, and the round after must answer without tools.
     // (The legacy backend failed the turn at that point instead.)

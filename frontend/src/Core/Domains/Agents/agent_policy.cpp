@@ -138,6 +138,16 @@ QVariantList permissionCatalog()
     return catalog;
 }
 
+QString permissionTitle(const QString &id)
+{
+    for (const Permission &permission : permissions()) {
+        if (permission.id == id) {
+            return permission.title;
+        }
+    }
+    return id;
+}
+
 QVariantMap defaults()
 {
     return {
