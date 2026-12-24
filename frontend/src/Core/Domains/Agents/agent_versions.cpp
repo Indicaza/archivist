@@ -1,5 +1,6 @@
 #include "agent_versions.h"
 
+#include "agent_defaults.h"
 #include "agent_portable.h"
 #include "agent_repository.h"
 #include "Core/Support/core_values.h"
@@ -21,8 +22,13 @@ QVariantMap mapVersion(const QVariantMap &row)
         {QStringLiteral("id"), row.value(QStringLiteral("id"))},
         {QStringLiteral("agentId"), row.value(QStringLiteral("agent_id"))},
         {QStringLiteral("version"), row.value(QStringLiteral("version")).toInt()},
+        // Versions recorded before format 2 are read through the
+        // compatibility adapter; the stored JSON itself never changes.
         {QStringLiteral("definition"),
-         QJsonDocument::fromJson(row.value(QStringLiteral("definition_json")).toString().toUtf8()).object().toVariantMap()},
+         AgentPortable::canonical(
+             QJsonDocument::fromJson(row.value(QStringLiteral("definition_json")).toString().toUtf8()).object().toVariantMap(),
+             row.value(QStringLiteral("agent_id")).toString() == AgentDefaults::defaultAgentId
+         )},
         {QStringLiteral("definitionHash"), row.value(QStringLiteral("definition_hash"))},
         {QStringLiteral("createdAt"), row.value(QStringLiteral("created_at"))},
     };

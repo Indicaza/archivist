@@ -164,10 +164,18 @@ QVariantMap StudioStore::handleRequest(const QVariantMap &request)
         return reply(false, QStringLiteral("NO_DRAFT"), QStringLiteral("No Studio draft is open. Create one or open one first."));
     }
     if (action == QStringLiteral("edit")) {
-        if (!request.contains(QStringLiteral("expectedRevision"))) {
-            return reply(false, QStringLiteral("INVALID_COMMAND"), QStringLiteral("Pass expectedRevision: the revision from the state you read."));
+        if (!request.contains(QStringLiteral("expectedRevision")) || request.value(QStringLiteral("draftId")).toString().isEmpty()) {
+            return reply(false, QStringLiteral("INVALID_COMMAND"), QStringLiteral("Pass draftId and expectedRevision from the state you read."));
+        }
+        // A revision is only meaningful within one draft: a late edit meant
+        // for a draft the person has since left must not land on this one,
+        // whatever its revision happens to be.
+        if (request.value(QStringLiteral("draftId")).toString() != m_draftId) {
+            return reply(false, QStringLiteral("STALE_DRAFT"),
+                         QStringLiteral("That edit was for another draft; the person has opened a different one since. Read the draft again before changing it."));
         }
         Map applied = applyAll(request.value(QStringLiteral("commands")).toList(), QStringLiteral("assistant"), request.value(QStringLiteral("expectedRevision")).toInt());
+        applied.insert(QStringLiteral("draftId"), m_draftId);
         if (applied.value(QStringLiteral("ok")).toBool()) {
             applied.insert(QStringLiteral("executable"), m_validation.executable);
             List problems;
@@ -188,6 +196,7 @@ QVariantMap StudioStore::handleRequest(const QVariantMap &request)
         }
         Map out = reply(true);
         out.insert(QStringLiteral("reference"), reference);
+        out.insert(QStringLiteral("draftId"), m_draftId);
         out.insert(QStringLiteral("revision"), m_revision);
         if (target->kind == QStringLiteral("relationship")) {
             const Map edge = m_edges.byId(StudioDocument::connectionIdFor(m_document, *target));

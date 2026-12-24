@@ -444,7 +444,14 @@ void StudioStore::loadDraft(const QVariantMap &draft)
     m_yamlError.clear();
     m_lastChange.clear();
     m_tool = QStringLiteral("select");
-    setDocument(draft.value(QStringLiteral("document")).toMap(), true);
+    // Every member has an identity before anything can be said to it; a
+    // draft from before identities gets them now, and keeps them (persist).
+    const Map stored = draft.value(QStringLiteral("document")).toMap();
+    const Map identified = StudioCommands::withIdentities(stored);
+    setDocument(identified, true);
+    if (identified != stored) {
+        persistSoon();
+    }
     refreshVersions();
     refreshRuns();
     emit draftChanged();
@@ -726,9 +733,6 @@ QVariantMap StudioStore::applyAll(const QVariantList &commands, const QString &o
         }
         for (QString &reference : m_contextOverride) {
             reference = renamedReference(reference, rename.first, rename.second);
-        }
-        if (m_conversationCache.contains(rename.first)) {
-            m_conversationCache.insert(rename.second, m_conversationCache.take(rename.first));
         }
         if (m_talkTarget == rename.first) {
             m_talkTarget = rename.second;

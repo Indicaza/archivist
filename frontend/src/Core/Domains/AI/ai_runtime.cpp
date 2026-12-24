@@ -1,5 +1,6 @@
 #include "ai_runtime.h"
 
+#include "Core/Domains/Agents/agent_behavior.h"
 #include "Core/Domains/Agents/agent_policy.h"
 #include "Core/Domains/Agents/agent_repository.h"
 #include "Core/Domains/Chats/chat_repository.h"
@@ -18,7 +19,6 @@
 #include "Core/Support/js_compat.h"
 #include "Core/Support/json_values.h"
 #include "Core/core_error.h"
-#include "agent_instructions.h"
 #include "ai_provider.h"
 #include "ai_run_repository.h"
 #include "ai_tools.h"
@@ -1966,7 +1966,7 @@ ChatRunJob::ToolPlan ChatRunJob::planTools(int initialRetrievalSourceCount, cons
     for (const QString &id : std::as_const(missing)) {
         flags.missingPermissions.append(QStringLiteral("\"%1\" (%2)").arg(AgentPolicy::permissionTitle(id), id));
     }
-    m_instructions = toolAwareInstructions(AgentInstructions::build(m_agent), flags);
+    m_instructions = toolAwareInstructions(AgentBehavior::compile(m_agent).text, flags);
 
     ToolPlan plan;
     plan.retrievalSourceCount = initialRetrievalSourceCount;

@@ -1,6 +1,9 @@
 #include "agent_repository.h"
 
 #include "agent_defaults.h"
+#include "agent_legacy.h"
+#include "agent_portable.h"
+#include "personality_extensions.h"
 #include "agent_policy.h"
 #include "agent_schemas.h"
 #include "agent_versions.h"
@@ -20,7 +23,8 @@ namespace
 const QString agentColumns = QStringLiteral(
     "id, name, description, identity_config, profession_config, doctrine, output_contract, "
     "system_instructions, generation_config, context_compiler_id, context_compiler_version, "
-    "context_compiler_config, policy_config, is_built_in, archived_at, created_at, updated_at"
+    "context_compiler_config, policy_config, is_built_in, archived_at, created_at, updated_at, "
+    "definition_format, role, personality, personality_extensions, instructions, legacy_review"
 );
 
 const QString nowSql = QStringLiteral("strftime('%Y-%m-%dT%H:%M:%fZ', 'now')");
@@ -41,14 +45,51 @@ QString toJson(const QVariantMap &value)
     return QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(value)).toJson(QJsonDocument::Compact));
 }
 
-QVariantMap parsed(
-    const QVariant &text,
-    std::optional<QVariantMap> (*schema)(const QVariant &, bool),
-    QVariantMap (*fallback)()
-)
+QVariantMap parsedOr(const QVariant &text, std::optional<QVariantMap> (*schema)(const QVariant &, bool), QVariantMap fallback)
 {
     const auto result = schema(parseJson(text), false);
-    return result ? *result : fallback();
+    return result ? *result : fallback;
+}
+
+// The old behavioural columns as AgentLegacy reads them.
+QVariantMap legacyOf(const QVariantMap &row)
+{
+    QVariantMap legacy{
+        {QStringLiteral("description"), nullable(row.value(QStringLiteral("description")))},
+        {QStringLiteral("doctrine"), nullable(row.value(QStringLiteral("doctrine")))},
+        {QStringLiteral("systemInstructions"), nullable(row.value(QStringLiteral("system_instructions")))},
+    };
+    // Partial: an old row may lack any key; what's missing is simply absent.
+    const auto identity = AgentSchemas::identity(parseJson(row.value(QStringLiteral("identity_config"))), true);
+    const auto profession = AgentSchemas::profession(parseJson(row.value(QStringLiteral("profession_config"))), true);
+    const auto output = AgentSchemas::outputContract(parseJson(row.value(QStringLiteral("output_contract"))), true);
+    legacy.insert(QStringLiteral("identity"), identity.value_or(QVariantMap{}));
+    legacy.insert(QStringLiteral("profession"), profession.value_or(QVariantMap{}));
+    legacy.insert(QStringLiteral("outputContract"), output.value_or(QVariantMap{}));
+    return legacy;
+}
+
+bool hasLegacyContent(const QVariantMap &legacy)
+{
+    for (auto entry = legacy.constBegin(); entry != legacy.constEnd(); ++entry) {
+        const QVariant value = entry.value();
+        if (value.typeId() == QMetaType::QVariantMap ? !value.toMap().isEmpty() : !isNullish(value) && !value.toString().trimmed().isEmpty()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+QVariantMap personalityOf(const QString &text, const QVariant &extensionsJson)
+{
+    const auto extensions = PersonalityExtensions::normalize(parseJson(extensionsJson));
+    return {
+        {QStringLiteral("text"), text},
+        // Stored extensions were validated on the way in; a row that no
+        // longer validates (a hand-edited database) keeps none rather than
+        // failing to load the Agent.
+        {QStringLiteral("extensions"), extensions.value_or(QVariantMap{})},
+    };
 }
 
 QVariantMap mapAgent(const QVariantMap &row)
@@ -59,24 +100,35 @@ QVariantMap mapAgent(const QVariantMap &row)
         config = AgentDefaults::contextConfig();
     }
 
-    return {
+    const bool builtIn = row.value(QStringLiteral("is_built_in")).toInt() == 1;
+    const int format = row.value(QStringLiteral("definition_format")).toInt();
+    QString role = row.value(QStringLiteral("role")).toString();
+    QString personalityText = row.value(QStringLiteral("personality")).toString();
+    QString instructions = row.value(QStringLiteral("instructions")).toString();
+    QVariant review = parseJson(row.value(QStringLiteral("legacy_review")));
+    const QVariantMap legacy = legacyOf(row);
+
+    if (format < 2) {
+        // Not upgraded yet (upgradeLegacyDefinitions runs at start): read it
+        // the way the upgrade will write it.
+        const AgentLegacy::Consolidated consolidated = AgentLegacy::consolidate(legacy, builtIn);
+        role = consolidated.role;
+        personalityText = consolidated.personality;
+        instructions = consolidated.instructions;
+        review = QVariantMap{
+            {QStringLiteral("inheritedDefaults"), consolidated.inheritedDefaults},
+            {QStringLiteral("carried"), consolidated.carried},
+        };
+    }
+
+    QVariantMap agent{
         {QStringLiteral("id"), row.value(QStringLiteral("id"))},
         {QStringLiteral("name"), row.value(QStringLiteral("name"))},
-        {QStringLiteral("description"), nullable(row.value(QStringLiteral("description")))},
-        {QStringLiteral("identity"),
-         parsed(row.value(QStringLiteral("identity_config")), &AgentSchemas::identity, &AgentDefaults::identity)},
-        {QStringLiteral("profession"),
-         parsed(row.value(QStringLiteral("profession_config")), &AgentSchemas::profession, &AgentDefaults::profession)},
-        {QStringLiteral("doctrine"), nullable(row.value(QStringLiteral("doctrine")))},
-        {QStringLiteral("outputContract"),
-         parsed(
-             row.value(QStringLiteral("output_contract")),
-             &AgentSchemas::outputContract,
-             &AgentDefaults::outputContract
-         )},
-        {QStringLiteral("systemInstructions"), nullable(row.value(QStringLiteral("system_instructions")))},
+        {QStringLiteral("role"), role},
+        {QStringLiteral("personality"), personalityOf(personalityText, row.value(QStringLiteral("personality_extensions")))},
+        {QStringLiteral("instructions"), instructions},
         {QStringLiteral("generation"),
-         parsed(row.value(QStringLiteral("generation_config")), &AgentSchemas::generation, &AgentDefaults::generation)},
+         parsedOr(row.value(QStringLiteral("generation_config")), &AgentSchemas::generation, AgentDefaults::generation())},
         {QStringLiteral("context"),
          QVariantMap{
              {QStringLiteral("compiler"),
@@ -87,11 +139,23 @@ QVariantMap mapAgent(const QVariantMap &row)
              {QStringLiteral("config"), config},
          }},
         {QStringLiteral("policy"), AgentPolicy::fromStored(row.value(QStringLiteral("policy_config")))},
-        {QStringLiteral("isBuiltIn"), row.value(QStringLiteral("is_built_in")).toInt() == 1},
+        {QStringLiteral("isBuiltIn"), builtIn},
         {QStringLiteral("archivedAt"), nullable(row.value(QStringLiteral("archived_at")))},
         {QStringLiteral("createdAt"), row.value(QStringLiteral("created_at"))},
         {QStringLiteral("updatedAt"), row.value(QStringLiteral("updated_at"))},
     };
+
+    // An Agent consolidated from the old format carries its original fields
+    // and what the consolidation did with them, for the editor to show.
+    if (review.isValid() && hasLegacyContent(legacy)) {
+        agent.insert(QStringLiteral("legacy"), QVariantMap{
+            {QStringLiteral("fields"), legacy},
+            {QStringLiteral("inheritedDefaults"), review.toMap().value(QStringLiteral("inheritedDefaults"))},
+            {QStringLiteral("carried"), review.toMap().value(QStringLiteral("carried"))},
+        });
+    }
+
+    return agent;
 }
 
 QVariantList loadAgents(CoreDatabase &database, const QString &where, const QString &orderBy)
@@ -235,10 +299,11 @@ QVariantMap normalizedInput(const QVariantMap &input)
         }
     }
 
-    const auto normalized = AgentSchemas::agentInput(input);
+    QString reason;
+    const auto normalized = AgentSchemas::agentInput(input, &reason);
 
     if (!normalized) {
-        throw CoreError(QStringLiteral("Invalid Agent data."));
+        throw CoreError(reason.isEmpty() ? QStringLiteral("Invalid Agent data.") : reason, {{QStringLiteral("code"), QStringLiteral("INVALID_AGENT")}});
     }
 
     return *normalized;
@@ -269,8 +334,13 @@ qlonglong unfinishedTaskCount(CoreDatabase &database, const QString &agentId)
         .toLongLong();
 }
 
-// The insert half of createAgent, shared with duplicateAgent (which skips the
-// controller's validation, like the Node route did).
+QString extensionsJson(const QVariantMap &personality)
+{
+    return toJson(personality.value(QStringLiteral("extensions")).toMap());
+}
+
+// The insert half of createAgent, shared with duplicateAgent. A new Agent
+// starts neutral: no role, personality or instructions unless given.
 QVariantMap insertAgent(CoreDatabase &database, const QVariantMap &input)
 {
     const QString agentId = newId();
@@ -278,30 +348,26 @@ QVariantMap insertAgent(CoreDatabase &database, const QVariantMap &input)
         ? input.value(QStringLiteral("context")).toMap()
         : AgentDefaults::context();
     const QVariantMap compiler = context.value(QStringLiteral("compiler")).toMap();
+    const QVariantMap personality = input.value(QStringLiteral("personality")).toMap();
 
     database
         .prepare(QStringLiteral(
-            "INSERT INTO agents (id, name, description, identity_config, profession_config, doctrine, "
-            "output_contract, system_instructions, generation_config, context_compiler_id, "
-            "context_compiler_version, context_compiler_config, policy_config, is_built_in) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)"
+            "INSERT INTO agents (id, name, generation_config, context_compiler_id, "
+            "context_compiler_version, context_compiler_config, policy_config, is_built_in, "
+            "definition_format, role, personality, personality_extensions, instructions) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, 0, 2, ?, ?, ?, ?)"
         ))
         .bind(1, agentId)
         .bind(2, textOr(input.value(QStringLiteral("name")), QStringLiteral("New Agent")))
-        .bind(3, textOr(input.value(QStringLiteral("description")), QVariant()))
-        .bind(4, toJson(merged(AgentDefaults::identity(), input.value(QStringLiteral("identity")))))
-        .bind(5, toJson(merged(AgentDefaults::profession(), input.value(QStringLiteral("profession")))))
-        .bind(6, textOr(input.value(QStringLiteral("doctrine")), QVariant()))
-        .bind(7, toJson(merged(AgentDefaults::outputContract(), input.value(QStringLiteral("outputContract")))))
-        .bind(
-            8,
-            textOr(input.value(QStringLiteral("systemInstructions")), AgentDefaults::systemInstructions())
-        )
-        .bind(9, toJson(merged(AgentDefaults::generation(), input.value(QStringLiteral("generation")))))
-        .bind(10, compiler.value(QStringLiteral("id")))
-        .bind(11, compiler.value(QStringLiteral("version")))
-        .bind(12, toJson(context.value(QStringLiteral("config")).toMap()))
-        .bind(13, policyJson(AgentPolicy::defaults(), input))
+        .bind(3, toJson(merged(AgentDefaults::generation(), input.value(QStringLiteral("generation")))))
+        .bind(4, compiler.value(QStringLiteral("id")))
+        .bind(5, compiler.value(QStringLiteral("version")))
+        .bind(6, toJson(context.value(QStringLiteral("config")).toMap()))
+        .bind(7, policyJson(AgentPolicy::defaults(), input))
+        .bind(8, input.value(QStringLiteral("role")).toString())
+        .bind(9, personality.value(QStringLiteral("text")).toString())
+        .bind(10, extensionsJson(personality))
+        .bind(11, input.value(QStringLiteral("instructions")).toString())
         .run();
 
     AgentVersions::pin(database, agentId);
@@ -374,7 +440,12 @@ QVariantMap updateAgent(
 )
 {
     requireAgentId(agentId);
-    const QVariantMap normalized = normalizedInput(input);
+    // Not part of the definition: the updatedAt the editor's draft started
+    // from. A different one means another surface saved since, and this
+    // save would silently overwrite it.
+    QVariantMap body = input;
+    const QVariant expected = body.take(QStringLiteral("expectedUpdatedAt"));
+    const QVariantMap normalized = normalizedInput(body);
 
     if (normalized.isEmpty()) {
         throw CoreError(QStringLiteral("Invalid Agent data."));
@@ -382,50 +453,48 @@ QVariantMap updateAgent(
 
     validateContext(normalized);
     const QVariantMap current = requireAgent(database, agentId);
-    validateGeneration(normalized, current.value(QStringLiteral("generation")).toMap(), cachePath(database, modelCachePath));
 
-    // Missing keys keep the current value; a present null or blank clears it.
-    auto keepOr = [&](const QString &key) {
-        return normalized.contains(key) ? textOr(normalized.value(key), QVariant()) : nullable(current.value(key));
-    };
+    if (expected.isValid() && !isNullish(expected) && expected.toString() != current.value(QStringLiteral("updatedAt")).toString()) {
+        throw CoreError(
+            QStringLiteral("%1 was changed somewhere else since you started editing. Reload it to see that change, then edit again.")
+                .arg(current.value(QStringLiteral("name")).toString()),
+            {{QStringLiteral("code"), QStringLiteral("STALE_AGENT")}, {QStringLiteral("updatedAt"), current.value(QStringLiteral("updatedAt"))}}
+        );
+    }
+
+    validateGeneration(normalized, current.value(QStringLiteral("generation")).toMap(), cachePath(database, modelCachePath));
 
     const QVariantMap context = normalized.contains(QStringLiteral("context"))
         ? normalized.value(QStringLiteral("context")).toMap()
         : current.value(QStringLiteral("context")).toMap();
     const QVariantMap compiler = context.value(QStringLiteral("compiler")).toMap();
+    const QVariantMap personality = normalized.contains(QStringLiteral("personality"))
+        ? normalized.value(QStringLiteral("personality")).toMap()
+        : current.value(QStringLiteral("personality")).toMap();
+    auto keep = [&](const QString &key) {
+        return normalized.contains(key) ? normalized.value(key) : current.value(key);
+    };
 
     database
         .prepare(QStringLiteral(
-            "UPDATE agents SET name = ?, description = ?, identity_config = ?, profession_config = ?, "
-            "doctrine = ?, output_contract = ?, system_instructions = ?, generation_config = ?, "
-            "context_compiler_id = ?, context_compiler_version = ?, context_compiler_config = ?, "
-            "policy_config = ?, updated_at = %1 WHERE id = ?"
+            "UPDATE agents SET name = ?, role = ?, personality = ?, personality_extensions = ?, instructions = ?, "
+            "generation_config = ?, context_compiler_id = ?, context_compiler_version = ?, context_compiler_config = ?, "
+            "policy_config = ?, definition_format = 2, updated_at = %1 WHERE id = ?"
         ).arg(nowSql))
-        .bind(1, normalized.value(QStringLiteral("name"), current.value(QStringLiteral("name"))))
-        .bind(2, keepOr(QStringLiteral("description")))
-        .bind(3, toJson(merged(current.value(QStringLiteral("identity")).toMap(), normalized.value(QStringLiteral("identity")))))
-        .bind(
-            4,
-            toJson(merged(current.value(QStringLiteral("profession")).toMap(), normalized.value(QStringLiteral("profession"))))
-        )
-        .bind(5, keepOr(QStringLiteral("doctrine")))
+        .bind(1, keep(QStringLiteral("name")))
+        .bind(2, keep(QStringLiteral("role")).toString())
+        .bind(3, personality.value(QStringLiteral("text")).toString())
+        .bind(4, extensionsJson(personality))
+        .bind(5, keep(QStringLiteral("instructions")).toString())
         .bind(
             6,
-            toJson(merged(
-                current.value(QStringLiteral("outputContract")).toMap(),
-                normalized.value(QStringLiteral("outputContract"))
-            ))
-        )
-        .bind(7, keepOr(QStringLiteral("systemInstructions")))
-        .bind(
-            8,
             toJson(merged(current.value(QStringLiteral("generation")).toMap(), normalized.value(QStringLiteral("generation"))))
         )
-        .bind(9, compiler.value(QStringLiteral("id")))
-        .bind(10, compiler.value(QStringLiteral("version")))
-        .bind(11, toJson(context.value(QStringLiteral("config")).toMap()))
-        .bind(12, policyJson(current.value(QStringLiteral("policy")).toMap(), normalized))
-        .bind(13, agentId)
+        .bind(7, compiler.value(QStringLiteral("id")))
+        .bind(8, compiler.value(QStringLiteral("version")))
+        .bind(9, toJson(context.value(QStringLiteral("config")).toMap()))
+        .bind(10, policyJson(current.value(QStringLiteral("policy")).toMap(), normalized))
+        .bind(11, agentId)
         .run();
 
     AgentVersions::pin(database, agentId);
@@ -448,8 +517,9 @@ QVariantMap duplicateAgent(CoreDatabase &database, const QString &agentId, const
     }
 
     const QVariantMap source = requireAgent(database, agentId);
-    QVariantMap copy;
-
+    // A copy is a new individual: a new id, no conversations, no history.
+    // Only the definition travels.
+    QVariantMap copy = AgentPortable::definition(source);
     copy.insert(
         QStringLiteral("name"),
         normalized->value(
@@ -457,22 +527,38 @@ QVariantMap duplicateAgent(CoreDatabase &database, const QString &agentId, const
             QStringLiteral("%1 Copy").arg(source.value(QStringLiteral("name")).toString())
         )
     );
-
-    for (const QString &key : {
-             QStringLiteral("description"),
-             QStringLiteral("identity"),
-             QStringLiteral("profession"),
-             QStringLiteral("doctrine"),
-             QStringLiteral("outputContract"),
-             QStringLiteral("systemInstructions"),
-             QStringLiteral("generation"),
-             QStringLiteral("context"),
-             QStringLiteral("policy"),
-         }) {
-        copy.insert(key, source.value(key));
+    if (input.contains(QStringLiteral("generation"))) {
+        const QVariantMap checked = normalizedInput({{QStringLiteral("generation"), input.value(QStringLiteral("generation"))}});
+        validateGeneration(checked, source.value(QStringLiteral("generation")).toMap(), cachePath(database, {}));
+        copy.insert(QStringLiteral("generation"), merged(source.value(QStringLiteral("generation")).toMap(), checked.value(QStringLiteral("generation"))));
     }
 
     return insertAgent(database, copy);
+}
+
+int upgradeLegacyDefinitions(CoreDatabase &database)
+{
+    const QList<QVariantMap> rows =
+        database.prepare(QStringLiteral("SELECT %1 FROM agents WHERE definition_format < 2").arg(agentColumns)).all();
+    for (const QVariantMap &row : rows) {
+        const bool builtIn = row.value(QStringLiteral("is_built_in")).toInt() == 1;
+        const AgentLegacy::Consolidated consolidated = AgentLegacy::consolidate(legacyOf(row), builtIn);
+        database
+            .prepare(QStringLiteral(
+                "UPDATE agents SET role = ?, personality = ?, instructions = ?, legacy_review = ?, definition_format = 2 "
+                "WHERE id = ? AND definition_format < 2"
+            ))
+            .bind(1, consolidated.role)
+            .bind(2, consolidated.personality)
+            .bind(3, consolidated.instructions)
+            .bind(4, toJson(QVariantMap{
+                         {QStringLiteral("inheritedDefaults"), consolidated.inheritedDefaults},
+                         {QStringLiteral("carried"), consolidated.carried},
+                     }))
+            .bind(5, row.value(QStringLiteral("id")))
+            .run();
+    }
+    return static_cast<int>(rows.size());
 }
 
 QVariantMap archiveAgent(CoreDatabase &database, const QString &agentId)

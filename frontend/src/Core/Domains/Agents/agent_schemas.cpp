@@ -1,6 +1,9 @@
 #include "agent_schemas.h"
 
 #include "agent_policy.h"
+#include "personality_extensions.h"
+
+#include <QHash>
 
 #include <QStringList>
 #include <QVariantList>
@@ -307,16 +310,62 @@ std::optional<QVariantMap> context(const QVariant &value)
     };
 }
 
-std::optional<QVariantMap> agentInput(const QVariantMap &input)
+std::optional<QVariantMap> personality(const QVariant &value, QString *error)
 {
+    auto fail = [error](const QString &message) -> std::optional<QVariantMap> {
+        if (error) {
+            *error = message;
+        }
+        return std::nullopt;
+    };
+    if (isNull(value) || !value.isValid()) {
+        return QVariantMap{{QStringLiteral("text"), QString()}, {QStringLiteral("extensions"), QVariantMap{}}};
+    }
+    // A bare string is the text alone (YAML and the conversation write it so).
+    if (isString(value)) {
+        const auto text = trimmedString(value, 0, maximumPersonalityLength);
+        if (!text) {
+            return fail(QStringLiteral("The personality is longer than %1 characters.").arg(maximumPersonalityLength));
+        }
+        return QVariantMap{{QStringLiteral("text"), *text}, {QStringLiteral("extensions"), QVariantMap{}}};
+    }
+    if (!isMap(value)) {
+        return fail(QStringLiteral("personality must be text or {text, extensions}."));
+    }
+    const QVariantMap input = value.toMap();
+    for (auto key = input.constBegin(); key != input.constEnd(); ++key) {
+        if (key.key() != QLatin1String("text") && key.key() != QLatin1String("extensions")) {
+            return fail(QStringLiteral("personality has an unknown key \"%1\" (known: text, extensions).").arg(key.key()));
+        }
+    }
+    QString text;
+    if (input.contains(QStringLiteral("text")) && !isNull(input.value(QStringLiteral("text")))) {
+        const auto checked = trimmedString(input.value(QStringLiteral("text")), 0, maximumPersonalityLength);
+        if (!checked) {
+            return fail(QStringLiteral("The personality must be text of at most %1 characters.").arg(maximumPersonalityLength));
+        }
+        text = checked->toString();
+    }
+    QString reason;
+    const auto extensions = PersonalityExtensions::normalize(input.value(QStringLiteral("extensions")), &reason);
+    if (!extensions) {
+        return fail(reason);
+    }
+    return QVariantMap{{QStringLiteral("text"), text}, {QStringLiteral("extensions"), *extensions}};
+}
+
+std::optional<QVariantMap> agentInput(const QVariantMap &input, QString *error)
+{
+    auto fail = [error](const QString &message) -> std::optional<QVariantMap> {
+        if (error) {
+            *error = message;
+        }
+        return std::nullopt;
+    };
     const QList<QPair<QString, Normalizer>> fields{
         {QStringLiteral("name"), requiredString(1, 120)},
-        {QStringLiteral("description"), nullableTrimmedString(5000)},
-        {QStringLiteral("identity"), partialObject(&AgentSchemas::identity)},
-        {QStringLiteral("profession"), partialObject(&AgentSchemas::profession)},
-        {QStringLiteral("doctrine"), nullableTrimmedString(20000)},
-        {QStringLiteral("outputContract"), partialObject(&AgentSchemas::outputContract)},
-        {QStringLiteral("systemInstructions"), nullableTrimmedString(50000)},
+        {QStringLiteral("role"), nullableTrimmedString(maximumRoleLength)},
+        {QStringLiteral("instructions"), nullableTrimmedString(maximumInstructionsLength)},
         {QStringLiteral("generation"), partialObject(&AgentSchemas::generation)},
         {QStringLiteral("context"),
          [](const QVariant &value) -> std::optional<QVariant> {
@@ -328,6 +377,14 @@ std::optional<QVariantMap> agentInput(const QVariantMap &input)
              const auto result = AgentPolicy::normalize(value, true);
              return result ? std::optional<QVariant>(QVariant(*result)) : std::nullopt;
          }},
+    };
+    static const QHash<QString, QString> fieldNames{
+        {QStringLiteral("name"), QStringLiteral("The name must be 1 to 120 characters.")},
+        {QStringLiteral("role"), QStringLiteral("The role must be at most %1 characters.").arg(maximumRoleLength)},
+        {QStringLiteral("instructions"), QStringLiteral("The instructions must be at most %1 characters.").arg(maximumInstructionsLength)},
+        {QStringLiteral("generation"), QStringLiteral("The model settings aren't valid.")},
+        {QStringLiteral("context"), QStringLiteral("The context settings aren't valid.")},
+        {QStringLiteral("policy"), QStringLiteral("The permissions and limits aren't valid.")},
     };
 
     QVariantMap output;
@@ -342,10 +399,27 @@ std::optional<QVariantMap> agentInput(const QVariantMap &input)
         const auto normalized = normalize(*found);
 
         if (!normalized) {
-            return std::nullopt;
+            return fail(fieldNames.value(key));
         }
 
         output.insert(key, *normalized);
+    }
+
+    if (input.contains(QStringLiteral("personality"))) {
+        QString reason;
+        const auto normalized = personality(input.value(QStringLiteral("personality")), &reason);
+        if (!normalized) {
+            return fail(reason);
+        }
+        output.insert(QStringLiteral("personality"), *normalized);
+    }
+
+    // Blank text is stored as "", never null: a definition has one way to
+    // say "nothing here".
+    for (const QString &key : {QStringLiteral("role"), QStringLiteral("instructions")}) {
+        if (output.contains(key) && isNull(output.value(key))) {
+            output.insert(key, QString());
+        }
     }
 
     return output;

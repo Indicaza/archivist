@@ -354,6 +354,7 @@ private:
     QVariantList m_talkMessages;
     // memberId -> {conversationId, messages}: this session's view of each
     // private conversation of the open draft.
+    // By member identity (StudioCommands::identityOf), never by handle.
     QHash<QString, QVariantMap> m_conversationCache;
 
     QVariantList m_runs;

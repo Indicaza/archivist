@@ -371,8 +371,9 @@ void StudioStore::onLabFinished(const QString &runId, const QString &status, con
         details.insert(QStringLiteral("usage"), result.value(QStringLiteral("usage")));
         details.insert(QStringLiteral("latencyMs"), result.value(QStringLiteral("latencyMs")));
         details.insert(QStringLiteral("errorCode"), code);
-        if (live.value(QStringLiteral("draftId")).toString() == m_draftId && m_conversationCache.contains(member)) {
-            Map cached = m_conversationCache.value(member);
+        const QString uid = live.value(QStringLiteral("memberUid")).toString();
+        if (live.value(QStringLiteral("draftId")).toString() == m_draftId && m_conversationCache.contains(uid)) {
+            Map cached = m_conversationCache.value(uid);
             List messages = cached.value(QStringLiteral("messages")).toList();
             for (QVariant &item : messages) {
                 Map entry = item.toMap();
@@ -384,8 +385,8 @@ void StudioStore::onLabFinished(const QString &runId, const QString &status, con
                 }
             }
             cached.insert(QStringLiteral("messages"), messages);
-            m_conversationCache.insert(member, cached);
-            if (m_talkTarget == member) {
+            m_conversationCache.insert(uid, cached);
+            if (StudioCommands::identityOf(m_document, m_talkTarget) == uid) {
                 m_talkMessages = messages;
                 emit talkMessagesChanged();
             }
@@ -436,7 +437,12 @@ void StudioStore::loadConversation()
     if (m_talkTarget.isEmpty()) {
         return;
     }
-    if (!m_conversationCache.contains(m_talkTarget)) {
+    // Conversations belong to the agent's identity, not its handle.
+    const QString uid = StudioCommands::identityOf(m_document, m_talkTarget);
+    if (uid.isEmpty()) {
+        return;
+    }
+    if (!m_conversationCache.contains(uid)) {
         Map cached;
         CoreRuntime *core = CoreRuntime::active();
         const QString draftId = m_draftId;
@@ -445,7 +451,7 @@ void StudioStore::loadConversation()
             // Read now, on the UI thread's own connection: CoreRuntime::read
             // delivers its result later, after this function has returned.
             try {
-                const List found = StudioRepository::conversations(core->reader(), draftId, member);
+                const List found = StudioRepository::conversations(core->reader(), draftId, uid);
                 if (!found.isEmpty()) {
                     const QString id = found.first().toMap().value(QStringLiteral("id")).toString();
                     cached = Map{{QStringLiteral("conversationId"), id}, {QStringLiteral("messages"), StudioRepository::messages(core->reader(), id)}};
@@ -457,14 +463,14 @@ void StudioStore::loadConversation()
         if (cached.isEmpty()) {
             const QString id = CoreValues::newId();
             cached = Map{{QStringLiteral("conversationId"), id}, {QStringLiteral("messages"), List{}}};
-            write([draftId, member, id](CoreDatabase &database) {
-                StudioRepository::newConversation(database, draftId, member, id);
+            write([draftId, member, uid, id](CoreDatabase &database) {
+                StudioRepository::newConversation(database, draftId, member, uid, id);
                 return QVariant();
             });
         }
-        m_conversationCache.insert(m_talkTarget, cached);
+        m_conversationCache.insert(uid, cached);
     }
-    const Map cached = m_conversationCache.value(m_talkTarget);
+    const Map cached = m_conversationCache.value(uid);
     m_conversationId = cached.value(QStringLiteral("conversationId")).toString();
     m_talkMessages = cached.value(QStringLiteral("messages")).toList();
 }
@@ -489,11 +495,15 @@ void StudioStore::newAgentConversation()
     const QString id = CoreValues::newId();
     const QString draftId = m_draftId;
     const QString member = m_talkTarget;
-    write([draftId, member, id](CoreDatabase &database) {
-        StudioRepository::newConversation(database, draftId, member, id);
+    const QString uid = StudioCommands::identityOf(m_document, member);
+    if (uid.isEmpty()) {
+        return;
+    }
+    write([draftId, member, uid, id](CoreDatabase &database) {
+        StudioRepository::newConversation(database, draftId, member, uid, id);
         return QVariant();
     });
-    m_conversationCache.insert(member, Map{{QStringLiteral("conversationId"), id}, {QStringLiteral("messages"), List{}}});
+    m_conversationCache.insert(uid, Map{{QStringLiteral("conversationId"), id}, {QStringLiteral("messages"), List{}}});
     m_conversationId = id;
     m_talkMessages.clear();
     emit talkMessagesChanged();
@@ -547,10 +557,12 @@ QVariantMap StudioStore::sendToAgent(const QString &text)
     };
     m_talkMessages.append(message(userId, QStringLiteral("user"), said, QStringLiteral("completed")));
     m_talkMessages.append(message(agentId, QStringLiteral("agent"), QString(), QStringLiteral("pending"), runId, details));
-    Map cached = m_conversationCache.value(member);
+    const QString uid = StudioCommands::identityOf(m_document, member);
+    Map cached = m_conversationCache.value(uid);
     cached.insert(QStringLiteral("messages"), m_talkMessages);
-    m_conversationCache.insert(member, cached);
+    m_conversationCache.insert(uid, cached);
     Map live = m_liveRuns.value(runId);
+    live.insert(QStringLiteral("memberUid"), uid);
     live.insert(QStringLiteral("messageId"), agentId);
     live.insert(QStringLiteral("details"), details);
     m_liveRuns.insert(runId, live);

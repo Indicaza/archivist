@@ -36,7 +36,13 @@ qt_add_library(archivist-core STATIC
     src/Core/Database/sqlite_statement.h
     src/Core/Domains/AppState/app_state_repository.cpp
     src/Core/Domains/AppState/app_state_repository.h
+    src/Core/Domains/Agents/agent_behavior.cpp
+    src/Core/Domains/Agents/agent_behavior.h
+    src/Core/Domains/Agents/agent_commands.cpp
+    src/Core/Domains/Agents/agent_commands.h
     src/Core/Domains/Agents/agent_defaults.h
+    src/Core/Domains/Agents/agent_legacy.cpp
+    src/Core/Domains/Agents/agent_legacy.h
     src/Core/Domains/Agents/agent_policy.cpp
     src/Core/Domains/Agents/agent_policy.h
     src/Core/Domains/Agents/agent_portable.cpp
@@ -49,8 +55,12 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Agents/agent_versions.cpp
     src/Core/Domains/Agents/agent_versions.h
     src/Core/Domains/Agents/context_compiler_catalog.h
+    src/Core/Domains/Agents/hexaco_extension.cpp
+    src/Core/Domains/Agents/hexaco_extension.h
     src/Core/Domains/Agents/personality_assets.cpp
     src/Core/Domains/Agents/personality_assets.h
+    src/Core/Domains/Agents/personality_extensions.cpp
+    src/Core/Domains/Agents/personality_extensions.h
     src/Core/Domains/Orchestration/agent_tasks.cpp
     src/Core/Domains/Orchestration/agent_tasks.h
     src/Core/Domains/Orchestration/harness_connections.cpp
@@ -159,8 +169,6 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/AI/ai_run_repository.h
     src/Core/Domains/AI/context_compilers.cpp
     src/Core/Domains/AI/context_compilers.h
-    src/Core/Domains/AI/agent_instructions.cpp
-    src/Core/Domains/AI/agent_instructions.h
     src/Core/Domains/AI/chat_evidence.cpp
     src/Core/Domains/AI/chat_evidence.h
     src/Core/Domains/AI/edit_proposals.cpp

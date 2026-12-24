@@ -351,24 +351,38 @@ int failInterruptedRuns(CoreDatabase &database)
     return count;
 }
 
-QVariantMap newConversation(CoreDatabase &database, const QString &draftId, const QString &memberId, const QString &givenId)
+QVariantMap newConversation(CoreDatabase &database, const QString &draftId, const QString &memberId, const QString &memberUid, const QString &givenId)
 {
     requireDraftRow(database, draftId);
+    if (memberUid.isEmpty()) {
+        throw CoreError(QStringLiteral("A conversation needs the agent's identity."), {{QStringLiteral("code"), QStringLiteral("INVALID_COMMAND")}});
+    }
     const QString id = givenId.isEmpty() ? newId() : givenId;
-    database.prepare(QStringLiteral("INSERT INTO studio_conversations (id, draft_id, member_id) VALUES (?, ?, ?)")).bind(1, id).bind(2, draftId).bind(3, memberId).run();
+    database.prepare(QStringLiteral("INSERT INTO studio_conversations (id, draft_id, member_id, member_uid) VALUES (?, ?, ?, ?)"))
+        .bind(1, id)
+        .bind(2, draftId)
+        .bind(3, memberId)
+        .bind(4, memberUid)
+        .run();
     return *conversation(database, id);
 }
 
-QVariantMap conversationFor(CoreDatabase &database, const QString &draftId, const QString &memberId)
+QVariantMap conversationFor(CoreDatabase &database, const QString &draftId, const QString &memberId, const QString &memberUid)
 {
-    const auto row = database.prepare(QStringLiteral("SELECT * FROM studio_conversations WHERE draft_id = ? AND member_id = ? ORDER BY updated_at DESC, rowid DESC LIMIT 1")).bind(1, draftId).bind(2, memberId).one();
-    return row ? conversationFromRow(*row) : newConversation(database, draftId, memberId);
+    const auto row = database.prepare(QStringLiteral("SELECT * FROM studio_conversations WHERE draft_id = ? AND member_uid = ? ORDER BY updated_at DESC, rowid DESC LIMIT 1"))
+                         .bind(1, draftId)
+                         .bind(2, memberUid)
+                         .one();
+    return row ? conversationFromRow(*row) : newConversation(database, draftId, memberId, memberUid);
 }
 
-QVariantList conversations(CoreDatabase &database, const QString &draftId, const QString &memberId)
+QVariantList conversations(CoreDatabase &database, const QString &draftId, const QString &memberUid)
 {
     QVariantList out;
-    for (const QVariantMap &row : database.prepare(QStringLiteral("SELECT * FROM studio_conversations WHERE draft_id = ? AND member_id = ? ORDER BY updated_at DESC, rowid DESC")).bind(1, draftId).bind(2, memberId).all()) {
+    if (memberUid.isEmpty()) {
+        return out;
+    }
+    for (const QVariantMap &row : database.prepare(QStringLiteral("SELECT * FROM studio_conversations WHERE draft_id = ? AND member_uid = ? ORDER BY updated_at DESC, rowid DESC")).bind(1, draftId).bind(2, memberUid).all()) {
         out.append(conversationFromRow(row));
     }
     return out;
@@ -421,6 +435,8 @@ void updateMessage(CoreDatabase &database, const QString &messageId, const QStri
 
 void renameConversationMember(CoreDatabase &database, const QString &draftId, const QString &from, const QString &to)
 {
+    // Only the label: conversations belong to the identity (member_uid),
+    // which a rename doesn't change.
     database.prepare(QStringLiteral("UPDATE studio_conversations SET member_id = ? WHERE draft_id = ? AND member_id = ?")).bind(1, to).bind(2, draftId).bind(3, from).run();
 }
 }
