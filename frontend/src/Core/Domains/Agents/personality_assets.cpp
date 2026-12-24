@@ -1,11 +1,14 @@
 #include "personality_assets.h"
 
+#include "agent_schemas.h"
 #include "personality_extensions.h"
 
 #include "Core/Support/json_values.h"
 
 #include <QJsonDocument>
 #include <QJsonObject>
+
+#include <algorithm>
 
 #include <QDir>
 #include <QFile>
@@ -14,6 +17,32 @@
 
 namespace
 {
+// A line that is a section heading, after any number of backslashes:
+// "# Personality", "\# Personality", "\\# Instructions"...
+const QRegularExpression &markerLine()
+{
+    static const QRegularExpression pattern(QStringLiteral("^(\\\\*)(# (?:Personality|Instructions))\\s*$"));
+    return pattern;
+}
+
+QString escapeMarkers(const QString &text)
+{
+    QStringList lines = text.split(QLatin1Char('\n'));
+    for (QString &line : lines) {
+        const QRegularExpressionMatch match = markerLine().match(line);
+        if (match.hasMatch()) {
+            line = QLatin1Char('\\') + line;
+        }
+    }
+    return lines.join(QLatin1Char('\n'));
+}
+
+QString unescapeMarker(const QString &line)
+{
+    const QRegularExpressionMatch match = markerLine().match(line);
+    return match.hasMatch() && !match.captured(1).isEmpty() ? line.mid(1) : line;
+}
+
 const QRegularExpression &idPattern()
 {
     static const QRegularExpression pattern(QStringLiteral("^[a-z0-9][a-z0-9-]{0,63}$"));
@@ -110,8 +139,10 @@ std::optional<QVariantMap> parse(const QString &input, QString *error)
         }
         extensions = *normalized;
     }
-    if (instructions.size() > 50000) {
-        fail(error, QStringLiteral("The personality is longer than 50,000 characters."));
+    // The same limits as a saved Agent (agent_schemas.h), for both texts.
+    if (instructions.size() > AgentSchemas::maximumPersonalityLength + AgentSchemas::maximumInstructionsLength + 64) {
+        fail(error, QStringLiteral("The personality and instructions are longer than %1 characters together.")
+                        .arg(AgentSchemas::maximumPersonalityLength + AgentSchemas::maximumInstructionsLength));
         return std::nullopt;
     }
 
@@ -126,15 +157,18 @@ std::optional<QVariantMap> parse(const QString &input, QString *error)
         QStringList personalityLines;
         QStringList instructionLines;
         for (const QString &line : instructions.split(QLatin1Char('\n'))) {
-            if (line.trimmed() == QLatin1String("# Personality")) {
+            // Exactly the heading at the start of a line: an indented one,
+            // or one written with a backslash, is text (write()).
+            const QString bare = QString(line).remove(QRegularExpression(QStringLiteral("\\s+$")));
+            if (bare == QLatin1String("# Personality")) {
                 current = &personalityText;
                 continue;
             }
-            if (line.trimmed() == QLatin1String("# Instructions")) {
+            if (bare == QLatin1String("# Instructions")) {
                 current = &instructionText;
                 continue;
             }
-            (current == &personalityText ? personalityLines : instructionLines).append(line);
+            (current == &personalityText ? personalityLines : instructionLines).append(unescapeMarker(line));
         }
         personalityText = personalityLines.join(QLatin1Char('\n')).trimmed();
         instructionText = instructionLines.join(QLatin1Char('\n')).trimmed();
@@ -151,6 +185,37 @@ std::optional<QVariantMap> parse(const QString &input, QString *error)
         {QStringLiteral("extensions"), extensions},
         {QStringLiteral("sha256"), JsonValues::sha256Hex(text.toUtf8())},
     };
+}
+
+QString write(const QVariantMap &personality)
+{
+    const auto oneLine = [](const QString &value) { return QString(value).replace(QLatin1Char('\n'), QLatin1Char(' ')).replace(QLatin1Char('\r'), QLatin1Char(' ')).trimmed(); };
+    QString out = QStringLiteral("---\nid: %1\nversion: %2\n")
+                      .arg(personality.value(QStringLiteral("id")).toString())
+                      .arg(std::max(1, personality.value(QStringLiteral("version")).toInt()));
+    for (const QString &key : {QStringLiteral("title"), QStringLiteral("role"), QStringLiteral("summary")}) {
+        const QString value = oneLine(personality.value(key).toString());
+        if (!value.isEmpty()) {
+            out.append(QStringLiteral("%1: %2\n").arg(key, value));
+        }
+    }
+    const QVariantMap extensions = personality.value(QStringLiteral("extensions")).toMap();
+    if (!extensions.isEmpty()) {
+        out.append(QStringLiteral("extensions: %1\n").arg(QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(extensions)).toJson(QJsonDocument::Compact))));
+    }
+    out.append(QStringLiteral("---\n"));
+    // Both sections always, so the file says which text is which.
+    out.append(QStringLiteral("# Personality\n"));
+    const QString text = personality.value(QStringLiteral("personality")).toString().trimmed();
+    if (!text.isEmpty()) {
+        out.append(escapeMarkers(text) + QLatin1Char('\n'));
+    }
+    out.append(QStringLiteral("# Instructions\n"));
+    const QString instructions = personality.value(QStringLiteral("instructions")).toString().trimmed();
+    if (!instructions.isEmpty()) {
+        out.append(escapeMarkers(instructions) + QLatin1Char('\n'));
+    }
+    return out;
 }
 
 std::optional<QVariantMap> load(const QString &directory, const QString &id, QString *error)

@@ -37,6 +37,14 @@ namespace PersonalityAssets
 // extensions, sha256}
 [[nodiscard]] std::optional<QVariantMap> parse(const QString &text, QString *error = nullptr);
 
+// The file for `personality` ({id, version, title, role, summary,
+// personality, instructions, extensions}), always with both sections.
+// parse(write(x)) gives back x's texts exactly (trimmed): a line of the
+// text that looks like a section heading, "# Instructions" say, is written
+// with a backslash before it ("\# Instructions", which Markdown shows as
+// the same heading text) and read back without it.
+[[nodiscard]] QString write(const QVariantMap &personality);
+
 // <directory>/<id>.md, parsed, with its id checked against the file name.
 [[nodiscard]] std::optional<QVariantMap> load(const QString &directory, const QString &id, QString *error = nullptr);
 

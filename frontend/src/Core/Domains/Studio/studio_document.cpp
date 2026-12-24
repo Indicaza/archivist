@@ -475,30 +475,11 @@ Map personalityFor(const QString &name, const QString &role, const QString &summ
 
 QString personalityFile(const QString &id, const Map &personality)
 {
-    QString out = QStringLiteral("---\nid: %1\nversion: %2\n").arg(id).arg(std::max(1, personality.value(QStringLiteral("version")).toInt()));
-    for (const QString &key : {QStringLiteral("title"), QStringLiteral("role"), QStringLiteral("summary")}) {
-        const QString value = oneLine(personality.value(key).toString());
-        if (!value.isEmpty()) {
-            out.append(QStringLiteral("%1: %2\n").arg(key, value));
-        }
-    }
-    const Map extensions = personality.value(QStringLiteral("extensions")).toMap();
-    if (!extensions.isEmpty()) {
-        out.append(QStringLiteral("extensions: %1\n").arg(QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(extensions)).toJson(QJsonDocument::Compact))));
-    }
-    out.append(QStringLiteral("---\n"));
-    // Both sections always, so the file says which text is which.
-    out.append(QStringLiteral("# Personality\n"));
-    const QString text = personality.value(QStringLiteral("text")).toString().trimmed();
-    if (!text.isEmpty()) {
-        out.append(text + QLatin1Char('\n'));
-    }
-    out.append(QStringLiteral("# Instructions\n"));
-    const QString instructions = personality.value(QStringLiteral("instructions")).toString().trimmed();
-    if (!instructions.isEmpty()) {
-        out.append(instructions + QLatin1Char('\n'));
-    }
-    return out;
+    // The one writer of personality files (PersonalityAssets::write).
+    Map file = personality;
+    file.insert(QStringLiteral("id"), id);
+    file.insert(QStringLiteral("personality"), personality.value(QStringLiteral("text")));
+    return PersonalityAssets::write(file);
 }
 
 // Which part of an agent a harness path such as "engine.model" belongs to.

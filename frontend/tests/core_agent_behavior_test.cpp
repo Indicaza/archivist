@@ -1,5 +1,8 @@
 #include "Core/Domains/Agents/agent_behavior.h"
 #include "Core/Domains/Agents/agent_commands.h"
+#include "Core/Domains/Agents/agent_schemas.h"
+#include "Core/Domains/Agents/personality_assets.h"
+#include "Core/Domains/Studio/studio_yaml.h"
 #include "Core/Domains/Agents/agent_legacy.h"
 #include "Core/Domains/Agents/agent_portable.h"
 #include "Core/Domains/Agents/agent_starters.h"
@@ -52,6 +55,51 @@ class CoreAgentBehaviorTest final : public QObject
     Q_OBJECT
 
 private slots:
+    // Audit finding 6: Markdown in a personality or instructions survives
+    // every way it is stored: a personality file (with headings that look
+    // like the file's own sections, code fences and rules) and the YAML.
+    void markdownRoundTripsThroughFilesAndYaml()
+    {
+        const QStringList texts{
+            QStringLiteral("# Who I am\nCurious.\n\n## Voice\nDry."),
+            QStringLiteral("Before.\n# Instructions\nStill the personality, not the instructions."),
+            QStringLiteral("# Personality\nA heading of my own."),
+            QStringLiteral("Literal \\# Instructions stays\n\\# Instructions\n\\\\# Personality"),
+            QStringLiteral("  # Instructions (indented)\nnext"),
+            QStringLiteral("```yaml\n---\nkey: value\n# Instructions\n```\nAfter the fence."),
+            QStringLiteral("---\nA rule above.\n***\n- [ ] task\n> quote\n| a | b |\n|---|---|"),
+            QStringLiteral("Tabs\tand trailing spaces   \nand unicode — é 你好"),
+        };
+        for (const QString &personality : texts) {
+            for (const QString &instructions : texts) {
+                const QVariantMap file{
+                    {QStringLiteral("id"), QStringLiteral("round-trip")}, {QStringLiteral("version"), 2},
+                    {QStringLiteral("role"), QStringLiteral("Tests")}, {QStringLiteral("personality"), personality}, {QStringLiteral("instructions"), instructions},
+                };
+                QString error;
+                const auto parsed = PersonalityAssets::parse(PersonalityAssets::write(file), &error);
+                QVERIFY2(parsed, qPrintable(error));
+                QCOMPARE(parsed->value(QStringLiteral("personality")).toString(), personality.trimmed());
+                QCOMPARE(parsed->value(QStringLiteral("instructions")).toString(), instructions.trimmed());
+
+                const Map value{{QStringLiteral("personality"), personality}, {QStringLiteral("instructions"), instructions}};
+                StudioYaml::Error yamlError;
+                const auto yaml = StudioYaml::parse(StudioYaml::write(value), &yamlError);
+                QVERIFY2(yaml && yaml->toMap() == value, qPrintable(StudioYaml::write(value)));
+            }
+        }
+        // The longest texts a saved Agent may have fit in a file.
+        const QVariantMap longest{
+            {QStringLiteral("id"), QStringLiteral("longest")}, {QStringLiteral("version"), 1},
+            {QStringLiteral("personality"), QString(AgentSchemas::maximumPersonalityLength, QLatin1Char('p'))},
+            {QStringLiteral("instructions"), QString(AgentSchemas::maximumInstructionsLength, QLatin1Char('i'))},
+        };
+        QString error;
+        const auto parsed = PersonalityAssets::parse(PersonalityAssets::write(longest), &error);
+        QVERIFY2(parsed, qPrintable(error));
+        QCOMPARE(parsed->value(QStringLiteral("instructions")).toString().size(), AgentSchemas::maximumInstructionsLength);
+    }
+
     // Audit finding 9: changing one context setting (the recall scope, the
     // compiler) keeps every other setting instead of rebuilding the block.
     void oneContextSettingChangesAlone()
