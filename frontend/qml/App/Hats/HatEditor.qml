@@ -96,7 +96,19 @@ Popup {
         // open() also cancels a close still animating, so reopening at once works.
         open()
         if (isNew) nameField.forceFocus()
-        if (section.length > 0) Qt.callLater(scrollToSection)
+        followSection = section.length > 0
+        if (followSection) {
+            followTimer.restart()
+            Qt.callLater(scrollToSection)
+        }
+    }
+    // While sections expand and the dialog grows, the page keeps changing height, so the
+    // asked-for section is followed until that settles or the person scrolls themselves.
+    property bool followSection: false
+    Timer {
+        id: followTimer
+        interval: 700
+        onTriggered: root.followSection = false
     }
     // Brings the section asked for into view once the page has laid out.
     function scrollToSection() {
@@ -308,6 +320,9 @@ Popup {
             contentHeight: page.implicitHeight + root.theme.px(40)
             clip: true
             boundsBehavior: Flickable.StopAtBounds
+            onContentHeightChanged: if (root.followSection) root.scrollToSection()
+            onHeightChanged: if (root.followSection) root.scrollToSection()
+            onMovementStarted: root.followSection = false
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
             Column {
