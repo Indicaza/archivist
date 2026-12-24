@@ -74,7 +74,7 @@ console.log("Graph floor OK");
 // Every way into the Studio starts a new chat: the top bar, a Studio left
 // open behind Home, and an app that was closed in it. And its notice bar,
 // whose Keep would make the Studio the project's layout, stays away.
-const dock = fs.readFileSync(path.join(root, "frontend/qml/App/Workbench/Dock/DockWorkspace.qml"), "utf8");
+const dock = fs.readFileSync(path.join(root, "frontend/qml/App/Workbench/Dock/DockWorkspace.qml"), "utf8").replace(/\r\n/g, "\n");
 const body = (name) => dock.slice(dock.indexOf(`function ${name}(`)).split("\n    }\n")[0];
 assert.match(body("onWorkspaceRestored"), /studioFound = root\.inStudio/);
 assert.match(body("refreshFoundStudio"), /startStudioChat\(\)/);
