@@ -96,6 +96,16 @@ struct StudioHooks
 void setStudioHooks(StudioHooks hooks);
 [[nodiscard]] StudioHooks studioHooks();
 
+// The same for an Agent draft open in the editor beside a conversation
+// (Orchestration's agents_edit installs it).
+struct AgentDraftHooks
+{
+    // The draft open beside chatId as text for the prompt; "" when none.
+    std::function<QString(const QString &chatId)> snapshot;
+};
+void setAgentDraftHooks(AgentDraftHooks hooks);
+[[nodiscard]] AgentDraftHooks agentDraftHooks();
+
 // Every tool is gated by one of the Agent permissions a person can see and
 // change (Agents/agent_policy.h), never by a level only the code knows:
 //

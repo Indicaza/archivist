@@ -54,7 +54,10 @@ struct Compiled
     const QString &chatId,
     const QString &currentMessageId,
     const QList<SourceMessage> &messages,
-    const QVariantMap &config
+    const QVariantMap &config,
+    // The Agent executing this request: recall beyond the chat reaches only
+    // its messages. Empty: recall stays in the current chat.
+    const QString &agentId = {}
 );
 
 // The distinctive terms auto-balanced v2 searches for: quoted phrases first,
@@ -64,5 +67,10 @@ struct Compiled
 
 // ChatMessageFtsTool.search: {tool, query, candidates, searchedAt, durationMs, warnings}.
 // Candidates: {id, source, content, estimatedTokens, score, reason, metadata}.
-[[nodiscard]] QVariantMap searchChatMessages(CoreDatabase &database, const QString &query, const QString &chatId, int limit);
+// `chatId` is the current chat. acrossAgentChats widens the search to every
+// chat of the Agent that answers in it, and never to another Agent's: recall
+// respects identity boundaries whatever a compiler's config says.
+// acrossAgentChats reaches messages owned by `agentId` (the executing
+// Agent) in other chats; with no agentId it stays in the current chat.
+[[nodiscard]] QVariantMap searchChatMessages(CoreDatabase &database, const QString &query, const QString &chatId, int limit, bool acrossAgentChats = false, const QString &agentId = {});
 }

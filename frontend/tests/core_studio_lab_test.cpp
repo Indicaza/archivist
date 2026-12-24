@@ -11,12 +11,15 @@
 #include "Core/Domains/Studio/studio_document.h"
 #include "Core/Domains/Studio/studio_lab.h"
 #include "Core/Domains/Studio/studio_repository.h"
+#include "Core/Support/core_values.h"
 #include "Core/core_error.h"
 
 #include <QDir>
 #include <QMutex>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include "Core/Domains/Agents/agent_defaults.h"
+
 #include <QtTest>
 
 #include <atomic>
@@ -230,19 +233,28 @@ private slots:
         QCOMPARE(kept.last().toMap().value(QStringLiteral("summary")).toString(), QStringLiteral("step 119"));
     }
 
+    // Finding 2: a private conversation belongs to the member's identity,
+    // not its handle. A rename keeps it; a new member that reuses an old
+    // handle doesn't inherit it.
     void conversationsBelongToOneAgent()
     {
         const QString id = StudioRepository::createDraft(m_database, department()).value(QStringLiteral("id")).toString();
-        const Map reviewer = StudioRepository::conversationFor(m_database, id, QStringLiteral("reviewer"));
-        const Map developer = StudioRepository::conversationFor(m_database, id, QStringLiteral("developer"));
+        const QString reviewerUid = CoreValues::newId();
+        const QString developerUid = CoreValues::newId();
+        const Map reviewer = StudioRepository::conversationFor(m_database, id, QStringLiteral("reviewer"), reviewerUid);
+        const Map developer = StudioRepository::conversationFor(m_database, id, QStringLiteral("developer"), developerUid);
         QVERIFY(reviewer.value(QStringLiteral("id")) != developer.value(QStringLiteral("id")));
         StudioRepository::appendMessage(m_database, reviewer.value(QStringLiteral("id")).toString(), QStringLiteral("user"), QStringLiteral("only the reviewer hears this"));
         QCOMPARE(StudioRepository::messages(m_database, reviewer.value(QStringLiteral("id")).toString()).size(), 1);
         QVERIFY(StudioRepository::messages(m_database, developer.value(QStringLiteral("id")).toString()).isEmpty());
         // The same conversation comes back; a rename keeps it.
-        QCOMPARE(StudioRepository::conversationFor(m_database, id, QStringLiteral("reviewer")).value(QStringLiteral("id")), reviewer.value(QStringLiteral("id")));
+        QCOMPARE(StudioRepository::conversationFor(m_database, id, QStringLiteral("reviewer"), reviewerUid).value(QStringLiteral("id")), reviewer.value(QStringLiteral("id")));
         StudioRepository::renameConversationMember(m_database, id, QStringLiteral("reviewer"), QStringLiteral("critic"));
-        QCOMPARE(StudioRepository::conversationFor(m_database, id, QStringLiteral("critic")).value(QStringLiteral("id")), reviewer.value(QStringLiteral("id")));
+        QCOMPARE(StudioRepository::conversationFor(m_database, id, QStringLiteral("critic"), reviewerUid).value(QStringLiteral("id")), reviewer.value(QStringLiteral("id")));
+        // Someone new named "reviewer" starts fresh.
+        const Map newcomer = StudioRepository::conversationFor(m_database, id, QStringLiteral("reviewer"), CoreValues::newId());
+        QVERIFY(newcomer.value(QStringLiteral("id")) != reviewer.value(QStringLiteral("id")));
+        QVERIFY(StudioRepository::messages(m_database, newcomer.value(QStringLiteral("id")).toString()).isEmpty());
     }
 
     void aRunKeepsTheDocumentItStartedWith()
@@ -303,6 +315,38 @@ private slots:
         }
         const auto generous = StudioLabPlan::authorized(document, allowed(authored * 10), &refusal);
         QCOMPARE(generous->value(QStringLiteral("harness")).toMap().value(QStringLiteral("limits")).toMap().value(QStringLiteral("budgetMicros")).toLongLong(), authored);
+    }
+
+    // Final audit, issue 4: budgets are clamped to the run's effective limit,
+    // the smaller of the draft's own and the authorization: $1 allowed for a
+    // draft limited to $0.50 runs every member and the objective within $0.50.
+    void budgetsFitTheEffectiveRunLimitNotJustTheAuthorization()
+    {
+        Map document = StudioLabPlan::withObjective(department(), StudioLabPlan::testObjective(QStringLiteral("ASK-anything")));
+        Map harness = document.value(QStringLiteral("harness")).toMap();
+        Map limits = harness.value(QStringLiteral("limits")).toMap();
+        limits.insert(QStringLiteral("budgetMicros"), 500000);
+        harness.insert(QStringLiteral("limits"), limits);
+        List members = harness.value(QStringLiteral("members")).toList();
+        Map first = members.first().toMap();
+        first.insert(QStringLiteral("budgetMicros"), 800000);
+        members[0] = first;
+        harness.insert(QStringLiteral("members"), members);
+        Map objective = harness.value(QStringLiteral("objective")).toMap();
+        objective.insert(QStringLiteral("budget"), Map{{QStringLiteral("limitMicros"), 900000}});
+        harness.insert(QStringLiteral("objective"), objective);
+        document.insert(QStringLiteral("harness"), harness);
+
+        Map refusal;
+        const auto prepared = StudioLabPlan::authorized(document, allowed(1000000), &refusal);
+        QVERIFY2(prepared.has_value(), qPrintable(refusal.value(QStringLiteral("message")).toString()));
+        const Map out = prepared->value(QStringLiteral("harness")).toMap();
+        QCOMPARE(out.value(QStringLiteral("limits")).toMap().value(QStringLiteral("budgetMicros")).toLongLong(), 500000);
+        for (const QVariant &member : out.value(QStringLiteral("members")).toList()) {
+            QVERIFY(member.toMap().value(QStringLiteral("budgetMicros")).toLongLong() <= 500000);
+        }
+        QCOMPARE(out.value(QStringLiteral("members")).toList().first().toMap().value(QStringLiteral("budgetMicros")).toLongLong(), 500000);
+        QCOMPARE(out.value(QStringLiteral("objective")).toMap().value(QStringLiteral("budget")).toMap().value(QStringLiteral("limitMicros")).toLongLong(), 500000);
     }
 
     void aDraftThatCannotRunIsRefusedWithTheReason()
@@ -367,6 +411,149 @@ private slots:
         QCOMPARE(rowCount(m_database, QStringLiteral("agents")), agentsBefore);
         QCOMPARE(rowCount(m_database, QStringLiteral("agent_tasks")), tasksBefore);
         QCOMPARE(rowCount(m_database, QStringLiteral("agent_harness_runs")), 0);
+    }
+
+    // Finding 10: the Try panel runs the unsaved draft, as a snapshot in the
+    // lab, never the saved Agent and never in the person's profile.
+    void aTrialRunsTheUnsavedDraftAsASnapshot()
+    {
+        const int agentsBefore = rowCount(m_database, QStringLiteral("agents"));
+        const QString word = QStringLiteral("t%1").arg(QRandomGenerator::global()->bounded(100000, 999999));
+        const QString agentId = CoreValues::newId();
+        Map definition{
+            {QStringLiteral("name"), QStringLiteral("Mira")},
+            {QStringLiteral("role"), QStringLiteral("Keeps the archive.")},
+            {QStringLiteral("personality"), Map{{QStringLiteral("text"), QStringLiteral("Unsaved edit. VOICE-%1").arg(word)}, {QStringLiteral("extensions"), Map{}}}},
+            {QStringLiteral("instructions"), QString()},
+            {QStringLiteral("policy"), Map{{QStringLiteral("permissions"), List{QStringLiteral("library.read"), QStringLiteral("tasks.delegate"), QStringLiteral("models.paid")}}}},
+        };
+        const Map document = StudioLabPlan::trialDocument(definition, agentId);
+        QCOMPARE(StudioLabPlan::boundAgents(document), QStringList{agentId});
+        // Delegation is never part of a trial.
+        QVERIFY(!StudioDocument::member(document, QStringLiteral("agent")).value(QStringLiteral("permissions")).toStringList().contains(QStringLiteral("tasks.delegate")));
+
+        StudioLab::Request request;
+        request.runId = QStringLiteral("trial-run");
+        request.kind = QStringLiteral("talk");
+        request.document = StudioLabPlan::withObjective(document, StudioLabPlan::talkObjective(QStringLiteral("Mira"), {}, QStringLiteral("ASK-%1").arg(word)));
+        request.authorization = allowed();
+        request.snapshots = Map{{agentId, definition}};
+        const QList<QVariant> ended = runToEnd(request);
+        QVERIFY2(ended.value(0).toString() == QStringLiteral("completed"), qPrintable(ended.value(2).toString() + QStringLiteral(": ") + ended.value(3).toString()));
+        {
+            QMutexLocker lock(&m_seen->mutex);
+            QVERIFY2(m_seen->systems.first().contains(QStringLiteral("VOICE-%1").arg(word)), qPrintable(m_seen->systems.first()));
+        }
+        QCOMPARE(rowCount(m_database, QStringLiteral("agents")), agentsBefore);
+        QVERIFY(!QDir(m_labRoot).exists(QStringLiteral("trial-run")));
+    }
+
+    // Audit finding 4: trying the built-in assistant runs its draft in the
+    // lab, whose fresh profile already holds a built-in Agent under the same
+    // reserved id. The draft takes its place there; the real one is untouched.
+    void aTrialOfTheBuiltInAssistantRunsItsDraft()
+    {
+        const QString word = QStringLiteral("b%1").arg(QRandomGenerator::global()->bounded(100000, 999999));
+        const QString builtIn = AgentDefaults::defaultAgentId;
+        const QString realBefore = m_database.prepare(QStringLiteral("SELECT personality || '|' || updated_at FROM agents WHERE id = ?")).bind(1, builtIn).scalar().toString();
+        Map definition{
+            {QStringLiteral("name"), QStringLiteral("Archivist")},
+            {QStringLiteral("role"), QStringLiteral("Helps in this workspace.")},
+            {QStringLiteral("personality"), Map{{QStringLiteral("text"), QStringLiteral("Edited, not saved. VOICE-%1").arg(word)}, {QStringLiteral("extensions"), Map{}}}},
+            {QStringLiteral("instructions"), QString()},
+            {QStringLiteral("policy"), Map{{QStringLiteral("permissions"), List{QStringLiteral("library.read"), QStringLiteral("models.paid")}}}},
+        };
+        StudioLab::Request request;
+        request.runId = QStringLiteral("builtin-trial");
+        request.kind = QStringLiteral("talk");
+        request.document = StudioLabPlan::withObjective(StudioLabPlan::trialDocument(definition, builtIn), StudioLabPlan::talkObjective(QStringLiteral("Archivist"), {}, QStringLiteral("ASK-%1").arg(word)));
+        request.authorization = allowed();
+        request.snapshots = Map{{builtIn, definition}};
+        const QList<QVariant> ended = runToEnd(request);
+        QVERIFY2(ended.value(0).toString() == QStringLiteral("completed"), qPrintable(ended.value(2).toString() + QStringLiteral(": ") + ended.value(3).toString()));
+        {
+            QMutexLocker lock(&m_seen->mutex);
+            QVERIFY2(m_seen->systems.last().contains(QStringLiteral("VOICE-%1").arg(word)), qPrintable(m_seen->systems.last()));
+        }
+        QCOMPARE(m_database.prepare(QStringLiteral("SELECT personality || '|' || updated_at FROM agents WHERE id = ?")).bind(1, builtIn).scalar().toString(), realBefore);
+    }
+
+    // Audit finding 8: a saved Agent's own per-task budget and the run's
+    // limit are one calculation. The first task asks for the smaller, so a
+    // trial of an Agent with a small budget of its own runs instead of
+    // being refused, and never asks for more than the Agent allows.
+    void aSavedAgentsOwnBudgetAndTheRunLimitAgree()
+    {
+        const QString agentId = CoreValues::newId();
+        Map definition{
+            {QStringLiteral("name"), QStringLiteral("Penny")},
+            {QStringLiteral("personality"), Map{{QStringLiteral("text"), QStringLiteral("VOICE-penny")}, {QStringLiteral("extensions"), Map{}}}},
+            {QStringLiteral("policy"), Map{{QStringLiteral("permissions"), List{QStringLiteral("models.paid")}}, {QStringLiteral("taskBudgetMicros"), 120000}}},
+        };
+        const Map document = StudioLabPlan::withObjective(StudioLabPlan::trialDocument(definition, agentId), StudioLabPlan::talkObjective(QStringLiteral("Penny"), {}, QStringLiteral("ASK-budget")));
+        StudioLabPlan::Authorization authorization = allowed();
+        authorization.maxSpendMicros = 900000;
+        QVariantMap refusal;
+        const auto prepared = StudioLabPlan::authorized(document, authorization, &refusal, Map{{agentId, definition}});
+        QVERIFY2(prepared, qPrintable(refusal.value(QStringLiteral("message")).toString()));
+        const qint64 asked = prepared->value(QStringLiteral("harness")).toMap().value(QStringLiteral("objective")).toMap().value(QStringLiteral("budget")).toMap().value(QStringLiteral("limitMicros")).toLongLong();
+        QVERIFY2(asked > 0 && asked <= 120000, qPrintable(QString::number(asked)));
+
+        StudioLab::Request request;
+        request.runId = QStringLiteral("budget-trial");
+        request.kind = QStringLiteral("talk");
+        request.document = document;
+        request.authorization = authorization;
+        request.snapshots = Map{{agentId, definition}};
+        const QList<QVariant> ended = runToEnd(request);
+        QVERIFY2(ended.value(0).toString() == QStringLiteral("completed"), qPrintable(ended.value(2).toString() + QStringLiteral(": ") + ended.value(3).toString()));
+    }
+
+    // Finding 4: a member bound to a saved Agent needs that Agent's
+    // snapshot; without one the run is refused instead of failing inside.
+    void aBoundMemberWithoutASnapshotIsRefused()
+    {
+        const QString agentId = CoreValues::newId();
+        const Map document = StudioLabPlan::trialDocument(Map{{QStringLiteral("name"), QStringLiteral("Mira")}}, agentId);
+        QVariantMap refusal;
+        QVERIFY(!StudioLabPlan::authorized(document, allowed(), &refusal));
+        QCOMPARE(refusal.value(QStringLiteral("code")).toString(), QStringLiteral("HARNESS_BINDING"));
+        QVERIFY(StudioLabPlan::authorized(document, allowed(), &refusal, Map{{agentId, Map{{QStringLiteral("name"), QStringLiteral("Mira")}}}}));
+    }
+
+    // Finding 5: each Library scope gets its own folder holding only its
+    // own fixtures.
+    void eachScopeGetsItsOwnFixtureLibrary()
+    {
+        m_seen->hold = true;
+        Map document = department();
+        document = must(document, command(QStringLiteral("library.add"), {{QStringLiteral("scope"), QStringLiteral("workspace")}, {QStringLiteral("description"), QStringLiteral("The project")}}));
+        document = must(document, command(QStringLiteral("library.add"), {{QStringLiteral("scope"), QStringLiteral("private")}, {QStringLiteral("description"), QStringLiteral("Notes")}}));
+        StudioLab::Request request;
+        request.runId = QStringLiteral("fixture-run");
+        request.kind = QStringLiteral("test");
+        request.document = StudioLabPlan::withObjective(document, StudioLabPlan::testObjective(QStringLiteral("ASK-files")));
+        request.authorization = allowed();
+        request.fixtures = Map{
+            {QStringLiteral("workspace"), List{Map{{QStringLiteral("name"), QStringLiteral("plan.md")}, {QStringLiteral("text"), QStringLiteral("the plan")}}}},
+            {QStringLiteral("private"), List{Map{{QStringLiteral("name"), QStringLiteral("../escape.md")}, {QStringLiteral("text"), QStringLiteral("secret")}}}},
+        };
+        QSignalSpy finished(m_lab.get(), &StudioLab::finished);
+        m_lab->start(request);
+        QTRY_VERIFY_WITH_TIMEOUT(m_seen->requests.load() >= 1, 15000);
+        const QDir libraries(QDir(m_labRoot).filePath(QStringLiteral("fixture-run/libraries")));
+        QStringList found;
+        for (const QString &folder : libraries.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+            found.append(folder + QStringLiteral(":") + QDir(libraries.filePath(folder)).entryList(QDir::Files, QDir::Name).join(QStringLiteral(",")));
+        }
+        // Two scopes, two folders, one file each; the path is flattened.
+        QCOMPARE(found.size(), 2);
+        QVERIFY2(found.contains(QStringLiteral("0:escape.md")) || found.contains(QStringLiteral("1:escape.md")), qPrintable(found.join(QStringLiteral(" "))));
+        QVERIFY2(found.contains(QStringLiteral("0:plan.md")) || found.contains(QStringLiteral("1:plan.md")), qPrintable(found.join(QStringLiteral(" "))));
+        QVERIFY(!QFile::exists(QDir(m_labRoot).filePath(QStringLiteral("fixture-run/escape.md"))));
+        m_lab->cancel(QStringLiteral("fixture-run"));
+        QVERIFY(finished.wait(10000));
+        QVERIFY(!QDir(m_labRoot).exists(QStringLiteral("fixture-run")));
     }
 
     void aFailedRunSaysSo()

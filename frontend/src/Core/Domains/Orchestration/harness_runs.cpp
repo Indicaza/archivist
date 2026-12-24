@@ -133,12 +133,6 @@ QVariantMap materialize(
                                                                                   : spec.value(QStringLiteral("title")).toString();
     QVariantMap input = PersonalityAssets::agentFields(personality);
     input.insert(QStringLiteral("name"), clip(QStringLiteral("%1 \u00b7 %2").arg(title, member.value(QStringLiteral("name")).toString()), 120));
-    input.insert(
-        QStringLiteral("description"),
-        QStringLiteral("Member \"%1\" of harness \"%2\", built from personality %3 v%4.")
-            .arg(memberId, spec.value(QStringLiteral("id")).toString(), personality.value(QStringLiteral("id")).toString())
-            .arg(personality.value(QStringLiteral("version")).toInt())
-    );
     input.insert(QStringLiteral("generation"), generation);
     input.insert(
         QStringLiteral("policy"),
@@ -906,6 +900,10 @@ QString collaborators(CoreDatabase &database, const QVariantMap &task)
             }
             lines.append(line + QLatin1Char('.'));
         }
+        // Seen in a real-model run: a lead asked its worker to "report
+        // reviewer findings", which a worker can never see.
+        lines.append(QStringLiteral("Acceptance criteria you give are about the work itself. Review is Archivist's step, after the work: never ask a delegate to "
+                                    "report, quote or confirm a review."));
     }
     if (const auto reviewer = HarnessSpec::reviewerOf(spec, memberId)) {
         lines.append(QStringLiteral("Your result is reviewed by %1 before it counts; cite executor evidence for what you did.")
@@ -960,7 +958,14 @@ QString delegateResults(CoreDatabase &database, const QVariantMap &task)
                                  .arg(memberName(spec, payload.value(QStringLiteral("reviewer")).toString()), payload.value(QStringLiteral("verdict")).toString()));
             }
         }
-        lines.append(renderResult(database, child, share));
+        // A result its review rejected never reaches the delegator: what it
+        // claims is unverified, so it can't be passed on as an answer.
+        if (child.value(QStringLiteral("status")).toString() == TaskLifecycle::failed && reason == QStringLiteral("rejected")) {
+            lines.append(QStringLiteral("Its result was rejected in review and is withheld, because nothing in it is verified. Don't answer from it: "
+                                        "delegate again within your limits, check the source yourself if you may, or report that the answer couldn't be verified."));
+        } else {
+            lines.append(renderResult(database, child, share));
+        }
         blocks.append(lines.join(QLatin1Char('\n')));
     }
     return blocks.join(QStringLiteral("\n\n"));

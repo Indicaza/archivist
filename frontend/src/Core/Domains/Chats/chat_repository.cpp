@@ -573,7 +573,8 @@ QVariantMap createMessage(CoreDatabase &database, const QString &chatId, const Q
     requireActiveChat(database, chatId);
     const QString messageId = newId();
     database
-        .prepare(QStringLiteral("INSERT INTO messages (id, chat_id, role, content, status) VALUES (?, ?, ?, ?, ?)"))
+        .prepare(QStringLiteral("INSERT INTO messages (id, chat_id, role, content, status, agent_id) VALUES (?, ?, ?, ?, ?, "
+                                    "(SELECT COALESCE(agent_id, '%1') FROM chats WHERE id = ?2))").arg(AgentDefaults::defaultAgentId))
         .bind(1, messageId)
         .bind(2, chatId)
         .bind(3, role)
@@ -608,7 +609,8 @@ QVariantMap insertMessage(CoreDatabase &database, const QString &chatId, const Q
 
     Transactions::join(database, [&]() {
         database
-            .prepare(QStringLiteral("INSERT INTO messages (id, chat_id, role, content, status) VALUES (?, ?, ?, ?, ?)"))
+            .prepare(QStringLiteral("INSERT INTO messages (id, chat_id, role, content, status, agent_id) VALUES (?, ?, ?, ?, ?, "
+                                    "(SELECT COALESCE(agent_id, '%1') FROM chats WHERE id = ?2))").arg(AgentDefaults::defaultAgentId))
             .bind(1, messageId)
             .bind(2, chatId)
             .bind(3, role)

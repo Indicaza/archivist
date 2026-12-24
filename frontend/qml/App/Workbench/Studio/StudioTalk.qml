@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import Archivist.Services 1.0
 import "../../Icons"
+import "../../Agents"
 
 // A private conversation with one agent of the draft, exactly as drafted.
 // It takes the chat panel's place while it is open. Each agent has its own
@@ -148,22 +149,13 @@ Rectangle {
         spacing: root.theme.px(8)
         visible: root.messages.length === 0 && root.agentId.length > 0
 
-        Rectangle {
+        AgentPortrait {
             anchors.horizontalCenter: parent.horizontalCenter
-            width: root.theme.px(44)
-            height: width
-            radius: root.theme.px(12)
-            color: Qt.rgba(root.hue.r, root.hue.g, root.hue.b, 0.2)
-            border.width: 1
-            border.color: Qt.rgba(root.hue.r, root.hue.g, root.hue.b, 0.55)
-
-            Text {
-                anchors.centerIn: parent
-                text: String(Studio.talkAgent.name || "?").trim().charAt(0).toUpperCase()
-                color: Qt.lighter(root.hue, 1.45)
-                font.family: root.theme.titleFontFamily
-                font.pixelSize: root.theme.typeTitle
-            }
+            theme: root.theme
+            size: root.theme.px(52)
+            agentId: String(Studio.talkAgent.agentId || "")
+            hueKey: root.agentId
+            name: String(Studio.talkAgent.name || "")
         }
         Text {
             width: parent.width

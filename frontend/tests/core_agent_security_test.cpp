@@ -91,7 +91,7 @@ private:
         return AgentRepository::createAgent(
             m_database,
             {{QStringLiteral("name"), QStringLiteral("Existing")},
-             {QStringLiteral("systemInstructions"), QStringLiteral("You are a careful worker.")},
+             {QStringLiteral("instructions"), QStringLiteral("You are a careful worker.")},
              {QStringLiteral("generation"), QVariantMap{{QStringLiteral("provider"), provider}, {QStringLiteral("model"), model}}},
              {QStringLiteral("policy"), policy}},
             m_cachePath

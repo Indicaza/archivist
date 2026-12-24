@@ -165,6 +165,7 @@ Map editTool(const Map &input, Context &)
     }
     return call({
         {QStringLiteral("action"), QStringLiteral("edit")},
+        {QStringLiteral("draftId"), input.value(QStringLiteral("draft_id"))},
         {QStringLiteral("expectedRevision"), input.value(QStringLiteral("expected_revision"))},
         {QStringLiteral("commands"), commands},
     });
@@ -253,24 +254,26 @@ QList<AITools::Definition> studioTools()
     tools.append({
         QStringLiteral("studio_edit"),
         QStringLiteral("Studio Edit"),
-        QStringLiteral("Change the open draft. commands is a JSON array applied in order as one undoable step; if any command is refused, nothing changes and the refusal says which and why. expected_revision is the revision you last read: when the draft has changed since (the person edited it), the edit is refused with STALE_DRAFT; read the draft again and repeat it. Commands: %1. Text fields take the whole new text. permissions and libraries are lists. The canvas lays the team out by itself as an org chart, whoever gives work on top and who gets it underneath, so never place agents; make the chart tell the story instead: one agent starts (coordinator), every other agent gets work from someone (delegates) or checks someone (reviews), and each has a short role. To offer an alternative of a personality, role or summary without replacing it, variant.save it under a name; variant.use switches. A provider's key or any credential is never part of a definition. Unsupported shapes are refused or kept as a sketch that doesn't run; say so plainly rather than describing them as working.").arg(commandHelp()),
+        QStringLiteral("Change the open draft. commands is a JSON array applied in order as one undoable step; if any command is refused, nothing changes and the refusal says which and why. draft_id and expected_revision are the draft id and revision you last read: when the person has opened another draft, or the draft has changed since, the edit is refused with STALE_DRAFT; read the draft again and repeat it. Commands: %1. Text fields take the whole new text. permissions and libraries are lists. The canvas lays the team out by itself as an org chart, whoever gives work on top and who gets it underneath, so never place agents; make the chart tell the story instead: one agent starts (coordinator), every other agent gets work from someone (delegates) or checks someone (reviews), and each has a short role. To offer an alternative of a personality, role or summary without replacing it, variant.save it under a name; variant.use switches. A provider's key or any credential is never part of a definition. Unsupported shapes are refused or kept as a sketch that doesn't run; say so plainly rather than describing them as working.").arg(commandHelp()),
         AITools::safeLocalMutationPermission, AITools::studioMode,
         objectSchema(
             {
+                {QStringLiteral("draft_id"), stringSchema(1, 64, QStringLiteral("The draftId you read."))},
                 {QStringLiteral("expected_revision"), integerSchema(0, 100000000)},
                 {QStringLiteral("commands"), stringSchema(2, 60000, QStringLiteral("A JSON array of command objects."))},
             },
-            {QStringLiteral("expected_revision"), QStringLiteral("commands")}
+            {QStringLiteral("draft_id"), QStringLiteral("expected_revision"), QStringLiteral("commands")}
         ),
         [](const QVariant &input) {
-            const Map map = strictObject(input, {QStringLiteral("expected_revision"), QStringLiteral("commands")});
+            const Map map = strictObject(input, {QStringLiteral("draft_id"), QStringLiteral("expected_revision"), QStringLiteral("commands")});
             return Map{
+                {QStringLiteral("draft_id"), stringField(map, QStringLiteral("draft_id"), 1, 64, true)},
                 {QStringLiteral("expected_revision"), intField(map, QStringLiteral("expected_revision"), 0, 100000000)},
                 {QStringLiteral("commands"), stringField(map, QStringLiteral("commands"), 2, 60000, false, QString())},
             };
         },
         editTool,
-        [](const Map &input) { return Map{{QStringLiteral("expected_revision"), input.value(QStringLiteral("expected_revision"))}, {QStringLiteral("size"), input.value(QStringLiteral("commands")).toString().size()}}; },
+        [](const Map &input) { return Map{{QStringLiteral("draft_id"), input.value(QStringLiteral("draft_id"))}, {QStringLiteral("expected_revision"), input.value(QStringLiteral("expected_revision"))}, {QStringLiteral("size"), input.value(QStringLiteral("commands")).toString().size()}}; },
         outputSummary,
     });
 

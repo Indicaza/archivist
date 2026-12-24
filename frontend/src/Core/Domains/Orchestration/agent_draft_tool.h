@@ -21,6 +21,9 @@
 namespace AgentDraftTool
 {
 inline const QString toolId = QStringLiteral("agents_draft");
+// agents_edit: changes the Agent draft open in the editor beside the
+// conversation (AgentDrafts::Gateway), never its permissions or budgets.
+inline const QString editToolId = QStringLiteral("agents_edit");
 inline const QString linkPrefix = QStringLiteral("archivist://agent-draft/");
 
 // Call once, before the AI runtime starts. Repeated calls are no-ops.

@@ -1,6 +1,7 @@
 #include "core_runtime.h"
 
 #include "core_error.h"
+#include "Core/Domains/Agents/agent_repository.h"
 #include "Core/Domains/Observatory/live_events.h"
 #include "Core/Support/app_profile.h"
 #include "Core/Support/callback_route.h"
@@ -221,6 +222,9 @@ bool CoreRuntime::start(const QString &databasePath)
         CoreDatabase::checkCompatibility(databasePath);
         m_reader.open(databasePath);
         m_reader.runMigrations();
+        // Agents saved before definition format 2 are consolidated once,
+        // all or none (agent_legacy.h); the old columns stay for review.
+        m_reader.transaction([this] { return AgentRepository::upgradeLegacyDefinitions(m_reader); });
         m_schemaVersion = m_reader.userVersion();
     } catch (const CoreError &error) {
         fail(error.message());

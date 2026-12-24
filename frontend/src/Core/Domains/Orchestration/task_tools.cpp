@@ -363,8 +363,7 @@ QVariantMap list(const QVariantMap &input, Context &context)
         agents.append(QVariantMap{
             {QStringLiteral("id"), agent.value(QStringLiteral("id"))},
             {QStringLiteral("name"), agent.value(QStringLiteral("name"))},
-            {QStringLiteral("description"), agent.value(QStringLiteral("description"))},
-            {QStringLiteral("profession"), agent.value(QStringLiteral("profession"))},
+            {QStringLiteral("role"), agent.value(QStringLiteral("role"))},
             {QStringLiteral("provider"), generation.value(QStringLiteral("provider"))},
             {QStringLiteral("model"), generation.value(QStringLiteral("model"))},
         });

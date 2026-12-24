@@ -2,7 +2,7 @@
 
 #include "task_contracts.h"
 #include "Core/Domains/AI/ai_provider.h"
-#include "Core/Domains/AI/agent_instructions.h"
+#include "Core/Domains/Agents/agent_behavior.h"
 #include "Core/Support/core_values.h"
 
 #include <QJsonArray>
@@ -107,7 +107,8 @@ namespace TaskPrompt
 {
 QString instructions(const QVariantMap &definition, const Turn &turn)
 {
-    const QString agent = AgentInstructions::build(definition).trimmed();
+    // The same behaviour compiler as a chat reply (agent_behavior.h).
+    const QString agent = AgentBehavior::compile(definition).text.trimmed();
     const QString rules = (turn.tools.isEmpty() ? noToolsRules : toolRules) + answerRules;
     return agent.isEmpty() ? rules : agent + QStringLiteral("\n\n") + rules;
 }

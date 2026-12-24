@@ -1,13 +1,21 @@
 #include "agent_draft_tool.h"
 
+#include "Core/Domains/AI/ai_tools.h"
 #include "Core/Domains/AI/ai_tools_definition.h"
 #include "Core/Domains/AI/ai_tools_input.h"
+#include "Core/Domains/Agents/agent_commands.h"
+#include "Core/Domains/Agents/agent_draft_gateway.h"
 #include "Core/Domains/Agents/agent_policy.h"
+#include "Core/Domains/Agents/agent_portable.h"
 #include "Core/Domains/Agents/agent_repository.h"
+#include "Core/Domains/Agents/agent_schemas.h"
+#include "Core/Domains/Agents/personality_extensions.h"
 #include "Core/core_error.h"
 
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <cmath>
 
 using namespace AITools::Input;
 using AITools::Context;
@@ -15,150 +23,157 @@ using AITools::ToolError;
 
 namespace
 {
-const QStringList &textKeys()
+using Map = QVariantMap;
+using List = QVariantList;
+
+const QStringList &draftKeys()
 {
     static const QStringList keys{
         QStringLiteral("name"),
-        QStringLiteral("description"),
-        QStringLiteral("jobTitle"),
-        QStringLiteral("mission"),
+        QStringLiteral("role"),
         QStringLiteral("personality"),
-        QStringLiteral("voice"),
-        QStringLiteral("doctrine"),
-        QStringLiteral("responseStyle"),
-        QStringLiteral("systemInstructions"),
-    };
-    return keys;
-}
-
-const QStringList &listKeys()
-{
-    static const QStringList keys{
-        QStringLiteral("expertise"),
-        QStringLiteral("responsibilities"),
-        QStringLiteral("successCriteria"),
-        QStringLiteral("limitations"),
+        QStringLiteral("instructions"),
+        QStringLiteral("tuning"),
         QStringLiteral("permissions"),
     };
     return keys;
 }
 
-const QStringList &verbosities()
+QVariantMap nullableNumber(const QString &description)
 {
-    static const QStringList values{QStringLiteral("concise"), QStringLiteral("balanced"), QStringLiteral("detailed")};
-    return values;
+    return {
+        {QStringLiteral("type"), QVariantList{QStringLiteral("number"), QStringLiteral("null")}},
+        {QStringLiteral("minimum"), 0},
+        {QStringLiteral("maximum"), 1},
+        {QStringLiteral("description"), description},
+    };
 }
 
-QStringList allKeys()
+// tuning {extension: {dimension: 0..1 | null}} from the extension registry,
+// so a new framework appears here without touching this tool.
+QVariantMap tuningSchema()
 {
-    return textKeys() + listKeys() + QStringList{QStringLiteral("verbosity")};
-}
-
-int maximumLength(const QString &key)
-{
-    if (key == QLatin1String("name")) {
-        return 120;
+    Map properties;
+    QStringList extensionIds;
+    for (const QVariant &item : PersonalityExtensions::catalog()) {
+        const Map extension = item.toMap();
+        Map dimensions;
+        QStringList ids;
+        for (const QVariant &entry : extension.value(QStringLiteral("dimensions")).toList()) {
+            const Map dimension = entry.toMap();
+            const QString id = dimension.value(QStringLiteral("id")).toString();
+            ids.append(id);
+            dimensions.insert(id, nullableNumber(QStringLiteral("%1: 0 %2, 1 %3; null leaves it neutral.")
+                                                      .arg(dimension.value(QStringLiteral("title")).toString(),
+                                                           dimension.value(QStringLiteral("lowLabel")).toString(),
+                                                           dimension.value(QStringLiteral("highLabel")).toString())));
+        }
+        Map schema = objectSchema(dimensions, ids);
+        schema.insert(QStringLiteral("type"), QVariantList{QStringLiteral("object"), QStringLiteral("null")});
+        schema.insert(QStringLiteral("description"), extension.value(QStringLiteral("summary")));
+        const QString id = extension.value(QStringLiteral("id")).toString();
+        properties.insert(id, schema);
+        extensionIds.append(id);
     }
-    if (key == QLatin1String("jobTitle")) {
-        return 200;
-    }
-    return key == QLatin1String("systemInstructions") || key == QLatin1String("doctrine") ? 8000 : 2000;
+    Map schema = objectSchema(properties, extensionIds);
+    schema.insert(QStringLiteral("description"),
+                  QStringLiteral("Optional fine tuning of the personality, only when the person asked for it or the character clearly calls for it. null for none."));
+    schema.insert(QStringLiteral("type"), QVariantList{QStringLiteral("object"), QStringLiteral("null")});
+    return schema;
 }
 
-QStringList strings(const QVariantMap &map, const QString &key, const QStringList &allowed = {})
+QStringList permissionList(const Map &map)
 {
-    const QVariant value = map.value(key);
+    const QVariant value = map.value(QStringLiteral("permissions"));
     if (value.typeId() != QMetaType::QVariantList && value.typeId() != QMetaType::QStringList) {
-        invalid(key, QStringLiteral("Expected array."));
-    }
-    const QVariantList items = value.toList();
-    if (items.size() > 20) {
-        invalid(key, QStringLiteral("At most 20 items."));
+        invalid(QStringLiteral("permissions"), QStringLiteral("Expected array."));
     }
     QStringList list;
+    const List items = value.toList();
     for (int index = 0; index < items.size(); ++index) {
-        const QString path = QStringLiteral("%1[%2]").arg(key).arg(index);
-        if (items.at(index).typeId() != QMetaType::QString) {
-            invalid(path, QStringLiteral("Expected string."));
+        const QString id = items.at(index).toString();
+        if (!AgentPolicy::permissionIds().contains(id)) {
+            invalid(QStringLiteral("permissions[%1]").arg(index), QStringLiteral("Unknown permission \"%1\".").arg(id));
         }
-        const QString text = items.at(index).toString().trimmed();
-        if (text.isEmpty() || text.size() > 500) {
-            invalid(path, QStringLiteral("Expected 1 to 500 characters."));
-        }
-        if (!allowed.isEmpty() && !allowed.contains(text)) {
-            invalid(path, QStringLiteral("Unknown permission \"%1\".").arg(text));
-        }
-        if (!list.contains(text)) {
-            list.append(text);
+        if (!list.contains(id)) {
+            list.append(id);
         }
     }
     return list;
 }
 
-QVariantMap parse(const QVariant &input)
+// tuning as personality.extensions: an extension with any value set is
+// enabled, the rest left out.
+Map extensionsFrom(const QVariant &tuning)
 {
-    const QVariantMap map = strictObject(input, allKeys());
-    QVariantMap parsed;
-    for (const QString &key : textKeys()) {
-        parsed.insert(key, stringField(map, key, key == QLatin1String("name") ? 1 : 0, maximumLength(key), true, key == QLatin1String("name") ? std::nullopt : std::optional<QString>(QString())));
+    if (tuning.isNull() || !tuning.isValid()) {
+        return {};
     }
-    for (const QString &key : listKeys()) {
-        parsed.insert(key, key == QLatin1String("permissions") ? strings(map, key, AgentPolicy::permissionIds()) : strings(map, key));
+    if (tuning.typeId() != QMetaType::QVariantMap) {
+        invalid(QStringLiteral("tuning"), QStringLiteral("Expected an object or null."));
     }
-    parsed.insert(
-        QStringLiteral("verbosity"),
-        map.contains(QStringLiteral("verbosity")) ? enumField(map, QStringLiteral("verbosity"), verbosities()) : QStringLiteral("balanced")
-    );
-    return parsed;
+    Map extensions;
+    const Map given = tuning.toMap();
+    for (auto entry = given.constBegin(); entry != given.constEnd(); ++entry) {
+        const PersonalityExtension *extension = PersonalityExtensions::find(entry.key());
+        if (!extension) {
+            invalid(QStringLiteral("tuning.%1").arg(entry.key()), QStringLiteral("Unknown personality extension."));
+        }
+        if (entry.value().isNull()) {
+            continue;
+        }
+        Map settings = extension->neutralSettings();
+        Map traits = settings.value(QStringLiteral("traits")).toMap();
+        bool any = false;
+        const Map values = entry.value().toMap();
+        for (auto value = values.constBegin(); value != values.constEnd(); ++value) {
+            if (value.value().isNull()) {
+                continue;
+            }
+            traits.insert(value.key(), value.value());
+            any = true;
+        }
+        if (!any) {
+            continue;
+        }
+        settings.insert(QStringLiteral("traits"), traits);
+        settings.insert(QStringLiteral("enabled"), true);
+        extensions.insert(entry.key(), settings);
+    }
+    QString error;
+    const auto normalized = PersonalityExtensions::normalize(extensions, &error);
+    if (!normalized) {
+        invalid(QStringLiteral("tuning"), error);
+    }
+    return *normalized;
 }
 
-// The proposal as AgentRepository::createAgent's input: empty fields left
-// out, so the editor shows them empty rather than blank strings.
+QVariantMap parseDraft(const QVariant &input)
+{
+    const Map map = strictObject(input, draftKeys());
+    return {
+        {QStringLiteral("name"), stringField(map, QStringLiteral("name"), 1, 120, true)},
+        {QStringLiteral("role"), stringField(map, QStringLiteral("role"), 0, AgentSchemas::maximumRoleLength, true, QString())},
+        {QStringLiteral("personality"), stringField(map, QStringLiteral("personality"), 0, 8000, true, QString())},
+        {QStringLiteral("instructions"), stringField(map, QStringLiteral("instructions"), 0, 16000, true, QString())},
+        {QStringLiteral("extensions"), extensionsFrom(map.value(QStringLiteral("tuning")))},
+        {QStringLiteral("permissions"), permissionList(map)},
+    };
+}
+
+// The proposal as a format 2 definition. Permissions are only a proposal:
+// the person sees them in the editor and nothing is saved until they do.
 QVariantMap createInput(const QVariantMap &input)
 {
-    const auto text = [&](const QString &key) { return input.value(key).toString(); };
-    const auto put = [](QVariantMap &target, const QString &key, const QVariant &value) {
-        const bool empty = value.typeId() == QMetaType::QString ? value.toString().isEmpty() : value.toList().isEmpty();
-        if (!empty) {
-            target.insert(key, value);
-        }
+    Map agent{
+        {QStringLiteral("name"), input.value(QStringLiteral("name"))},
+        {QStringLiteral("role"), input.value(QStringLiteral("role"))},
+        {QStringLiteral("personality"), Map{{QStringLiteral("text"), input.value(QStringLiteral("personality"))}, {QStringLiteral("extensions"), input.value(QStringLiteral("extensions"))}}},
+        {QStringLiteral("instructions"), input.value(QStringLiteral("instructions"))},
     };
-
-    QVariantMap agent{{QStringLiteral("name"), text(QStringLiteral("name"))}};
-    put(agent, QStringLiteral("description"), text(QStringLiteral("description")));
-    put(agent, QStringLiteral("doctrine"), text(QStringLiteral("doctrine")));
-    put(agent, QStringLiteral("systemInstructions"), text(QStringLiteral("systemInstructions")));
-
-    QVariantMap identity;
-    put(identity, QStringLiteral("personality"), text(QStringLiteral("personality")));
-    put(identity, QStringLiteral("voice"), text(QStringLiteral("voice")));
-    if (!identity.isEmpty()) {
-        agent.insert(QStringLiteral("identity"), identity);
-    }
-
-    QVariantMap profession;
-    put(profession, QStringLiteral("jobTitle"), text(QStringLiteral("jobTitle")));
-    put(profession, QStringLiteral("mission"), text(QStringLiteral("mission")));
-    for (const QString &key : {QStringLiteral("expertise"), QStringLiteral("responsibilities"), QStringLiteral("successCriteria"), QStringLiteral("limitations")}) {
-        put(profession, key, input.value(key));
-    }
-    if (!profession.isEmpty()) {
-        agent.insert(QStringLiteral("profession"), profession);
-    }
-
-    QVariantMap output;
-    put(output, QStringLiteral("responseStyle"), text(QStringLiteral("responseStyle")));
-    if (text(QStringLiteral("verbosity")) != QLatin1String("balanced")) {
-        output.insert(QStringLiteral("verbosity"), text(QStringLiteral("verbosity")));
-    }
-    if (!output.isEmpty()) {
-        agent.insert(QStringLiteral("outputContract"), output);
-    }
-
-    // Only the permissions; the person sets budget and limits in the editor.
     const QStringList permissions = input.value(QStringLiteral("permissions")).toStringList();
     if (!permissions.isEmpty()) {
-        agent.insert(QStringLiteral("policy"), QVariantMap{{QStringLiteral("permissions"), permissions}});
+        agent.insert(QStringLiteral("policy"), Map{{QStringLiteral("permissions"), permissions}});
     }
     return agent;
 }
@@ -189,19 +204,98 @@ QVariantMap draft(const QVariantMap &input, Context &context)
     };
 }
 
-QVariantMap textSchema(const QString &key, const QString &description)
+// ---- agents_edit -----------------------------------------------------------
+
+Map call(const Map &request)
 {
-    return stringSchema(key == QLatin1String("name") ? 1 : 0, maximumLength(key), description);
+    const Map reply = AgentDrafts::Gateway::call(request);
+    if (!reply.value(QStringLiteral("ok")).toBool()) {
+        const QString code = reply.value(QStringLiteral("code")).toString();
+        throw ToolError(code.isEmpty() ? QStringLiteral("execution_failed") : code,
+                        reply.value(QStringLiteral("message")).toString().isEmpty() ? QStringLiteral("The Agent editor refused that.")
+                                                                                    : reply.value(QStringLiteral("message")).toString());
+    }
+    return reply;
 }
 
-QVariantMap listSchema(const QString &description, const QStringList &values = {})
+List commandsFrom(const QString &text)
 {
+    QJsonParseError error;
+    const QJsonDocument parsed = QJsonDocument::fromJson(text.toUtf8(), &error);
+    if (error.error != QJsonParseError::NoError || !parsed.isArray()) {
+        throw ToolError(QStringLiteral("invalid_input"),
+                        QStringLiteral("commands must be a JSON array, such as [{\"op\":\"agent.set\",\"field\":\"role\",\"value\":\"Reviews pull requests\"}]."));
+    }
+    const List commands = parsed.array().toVariantList();
+    if (commands.isEmpty() || commands.size() > 30) {
+        throw ToolError(QStringLiteral("invalid_input"), QStringLiteral("Send 1 to 30 commands in one edit."));
+    }
+    for (const QVariant &command : commands) {
+        // What an Agent may do or spend is the person's to change, in the
+        // editor; a conversation is never a way around that.
+        if (AgentCommands::isSensitive(command.toMap())) {
+            throw ToolError(QStringLiteral("permission_denied"),
+                            QStringLiteral("Permissions, approvals, budgets and whole-definition replacements are set by the person in the editor, not from the conversation."));
+        }
+    }
+    return commands;
+}
+
+QVariantMap parseEdit(const QVariant &input)
+{
+    const Map map = strictObject(input, {QStringLiteral("draft_id"), QStringLiteral("expected_revision"), QStringLiteral("commands")});
     return {
-        {QStringLiteral("type"), QStringLiteral("array")},
-        {QStringLiteral("items"), values.isEmpty() ? stringSchema(1, 500) : enumSchema(values)},
-        {QStringLiteral("maxItems"), 20},
-        {QStringLiteral("description"), description},
+        {QStringLiteral("draft_id"), stringField(map, QStringLiteral("draft_id"), 1, 64, true)},
+        {QStringLiteral("expected_revision"), intField(map, QStringLiteral("expected_revision"), 0, 1000000)},
+        {QStringLiteral("commands"), stringField(map, QStringLiteral("commands"), 2, 60000)},
     };
+}
+
+QVariantMap edit(const QVariantMap &input, Context &context)
+{
+    const List commands = commandsFrom(input.value(QStringLiteral("commands")).toString());
+    Map reply = call({
+        {QStringLiteral("action"), QStringLiteral("edit")},
+        {QStringLiteral("chatId"), context.chatId},
+        {QStringLiteral("draftId"), input.value(QStringLiteral("draft_id"))},
+        {QStringLiteral("expectedRevision"), input.value(QStringLiteral("expected_revision"))},
+        {QStringLiteral("commands"), commands},
+    });
+    reply.insert(QStringLiteral("saved"), false);
+    reply.insert(QStringLiteral("note"), QStringLiteral("The editor shows the change; nothing is saved until the person saves it."));
+    return reply;
+}
+
+QString commandHelp()
+{
+    QStringList lines;
+    for (const QVariant &item : AgentCommands::catalog()) {
+        const Map entry = item.toMap();
+        const QString op = entry.value(QStringLiteral("op")).toString();
+        if (op == QStringLiteral("definition.replace")) {
+            continue;
+        }
+        lines << QStringLiteral("%1 {%2}").arg(op, entry.value(QStringLiteral("fields")).toStringList().join(QStringLiteral(", ")));
+    }
+    return lines.join(QStringLiteral("; "));
+}
+
+QString extensionHelp()
+{
+    QStringList lines;
+    for (const QVariant &item : PersonalityExtensions::catalog()) {
+        const Map extension = item.toMap();
+        QStringList dimensions;
+        for (const QVariant &entry : extension.value(QStringLiteral("dimensions")).toList()) {
+            dimensions << entry.toMap().value(QStringLiteral("id")).toString();
+        }
+        QStringList presets;
+        for (const QVariant &entry : extension.value(QStringLiteral("presets")).toList()) {
+            presets << entry.toMap().value(QStringLiteral("id")).toString();
+        }
+        lines << QStringLiteral("%1 (traits %2; presets %3)").arg(extension.value(QStringLiteral("id")).toString(), dimensions.join(QStringLiteral(", ")), presets.join(QStringLiteral(", ")));
+    }
+    return lines.join(QStringLiteral("; "));
 }
 
 QList<AITools::Definition> draftTools()
@@ -213,44 +307,40 @@ QList<AITools::Definition> draftTools()
                               + permission.value(QStringLiteral("summary")).toString());
     }
 
-    return {{
+    QList<AITools::Definition> tools;
+    tools.append({
         AgentDraftTool::toolId,
         QStringLiteral("Draft Agent"),
         QStringLiteral(
             "Propose a new Agent when the person asks to create, design or set up one. Nothing is saved: the result has a "
-            "link that opens the Agent editor filled in, where the person reviews, changes and creates it. Write the "
-            "profile from what they asked for: a short name, a one-line description, a job title, the mission, "
-            "personality and voice, a working doctrine, expertise, responsibilities, success criteria and limitations (one "
-            "idea per item), and how it answers. Use \"\" or [] for anything they gave no basis for; don't invent "
-            "credentials or private details. permissions: what it may do on a task, only as much as the role needs ("
-            "%1). After the call, summarise it briefly and offer the link."
+            "link that opens the Agent editor filled in, where the person reviews, changes and creates it. An Agent is a "
+            "name, a role (one line: what it does), a personality (who it is: character, temperament, voice, background) "
+            "and instructions (how it works: goals, procedure, rules, output format), in Markdown. Write only what they "
+            "asked for or clearly implied; leave the rest \"\" and don't invent credentials or private details. tuning is "
+            "optional. permissions: what it may do on a task, only as much as the role needs (%1). After the call, "
+            "summarise it briefly and offer the link."
         )
             .arg(permissionHelp.join(QStringLiteral("; "))),
         AITools::readOnlyPermission,
         AITools::agentsMode,
         objectSchema(
             {
-                {QStringLiteral("name"), textSchema(QStringLiteral("name"), QStringLiteral("Short name, like \"Security Reviewer\"."))},
-                {QStringLiteral("description"), textSchema(QStringLiteral("description"), QStringLiteral("One line: what it's for."))},
-                {QStringLiteral("jobTitle"), textSchema(QStringLiteral("jobTitle"), QString())},
-                {QStringLiteral("mission"), textSchema(QStringLiteral("mission"), QString())},
-                {QStringLiteral("personality"), textSchema(QStringLiteral("personality"), QString())},
-                {QStringLiteral("voice"), textSchema(QStringLiteral("voice"), QString())},
-                {QStringLiteral("doctrine"), textSchema(QStringLiteral("doctrine"), QStringLiteral("Principles it works by."))},
-                {QStringLiteral("responseStyle"), textSchema(QStringLiteral("responseStyle"), QString())},
-                {QStringLiteral("systemInstructions"), textSchema(QStringLiteral("systemInstructions"), QStringLiteral("Explicit rules, if any."))},
-                {QStringLiteral("expertise"), listSchema(QString())},
-                {QStringLiteral("responsibilities"), listSchema(QString())},
-                {QStringLiteral("successCriteria"), listSchema(QString())},
-                {QStringLiteral("limitations"), listSchema(QStringLiteral("What it must not do or claim."))},
-                {QStringLiteral("permissions"), listSchema(QStringLiteral("Permission ids."), AgentPolicy::permissionIds())},
-                {QStringLiteral("verbosity"), enumSchema(verbosities())},
+                {QStringLiteral("name"), stringSchema(1, 120, QStringLiteral("Short name, like \"Security Reviewer\"."))},
+                {QStringLiteral("role"), stringSchema(0, AgentSchemas::maximumRoleLength, QStringLiteral("One line: what it does."))},
+                {QStringLiteral("personality"), stringSchema(0, 8000, QStringLiteral("Who it is, in Markdown."))},
+                {QStringLiteral("instructions"), stringSchema(0, 16000, QStringLiteral("How it works, in Markdown."))},
+                {QStringLiteral("tuning"), tuningSchema()},
+                {QStringLiteral("permissions"),
+                 Map{{QStringLiteral("type"), QStringLiteral("array")},
+                     {QStringLiteral("items"), enumSchema(AgentPolicy::permissionIds())},
+                     {QStringLiteral("maxItems"), 20},
+                     {QStringLiteral("description"), QStringLiteral("Permission ids.")}}},
             },
-            allKeys()
+            draftKeys()
         ),
-        parse,
+        parseDraft,
         draft,
-        [](const QVariantMap &input) { return pick(input, {QStringLiteral("name"), QStringLiteral("jobTitle"), QStringLiteral("permissions")}); },
+        [](const QVariantMap &input) { return pick(input, {QStringLiteral("name"), QStringLiteral("role"), QStringLiteral("permissions")}); },
         [](const QVariantMap &output) {
             return QVariantMap{
                 {QStringLiteral("name"), output.value(QStringLiteral("draft")).toMap().value(QStringLiteral("name"))},
@@ -258,7 +348,44 @@ QList<AITools::Definition> draftTools()
                 {QStringLiteral("saved"), false},
             };
         },
-    }};
+    });
+    tools.append({
+        AgentDraftTool::editToolId,
+        QStringLiteral("Edit open Agent"),
+        QStringLiteral(
+            "Change the Agent open in the editor beside this conversation, with the same commands as its fields. Name the "
+            "draft and the revision you read (from <agent-draft>); a stale revision is refused, so read the newest "
+            "snapshot and try again. commands is a JSON array: %1. Extensions: %2. Permissions, approvals and budgets "
+            "can't be changed here. Nothing is saved; the person saves."
+        )
+            .arg(commandHelp(), extensionHelp()),
+        AITools::safeLocalMutationPermission,
+        AITools::agentsMode,
+        objectSchema(
+            {
+                {QStringLiteral("draft_id"), stringSchema(1, 64, QStringLiteral("The open draft's id."))},
+                {QStringLiteral("expected_revision"), integerSchema(0, 1000000)},
+                {QStringLiteral("commands"), stringSchema(2, 60000, QStringLiteral("A JSON array of commands."))},
+            },
+            {QStringLiteral("draft_id"), QStringLiteral("expected_revision"), QStringLiteral("commands")}
+        ),
+        parseEdit,
+        edit,
+        [](const QVariantMap &input) { return pick(input, {QStringLiteral("draft_id"), QStringLiteral("expected_revision")}); },
+        [](const QVariantMap &output) { return pick(output, {QStringLiteral("draftId"), QStringLiteral("revision"), QStringLiteral("summary"), QStringLiteral("saved")}); },
+    });
+    return tools;
+}
+
+// The open draft as the prompt sees it: ids, revision and the definition's
+// behaviour (never its permissions as something to change).
+QString snapshot(const QString &chatId)
+{
+    if (chatId.isEmpty() || !AgentDrafts::Gateway::installed()) {
+        return {};
+    }
+    const Map reply = AgentDrafts::Gateway::call({{QStringLiteral("action"), QStringLiteral("snapshot")}, {QStringLiteral("chatId"), chatId}});
+    return reply.value(QStringLiteral("ok")).toBool() ? reply.value(QStringLiteral("text")).toString() : QString();
 }
 } // namespace
 
@@ -267,6 +394,7 @@ namespace AgentDraftTool
 void registerAgentDraftTool()
 {
     AITools::registerToolFamily(draftTools);
+    AITools::setAgentDraftHooks({[](const QString &chatId) { return snapshot(chatId); }});
 }
 
 std::optional<QVariantMap> draftFromExecution(CoreDatabase &database, const QString &executionId)
@@ -286,6 +414,8 @@ std::optional<QVariantMap> draftFromExecution(CoreDatabase &database, const QStr
     if (proposal.isEmpty()) {
         return std::nullopt;
     }
-    return proposal;
+    // A proposal from before format 2 is read through the same adapter as
+    // an old export.
+    return AgentPortable::canonical(proposal, false);
 }
 }

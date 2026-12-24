@@ -50,6 +50,12 @@ StudioHooks &installedStudioHooks()
     static StudioHooks hooks;
     return hooks;
 }
+
+AgentDraftHooks &installedAgentDraftHooks()
+{
+    static AgentDraftHooks hooks;
+    return hooks;
+}
 }
 
 // Set once at startup, before the AI runtime starts (like the families).
@@ -61,6 +67,16 @@ void setStudioHooks(StudioHooks hooks)
 StudioHooks studioHooks()
 {
     return installedStudioHooks();
+}
+
+void setAgentDraftHooks(AgentDraftHooks hooks)
+{
+    installedAgentDraftHooks() = std::move(hooks);
+}
+
+AgentDraftHooks agentDraftHooks()
+{
+    return installedAgentDraftHooks();
 }
 
 void registerToolFamily(ToolFamily family)
@@ -149,6 +165,12 @@ std::optional<QString> requiredPermission(const Definition &tool)
     }
     // execute() also wants the Studio's own conversation (Context::studio).
     if (tool.executionMode == studioMode && (reads || changes)) {
+        return AgentPolicy::studioEdit;
+    }
+    // A conversation changing an open draft (agents_edit beside the editor,
+    // like studio_* in the Studio): one permission for both, so an agent
+    // edits drafts from a conversation everywhere or nowhere.
+    if (tool.executionMode == agentsMode && changes) {
         return AgentPolicy::studioEdit;
     }
     // Archivist's own lessons, and a draft the person reviews before

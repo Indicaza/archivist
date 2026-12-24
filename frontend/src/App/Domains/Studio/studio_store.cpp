@@ -1,5 +1,8 @@
 #include "studio_store.h"
 
+#include "Core/Domains/Agents/agent_repository.h"
+#include "Core/Domains/Agents/agent_versions.h"
+
 #include "Core/Domains/Agents/agent_policy.h"
 #include "Core/Domains/Observatory/live_events.h"
 #include "Core/Domains/Orchestration/harness_profile.h"
@@ -353,6 +356,41 @@ void StudioStore::leave()
     emit leaveRequested();
 }
 
+QString StudioStore::openSavedAgent(const QString &agentId)
+{
+    CoreRuntime *core = CoreRuntime::active();
+    if (!core) {
+        return {};
+    }
+    std::optional<QVariantMap> agent;
+    try {
+        agent = AgentRepository::agentById(core->reader(), agentId);
+    } catch (const std::exception &) {
+        agent.reset();
+    }
+    if (!agent || !agent->value(QStringLiteral("archivedAt")).toString().isEmpty()) {
+        return {};
+    }
+    const QString name = agent->value(QStringLiteral("name")).toString();
+    // It may do here what it may do anywhere, except hand work on: in a
+    // swarm, who gives work to whom is the swarm's.
+    QStringList permissions = agent->value(QStringLiteral("policy")).toMap().value(QStringLiteral("permissions")).toStringList();
+    permissions.removeAll(QStringLiteral("tasks.delegate"));
+    Map document = StudioDocument::blank(name);
+    const StudioCommands::Result added = StudioCommands::apply(document, cmd(QStringLiteral("agent.add"), {
+        {QStringLiteral("name"), name},
+        {QStringLiteral("agentId"), agentId},
+        {QStringLiteral("permissions"), permissions},
+    }));
+    if (!added.ok) {
+        return {};
+    }
+    const QString id = createDraftFrom(added.document, QStringLiteral("agent"));
+    select(QStringLiteral("@") + StudioDocument::memberIds(m_document).value(0));
+    emit studioRequested(m_layoutMode, true);
+    return id;
+}
+
 QString StudioStore::createDraft(const QString &title, const QString &kind)
 {
     const QString name = title.trimmed().isEmpty() ? (kind == QStringLiteral("agent") ? QStringLiteral("New agent") : QStringLiteral("New swarm")) : title.trimmed();
@@ -363,6 +401,11 @@ QString StudioStore::createDraft(const QString &title, const QString &kind)
             document = added.document;
         }
     }
+    return createDraftFrom(document, kind);
+}
+
+QString StudioStore::createDraftFrom(const QVariantMap &document, const QString &kind)
+{
     closeDraft();
     const QString id = CoreValues::newId();
     const QString draftKind = kind == QStringLiteral("agent") ? kind : QStringLiteral("swarm");
@@ -426,6 +469,7 @@ bool StudioStore::openDraft(const QString &draftId)
 
 void StudioStore::loadDraft(const QVariantMap &draft)
 {
+    const bool another = m_draftId != draft.value(QStringLiteral("id")).toString();
     m_draftId = draft.value(QStringLiteral("id")).toString();
     m_kind = draft.value(QStringLiteral("kind")).toString();
     m_revision = draft.value(QStringLiteral("revision")).toInt();
@@ -437,14 +481,26 @@ void StudioStore::loadDraft(const QVariantMap &draft)
     m_selection.clear();
     m_contextOverridden = false;
     m_contextOverride.clear();
+    // Spending is allowed for one swarm at a time, never carried to another.
+    if (another && m_spendingAllowed) {
+        revokeSpending();
+    }
     m_talkTarget.clear();
+    m_talkUid.clear();
     m_conversationId.clear();
     m_talkMessages.clear();
     m_conversationCache.clear();
     m_yamlError.clear();
     m_lastChange.clear();
     m_tool = QStringLiteral("select");
-    setDocument(draft.value(QStringLiteral("document")).toMap(), true);
+    // Every member has an identity before anything can be said to it; a
+    // draft from before identities gets them now, and keeps them (persist).
+    const Map stored = draft.value(QStringLiteral("document")).toMap();
+    const Map identified = StudioCommands::withIdentities(stored);
+    setDocument(identified, true);
+    if (identified != stored) {
+        persistSoon();
+    }
     refreshVersions();
     refreshRuns();
     emit draftChanged();
@@ -480,6 +536,7 @@ void StudioStore::closeDraft()
     m_versions.clear();
     m_runs.clear();
     m_talkTarget.clear();
+    m_talkUid.clear();
     m_talkMessages.clear();
     m_conversationCache.clear();
     m_selectedAgent.clear();
@@ -513,7 +570,14 @@ void StudioStore::archiveDraft(const QString &draftId)
 
 // --- The document -----------------------------------------------------------
 
-void StudioStore::setDocument(const QVariantMap &document, bool definitionChanged)
+void StudioStore::refreshBoundAgents()
+{
+    if (isOpen()) {
+        setDocument(m_document, false);
+    }
+}
+
+void StudioStore::setDocument(const QVariantMap &document, bool definitionChanged, bool persistNow)
 {
     const Map oldPresentation = m_document.value(QStringLiteral("presentation")).toMap();
     m_document = document;
@@ -522,8 +586,51 @@ void StudioStore::setDocument(const QVariantMap &document, bool definitionChange
         m_yaml = StudioDocument::toYaml(m_document);
         m_definitionHash = StudioDocument::definitionHash(m_document);
     }
+    if (persistNow) {
+        if (m_persistTimer.isActive()) {
+            m_persistTimer.stop();
+        }
+        persist();
+    }
+    if (definitionChanged) {
+        // YAML taken at an earlier revision no longer matches the definition.
+        // Definition changes are written at once (commit), so this is the
+        // revision a view reads when it hears of the change.
+        m_definitionRevision = m_revision;
+    }
     const Map graph = StudioDocument::graph(m_document, m_validation);
-    const List nodes = graph.value(QStringLiteral("nodes")).toList();
+    List nodes = graph.value(QStringLiteral("nodes")).toList();
+    // A member bound to a saved Agent shows that Agent's role and model:
+    // the document doesn't hold them (they belong to the Agent).
+    if (CoreRuntime *core = CoreRuntime::active()) {
+        for (QVariant &item : nodes) {
+            Map node = item.toMap();
+            const QString agentId = node.value(QStringLiteral("agentId")).toString();
+            if (agentId.isEmpty()) {
+                continue;
+            }
+            try {
+                // What it will run (AgentVersions::resolve, as runs use): the
+                // version it is locked to, else the saved Agent.
+                const Map member = StudioDocument::member(m_document, node.value(QStringLiteral("id")).toString());
+                if (const auto resolved = AgentVersions::resolve(core->reader(), agentId, member.value(QStringLiteral("agentVersion")))) {
+                    const Map definition = resolved->value(QStringLiteral("definition")).toMap();
+                    const Map generation = definition.value(QStringLiteral("generation")).toMap();
+                    node.insert(QStringLiteral("role"), definition.value(QStringLiteral("role")));
+                    node.insert(QStringLiteral("provider"), generation.value(QStringLiteral("provider")));
+                    node.insert(QStringLiteral("model"), generation.value(QStringLiteral("model")));
+                    node.insert(QStringLiteral("runsVersion"), resolved->value(QStringLiteral("version")));
+                    node.insert(QStringLiteral("latestVersion"), resolved->value(QStringLiteral("latestVersion")));
+                    node.insert(QStringLiteral("versionPinned"), resolved->value(QStringLiteral("pinned")));
+                } else {
+                    node.insert(QStringLiteral("runsVersion"), 0);
+                    node.insert(QStringLiteral("versionMissing"), true);
+                }
+                item = node;
+            } catch (const std::exception &) {
+            }
+        }
+    }
     m_nodes.sync(nodes);
     m_edges.sync(graph.value(QStringLiteral("edges")).toList());
 
@@ -601,18 +708,16 @@ QVariantMap StudioStore::commit(const QVariantMap &document, const QString &summ
         }
         m_redo.clear();
     }
-    setDocument(document, definitionChanged);
+    // A definition change is written at once, so its revision has moved
+    // before any view hears of it; layout-only changes wait for the timer.
+    setDocument(document, definitionChanged, undoable || definitionChanged);
     if (undoable) {
-        if (m_persistTimer.isActive()) {
-            m_persistTimer.stop();
-        }
-        persist();
         m_lastChange = Map{{QStringLiteral("summary"), summary}, {QStringLiteral("origin"), origin}, {QStringLiteral("at"), nowIso()}};
         emit lastChangeChanged();
         emit historyChanged();
         emit touched(touchedRefs, origin);
         LiveEvents::marker(QStringLiteral("studio"), QStringLiteral("edit"), {{QStringLiteral("origin"), origin}, {QStringLiteral("definition"), definitionChanged}});
-    } else {
+    } else if (!definitionChanged) {
         persistSoon();
     }
     if (!m_yamlError.isEmpty() && definitionChanged) {
@@ -727,9 +832,6 @@ QVariantMap StudioStore::applyAll(const QVariantList &commands, const QString &o
         for (QString &reference : m_contextOverride) {
             reference = renamedReference(reference, rename.first, rename.second);
         }
-        if (m_conversationCache.contains(rename.first)) {
-            m_conversationCache.insert(rename.second, m_conversationCache.take(rename.first));
-        }
         if (m_talkTarget == rename.first) {
             m_talkTarget = rename.second;
         }
@@ -751,8 +853,14 @@ QVariantMap StudioStore::applyAll(const QVariantList &commands, const QString &o
     return out;
 }
 
-QVariantMap StudioStore::applyYaml(const QString &text)
+QVariantMap StudioStore::applyYaml(const QString &text, int baseRevision)
 {
+    if (baseRevision >= 0 && baseRevision < m_definitionRevision) {
+        Map stale = reply(false, QStringLiteral("STALE_YAML"),
+                          QStringLiteral("The draft changed while you were editing the YAML. Nothing was applied."));
+        stale.insert(QStringLiteral("revision"), m_revision);
+        return stale;
+    }
     if (!isOpen()) {
         return reply(false, QStringLiteral("NO_DRAFT"), QStringLiteral("No Studio draft is open."));
     }
@@ -781,8 +889,7 @@ void StudioStore::undo()
     const Map step = m_undo.takeLast().toMap();
     m_redo.append(Map{{QStringLiteral("document"), m_document}, {QStringLiteral("summary"), step.value(QStringLiteral("summary"))}});
     const Map document = step.value(QStringLiteral("document")).toMap();
-    setDocument(document, StudioDocument::definitionHash(document) != m_definitionHash);
-    persist();
+    setDocument(document, StudioDocument::definitionHash(document) != m_definitionHash, true);
     m_lastChange = Map{{QStringLiteral("summary"), QStringLiteral("Undid: %1").arg(step.value(QStringLiteral("summary")).toString())}, {QStringLiteral("origin"), QStringLiteral("person")}, {QStringLiteral("at"), nowIso()}};
     emit lastChangeChanged();
     emit historyChanged();
@@ -796,8 +903,7 @@ void StudioStore::redo()
     const Map step = m_redo.takeLast().toMap();
     m_undo.append(Map{{QStringLiteral("document"), m_document}, {QStringLiteral("summary"), step.value(QStringLiteral("summary"))}});
     const Map document = step.value(QStringLiteral("document")).toMap();
-    setDocument(document, StudioDocument::definitionHash(document) != m_definitionHash);
-    persist();
+    setDocument(document, StudioDocument::definitionHash(document) != m_definitionHash, true);
     m_lastChange = Map{{QStringLiteral("summary"), QStringLiteral("Redid: %1").arg(step.value(QStringLiteral("summary")).toString())}, {QStringLiteral("origin"), QStringLiteral("person")}, {QStringLiteral("at"), nowIso()}};
     emit lastChangeChanged();
     emit historyChanged();
@@ -1050,9 +1156,24 @@ void StudioStore::pruneSelection()
     } else if (contextChanged) {
         emit contextRefsChanged();
     }
-    if (!m_talkTarget.isEmpty() && StudioDocument::member(m_document, m_talkTarget).isEmpty()) {
-        m_talkTarget.clear();
-        m_talkMessages.clear();
+    // The conversation follows the identity, whatever handle it has now:
+    // a rename, undo, redo, YAML or batch replacement that gives the handle
+    // to another member, or removes the identity, never shows one member's
+    // conversation as another's.
+    if (!m_talkTarget.isEmpty() && StudioCommands::identityOf(m_document, m_talkTarget) != m_talkUid) {
+        QString handle;
+        for (const QVariant &item : m_document.value(QStringLiteral("harness")).toMap().value(QStringLiteral("members")).toList()) {
+            const QString id = item.toMap().value(QStringLiteral("id")).toString();
+            if (!m_talkUid.isEmpty() && StudioCommands::identityOf(m_document, id) == m_talkUid) {
+                handle = id;
+            }
+        }
+        m_talkTarget = handle;
+        if (handle.isEmpty()) {
+            m_talkUid.clear();
+            m_conversationId.clear();
+            m_talkMessages.clear();
+        }
         emit talkChanged();
         emit talkMessagesChanged();
     }
@@ -1170,7 +1291,11 @@ QVariantMap StudioStore::agent(const QString &memberId) const
     out.insert(QStringLiteral("engine"), engine);
     out.insert(QStringLiteral("budgetMicros"), member.value(QStringLiteral("budgetMicros")));
     out.insert(QStringLiteral("maxAttempts"), member.value(QStringLiteral("maxAttempts")));
-    out.insert(QStringLiteral("personality"), StudioDocument::fieldText(m_document, memberId, QStringLiteral("personality")));
+    const Map asset = StudioDocument::memberPersonality(m_document, memberId);
+    out.insert(QStringLiteral("personality"), asset.value(QStringLiteral("text")).toString());
+    out.insert(QStringLiteral("instructions"), asset.value(QStringLiteral("instructions")).toString());
+    out.insert(QStringLiteral("extensions"), asset.value(QStringLiteral("extensions")).toMap());
+    out.insert(QStringLiteral("agentId"), member.value(QStringLiteral("agentId")));
     out.insert(QStringLiteral("reference"), QStringLiteral("@") + memberId);
     List incoming;
     List outgoing;

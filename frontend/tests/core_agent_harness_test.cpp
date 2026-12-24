@@ -841,6 +841,12 @@ private slots:
         QCOMPARE(tasksOf(rootId, QStringLiteral("reviewer")).size(), 2); // maxRounds 2
         // The lead was woken, told the work was rejected, and claimed nothing.
         QVERIFY(lastFrom(Speaker::Lead)->user.contains(QStringLiteral("Status, set by Archivist: failed (rejected)")));
+        // The rejected claim itself never reaches the lead, so it can't be
+        // passed on as the answer (seen in a real-model run, Dec 24 2026).
+        QVERIFY(lastFrom(Speaker::Lead)->user.contains(QStringLiteral("rejected in review and is withheld")));
+        QVERIFY(!lastFrom(Speaker::Lead)->user.contains(team.firstClaim));
+        // A lead is told review isn't a delegate's to report.
+        QVERIFY((lastFrom(Speaker::Lead)->system + lastFrom(Speaker::Lead)->user).contains(QStringLiteral("never ask a delegate to report, quote or confirm a review")));
         QCOMPARE(load(rootId).value(QStringLiteral("result")).toMap().value(QStringLiteral("acceptanceMet")).toBool(), false);
     }
 
@@ -972,12 +978,12 @@ private slots:
         const QVariantMap first = launch(shippedSpec());
         const QString workerAgent = HarnessRuns::runById(m_database, runOf(first))->value(QStringLiteral("members")).toList().at(1).toMap().value(QStringLiteral("agentId")).toString();
         // A person edits the worker in the Agent editor.
-        AgentRepository::updateAgent(m_database, workerAgent, {{QStringLiteral("systemInstructions"), QStringLiteral("You are a careful worker. Always answer in French.")}}, m_cachePath);
+        AgentRepository::updateAgent(m_database, workerAgent, {{QStringLiteral("instructions"), QStringLiteral("You are a careful worker. Always answer in French.")}}, m_cachePath);
         const int versions = AgentVersions::history(m_database, workerAgent).size();
 
         QCOMPARE(codeFrom([&] { launch(shippedSpec()); }), QStringLiteral("PERSONALITY_DIVERGED"));
         QCOMPARE(m_database.prepare(QStringLiteral("SELECT COUNT(*) FROM agent_harness_runs")).scalar().toInt(), 1);
-        QVERIFY(AgentRepository::agentById(m_database, workerAgent)->value(QStringLiteral("systemInstructions")).toString().contains(QStringLiteral("Always answer in French.")));
+        QVERIFY(AgentRepository::agentById(m_database, workerAgent)->value(QStringLiteral("instructions")).toString().contains(QStringLiteral("Always answer in French.")));
 
         // Replacing it is explicit, keeps the identity, and the edit stays in
         // the Agent's history.

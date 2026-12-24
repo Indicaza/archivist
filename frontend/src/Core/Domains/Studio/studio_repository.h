@@ -63,9 +63,11 @@ int failInterruptedRuns(CoreDatabase &database);
 
 // The newest private conversation with one agent of a draft, created when
 // there is none. {id, draftId, memberId, title, createdAt, updatedAt}
-QVariantMap conversationFor(CoreDatabase &database, const QString &draftId, const QString &memberId);
-QVariantMap newConversation(CoreDatabase &database, const QString &draftId, const QString &memberId, const QString &id = {});
-[[nodiscard]] QVariantList conversations(CoreDatabase &database, const QString &draftId, const QString &memberId);
+// Conversations belong to the member's identity (StudioCommands::identityOf),
+// never to its editable handle; memberId is kept only as a label.
+QVariantMap conversationFor(CoreDatabase &database, const QString &draftId, const QString &memberId, const QString &memberUid);
+QVariantMap newConversation(CoreDatabase &database, const QString &draftId, const QString &memberId, const QString &memberUid, const QString &id = {});
+[[nodiscard]] QVariantList conversations(CoreDatabase &database, const QString &draftId, const QString &memberUid);
 [[nodiscard]] std::optional<QVariantMap> conversation(CoreDatabase &database, const QString &conversationId);
 // [{id, position, role, text, status, runId, details, createdAt}]
 [[nodiscard]] QVariantList messages(CoreDatabase &database, const QString &conversationId);

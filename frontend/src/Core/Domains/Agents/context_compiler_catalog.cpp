@@ -3,6 +3,7 @@
 #include "agent_schemas.h"
 #include "Core/core_error.h"
 
+#include <algorithm>
 #include <QHash>
 #include <QList>
 #include <QStringList>
@@ -178,6 +179,17 @@ namespace ContextCompilerCatalog
 bool has(const QString &id, int version)
 {
     return find(id, version) != nullptr;
+}
+
+int latestVersion(const QString &id)
+{
+    int latest = 0;
+    for (const CompilerSchema &schema : schemas()) {
+        if (schema.id == id) {
+            latest = std::max(latest, schema.version);
+        }
+    }
+    return latest;
 }
 
 void validateConfig(const QString &id, int version, const QVariantMap &config)

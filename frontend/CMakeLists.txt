@@ -36,7 +36,15 @@ qt_add_library(archivist-core STATIC
     src/Core/Database/sqlite_statement.h
     src/Core/Domains/AppState/app_state_repository.cpp
     src/Core/Domains/AppState/app_state_repository.h
+    src/Core/Domains/Agents/agent_behavior.cpp
+    src/Core/Domains/Agents/agent_behavior.h
+    src/Core/Domains/Agents/agent_commands.cpp
+    src/Core/Domains/Agents/agent_commands.h
+    src/Core/Domains/Agents/agent_draft_gateway.cpp
+    src/Core/Domains/Agents/agent_draft_gateway.h
     src/Core/Domains/Agents/agent_defaults.h
+    src/Core/Domains/Agents/agent_legacy.cpp
+    src/Core/Domains/Agents/agent_legacy.h
     src/Core/Domains/Agents/agent_policy.cpp
     src/Core/Domains/Agents/agent_policy.h
     src/Core/Domains/Agents/agent_portable.cpp
@@ -45,12 +53,18 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Agents/agent_repository.h
     src/Core/Domains/Agents/agent_schemas.cpp
     src/Core/Domains/Agents/agent_schemas.h
+    src/Core/Domains/Agents/agent_starters.cpp
+    src/Core/Domains/Agents/agent_starters.h
     src/Core/Domains/Agents/context_compiler_catalog.cpp
     src/Core/Domains/Agents/agent_versions.cpp
     src/Core/Domains/Agents/agent_versions.h
     src/Core/Domains/Agents/context_compiler_catalog.h
+    src/Core/Domains/Agents/hexaco_extension.cpp
+    src/Core/Domains/Agents/hexaco_extension.h
     src/Core/Domains/Agents/personality_assets.cpp
     src/Core/Domains/Agents/personality_assets.h
+    src/Core/Domains/Agents/personality_extensions.cpp
+    src/Core/Domains/Agents/personality_extensions.h
     src/Core/Domains/Orchestration/agent_tasks.cpp
     src/Core/Domains/Orchestration/agent_tasks.h
     src/Core/Domains/Orchestration/harness_connections.cpp
@@ -79,8 +93,6 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Orchestration/task_service.h
     src/Core/Domains/Orchestration/agent_draft_tool.cpp
     src/Core/Domains/Orchestration/agent_draft_tool.h
-    src/Core/Domains/Orchestration/agent_playground.cpp
-    src/Core/Domains/Orchestration/agent_playground.h
     src/Core/Domains/Orchestration/task_tools.cpp
     src/Core/Domains/Orchestration/task_tools.h
     src/Core/Domains/Studio/studio_document.cpp
@@ -159,8 +171,6 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/AI/ai_run_repository.h
     src/Core/Domains/AI/context_compilers.cpp
     src/Core/Domains/AI/context_compilers.h
-    src/Core/Domains/AI/agent_instructions.cpp
-    src/Core/Domains/AI/agent_instructions.h
     src/Core/Domains/AI/chat_evidence.cpp
     src/Core/Domains/AI/chat_evidence.h
     src/Core/Domains/AI/edit_proposals.cpp
@@ -473,6 +483,8 @@ qt_add_executable(archivist-qt
     src/main.cpp
     src/App/Services/web_engine_bootstrap.cpp
     src/App/Services/web_engine_bootstrap.h
+    src/App/Domains/Agent/agent_draft_store.cpp
+    src/App/Domains/Agent/agent_draft_store.h
     src/App/Domains/Agent/agent_store.cpp
     src/App/Domains/Agent/agent_store.h
     src/App/Domains/Studio/studio_store.cpp
@@ -656,10 +668,6 @@ qt_add_qml_module(archivist-qt
         qml/App/Workbench/ChatDock/ChatAgentPicker/ChatAgentPicker.qml
         qml/App/Workbench/ChatDock/ChatComposer/ChatComposer.qml
         qml/App/Workbench/ChatDock/ChatEditor/ChatEditor.qml
-        qml/App/Workbench/ChatDock/AgentEditor/AgentEditor.qml
-        qml/App/Workbench/ChatDock/AgentEditor/AgentPolicySection.qml
-        qml/App/Workbench/ChatDock/AgentEditor/AgentPlaygroundSection.qml
-        qml/App/Workbench/ChatDock/AgentEditor/AgentVersionsSection.qml
         qml/App/Workbench/IdeHost/IdeHost.qml
         qml/App/Workbench/Observatory/ObservatoryView.qml
         qml/App/Graph/SpatialTokens.qml
@@ -677,6 +685,18 @@ qt_add_qml_module(archivist-qt
         qml/App/Workbench/Studio/StudioSegmented.qml
         qml/App/Workbench/Studio/StudioSelect.qml
         qml/App/Workbench/Studio/StudioInspector.qml
+        qml/App/Workbench/Studio/StudioMemberModel.qml
+        qml/App/Agents/AgentEditorSheet.qml
+        qml/App/Agents/AgentDefinitionEditor.qml
+        qml/App/Agents/AgentDisclosure.qml
+        qml/App/Agents/AgentTuningSection.qml
+        qml/App/Agents/AgentTraitSlider.qml
+        qml/App/Agents/AgentPermissionsSection.qml
+        qml/App/Agents/AgentMemorySection.qml
+        qml/App/Agents/AgentAdvancedSection.qml
+        qml/App/Agents/AgentTryPanel.qml
+        qml/App/Agents/AgentPortrait.qml
+        qml/App/Agents/AgentSectionHeading.qml
         qml/App/Workbench/Studio/StudioYamlView.qml
         qml/App/Workbench/Studio/StudioRunsView.qml
         qml/App/Workbench/Studio/StudioStart.qml
@@ -980,6 +1000,13 @@ if(ARCHIVIST_BUILD_TESTS)
     set_target_properties(core-agents-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-agents-test COMMAND core-agents-test)
 
+    # Agent definitions without a database: commands, extensions, the
+    # behaviour compiler, legacy consolidation, starters, portability.
+    qt_add_executable(core-agent-behavior-test tests/core_agent_behavior_test.cpp)
+    target_link_libraries(core-agent-behavior-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-agent-behavior-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-agent-behavior-test COMMAND core-agent-behavior-test)
+
     qt_add_executable(core-orchestration-test tests/core_orchestration_test.cpp)
     target_link_libraries(core-orchestration-test PRIVATE archivist-core Qt6::Test)
     set_target_properties(core-orchestration-test PROPERTIES MACOSX_BUNDLE FALSE)
@@ -1014,6 +1041,31 @@ if(ARCHIVIST_BUILD_TESTS)
     target_link_libraries(core-studio-lab-test PRIVATE archivist-core Qt6::Test Qt6::Network)
     set_target_properties(core-studio-lab-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-studio-lab-test COMMAND core-studio-lab-test)
+
+    # The Agent editor's shared draft over the real core and lab.
+    qt_add_executable(agent-draft-store-test
+        tests/agent_draft_store_test.cpp
+        tests/support/scripted_agents.h
+        src/App/Domains/Agent/agent_draft_store.cpp
+        src/App/Domains/Agent/agent_draft_store.h
+    )
+    target_include_directories(agent-draft-store-test PRIVATE src)
+    target_link_libraries(agent-draft-store-test PRIVATE archivist-core Qt6::Network Qt6::Test)
+    set_target_properties(agent-draft-store-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME agent-draft-store-test COMMAND agent-draft-store-test)
+    set_tests_properties(agent-draft-store-test PROPERTIES TIMEOUT 180)
+
+    # Agent profile images: stored in the profile, circular, never exported.
+    qt_add_executable(agent-avatar-test
+        tests/agent_avatar_test.cpp
+        src/App/Domains/Agent/agent_store.cpp
+        src/App/Domains/Agent/agent_store.h
+    )
+    target_include_directories(agent-avatar-test PRIVATE src)
+    target_link_libraries(agent-avatar-test PRIVATE archivist-core Qt6::Gui Qt6::Test)
+    set_target_properties(agent-avatar-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME agent-avatar-test COMMAND agent-avatar-test)
+    set_tests_properties(agent-avatar-test PROPERTIES TIMEOUT 120)
 
     # The Studio store over the real core and lab with a scripted model:
     # one draft for every surface, stale edits, privacy, spending, runs.

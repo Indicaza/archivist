@@ -10,7 +10,7 @@ The direction, in one line: **a durable, typed, observable task runtime first; b
 
 | Area | Where | What it gives us | Gap for agents and swarms |
 | --- | --- | --- | --- |
-| Agent definitions | `Agents/agent_repository`, `agent_schemas`, `qml/.../AgentEditor` | Identity, profession, doctrine, output contract, system instructions, generation (provider, model, controls), context compiler; archive, duplicate | No permissions, spending limits, delegation rules or versions; editing changes every future run immediately; nothing portable |
+| Agent definitions | `Agents/agent_repository`, `agent_schemas`, `qml/.../AgentEditor` | (At the start of this plan.) Identity, profession, doctrine, output contract, system instructions, generation, context compiler; archive, duplicate. Now format 2: [AGENTS.md](../Agents/AGENTS.md) | No permissions, spending limits, delegation rules or versions; editing changes every future run immediately; nothing portable |
 | Runs | `AI/ai_runtime`, `ai_run_repository` (`ai_runs`, `ai_run_events`) | One model tool loop per Chat on the `ArchivistAI` thread; append-only events; crash recovery settles interrupted runs | A run *is* a Chat reply: `chat_id` is required and one run per Chat may be active. No parent/child runs, no assignment or result contract, no queue |
 | Providers | `AI/ai_provider`, `Models/model_catalog_cache` | OpenAI Responses and a local OpenAI-compatible server; token counts when the provider reports them | List prices are kept by hand (`Models/model_prices`); no GPU scheduling |
 | Tools and permissions | `AI/ai_tools*` (`ai_tool_executions`) | Typed tools, two permission levels (`read-only`, `safe-local-mutation`), proposal-only file edits a person approves | Permissions are per tool, not per Agent or task; nothing bounds what a delegated task may do |
@@ -130,7 +130,7 @@ dependencies between Chat-assigned tasks wait for Phase 2: a dependency must be 
   assignment from a Chat is its own root
 ```
 
-A person grants `tasks.delegate` with **Assign tasks** in the Agent editor's Permissions and budget. Approval rules (`approvalRequired`) are kept as loaded but have no control yet: until the Agent Monitor (Phase 4) gives a person somewhere to approve a held task, the editor doesn't offer a hold nobody could release.
+A person grants `tasks.delegate` with **Assign tasks** in the Agent editor's Tools and permissions. Approval rules (`approvalRequired`) are kept as loaded but have no control yet: until the Agent Monitor (Phase 4) gives a person somewhere to approve a held task, the editor doesn't offer a hold nobody could release.
 
 ### Drafting an Agent in a conversation (1d.2)
 
@@ -138,27 +138,18 @@ A person grants `tasks.delegate` with **Assign tasks** in the Agent editor's Per
 offered     when the message asks to create, design, draft or set up an Agent (any Agent may offer it: it saves nothing)
 checks      the proposal goes through AgentRepository::draftAgent, the same validation as creating one
 result      the normalized draft and archivist://agent-draft/<executionId>; the draft lives only in that execution's output
-the link    opens the Agent editor filled in (AgentStore.openDraft), from any view; only a completed agents_draft opens
-creating    the person reviews, edits and clicks Create Agent; closing the editor discards it
+the link    opens the Agent editor filled in (AgentDraftStore.openProposal), from any view; only a completed agents_draft opens
+creating    the person reviews, edits and clicks Create agent; closing the editor discards it
 permissions the model may propose them; the person sees each one ticked or not before anything exists
+refining    while the editor is open beside the chat, agents_edit changes that draft by draft id and revision;
+            permission, approval and budget commands are refused (AGENTS.md)
 ```
 
-### The playground (1e)
+The proposal is format 2: name, role, personality, instructions, optional `tuning` for the registered personality extensions, and permissions.
 
-The Agent editor's **Try it** runs the saved Agent on a sample assignment. A trial is an ordinary task (`agent_playground.h`), so it goes through the same runner, ledger and guards as any other:
+### Trying an Agent (1e, replaced)
 
-```text
-permissions  capped at library.read and models.paid: a trial never proposes edits, arranges panels or delegates
-cap          required, more than $0 and at most $2 (default $0.10); a paid model still needs models.paid
-attempts     one; no review step, so a valid result completes it
-assignment   the person's objective, an optional "done when" as the single criterion (else "The answer does
-             what was asked."), and a context line saying nothing it produces is applied
-approval     a policy that asks for approval holds the trial until the person clicks Approve in the section
-view         status, spend against the cap, tokens, the result's summary, each criterion met or not, open
-             issues, and the last attempt's error
-```
-
-A task's tools ([AGENT_FOUNDATION.md](AGENT_FOUNDATION.md)) are Library reads, offered only when the task has a Library in scope, plus delegation under `tasks.delegate`. A trial has no Library and no `tasks.delegate`, so it is offered no tools and can't touch files; the ceiling keeps edits and delegation out if either changes. A disposable worktree or scratch Library waits for worktree coordination (Phase 3). The task's events and checkpoint are kept; a transcript view arrives with the Agent Monitor (Phase 4).
+The 1e playground (a saved Agent on a sample task, read-only, from the old editor) is gone. **Try agent** in the Agent editor now talks to the draft as it is, saved or not, in the Studio lab's disposable profile, under a spending limit the person allows. See [AGENTS.md](../Agents/AGENTS.md#trying-an-agent).
 
 ## Phased plan
 

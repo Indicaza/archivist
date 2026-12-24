@@ -1,5 +1,7 @@
 #include "context_compilers.h"
 
+#include "Core/Domains/Agents/agent_defaults.h"
+
 #include "Core/Domains/Agents/context_compiler_catalog.h"
 #include "Core/Domains/Observatory/live_events.h"
 #include "Core/Support/core_values.h"
@@ -584,8 +586,10 @@ Compiled autoBalancedV1(
         const QVariantMap retrieval = ContextCompilers::searchChatMessages(
             database,
             searchTerms.join(QLatin1Char(' ')),
-            config.value(QStringLiteral("searchScope")).toString() == QStringLiteral("current-chat") ? chatId : QString(),
-            configInt(config, "retrievalResultLimit")
+            chatId,
+            configInt(config, "retrievalResultLimit"),
+            config.value(QStringLiteral("searchScope")).toString() != QStringLiteral("current-chat"),
+            config.value(QStringLiteral("__agentId")).toString()
         );
 
         for (const QVariant &warning : retrieval.value(QStringLiteral("warnings")).toList()) {
@@ -790,8 +794,10 @@ Compiled autoBalancedV2(
         const QVariantMap retrieval = ContextCompilers::searchChatMessages(
             database,
             searchTerms.join(QLatin1Char(' ')),
-            config.value(QStringLiteral("searchScope")).toString() == QStringLiteral("current-chat") ? chatId : QString(),
-            configInt(config, "retrievalResultLimit")
+            chatId,
+            configInt(config, "retrievalResultLimit"),
+            config.value(QStringLiteral("searchScope")).toString() != QStringLiteral("current-chat"),
+            config.value(QStringLiteral("__agentId")).toString()
         );
 
         for (const QVariant &warning : retrieval.value(QStringLiteral("warnings")).toList()) {
@@ -998,7 +1004,8 @@ Compiled compile(
     const QString &chatId,
     const QString &currentMessageId,
     const QList<SourceMessage> &messages,
-    const QVariantMap &config
+    const QVariantMap &config,
+    const QString &agentId
 )
 {
     const QVariantMap compiler = descriptor(id, version);
@@ -1033,11 +1040,15 @@ Compiled compile(
         return keywordRecency(compiler, currentMessageId, messages, config);
     }
 
+    // The executing Agent travels with the config to the recall search; it
+    // is never a setting a person or a file can give.
+    QVariantMap scoped = config;
+    scoped.insert(QStringLiteral("__agentId"), agentId);
     if (version == 1) {
-        return autoBalancedV1(database, compiler, chatId, currentMessageId, messages, config);
+        return autoBalancedV1(database, compiler, chatId, currentMessageId, messages, scoped);
     }
 
-    return autoBalancedV2(database, compiler, chatId, currentMessageId, messages, config);
+    return autoBalancedV2(database, compiler, chatId, currentMessageId, messages, scoped);
 }
 
 QStringList distinctiveSearchTerms(const QString &content, int minimumLength)
@@ -1045,8 +1056,10 @@ QStringList distinctiveSearchTerms(const QString &content, int minimumLength)
     return autoBalancedV2SearchTerms(content, minimumLength);
 }
 
-QVariantMap searchChatMessages(CoreDatabase &database, const QString &query, const QString &chatId, int limit)
+QVariantMap searchChatMessages(CoreDatabase &database, const QString &query, const QString &chatId, int limit, bool acrossAgentChats, const QString &agentId)
 {
+    // Without the executing Agent there is no owner to reach beyond the chat.
+    acrossAgentChats = acrossAgentChats && !agentId.isEmpty();
     QElapsedTimer timer;
     timer.start();
     const QString normalizedQuery = JsCompat::trimmed(query);
@@ -1066,10 +1079,29 @@ QVariantMap searchChatMessages(CoreDatabase &database, const QString &query, con
     }
 
     LiveEvents::Scope live(QStringLiteral("context"), QStringLiteral("chat-search"), {
-        {QStringLiteral("scope"), chatId.isEmpty() ? QStringLiteral("all-chats") : QStringLiteral("current-chat")},
+        {QStringLiteral("scope"), acrossAgentChats ? QStringLiteral("agent-chats") : QStringLiteral("current-chat")},
         {QStringLiteral("limit"), clampedLimit},
     });
-    const QString chatFilter = chatId.isEmpty() ? QString() : QStringLiteral("AND message_search.chat_id = ?2");
+    // Recall never crosses identities: beyond the current chat it reaches
+    // only the conversations of the Agent that answers in it, so a coding
+    // agent never sees a companion's history because both share a profile.
+    // Without a current chat there is nothing to scope by, so nothing.
+    if (chatId.isEmpty()) {
+        result.insert(QStringLiteral("candidates"), QVariantList());
+        result.insert(QStringLiteral("searchedAt"), JsCompat::isoTimestamp(QDateTime::currentDateTimeUtc()));
+        result.insert(QStringLiteral("durationMs"), roundedMilliseconds(timer));
+        result.insert(QStringLiteral("warnings"), QVariantList{QStringLiteral("Conversation recall needs a current chat to scope it.")});
+        return result;
+    }
+    // The current chat is shared context: everything said in it, whoever
+    // answered. Beyond it, recall reaches only messages that belong to the
+    // Agent executing this request (messages.agent_id, recorded from the
+    // run that answered them), never by which Agent a chat is assigned to
+    // today: a reassigned chat or a deleted Agent's history stays with its
+    // owner, and a message with no reliable owner (NULL) reaches no one.
+    const QString chatFilter = acrossAgentChats
+        ? QStringLiteral("AND (message_search.chat_id = ?2 OR message_search.message_id IN (SELECT id FROM messages WHERE agent_id = ?4))")
+        : QStringLiteral("AND message_search.chat_id = ?2");
     auto statement = database.prepare(QStringLiteral(
         "SELECT message_search.message_id AS messageId, message_search.chat_id AS chatId, chats.title AS chatTitle, "
         "message_search.role AS role, message_search.content AS content, message_search.created_at AS createdAt, "
@@ -1079,11 +1111,11 @@ QVariantMap searchChatMessages(CoreDatabase &database, const QString &query, con
     ).arg(chatFilter));
     statement.bind(1, ftsQuery);
 
-    if (!chatId.isEmpty()) {
-        statement.bind(2, chatId);
-    }
-
+    statement.bind(2, chatId);
     statement.bind(3, clampedLimit);
+    if (acrossAgentChats) {
+        statement.bind(4, agentId);
+    }
     QVariantList candidates;
 
     for (const QVariantMap &row : statement.all()) {

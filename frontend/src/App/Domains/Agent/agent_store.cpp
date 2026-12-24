@@ -4,16 +4,25 @@
 #include "Core/Domains/Agents/agent_portable.h"
 #include "Core/Domains/Agents/agent_repository.h"
 #include "Core/Domains/Agents/agent_versions.h"
-#include "Core/Domains/Orchestration/agent_draft_tool.h"
-#include "Core/Domains/Orchestration/agent_playground.h"
 #include "Core/Domains/Orchestration/agent_tasks.h"
 #include "Core/Domains/Orchestration/task_lifecycle.h"
+#include "Core/Support/app_profile.h"
 #include "Core/core_runtime.h"
 
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QImage>
+#include <QImageReader>
+#include <QPainter>
+#include <QPainterPath>
+#include <QTemporaryDir>
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QUrl>
+
+#include <algorithm>
+#include <optional>
 
 namespace
 {
@@ -44,11 +53,7 @@ QVariantList withoutAgent(const QVariantList &agents, const QString &agentId)
 
 AgentStore::AgentStore(QObject *parent)
     : QObject(parent)
-    , m_trialTimer(new QTimer(this))
 {
-    // A trial runs on the task thread; its state is read back while it runs.
-    m_trialTimer->setInterval(750);
-    connect(m_trialTimer, &QTimer::timeout, this, &AgentStore::pollTrial);
 }
 
 QVariantList AgentStore::agents() const
@@ -164,130 +169,6 @@ void AgentStore::importAgent(const QString &fileUrl)
             const QVariantMap agent = value.toMap();
             upsertActiveAgent(agent);
             emit agentImported(agent);
-        }
-    );
-}
-
-QVariantMap AgentStore::trial() const
-{
-    return m_trial;
-}
-
-void AgentStore::setTrial(const QVariantMap &trial)
-{
-    m_trial = trial;
-    const QString status = trial.value(QStringLiteral("status")).toString();
-    if (trial.isEmpty() || TaskLifecycle::isTerminal(status)) {
-        m_trialTimer->stop();
-    } else if (!m_trialTimer->isActive()) {
-        m_trialTimer->start();
-    }
-    emit trialChanged();
-}
-
-void AgentStore::tryAgent(const QString &agentId, const QString &objective, const QString &doneWhen, double capDollars)
-{
-    if (m_mutating || agentId.isEmpty()) {
-        return;
-    }
-
-    const qint64 limit = qint64(qRound64(capDollars * 100.0)) * 10000;
-    mutate(
-        [agentId, objective, doneWhen, limit](CoreDatabase &database) {
-            const QVariantMap task = AgentPlayground::start(database, agentId, objective, doneWhen, limit);
-            return QVariant(AgentPlayground::trial(database, task.value(QStringLiteral("id")).toString()));
-        },
-        [this](const QVariant &value) { setTrial(value.toMap()); }
-    );
-}
-
-void AgentStore::approveTrial()
-{
-    const QString taskId = m_trial.value(QStringLiteral("id")).toString();
-    if (m_mutating || taskId.isEmpty()) {
-        return;
-    }
-
-    mutate(
-        [taskId](CoreDatabase &database) {
-            AgentTasks::approve(database, taskId);
-            return QVariant(AgentPlayground::trial(database, taskId));
-        },
-        [this](const QVariant &value) { setTrial(value.toMap()); }
-    );
-}
-
-void AgentStore::cancelTrial()
-{
-    const QString taskId = m_trial.value(QStringLiteral("id")).toString();
-    if (m_mutating || taskId.isEmpty() || TaskLifecycle::isTerminal(m_trial.value(QStringLiteral("status")).toString())) {
-        return;
-    }
-
-    mutate(
-        [taskId](CoreDatabase &database) {
-            AgentTasks::cancel(database, taskId, QStringLiteral("Stopped in the playground."));
-            return QVariant(AgentPlayground::trial(database, taskId));
-        },
-        [this](const QVariant &value) { setTrial(value.toMap()); }
-    );
-}
-
-void AgentStore::clearTrial()
-{
-    if (TaskLifecycle::isTerminal(m_trial.value(QStringLiteral("status")).toString()) || m_trial.isEmpty()) {
-        setTrial({});
-    }
-}
-
-void AgentStore::pollTrial()
-{
-    CoreRuntime *core = CoreRuntime::active();
-    const QString taskId = m_trial.value(QStringLiteral("id")).toString();
-    if (!core || taskId.isEmpty()) {
-        m_trialTimer->stop();
-        return;
-    }
-
-    core->read(
-        [taskId](CoreDatabase &database) { return QVariant(AgentPlayground::trial(database, taskId)); },
-        this,
-        [this, taskId](const CoreResult &result) {
-            // A newer trial may have replaced this one meanwhile.
-            if (result.ok && m_trial.value(QStringLiteral("id")).toString() == taskId) {
-                setTrial(result.value.toMap());
-            }
-        }
-    );
-}
-
-void AgentStore::openDraft(const QString &executionId)
-{
-    CoreRuntime *core = CoreRuntime::active();
-
-    if (!core) {
-        setErrorMessage(coreUnavailableMessage);
-        return;
-    }
-    if (executionId.isEmpty()) {
-        return;
-    }
-
-    core->read(
-        [executionId](CoreDatabase &database) {
-            const auto draft = AgentDraftTool::draftFromExecution(database, executionId);
-            return draft ? QVariant(*draft) : QVariant();
-        },
-        this,
-        [this](const CoreResult &result) {
-            if (!result.ok) {
-                setErrorMessage(result.errorMessage);
-                return;
-            }
-            // A link to anything but a completed draft does nothing.
-            if (result.value.typeId() == QMetaType::QVariantMap) {
-                emit draftOpened(result.value.toMap());
-            }
         }
     );
 }
@@ -481,9 +362,114 @@ void AgentStore::deleteAgent(const QString &agentId)
         [this, agentId](const QVariant &value) {
             removeActiveAgent(agentId);
             removeArchivedAgent(agentId);
+            clearAvatar(agentId);
             emit agentDeleted(agentId, value.toInt());
         }
     );
+}
+
+namespace
+{
+constexpr int kAvatarPixels = 256;
+
+QString avatarFolder()
+{
+    return QDir(AppProfile::dataLocation()).filePath(QStringLiteral("agent-avatars"));
+}
+
+bool isAgentId(const QString &agentId)
+{
+    static const QRegularExpression uuid(QStringLiteral("^[0-9a-fA-F-]{36}$"));
+    return uuid.match(agentId).hasMatch();
+}
+
+// The chosen image as a circular portrait: centre-cropped to a square,
+// scaled, outside the circle transparent. nullopt with a reason.
+std::optional<QImage> circularPortrait(const QString &path, QString *reason)
+{
+    QImageReader reader(path);
+    reader.setAutoTransform(true);
+    const QSize size = reader.size();
+    if (size.isValid() && (size.width() > 12000 || size.height() > 12000)) {
+        *reason = QStringLiteral("That image is too large.");
+        return std::nullopt;
+    }
+    const QImage source = reader.read();
+    if (source.isNull()) {
+        *reason = QStringLiteral("That file isn't an image Archivist can read.");
+        return std::nullopt;
+    }
+    const int side = std::min(source.width(), source.height());
+    const QImage square = source.copy((source.width() - side) / 2, (source.height() - side) / 2, side, side)
+                              .scaled(kAvatarPixels, kAvatarPixels, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    QImage out(kAvatarPixels, kAvatarPixels, QImage::Format_ARGB32_Premultiplied);
+    out.fill(Qt::transparent);
+    QPainter painter(&out);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    QPainterPath circle;
+    circle.addEllipse(QRectF(0, 0, kAvatarPixels, kAvatarPixels));
+    painter.setClipPath(circle);
+    painter.drawImage(0, 0, square);
+    painter.end();
+    return out;
+}
+}
+
+QString AgentStore::avatarUrl(const QString &agentId) const
+{
+    if (!isAgentId(agentId)) {
+        return {};
+    }
+    const QString path = QDir(avatarFolder()).filePath(agentId + QStringLiteral(".png"));
+    if (!QFileInfo::exists(path)) {
+        return {};
+    }
+    // The revision makes a changed image reload instead of the cached one.
+    return QUrl::fromLocalFile(path).toString() + QStringLiteral("?v=%1").arg(m_avatarRevision);
+}
+
+QVariantMap AgentStore::setAvatar(const QString &agentId, const QString &fileUrl)
+{
+    if (!isAgentId(agentId)) {
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("message"), QStringLiteral("Save the Agent first.")}};
+    }
+    QString reason;
+    const auto portrait = circularPortrait(localPath(fileUrl), &reason);
+    if (!portrait) {
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("message"), reason}};
+    }
+    QDir().mkpath(avatarFolder());
+    const QString path = QDir(avatarFolder()).filePath(agentId + QStringLiteral(".png"));
+    if (!portrait->save(path, "PNG")) {
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("message"), QStringLiteral("The image couldn't be saved.")}};
+    }
+    m_avatarRevision += 1;
+    emit avatarsChanged();
+    return {{QStringLiteral("ok"), true}, {QStringLiteral("url"), avatarUrl(agentId)}};
+}
+
+void AgentStore::clearAvatar(const QString &agentId)
+{
+    if (isAgentId(agentId) && QFile::remove(QDir(avatarFolder()).filePath(agentId + QStringLiteral(".png")))) {
+        m_avatarRevision += 1;
+        emit avatarsChanged();
+    }
+}
+
+QVariantMap AgentStore::previewAvatar(const QString &fileUrl)
+{
+    QString reason;
+    const auto portrait = circularPortrait(localPath(fileUrl), &reason);
+    if (!portrait) {
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("message"), reason}};
+    }
+    static QTemporaryDir previews;
+    const QString path = previews.filePath(QStringLiteral("preview-%1.png").arg(++m_avatarRevision));
+    if (!previews.isValid() || !portrait->save(path, "PNG")) {
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("message"), QStringLiteral("The image couldn't be prepared.")}};
+    }
+    return {{QStringLiteral("ok"), true}, {QStringLiteral("url"), QUrl::fromLocalFile(path).toString()}, {QStringLiteral("source"), fileUrl}};
 }
 
 void AgentStore::clearError()

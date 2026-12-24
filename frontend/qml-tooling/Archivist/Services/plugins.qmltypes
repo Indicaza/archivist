@@ -154,6 +154,243 @@ Module {
     }
 
     Component {
+        name: "AgentDraftStore"
+        prototype: "QObject"
+        exports: ["Archivist.Services/AgentDraftStore 1.0"]
+        exportMetaObjectRevisions: [256]
+        isSingleton: true
+        isCreatable: false
+        Property { name: "isOpen"; type: "bool"; isReadonly: true; notify: "openChanged" }
+        Property { name: "draftId"; type: "QString"; isReadonly: true; notify: "openChanged" }
+        Property { name: "agentId"; type: "QString"; isReadonly: true; notify: "openChanged" }
+        Property { name: "isNew"; type: "bool"; isReadonly: true; notify: "openChanged" }
+        Property { name: "starterId"; type: "QString"; isReadonly: true; notify: "openChanged" }
+        Property { name: "builtIn"; type: "bool"; isReadonly: true; notify: "openChanged" }
+        Property { name: "archived"; type: "bool"; isReadonly: true; notify: "openChanged" }
+        Property { name: "chatId"; type: "QString"; isReadonly: true; notify: "openChanged" }
+        Property { name: "definition"; type: "QVariantMap"; isReadonly: true; notify: "definitionChanged" }
+        Property { name: "revision"; type: "int"; isReadonly: true; notify: "definitionChanged" }
+        Property { name: "dirty"; type: "bool"; isReadonly: true; notify: "definitionChanged" }
+        Property { name: "changedPaths"; type: "QStringList"; isReadonly: true; notify: "definitionChanged" }
+        Property { name: "canUndo"; type: "bool"; isReadonly: true; notify: "definitionChanged" }
+        Property { name: "canRedo"; type: "bool"; isReadonly: true; notify: "definitionChanged" }
+        Property { name: "undoText"; type: "QString"; isReadonly: true; notify: "definitionChanged" }
+        Property { name: "redoText"; type: "QString"; isReadonly: true; notify: "definitionChanged" }
+        Property { name: "lastChange"; type: "QVariantMap"; isReadonly: true; notify: "definitionChanged" }
+        Property { name: "compiled"; type: "QVariantMap"; isReadonly: true; notify: "definitionChanged" }
+        Property { name: "problem"; type: "QString"; isReadonly: true; notify: "definitionChanged" }
+        Property { name: "legacy"; type: "QVariantMap"; isReadonly: true; notify: "openChanged" }
+        Property { name: "saving"; type: "bool"; isReadonly: true; notify: "savingChanged" }
+        Property { name: "errorMessage"; type: "QString"; isReadonly: true; notify: "errorMessageChanged" }
+        Property { name: "conflict"; type: "QVariantMap"; isReadonly: true; notify: "conflictChanged" }
+        Property { name: "extensions"; type: "QVariantList"; isReadonly: true }
+        Property { name: "starters"; type: "QVariantList"; isReadonly: true }
+        Property { name: "trialMessages"; type: "QVariantList"; isReadonly: true; notify: "trialChanged" }
+        Property { name: "trialBusy"; type: "bool"; isReadonly: true; notify: "trialChanged" }
+        Property { name: "trialCost"; type: "QVariantMap"; isReadonly: true; notify: "definitionChanged" }
+        Property { name: "trialSpending"; type: "QVariantMap"; isReadonly: true; notify: "trialChanged" }
+        Signal {
+            name: "openChanged"
+        }
+        Signal {
+            name: "definitionChanged"
+        }
+        Signal {
+            name: "savingChanged"
+        }
+        Signal {
+            name: "errorMessageChanged"
+        }
+        Signal {
+            name: "conflictChanged"
+        }
+        Signal {
+            name: "trialChanged"
+        }
+        Signal {
+            name: "editorRequested"
+        }
+        Signal {
+            name: "agentSaved"
+            Parameter { name: "agent"; type: "QVariantMap" }
+            Parameter { name: "created"; type: "bool" }
+        }
+        Method {
+            name: "openAgent"
+            type: "QVariantMap"
+            Parameter { name: "agentId"; type: "QString" }
+            Parameter { name: "chatId"; type: "QString" }
+        }
+        Method {
+            name: "openAgent"
+            type: "QVariantMap"
+            isCloned: true
+            Parameter { name: "agentId"; type: "QString" }
+        }
+        Method {
+            name: "openNew"
+            type: "QVariantMap"
+            Parameter { name: "starterId"; type: "QString" }
+            Parameter { name: "chatId"; type: "QString" }
+        }
+        Method {
+            name: "openNew"
+            type: "QVariantMap"
+            isCloned: true
+            Parameter { name: "starterId"; type: "QString" }
+        }
+        Method {
+            name: "openNew"
+            type: "QVariantMap"
+            isCloned: true
+        }
+        Method {
+            name: "openProposal"
+            type: "QVariantMap"
+            Parameter { name: "executionId"; type: "QString" }
+            Parameter { name: "chatId"; type: "QString" }
+        }
+        Method {
+            name: "openProposal"
+            type: "QVariantMap"
+            isCloned: true
+            Parameter { name: "executionId"; type: "QString" }
+        }
+        Method {
+            name: "openDefinition"
+            type: "QVariantMap"
+            Parameter { name: "definition"; type: "QVariantMap" }
+            Parameter { name: "chatId"; type: "QString" }
+        }
+        Method {
+            name: "openDefinition"
+            type: "QVariantMap"
+            isCloned: true
+            Parameter { name: "definition"; type: "QVariantMap" }
+        }
+        Method {
+            name: "close"
+            type: "QVariantMap"
+            Parameter { name: "discard"; type: "bool" }
+        }
+        Method {
+            name: "close"
+            type: "QVariantMap"
+            isCloned: true
+        }
+        Method {
+            name: "setChat"
+            Parameter { name: "chatId"; type: "QString" }
+        }
+        Method {
+            name: "requestEditor"
+        }
+        Method {
+            name: "apply"
+            type: "QVariantMap"
+            Parameter { name: "command"; type: "QVariantMap" }
+        }
+        Method {
+            name: "applyAll"
+            type: "QVariantMap"
+            Parameter { name: "commands"; type: "QVariantList" }
+        }
+        Method {
+            name: "set"
+            type: "QVariantMap"
+            Parameter { name: "field"; type: "QString" }
+            Parameter { name: "value"; type: "QVariant" }
+        }
+        Method {
+            name: "setTrait"
+            type: "QVariantMap"
+            Parameter { name: "extension"; type: "QString" }
+            Parameter { name: "trait"; type: "QString" }
+            Parameter { name: "value"; type: "QVariant" }
+        }
+        Method {
+            name: "resetTraits"
+            type: "QVariantMap"
+            Parameter { name: "extension"; type: "QString" }
+        }
+        Method {
+            name: "enableExtension"
+            type: "QVariantMap"
+            Parameter { name: "extension"; type: "QString" }
+            Parameter { name: "enabled"; type: "bool" }
+        }
+        Method {
+            name: "applyPreset"
+            type: "QVariantMap"
+            Parameter { name: "extension"; type: "QString" }
+            Parameter { name: "preset"; type: "QString" }
+        }
+        Method {
+            name: "undo"
+        }
+        Method {
+            name: "redo"
+        }
+        Method {
+            name: "revert"
+        }
+        Method {
+            name: "previewOf"
+            type: "QVariantMap"
+            Parameter { name: "definition"; type: "QVariantMap" }
+        }
+        Method {
+            name: "yaml"
+            type: "QString"
+        }
+        Method {
+            name: "applyYaml"
+            type: "QVariantMap"
+            Parameter { name: "text"; type: "QString" }
+            Parameter { name: "baseRevision"; type: "int" }
+        }
+        Method {
+            name: "applyYaml"
+            type: "QVariantMap"
+            isCloned: true
+            Parameter { name: "text"; type: "QString" }
+        }
+        Method {
+            name: "restoreVersion"
+            type: "QVariantMap"
+            Parameter { name: "versionDefinition"; type: "QVariantMap" }
+            Parameter { name: "version"; type: "int" }
+        }
+        Method {
+            name: "save"
+        }
+        Method {
+            name: "reloadTheirs"
+        }
+        Method {
+            name: "keepMine"
+        }
+        Method {
+            name: "clearError"
+        }
+        Method {
+            name: "authorizeTrialSpending"
+            Parameter { name: "dollars"; type: "double" }
+        }
+        Method {
+            name: "sendTrial"
+            type: "QVariantMap"
+            Parameter { name: "message"; type: "QString" }
+        }
+        Method {
+            name: "stopTrial"
+        }
+        Method {
+            name: "clearTrial"
+        }
+    }
+
+    Component {
         name: "AgentStore"
         prototype: "QObject"
         exports: ["Archivist.Services/AgentStore 1.0"]
@@ -168,7 +405,7 @@ Module {
         Property { name: "errorMessage"; type: "QString"; isReadonly: true; notify: "errorMessageChanged" }
         Property { name: "versions"; type: "QVariantList"; isReadonly: true; notify: "versionsChanged" }
         Property { name: "versionsAgentId"; type: "QString"; isReadonly: true; notify: "versionsChanged" }
-        Property { name: "trial"; type: "QVariantMap"; isReadonly: true; notify: "trialChanged" }
+        Property { name: "avatarRevision"; type: "int"; isReadonly: true; notify: "avatarsChanged" }
         Signal {
             name: "agentsChanged"
         }
@@ -225,11 +462,7 @@ Module {
             Parameter { name: "agent"; type: "QVariantMap" }
         }
         Signal {
-            name: "draftOpened"
-            Parameter { name: "draft"; type: "QVariantMap" }
-        }
-        Signal {
-            name: "trialChanged"
+            name: "avatarsChanged"
         }
         Method {
             name: "refresh"
@@ -293,24 +526,24 @@ Module {
             Parameter { name: "agentName"; type: "QString" }
         }
         Method {
-            name: "openDraft"
-            Parameter { name: "executionId"; type: "QString" }
-        }
-        Method {
-            name: "tryAgent"
+            name: "avatarUrl"
+            type: "QString"
             Parameter { name: "agentId"; type: "QString" }
-            Parameter { name: "objective"; type: "QString" }
-            Parameter { name: "doneWhen"; type: "QString" }
-            Parameter { name: "capDollars"; type: "double" }
         }
         Method {
-            name: "approveTrial"
+            name: "setAvatar"
+            type: "QVariantMap"
+            Parameter { name: "agentId"; type: "QString" }
+            Parameter { name: "fileUrl"; type: "QString" }
         }
         Method {
-            name: "cancelTrial"
+            name: "clearAvatar"
+            Parameter { name: "agentId"; type: "QString" }
         }
         Method {
-            name: "clearTrial"
+            name: "previewAvatar"
+            type: "QVariantMap"
+            Parameter { name: "fileUrl"; type: "QString" }
         }
     }
 
@@ -3112,6 +3345,11 @@ Module {
             Parameter { name: "title"; type: "QString" }
         }
         Method {
+            name: "openSavedAgent"
+            type: "QString"
+            Parameter { name: "agentId"; type: "QString" }
+        }
+        Method {
             name: "openDraft"
             type: "bool"
             Parameter { name: "draftId"; type: "QString" }
@@ -3162,6 +3400,13 @@ Module {
         Method {
             name: "applyYaml"
             type: "QVariantMap"
+            Parameter { name: "text"; type: "QString" }
+            Parameter { name: "baseRevision"; type: "int" }
+        }
+        Method {
+            name: "applyYaml"
+            type: "QVariantMap"
+            isCloned: true
             Parameter { name: "text"; type: "QString" }
         }
         Method {

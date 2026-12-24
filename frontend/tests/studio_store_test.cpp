@@ -20,6 +20,8 @@
 #include "App/Domains/Studio/studio_store.h"
 #include "Core/Database/core_database.h"
 #include "Core/Domains/Agents/agent_policy.h"
+#include "Core/Domains/Agents/agent_repository.h"
+#include "Core/Domains/Agents/agent_versions.h"
 #include "Core/Domains/AI/ai_tools_definition.h"
 #include "Core/Domains/AI/ai_tools_input.h"
 #include "Core/Domains/Studio/studio_document.h"
@@ -204,6 +206,82 @@ private slots:
 
     // --- One draft, three ways in ------------------------------------------
 
+    // Audit finding 5: the Studio's YAML text taken at an older revision is
+    // refused instead of replacing a newer canvas or conversation edit.
+    void staleYamlNeverOverwritesANewerEdit()
+    {
+        openTeam();
+        const int base = m_store->revision();
+        QString text = m_store->yaml();
+        QVERIFY(m_store->apply(command(QStringLiteral("agent.set"), {{QStringLiteral("id"), QStringLiteral("writer")}, {QStringLiteral("field"), QStringLiteral("role")}, {QStringLiteral("value"), QStringLiteral("Newer role")}})).value(QStringLiteral("ok")).toBool());
+        text.replace(QStringLiteral("name: Writer"), QStringLiteral("name: Renamed in YAML"));
+        const Map stale = m_store->applyYaml(text, base);
+        QCOMPARE(stale.value(QStringLiteral("code")).toString(), QStringLiteral("STALE_YAML"));
+        QCOMPARE(m_store->agent(QStringLiteral("writer")).value(QStringLiteral("role")).toString(), QStringLiteral("Newer role"));
+        QVERIFY(m_store->applyYaml(text, m_store->revision()).value(QStringLiteral("ok")).toBool());
+    }
+
+    // Audit finding 10: a saved Agent's card and inspector show what a run
+    // uses (AgentVersions::resolve): its latest saved version, or the one
+    // the swarm is locked to, never the newest when it is locked.
+    void aBoundMemberShowsTheVersionItRuns()
+    {
+        QString agentId;
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            agentId = AgentRepository::createAgent(database, {{QStringLiteral("name"), QStringLiteral("Helper")}, {QStringLiteral("role"), QStringLiteral("First role")}}).value(QStringLiteral("id")).toString();
+            QVERIFY(!agentId.isEmpty());
+            AgentVersions::pin(database, agentId);
+            AgentRepository::updateAgent(database, agentId, {{QStringLiteral("role"), QStringLiteral("Second role")}});
+            QCOMPARE(AgentVersions::pin(database, agentId).value(QStringLiteral("version")).toInt(), 2);
+        }
+        QVERIFY(!m_store->createDraft(QStringLiteral("Pinned"), QStringLiteral("swarm")).isEmpty());
+        const Map added = m_store->apply(command(QStringLiteral("agent.add"), {{QStringLiteral("id"), QStringLiteral("helper")}, {QStringLiteral("name"), QStringLiteral("Helper")}, {QStringLiteral("agentId"), agentId}}));
+        QVERIFY2(added.value(QStringLiteral("ok")).toBool(), qPrintable(added.value(QStringLiteral("message")).toString()));
+        Map shown = m_store->agent(QStringLiteral("helper"));
+        QCOMPARE(shown.value(QStringLiteral("runsVersion")).toInt(), 2);
+        QCOMPARE(shown.value(QStringLiteral("role")).toString(), QStringLiteral("Second role"));
+        QVERIFY(!shown.value(QStringLiteral("versionPinned")).toBool());
+
+        QString text = m_store->yaml();
+        const QRegularExpression line(QStringLiteral("^( *)agentId: ([^\\n]+)$"), QRegularExpression::MultilineOption);
+        const QRegularExpressionMatch match = line.match(text);
+        QVERIFY2(match.hasMatch(), qPrintable(text));
+        text.insert(match.capturedEnd(), QStringLiteral("\n") + match.captured(1) + QStringLiteral("agentVersion: 1"));
+        const Map locked = m_store->applyYaml(text, m_store->revision());
+        QVERIFY2(locked.value(QStringLiteral("ok")).toBool(), qPrintable(locked.value(QStringLiteral("message")).toString()));
+        shown = m_store->agent(QStringLiteral("helper"));
+        QCOMPARE(shown.value(QStringLiteral("runsVersion")).toInt(), 1);
+        QCOMPARE(shown.value(QStringLiteral("latestVersion")).toInt(), 2);
+        QVERIFY(shown.value(QStringLiteral("versionPinned")).toBool());
+        QCOMPARE(shown.value(QStringLiteral("role")).toString(), QStringLiteral("First role"));
+    }
+
+    // Final audit, issue 5: a definition change moves the revision before
+    // documentChanged, so a YAML view that pulls then has the right base;
+    // and moving cards (layout only) never makes untouched YAML text stale.
+    void cleanYamlNeverConflictsWithItsOwnDraft()
+    {
+        openTeam();
+        int heard = -1;
+        const QMetaObject::Connection listening = connect(m_store.get(), &StudioStore::documentChanged, this, [&] { heard = m_store->revision(); });
+        QVERIFY(m_store->apply(command(QStringLiteral("agent.set"), {{QStringLiteral("id"), QStringLiteral("writer")}, {QStringLiteral("field"), QStringLiteral("role")}, {QStringLiteral("value"), QStringLiteral("Drafts")}})).value(QStringLiteral("ok")).toBool());
+        disconnect(listening);
+        QCOMPARE(heard, m_store->revision());
+
+        // Pulled now, then the person drags a card and pans: the text stays
+        // in step with the definition, so applying it is not refused.
+        const int base = m_store->revision();
+        QString text = m_store->yaml();
+        QVERIFY(m_store->apply(command(QStringLiteral("layout.move"), {{QStringLiteral("positions"), Map{{QStringLiteral("writer"), Map{{QStringLiteral("x"), 640}, {QStringLiteral("y"), 320}}}}}})).value(QStringLiteral("ok")).toBool());
+        m_store->apply(command(QStringLiteral("layout.view"), {{QStringLiteral("camera"), Map{{QStringLiteral("x"), 10}, {QStringLiteral("y"), 20}, {QStringLiteral("zoom"), 1.5}}}}));
+        QVERIFY(m_store->revision() > base);
+        text.replace(QStringLiteral("name: Writer"), QStringLiteral("name: Author"));
+        const Map applied = m_store->applyYaml(text, base);
+        QVERIFY2(applied.value(QStringLiteral("ok")).toBool(), qPrintable(applied.value(QStringLiteral("code")).toString() + QStringLiteral(" ") + applied.value(QStringLiteral("message")).toString()));
+    }
+
     void everySurfaceEditsTheSameDraftAndSharesOneHistory()
     {
         openTeam();
@@ -221,6 +299,7 @@ private slots:
 
         // The conversation.
         const Map edited = m_store->handleRequest(request(QStringLiteral("edit"), {
+            {QStringLiteral("draftId"), m_store->draftId()},
             {QStringLiteral("expectedRevision"), m_store->revision()},
             {QStringLiteral("commands"), List{command(QStringLiteral("agent.set"), {{QStringLiteral("id"), QStringLiteral("writer")}, {QStringLiteral("field"), QStringLiteral("role")}, {QStringLiteral("value"), QStringLiteral("Writes for experts")}})}},
         }));
@@ -280,6 +359,7 @@ private slots:
         QVERIFY(!pasted.value(QStringLiteral("ok")).toBool());
         QCOMPARE(pasted.value(QStringLiteral("code")).toString(), QStringLiteral("CREDENTIAL_REFUSED"));
         const Map asked = m_store->handleRequest(request(QStringLiteral("edit"), {
+            {QStringLiteral("draftId"), m_store->draftId()},
             {QStringLiteral("expectedRevision"), m_store->revision()},
             {QStringLiteral("commands"), List{command(QStringLiteral("variant.save"), {{QStringLiteral("target"), QStringLiteral("@writer.personality")}, {QStringLiteral("name"), QStringLiteral("keyed")}, {QStringLiteral("value"), QStringLiteral("Authorization: Bearer ") + key}})}},
         }));
@@ -305,6 +385,7 @@ private slots:
         const QString before = m_store->yaml();
 
         const Map stale = m_store->handleRequest(request(QStringLiteral("edit"), {
+            {QStringLiteral("draftId"), m_store->draftId()},
             {QStringLiteral("expectedRevision"), read},
             {QStringLiteral("commands"), List{command(QStringLiteral("agent.remove"), {{QStringLiteral("id"), QStringLiteral("lead")}})}},
         }));
@@ -322,6 +403,7 @@ private slots:
 
         // Read again, repeat: it applies.
         const Map fresh = m_store->handleRequest(request(QStringLiteral("edit"), {
+            {QStringLiteral("draftId"), m_store->draftId()},
             {QStringLiteral("expectedRevision"), state().value(QStringLiteral("revision")).toInt()},
             {QStringLiteral("commands"), List{command(QStringLiteral("agent.set"), {{QStringLiteral("id"), QStringLiteral("lead")}, {QStringLiteral("field"), QStringLiteral("role")}, {QStringLiteral("value"), QStringLiteral("Theirs")}})}},
         }));
@@ -486,6 +568,38 @@ private slots:
         QCOMPARE(rows(QStringLiteral("chats")), 0);
         QCOMPARE(rows(QStringLiteral("messages")), 0);
         QCOMPARE(rows(QStringLiteral("agent_tasks")), 0);
+    }
+
+    // Final audit, issue 1: the open conversation follows the member's
+    // identity. A batch that replaces the member under the same handle, or
+    // an undo that brings the old one back, never shows one's conversation
+    // as the other's.
+    void theOpenConversationFollowsIdentityNotTheHandle()
+    {
+        openTeam();
+        m_store->authorizeSpending(1.0);
+        m_store->talkTo(QStringLiteral("writer"));
+        QCOMPARE(replyFromAgent(QStringLiteral("ASK-first")), QStringLiteral("writer heard first"));
+        QCOMPARE(m_store->talkMessages().size(), 2);
+
+        const Map replaced = m_store->applyAll({
+            command(QStringLiteral("agent.remove"), {{QStringLiteral("id"), QStringLiteral("writer")}}),
+            command(QStringLiteral("agent.add"), {{QStringLiteral("id"), QStringLiteral("writer")}, {QStringLiteral("name"), QStringLiteral("Writer")}, {QStringLiteral("personality"), QStringLiteral("VOICE-writer. Someone new.")}}),
+        }, QStringLiteral("person"), -1);
+        QVERIFY2(replaced.value(QStringLiteral("ok")).toBool(), qPrintable(replaced.value(QStringLiteral("message")).toString()));
+        QVERIFY(m_store->talkMessages().isEmpty());
+        QVERIFY(m_store->talkTarget().isEmpty());
+
+        // The new member's own conversation starts empty.
+        m_store->talkTo(QStringLiteral("writer"));
+        QVERIFY(m_store->talkMessages().isEmpty());
+
+        // Undo brings the first writer back; talking to it shows its own.
+        m_store->undo();
+        QVERIFY(m_store->talkTarget().isEmpty() || m_store->talkMessages().size() == 2);
+        m_store->talkTo(QString());
+        m_store->talkTo(QStringLiteral("writer"));
+        QCOMPARE(m_store->talkMessages().size(), 2);
     }
 
     void aRenamedAgentKeepsItsConversation()
@@ -701,14 +815,14 @@ private slots:
         const int revision = m_store->revision();
         const QString before = m_store->yaml();
         // Not JSON, the camera, and the whole-document replacement.
-        QCOMPARE(codeOf({{QStringLiteral("expected_revision"), revision}, {QStringLiteral("commands"), QStringLiteral("remove the lead")}}), QStringLiteral("invalid_input"));
-        QCOMPARE(codeOf({{QStringLiteral("expected_revision"), revision}, {QStringLiteral("commands"), QStringLiteral("[{\"op\":\"layout.view\",\"snap\":false}]")}}), QStringLiteral("invalid_input"));
-        QCOMPARE(codeOf({{QStringLiteral("expected_revision"), revision}, {QStringLiteral("commands"), QStringLiteral("[{\"op\":\"document.replace\",\"document\":{}}]")}}), QStringLiteral("invalid_input"));
+        QCOMPARE(codeOf({{QStringLiteral("draft_id"), m_store->draftId()}, {QStringLiteral("expected_revision"), revision}, {QStringLiteral("commands"), QStringLiteral("remove the lead")}}), QStringLiteral("invalid_input"));
+        QCOMPARE(codeOf({{QStringLiteral("draft_id"), m_store->draftId()}, {QStringLiteral("expected_revision"), revision}, {QStringLiteral("commands"), QStringLiteral("[{\"op\":\"layout.view\",\"snap\":false}]")}}), QStringLiteral("invalid_input"));
+        QCOMPARE(codeOf({{QStringLiteral("draft_id"), m_store->draftId()}, {QStringLiteral("expected_revision"), revision}, {QStringLiteral("commands"), QStringLiteral("[{\"op\":\"document.replace\",\"document\":{}}]")}}), QStringLiteral("invalid_input"));
         // A stale revision comes back as the Studio's own refusal.
-        QCOMPARE(codeOf({{QStringLiteral("expected_revision"), revision - 1}, {QStringLiteral("commands"), QStringLiteral("[{\"op\":\"agent.remove\",\"id\":\"lead\"}]")}}), QStringLiteral("STALE_DRAFT"));
+        QCOMPARE(codeOf({{QStringLiteral("draft_id"), m_store->draftId()}, {QStringLiteral("expected_revision"), revision - 1}, {QStringLiteral("commands"), QStringLiteral("[{\"op\":\"agent.remove\",\"id\":\"lead\"}]")}}), QStringLiteral("STALE_DRAFT"));
         QCOMPARE(m_store->yaml(), before);
         // A real edit applies, as the assistant, and can be undone.
-        QCOMPARE(codeOf({{QStringLiteral("expected_revision"), revision}, {QStringLiteral("commands"), QStringLiteral("[{\"op\":\"agent.set\",\"id\":\"lead\",\"field\":\"role\",\"value\":\"Plans\"}]")}}), QStringLiteral("ok"));
+        QCOMPARE(codeOf({{QStringLiteral("draft_id"), m_store->draftId()}, {QStringLiteral("expected_revision"), revision}, {QStringLiteral("commands"), QStringLiteral("[{\"op\":\"agent.set\",\"id\":\"lead\",\"field\":\"role\",\"value\":\"Plans\"}]")}}), QStringLiteral("ok"));
         QCOMPARE(m_store->agent(QStringLiteral("lead")).value(QStringLiteral("role")).toString(), QStringLiteral("Plans"));
         QCOMPARE(m_store->lastChange().value(QStringLiteral("origin")).toString(), QStringLiteral("assistant"));
         m_store->undo();
@@ -744,7 +858,7 @@ private slots:
         // Without the Studio, every tool is refused rather than guessing.
         code.clear();
         try {
-            edit->run(edit->parse(Map{{QStringLiteral("expected_revision"), 1}, {QStringLiteral("commands"), QStringLiteral("[{\"op\":\"layout.arrange\"}]")}}), context);
+            edit->run(edit->parse(Map{{QStringLiteral("draft_id"), QStringLiteral("gone")}, {QStringLiteral("expected_revision"), 1}, {QStringLiteral("commands"), QStringLiteral("[{\"op\":\"layout.arrange\"}]")}}), context);
         } catch (const AITools::ToolError &error) {
             code = error.code();
         }
@@ -784,7 +898,7 @@ private slots:
             return QStringLiteral("ok");
         };
         // Outside the Studio's conversation nothing is built, whatever the
-        // agent may do; inside it, the agent needs "Edit Studio drafts".
+        // agent may do; inside it, the agent needs "Edit drafts".
         context.grantedPermissions = AgentPolicy::permissionIds();
         QCOMPARE(attempt(), QStringLiteral("permission_denied"));
         QVERIFY(m_store->title() != QStringLiteral("Moon Gazette"));

@@ -672,6 +672,39 @@ private slots:
         QVERIFY(!has(QStringLiteral("none")));
     }
 
+    // Version 32 (final audit, issue 2): an older message is owned only on
+    // evidence, the run that answered it. Migration 31's guess (the chat's
+    // Agent, else the built-in one) is undone for messages without a run.
+    void olderMessagesAreOwnedOnlyOnEvidence()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString v30 = directory.filePath(QStringLiteral("migrations-v30"));
+        QVERIFY(QDir().mkpath(v30));
+        QVERIFY(copyMigrationsUpTo(30, v30));
+        CoreDatabase database;
+        database.open(directory.filePath(QStringLiteral("archivist.db")));
+        QCOMPARE(database.runMigrations(v30), 30);
+
+        const QString owner = QStringLiteral("00000000-0000-4000-8000-000000000001");
+        database.exec(QStringLiteral("INSERT INTO chats (id, title, type) VALUES ('chat', 'Chat', 'standard')"));
+        for (const QString &id : {QStringLiteral("asked"), QStringLiteral("answered"), QStringLiteral("orphan")}) {
+            database.prepare(QStringLiteral("INSERT INTO messages (id, chat_id, role, content) VALUES (?, 'chat', ?, 'text')"))
+                .bind(1, id).bind(2, id == QStringLiteral("answered") ? QStringLiteral("assistant") : QStringLiteral("user")).run();
+        }
+        database.prepare(QStringLiteral("INSERT INTO ai_runs (id, chat_id, agent_id, user_message_id, assistant_message_id, context_compiler_id, context_compiler_version, provider, model) "
+                                        "VALUES ('run', 'chat', ?, 'asked', 'answered', 'recent-history', 1, 'openai', 'model')"))
+            .bind(1, owner).run();
+
+        QVERIFY(database.runMigrations() >= 1);
+        const auto ownerOf = [&](const QString &id) {
+            return database.prepare(QStringLiteral("SELECT agent_id FROM messages WHERE id = ?")).bind(1, id).scalar();
+        };
+        QCOMPARE(ownerOf(QStringLiteral("asked")).toString(), owner);
+        QCOMPARE(ownerOf(QStringLiteral("answered")).toString(), owner);
+        QVERIFY(ownerOf(QStringLiteral("orphan")).isNull());
+    }
+
     void bindsReadsAndRollsBack()
     {
         QTemporaryDir directory;

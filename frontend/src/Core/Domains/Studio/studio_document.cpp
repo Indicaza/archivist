@@ -1,10 +1,17 @@
 #include "studio_document.h"
 
 #include "Core/Domains/AI/ai_provider.h"
+#include "Core/Domains/Agents/agent_commands.h"
 #include "Core/Domains/Agents/agent_policy.h"
+#include "Core/Domains/Agents/agent_schemas.h"
 #include "Core/Domains/Agents/personality_assets.h"
+#include "Core/Domains/Agents/personality_extensions.h"
 #include "Core/Domains/Models/model_prices.h"
 #include "Core/Domains/Orchestration/harness_spec.h"
+#include "Core/Support/core_values.h"
+
+#include <QHash>
+#include <QSet>
 #include "Core/Support/json_values.h"
 
 #include <QJsonDocument>
@@ -12,6 +19,7 @@
 #include <QPointF>
 #include <QRegularExpression>
 #include <QSet>
+#include <QUuid>
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -26,13 +34,16 @@ const QString kPersonalities = QStringLiteral("personalities");
 const QString kSketch = QStringLiteral("sketch");
 const QString kVariants = QStringLiteral("variants");
 const QString kPresentation = QStringLiteral("presentation");
+const QString kIdentities = QStringLiteral("identities");
+constexpr const char *kMemberIdentityPrefix = "member:";
+// {scope: [{name, text}]}: the files a scope's Library starts with in the
+// lab. Test data only; never part of the definition.
+const QString kFixtures = QStringLiteral("fixtures");
+const int kFixtureFiles = 20;
+const int kFixtureBytes = 200000;
 const QString kMembers = QStringLiteral("members");
 const QString kConnections = QStringLiteral("connections");
 
-// What a new agent starts with. A person replaces the text; it only has to
-// be a valid personality so a fresh agent can be tried at once.
-const QString kStarterPersonality = QStringLiteral(
-    "You are %1. Say plainly what you know and what you don't, do the work you are asked for, and report what you did.");
 const QString kStarterObjectiveTitle = QStringLiteral("Try the team");
 const QString kStarterObjective = QStringLiteral("Say in two or three sentences what you would each do on a small piece of work.");
 const QString kStarterCriterion = QStringLiteral("The answer says who does what");
@@ -446,30 +457,29 @@ QPointF freePlace(const Map &document)
     return {snapped(right + kColumnGap), snapped(bottom)};
 }
 
-Map personalityFor(const QString &name, const QString &role, const QString &summary, const QString &text)
+// A new agent's behaviour: neutral unless given (AGENTS.md, "Defaults").
+Map personalityFor(const QString &name, const QString &role, const QString &summary, const QString &text, const QString &instructions)
 {
-    return {
+    Map personality{
         {QStringLiteral("version"), 1},
         {QStringLiteral("title"), name},
         {QStringLiteral("role"), role},
-        {QStringLiteral("summary"), summary},
-        {QStringLiteral("text"), text.trimmed().isEmpty() ? kStarterPersonality.arg(name) : text},
+        {QStringLiteral("text"), text},
+        {QStringLiteral("instructions"), instructions},
     };
+    if (!summary.isEmpty()) {
+        personality.insert(QStringLiteral("summary"), summary);
+    }
+    return personality;
 }
 
 QString personalityFile(const QString &id, const Map &personality)
 {
-    QString out = QStringLiteral("---\nid: %1\nversion: %2\n").arg(id).arg(std::max(1, personality.value(QStringLiteral("version")).toInt()));
-    for (const QString &key : {QStringLiteral("title"), QStringLiteral("role"), QStringLiteral("summary")}) {
-        const QString value = oneLine(personality.value(key).toString());
-        if (!value.isEmpty()) {
-            out.append(QStringLiteral("%1: %2\n").arg(key, value));
-        }
-    }
-    out.append(QStringLiteral("---\n"));
-    out.append(personality.value(QStringLiteral("text")).toString().trimmed());
-    out.append(QLatin1Char('\n'));
-    return out;
+    // The one writer of personality files (PersonalityAssets::write).
+    Map file = personality;
+    file.insert(QStringLiteral("id"), id);
+    file.insert(QStringLiteral("personality"), personality.value(QStringLiteral("text")));
+    return PersonalityAssets::write(file);
 }
 
 // Which part of an agent a harness path such as "engine.model" belongs to.
@@ -658,6 +668,13 @@ Map renameEverywhere(Map document, const QString &from, const QString &to)
     }
     document.insert(kVariants, variants);
 
+    // The identity follows the member: a rename keeps its history.
+    Map identities = document.value(kIdentities).toMap();
+    if (identities.contains(from)) {
+        identities.insert(to, identities.take(from));
+    }
+    document.insert(kIdentities, identities);
+
     Map nodes = nodePositions(document);
     if (nodes.contains(from)) {
         nodes.insert(to, nodes.take(from));
@@ -803,8 +820,8 @@ Result agentAdd(const Map &document, const Map &command)
     if (name.isEmpty() && id.isEmpty()) {
         return refused(QStringLiteral("INVALID_COMMAND"), QStringLiteral("A new agent needs a name."));
     }
-    if (name.size() > 200) {
-        return refused(QStringLiteral("INVALID_COMMAND"), QStringLiteral("An agent's name can be 200 characters at most."));
+    if (name.size() > AgentSchemas::maximumNameLength) {
+        return refused(QStringLiteral("INVALID_COMMAND"), QStringLiteral("An agent's name can be %1 characters at most.").arg(AgentSchemas::maximumNameLength));
     }
     const QStringList taken = StudioDocument::memberIds(document);
     if (taken.size() >= HarnessSpec::maximumMembers) {
@@ -830,6 +847,40 @@ Result agentAdd(const Map &document, const Map &command)
         permissions.append(AgentPolicy::libraryRead);
     }
 
+    // A saved Agent joins as itself: its definition stays in that Agent,
+    // and the swarm only narrows what it may do here.
+    const QString bound = text(command, QStringLiteral("agentId")).trimmed();
+    if (!bound.isEmpty()) {
+        if (!CoreValues::isUuid(bound)) {
+            return refused(QStringLiteral("INVALID_COMMAND"), QStringLiteral("agentId must be a saved Agent's id."));
+        }
+        for (const QVariant &item : membersOf(document)) {
+            if (item.toMap().value(QStringLiteral("agentId")).toString() == bound) {
+                return refused(QStringLiteral("DUPLICATE"), QStringLiteral("%1 is already in this swarm.").arg(display));
+            }
+        }
+        Map member{
+            {QStringLiteral("id"), id},
+            {QStringLiteral("name"), display},
+            {QStringLiteral("agentId"), bound},
+            {QStringLiteral("permissions"), toList(permissions)},
+        };
+        if (!scopes.isEmpty()) {
+            member.insert(QStringLiteral("memory"), Map{{QStringLiteral("libraries"), toList(scopes)}});
+        }
+        Map next = withMembers(document, membersOf(document) + List{member});
+        Map harness = harnessOf(next);
+        if (taken.isEmpty() || command.value(QStringLiteral("coordinator")).toBool() || !taken.contains(harness.value(QStringLiteral("coordinator")).toString())) {
+            harness.insert(QStringLiteral("coordinator"), id);
+            next = withHarness(next, harness);
+        }
+        Map nodes = nodePositions(next);
+        const QPointF at = freePlace(document);
+        nodes.insert(id, Map{{QStringLiteral("x"), at.x()}, {QStringLiteral("y"), at.y()}});
+        next = withNodePositions(next, nodes);
+        return done(next, QStringLiteral("Added %1").arg(display), {QStringLiteral("@%1").arg(id)});
+    }
+
     Map member{
         {QStringLiteral("id"), id},
         {QStringLiteral("name"), display},
@@ -848,7 +899,7 @@ Result agentAdd(const Map &document, const Map &command)
     next = withMembers(next, members);
 
     Map personalities = next.value(kPersonalities).toMap();
-    personalities.insert(id, personalityFor(display, oneLine(text(command, QStringLiteral("role"))), oneLine(text(command, QStringLiteral("summary"))), text(command, QStringLiteral("personality"))));
+    personalities.insert(id, personalityFor(display, oneLine(text(command, QStringLiteral("role"))), oneLine(text(command, QStringLiteral("summary"))), text(command, QStringLiteral("personality")).trimmed(), text(command, QStringLiteral("instructions")).trimmed()));
     next.insert(kPersonalities, personalities);
 
     Map harness = harnessOf(next);
@@ -869,6 +920,48 @@ Result agentAdd(const Map &document, const Map &command)
     next = withNodePositions(next, nodes);
 
     return done(next, QStringLiteral("Added %1").arg(display), {QStringLiteral("@%1").arg(id)});
+}
+
+// Personality extensions of an agent built here, through the same Agent
+// commands a saved Agent's editor uses (trait.set, trait.reset,
+// extension.enable, preset.apply), so both validate alike.
+Result agentTune(const Map &document, const Map &command)
+{
+    const QString id = text(command, QStringLiteral("id"));
+    const List members = membersOf(document);
+    const int index = memberIndex(members, id);
+    if (index < 0) {
+        return refused(QStringLiteral("NOT_FOUND"), QStringLiteral("There is no agent \"%1\".").arg(id));
+    }
+    const Map member = members.at(index).toMap();
+    const QString name = memberName(document, id);
+    if (!member.value(QStringLiteral("agentId")).toString().isEmpty()) {
+        return refused(QStringLiteral("INVALID_COMMAND"), QStringLiteral("%1 is a saved Agent: tune it in its own editor, which this inspector shows.").arg(name));
+    }
+    QVariantList commands;
+    for (const QVariant &item : command.value(QStringLiteral("commands")).toList()) {
+        const QString op = item.toMap().value(QStringLiteral("op")).toString();
+        if (op != QLatin1String("trait.set") && op != QLatin1String("trait.reset") && op != QLatin1String("extension.enable") && op != QLatin1String("preset.apply")) {
+            return refused(QStringLiteral("INVALID_COMMAND"), QStringLiteral("agent.tune takes trait.set, trait.reset, extension.enable and preset.apply."));
+        }
+        commands.append(item);
+    }
+    const QString personalityId = personalityIdOf(member);
+    Map personalities = document.value(kPersonalities).toMap();
+    Map personality = personalities.value(personalityId).toMap();
+    const QVariantMap definition{
+        {QStringLiteral("name"), name},
+        {QStringLiteral("personality"), Map{{QStringLiteral("text"), personality.value(QStringLiteral("text"))}, {QStringLiteral("extensions"), personality.value(QStringLiteral("extensions")).toMap()}}},
+    };
+    const AgentCommands::Result tuned = AgentCommands::applyAll(definition, commands);
+    if (!tuned.ok) {
+        return refused(tuned.code, tuned.message);
+    }
+    personality.insert(QStringLiteral("extensions"), tuned.definition.value(QStringLiteral("personality")).toMap().value(QStringLiteral("extensions")));
+    personalities.insert(personalityId, personality);
+    Map next = document;
+    next.insert(kPersonalities, personalities);
+    return done(next, QStringLiteral("%1: %2").arg(name, tuned.summary), {QStringLiteral("@%1.personality").arg(id)});
 }
 
 Result agentRemove(const Map &document, const Map &command)
@@ -917,6 +1010,11 @@ Result agentRemove(const Map &document, const Map &command)
     Map nodes = nodePositions(next);
     nodes.remove(id);
     next = withNodePositions(next, nodes);
+    // Its identity goes with it, so an agent added later under the same
+    // handle is someone new and never sees this one's conversations.
+    Map identities = next.value(kIdentities).toMap();
+    identities.remove(id);
+    next.insert(kIdentities, identities);
 
     Map harness = harnessOf(next);
     if (harness.value(QStringLiteral("coordinator")).toString() == id) {
@@ -959,7 +1057,7 @@ Result agentSet(const Map &document, const Map &command)
     const QString name = memberName(document, id);
     const QString bound = member.value(QStringLiteral("agentId")).toString();
     const auto boundRefusal = [&]() {
-        return refused(QStringLiteral("INVALID_COMMAND"), QStringLiteral("%1 is an existing Agent, so its personality and engine are set in that Agent. Change them there, or replace it with an agent built here.").arg(name));
+        return refused(QStringLiteral("INVALID_COMMAND"), QStringLiteral("%1 is a saved Agent, so its role, personality, instructions and model belong to that Agent. Selecting it opens it beside this conversation; then change it with agents_edit, as in the agent editor, and the person saves it. The swarm only sets what it may do here.").arg(name));
     };
     const auto commit = [&](const QString &summary, const QString &part) {
         members[index] = member;
@@ -968,8 +1066,8 @@ Result agentSet(const Map &document, const Map &command)
 
     if (field == QStringLiteral("name")) {
         const QString next = oneLine(value.toString());
-        if (next.isEmpty() || next.size() > 200) {
-            return refused(QStringLiteral("INVALID_COMMAND"), QStringLiteral("A name is 1 to 200 characters."));
+        if (next.isEmpty() || next.size() > AgentSchemas::maximumNameLength) {
+            return refused(QStringLiteral("INVALID_COMMAND"), QStringLiteral("A name is 1 to %1 characters.").arg(AgentSchemas::maximumNameLength));
         }
         if (next == name) {
             return refused(QStringLiteral("NO_CHANGE"), QStringLiteral("That is already its name."));
@@ -981,16 +1079,16 @@ Result agentSet(const Map &document, const Map &command)
         if (!bound.isEmpty()) {
             return boundRefusal();
         }
+        const bool document_ = field == QStringLiteral("personality") || field == QStringLiteral("instructions");
         QString next = value.toString();
-        if (field != QStringLiteral("personality")) {
-            next = oneLine(next);
-        }
-        const int limit = field == QStringLiteral("personality") ? 50000 : field == QStringLiteral("summary") ? 500 : 120;
+        next = document_ ? next.trimmed() : oneLine(next);
+        // The same limits as a saved Agent (agent_schemas.h).
+        const int limit = field == QStringLiteral("personality") ? AgentSchemas::maximumPersonalityLength
+            : field == QStringLiteral("instructions")            ? AgentSchemas::maximumInstructionsLength
+            : field == QStringLiteral("summary")                 ? 500
+                                                                 : AgentSchemas::maximumRoleLength;
         if (next.size() > limit) {
             return refused(QStringLiteral("INVALID_COMMAND"), QStringLiteral("That text is longer than %1 characters.").arg(limit));
-        }
-        if (field == QStringLiteral("personality") && next.trimmed().isEmpty()) {
-            return refused(QStringLiteral("INVALID_COMMAND"), QStringLiteral("A personality can't be empty: an agent needs to know who it is."));
         }
         if (next == StudioDocument::fieldText(document, id, field)) {
             return refused(QStringLiteral("NO_CHANGE"), QStringLiteral("That is already its %1.").arg(field));
@@ -1399,7 +1497,73 @@ Result libraryRemove(const Map &document, const Map &command)
         }
     }
     harness.insert(kMembers, members);
-    return done(withHarness(document, harness), QStringLiteral("Removed the memory scope %1").arg(scope), {QStringLiteral("@swarm")});
+    Map next = withHarness(document, harness);
+    Map fixtures = next.value(kFixtures).toMap();
+    fixtures.remove(scope);
+    next.insert(kFixtures, fixtures);
+    return done(next, QStringLiteral("Removed the memory scope %1").arg(scope), {QStringLiteral("@swarm")});
+}
+
+QString fixtureName(const QString &name)
+{
+    static const QRegularExpression pattern(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9 ._-]{0,95}$"));
+    return pattern.match(name).hasMatch() && !name.contains(QStringLiteral("..")) ? name : QString();
+}
+
+Result fixtureSet(const Map &document, const Map &command)
+{
+    const QString scope = text(command, QStringLiteral("scope"));
+    if (!harnessOf(document).value(QStringLiteral("libraries")).toMap().contains(scope)) {
+        return refused(QStringLiteral("NOT_FOUND"), QStringLiteral("The swarm has no memory scope \"%1\".").arg(scope));
+    }
+    const QString name = fixtureName(text(command, QStringLiteral("name")).trimmed());
+    if (name.isEmpty()) {
+        return refused(QStringLiteral("INVALID_COMMAND"), QStringLiteral("A test file needs a plain file name, such as notes.md."));
+    }
+    const QString body = text(command, QStringLiteral("text"));
+    if (body.toUtf8().size() > kFixtureBytes) {
+        return refused(QStringLiteral("INVALID_COMMAND"), QStringLiteral("A test file can hold at most 200 KB."));
+    }
+    Map fixtures = document.value(kFixtures).toMap();
+    List files = fixtures.value(scope).toList();
+    bool replaced = false;
+    for (QVariant &item : files) {
+        if (item.toMap().value(QStringLiteral("name")).toString() == name) {
+            item = Map{{QStringLiteral("name"), name}, {QStringLiteral("text"), body}};
+            replaced = true;
+        }
+    }
+    if (!replaced) {
+        if (files.size() >= kFixtureFiles) {
+            return refused(QStringLiteral("INVALID_COMMAND"), QStringLiteral("A memory scope can hold at most %1 test files.").arg(kFixtureFiles));
+        }
+        files.append(Map{{QStringLiteral("name"), name}, {QStringLiteral("text"), body}});
+    }
+    fixtures.insert(scope, files);
+    Map next = document;
+    next.insert(kFixtures, fixtures);
+    return done(next, QStringLiteral("Set the test file %1 in %2").arg(name, scope), {QStringLiteral("@swarm")});
+}
+
+Result fixtureRemove(const Map &document, const Map &command)
+{
+    const QString scope = text(command, QStringLiteral("scope"));
+    const QString name = text(command, QStringLiteral("name"));
+    Map fixtures = document.value(kFixtures).toMap();
+    List files = fixtures.value(scope).toList();
+    const qsizetype before = files.size();
+    files.removeIf([&](const QVariant &item) { return item.toMap().value(QStringLiteral("name")).toString() == name; });
+    if (files.size() == before) {
+        return refused(QStringLiteral("NOT_FOUND"), QStringLiteral("%1 has no test file \"%2\".").arg(scope, name));
+    }
+    if (files.isEmpty()) {
+        fixtures.remove(scope);
+    } else {
+        fixtures.insert(scope, files);
+    }
+    Map next = document;
+    next.insert(kFixtures, fixtures);
+    return done(next, QStringLiteral("Removed the test file %1 from %2").arg(name, scope), {QStringLiteral("@swarm")});
 }
 
 struct VariantTarget
@@ -1731,7 +1895,7 @@ std::optional<QString> shapeProblem(const Map &document)
     if (const auto credential = credentialProblem(document)) {
         return credential;
     }
-    static const QStringList known{QStringLiteral("contract"), QStringLiteral("version"), kHarness, kPersonalities, kSketch, kVariants, kPresentation};
+    static const QStringList known{QStringLiteral("contract"), QStringLiteral("version"), kHarness, kPersonalities, kSketch, kVariants, kIdentities, kFixtures, kPresentation};
     for (auto key = document.constBegin(); key != document.constEnd(); ++key) {
         if (!known.contains(key.key())) {
             return QStringLiteral("\"%1\" isn't part of a Studio document (known: %2).").arg(key.key(), known.join(QStringLiteral(", ")));
@@ -1754,6 +1918,11 @@ std::optional<QString> shapeProblem(const Map &document)
         if (!isMap(item)) {
             return QStringLiteral("Each entry of harness.members must be a block of keys.");
         }
+        if (item.toMap().value(QStringLiteral("name")).toString().size() > AgentSchemas::maximumNameLength) {
+            return QStringLiteral("harness.members.%1.name is longer than %2 characters.")
+                .arg(item.toMap().value(QStringLiteral("id")).toString())
+                .arg(AgentSchemas::maximumNameLength);
+        }
     }
     const QVariant connections = document.value(kHarness).toMap().value(kConnections);
     if (!isNull(connections) && !isList(connections)) {
@@ -1768,7 +1937,7 @@ std::optional<QString> shapeProblem(const Map &document)
         if (!isMap(document.value(kPersonalities)) && !isNull(document.value(kPersonalities))) {
             return QStringLiteral("personalities must be a block of personalities by id.");
         }
-        static const QStringList fields{QStringLiteral("version"), QStringLiteral("title"), QStringLiteral("role"), QStringLiteral("summary"), QStringLiteral("text")};
+        static const QStringList fields{QStringLiteral("version"), QStringLiteral("title"), QStringLiteral("role"), QStringLiteral("summary"), QStringLiteral("text"), QStringLiteral("instructions"), QStringLiteral("extensions")};
         const Map personalities = document.value(kPersonalities).toMap();
         for (auto entry = personalities.constBegin(); entry != personalities.constEnd(); ++entry) {
             if (!handlePattern().match(entry.key()).hasMatch()) {
@@ -1782,8 +1951,25 @@ std::optional<QString> shapeProblem(const Map &document)
                 if (!fields.contains(field.key())) {
                     return QStringLiteral("personalities.%1.%2 isn't known (known: %3). Permissions, budgets and tools belong to the harness member.").arg(entry.key(), field.key(), fields.join(QStringLiteral(", ")));
                 }
+                if (field.key() == QStringLiteral("extensions")) {
+                    QString reason;
+                    if (!PersonalityExtensions::normalize(field.value(), &reason)) {
+                        return QStringLiteral("personalities.%1.extensions: %2").arg(entry.key(), reason);
+                    }
+                    continue;
+                }
                 if (field.key() != QStringLiteral("version") && !isNull(field.value()) && field.value().typeId() != QMetaType::QString) {
                     return QStringLiteral("personalities.%1.%2 must be text.").arg(entry.key(), field.key());
+                }
+                // The same limits as a saved Agent (agent_schemas.h), so
+                // what the YAML holds can always be saved as one.
+                const int limit = field.key() == QStringLiteral("text") ? AgentSchemas::maximumPersonalityLength
+                    : field.key() == QStringLiteral("instructions")     ? AgentSchemas::maximumInstructionsLength
+                    : field.key() == QStringLiteral("role")             ? AgentSchemas::maximumRoleLength
+                    : field.key() == QStringLiteral("summary")          ? 500
+                                                                        : 200;
+                if (field.key() != QStringLiteral("version") && field.value().toString().size() > limit) {
+                    return QStringLiteral("personalities.%1.%2 is longer than %3 characters.").arg(entry.key(), field.key()).arg(limit);
                 }
             }
         }
@@ -1817,6 +2003,53 @@ std::optional<QString> shapeProblem(const Map &document)
     if (document.contains(kPresentation) && !isNull(document.value(kPresentation)) && !isMap(document.value(kPresentation))) {
         return QStringLiteral("presentation must be a block.");
     }
+    // A swarm holds each saved Agent once: two members bound to one Agent
+    // would share its identity and its conversations.
+    {
+        QHash<QString, QString> boundBy;
+        for (const QVariant &item : membersOf(document)) {
+            const Map member = item.toMap();
+            const QString agentId = member.value(QStringLiteral("agentId")).toString();
+            if (agentId.isEmpty()) {
+                continue;
+            }
+            const QString id = member.value(QStringLiteral("id")).toString();
+            if (boundBy.contains(agentId)) {
+                return QStringLiteral("%1 and %2 are the same saved Agent. A swarm holds each Agent once.").arg(boundBy.value(agentId), id);
+            }
+            boundBy.insert(agentId, id);
+        }
+    }
+    if (document.contains(kIdentities) && !isNull(document.value(kIdentities))) {
+        if (!isMap(document.value(kIdentities))) {
+            return QStringLiteral("identities must be a block of agent: identity.");
+        }
+        const Map identities = document.value(kIdentities).toMap();
+        for (auto entry = identities.constBegin(); entry != identities.constEnd(); ++entry) {
+            if (entry.value().typeId() != QMetaType::QString || entry.value().toString().size() < 8 || entry.value().toString().size() > 64) {
+                return QStringLiteral("identities.%1 must be an identity id.").arg(entry.key());
+            }
+        }
+    }
+    if (document.contains(kFixtures) && !isNull(document.value(kFixtures))) {
+        if (!isMap(document.value(kFixtures))) {
+            return QStringLiteral("fixtures must be a block of scope: files.");
+        }
+        const Map fixtures = document.value(kFixtures).toMap();
+        for (auto entry = fixtures.constBegin(); entry != fixtures.constEnd(); ++entry) {
+            if (!isList(entry.value()) || entry.value().toList().size() > kFixtureFiles) {
+                return QStringLiteral("fixtures.%1 must be a list of at most %2 files.").arg(entry.key()).arg(kFixtureFiles);
+            }
+            for (const QVariant &item : entry.value().toList()) {
+                const Map file = item.toMap();
+                if (!isMap(item) || fixtureName(file.value(QStringLiteral("name")).toString()).isEmpty()
+                    || file.value(QStringLiteral("text")).typeId() != QMetaType::QString
+                    || file.value(QStringLiteral("text")).toString().toUtf8().size() > kFixtureBytes) {
+                    return QStringLiteral("fixtures.%1 has a file without a plain name and text under 200 KB.").arg(entry.key());
+                }
+            }
+        }
+    }
     return std::nullopt;
 }
 
@@ -1825,7 +2058,7 @@ Map normalizedEnvelope(Map document)
 {
     document.insert(QStringLiteral("contract"), StudioDocument::contractName);
     document.insert(QStringLiteral("version"), StudioDocument::contractVersion);
-    for (const QString &key : {kPersonalities, kSketch, kVariants, kPresentation}) {
+    for (const QString &key : {kPersonalities, kSketch, kVariants, kIdentities, kFixtures, kPresentation}) {
         if (!isMap(document.value(key))) {
             document.insert(key, Map{});
         }
@@ -1918,7 +2151,8 @@ QString toYaml(const QVariantMap &document, bool withPresentation)
         QStringLiteral("permissions"), QStringLiteral("memory"), QStringLiteral("budgetMicros"), QStringLiteral("maxTasks"),
         QStringLiteral("maxAttempts"), QStringLiteral("from"), QStringLiteral("to"), QStringLiteral("kind"), QStringLiteral("capabilities"),
         QStringLiteral("share"), QStringLiteral("maxRounds"), QStringLiteral("note"), QStringLiteral("value"), QStringLiteral("text"),
-        kHarness, kMembers, kConnections, kPersonalities, kSketch, kVariants, kPresentation,
+        QStringLiteral("instructions"), QStringLiteral("extensions"),
+        kHarness, kMembers, kConnections, kPersonalities, kSketch, kVariants, kIdentities, kFixtures, QStringLiteral("name"), kPresentation,
         QStringLiteral("x"), QStringLiteral("y"), QStringLiteral("zoom"),
     };
     Map out{
@@ -1934,6 +2168,12 @@ QString toYaml(const QVariantMap &document, bool withPresentation)
     }
     if (!document.value(kVariants).toMap().isEmpty()) {
         out.insert(kVariants, document.value(kVariants));
+    }
+    if (!document.value(kIdentities).toMap().isEmpty()) {
+        out.insert(kIdentities, document.value(kIdentities));
+    }
+    if (!document.value(kFixtures).toMap().isEmpty()) {
+        out.insert(kFixtures, document.value(kFixtures));
     }
     if (withPresentation && !document.value(kPresentation).toMap().isEmpty()) {
         out.insert(kPresentation, document.value(kPresentation));
@@ -2004,7 +2244,9 @@ std::optional<QVariantMap> fromHarnessFile(const QVariantMap &harness, const QSt
             {QStringLiteral("title"), asset->value(QStringLiteral("title"))},
             {QStringLiteral("role"), asset->value(QStringLiteral("role"))},
             {QStringLiteral("summary"), asset->value(QStringLiteral("summary"))},
-            {QStringLiteral("text"), asset->value(QStringLiteral("instructions"))},
+            {QStringLiteral("text"), asset->value(QStringLiteral("personality"))},
+            {QStringLiteral("instructions"), asset->value(QStringLiteral("instructions"))},
+            {QStringLiteral("extensions"), asset->value(QStringLiteral("extensions")).toMap()},
         });
     }
     document.insert(kPersonalities, personalities);
@@ -2224,7 +2466,7 @@ std::optional<Target> parseTarget(const QString &reference)
     }
     target.kind = QStringLiteral("field");
     target.field = text.mid(dot + 1);
-    static const QStringList fields{QStringLiteral("personality"), QStringLiteral("role"), QStringLiteral("summary"), QStringLiteral("engine"), QStringLiteral("tools"), QStringLiteral("memory")};
+    static const QStringList fields{QStringLiteral("personality"), QStringLiteral("instructions"), QStringLiteral("role"), QStringLiteral("summary"), QStringLiteral("engine"), QStringLiteral("tools"), QStringLiteral("memory")};
     return fields.contains(target.field) ? std::optional<Target>(target) : std::nullopt;
 }
 
@@ -2260,7 +2502,12 @@ QString targetLabel(const QVariantMap &document, const QString &reference)
 
 QStringList variantFields()
 {
-    return {QStringLiteral("personality"), QStringLiteral("role"), QStringLiteral("summary")};
+    return {QStringLiteral("personality"), QStringLiteral("instructions"), QStringLiteral("role"), QStringLiteral("summary")};
+}
+
+QVariantMap memberPersonality(const QVariantMap &document, const QString &memberId)
+{
+    return document.value(kPersonalities).toMap().value(personalityIdOf(member(document, memberId))).toMap();
 }
 
 QString fieldText(const QVariantMap &document, const QString &memberId, const QString &field)
@@ -2344,6 +2591,7 @@ QVariantMap graph(const QVariantMap &document, const Validation &validation)
             {QStringLiteral("model"), engine.value(QStringLiteral("model")).toString()},
             {QStringLiteral("coordinator"), harness.value(QStringLiteral("coordinator")).toString() == id},
             {QStringLiteral("bound"), !current.value(QStringLiteral("agentId")).toString().isEmpty()},
+            {QStringLiteral("agentId"), current.value(QStringLiteral("agentId")).toString()},
             {QStringLiteral("permissions"), current.value(QStringLiteral("permissions")).toList()},
             {QStringLiteral("scopes"), current.value(QStringLiteral("memory")).toMap().value(QStringLiteral("libraries")).toList()},
             {QStringLiteral("x"), placed ? at.value(QStringLiteral("x")).toDouble() : fallback.value(id).x()},
@@ -2496,13 +2744,64 @@ Result dispatch(const QVariantMap &input, const QVariantMap &command);
 
 Result apply(const QVariantMap &input, const QVariantMap &command)
 {
-    const Result result = dispatch(input, command);
+    Result result = dispatch(input, command);
     if (result.ok) {
         if (const auto credential = credentialProblem(result.document)) {
             return refused(QStringLiteral("CREDENTIAL_REFUSED"), *credential);
         }
+        // Whatever made it (a command, a pasted YAML), the result must be
+        // a document the Studio could have loaded.
+        if (const auto problem = shapeProblem(result.document)) {
+            return refused(QStringLiteral("INVALID_VALUE"), *problem);
+        }
+        result.document = withIdentities(result.document);
     }
     return result;
+}
+
+QVariantMap withIdentities(const QVariantMap &input)
+{
+    Map document = input;
+    const Map stored = document.value(kIdentities).toMap();
+    Map identities;
+    // A saved Agent is its own identity. A member built here gets its own,
+    // "member:<uuid>", so it can never take over a saved Agent's identity
+    // (after it is unbound, say) or another member's (an edited YAML).
+    QSet<QString> taken;
+    for (const QVariant &item : membersOf(document)) {
+        const QString agentId = item.toMap().value(QStringLiteral("agentId")).toString();
+        if (!agentId.isEmpty()) {
+            taken.insert(agentId);
+        }
+    }
+    for (const QVariant &item : membersOf(document)) {
+        const Map member = item.toMap();
+        const QString id = member.value(QStringLiteral("id")).toString();
+        const QString agentId = member.value(QStringLiteral("agentId")).toString();
+        if (!agentId.isEmpty()) {
+            identities.insert(id, agentId);
+            continue;
+        }
+        const QString kept = stored.value(id).toString();
+        if (kept.startsWith(QLatin1String(kMemberIdentityPrefix)) && !taken.contains(kept)) {
+            identities.insert(id, kept);
+            taken.insert(kept);
+        } else {
+            const QString fresh = QLatin1String(kMemberIdentityPrefix) + QUuid::createUuid().toString(QUuid::WithoutBraces);
+            identities.insert(id, fresh);
+            taken.insert(fresh);
+        }
+    }
+    if (identities == stored && document.contains(kIdentities)) {
+        return document;
+    }
+    document.insert(kIdentities, identities);
+    return document;
+}
+
+QString identityOf(const QVariantMap &document, const QString &memberId)
+{
+    return document.value(kIdentities).toMap().value(memberId).toString();
 }
 
 namespace
@@ -2518,6 +2817,7 @@ Result dispatch(const QVariantMap &input, const QVariantMap &command)
     if (op == QStringLiteral("agent.remove")) return agentRemove(document, command);
     if (op == QStringLiteral("agent.rename")) return agentRename(document, command);
     if (op == QStringLiteral("agent.set")) return agentSet(document, command);
+    if (op == QStringLiteral("agent.tune")) return agentTune(document, command);
     if (op == QStringLiteral("connection.add")) return connectionAdd(document, command);
     if (op == QStringLiteral("connection.set")) return connectionSet(document, command);
     if (op == QStringLiteral("connection.reverse")) return connectionReverse(document, command);
@@ -2525,6 +2825,8 @@ Result dispatch(const QVariantMap &input, const QVariantMap &command)
     if (op == QStringLiteral("harness.set")) return harnessSet(document, command);
     if (op == QStringLiteral("library.add")) return libraryAdd(document, command);
     if (op == QStringLiteral("library.remove")) return libraryRemove(document, command);
+    if (op == QStringLiteral("fixture.set")) return fixtureSet(document, command);
+    if (op == QStringLiteral("fixture.remove")) return fixtureRemove(document, command);
     if (op == QStringLiteral("variant.save")) return variantSave(document, command);
     if (op == QStringLiteral("variant.use")) return variantUse(document, command);
     if (op == QStringLiteral("variant.rename")) return variantRename(document, command);
@@ -2544,10 +2846,11 @@ QVariantList catalog()
         return Map{{QStringLiteral("op"), QString::fromLatin1(op)}, {QStringLiteral("summary"), QString::fromLatin1(summary)}, {QStringLiteral("fields"), QString::fromLatin1(fields)}};
     };
     return {
-        entry("agent.add", "Add an agent built from a personality.", "name, id?, role?, summary?, personality?, provider?, model?, permissions?, libraries?, coordinator?"),
+        entry("agent.add", "Add an agent built here. Its behaviour is role (what it does, one line), personality (who it is) and instructions (how it works); leave any of them out to keep it neutral. With agentId, a saved Agent joins as itself instead.", "name, id?, agentId?, role?, personality?, instructions?, provider?, model?, permissions?, libraries?, coordinator?"),
         entry("agent.remove", "Remove an agent and its relationships.", "id"),
         entry("agent.rename", "Change an agent's id everywhere it is used.", "id, newId"),
-        entry("agent.set", "Change one thing about an agent.", "id, field (name, role, summary, personality, provider, model, maxOutputTokens, temperature, permissions, libraries, budgetMicros, maxAttempts, coordinator), value"),
+        entry("agent.set", "Change one thing about an agent.", "id, field (name, role, personality, instructions, summary, provider, model, maxOutputTokens, temperature, permissions, libraries, budgetMicros, maxAttempts, coordinator), value"),
+        entry("agent.tune", "Tune a built agent's personality extensions with Agent commands: trait.set {extension, trait, value 0..1}, trait.reset {extension}, extension.enable {extension, enabled}, preset.apply {extension, preset}.", "id, commands"),
         entry("connection.add", "Connect two agents.", "from, to, kind (delegates, reviews, informs), capabilities?, share?, maxRounds?, note?"),
         entry("connection.set", "Change one thing about a relationship.", "connection, field (kind, capabilities, share, maxRounds, budgetMicros, note), value"),
         entry("connection.reverse", "Swap a relationship's direction.", "connection"),
@@ -2555,6 +2858,8 @@ QVariantList catalog()
         entry("harness.set", "Change the swarm itself.", "field (id, title, description, objective, objectiveTitle, acceptanceCriteria, budgetMicros, maxTasks), value"),
         entry("library.add", "Declare a memory scope agents can be given.", "scope, description?"),
         entry("library.remove", "Remove a memory scope from the swarm and its agents.", "scope"),
+        entry("fixture.set", "Add or replace a test file a memory scope starts with in test runs (never the person's Library).", "scope, name (a plain file name), text"),
+        entry("fixture.remove", "Remove a test file from a memory scope.", "scope, name"),
         entry("variant.save", "Save a named alternative of a text field.", "target (@agent.personality, .role or .summary), name, value?"),
         entry("variant.use", "Switch a field to a saved variant; unsaved text is kept as a variant.", "target, name"),
         entry("variant.rename", "Rename a variant.", "target, name, newName"),

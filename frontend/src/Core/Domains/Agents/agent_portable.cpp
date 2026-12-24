@@ -1,5 +1,6 @@
 #include "agent_portable.h"
 
+#include "agent_legacy.h"
 #include "agent_repository.h"
 #include "Core/core_error.h"
 
@@ -17,12 +18,9 @@ const QStringList &portableKeys()
 {
     static const QStringList keys{
         QStringLiteral("name"),
-        QStringLiteral("description"),
-        QStringLiteral("identity"),
-        QStringLiteral("profession"),
-        QStringLiteral("doctrine"),
-        QStringLiteral("outputContract"),
-        QStringLiteral("systemInstructions"),
+        QStringLiteral("role"),
+        QStringLiteral("personality"),
+        QStringLiteral("instructions"),
         QStringLiteral("generation"),
         QStringLiteral("context"),
         QStringLiteral("policy"),
@@ -43,6 +41,19 @@ QVariantMap definition(const QVariantMap &agent)
         }
     }
 
+    return result;
+}
+
+QVariantMap canonical(const QVariantMap &stored, bool builtIn)
+{
+    if (!AgentLegacy::isLegacy(stored)) {
+        return definition(stored);
+    }
+    const AgentLegacy::Consolidated consolidated = AgentLegacy::consolidate(stored, builtIn);
+    QVariantMap result = definition(stored);
+    result.insert(QStringLiteral("role"), consolidated.role);
+    result.insert(QStringLiteral("personality"), QVariantMap{{QStringLiteral("text"), consolidated.personality}, {QStringLiteral("extensions"), QVariantMap{}}});
+    result.insert(QStringLiteral("instructions"), consolidated.instructions);
     return result;
 }
 
@@ -90,8 +101,12 @@ QVariantMap importAgent(CoreDatabase &database, const QVariantMap &document, con
         throw CoreError(QStringLiteral("This Agent file has no definition."));
     }
 
-    // Only the portable keys, and createAgent validates each of them.
-    return AgentRepository::createAgent(database, definition(body.toMap()), modelCachePath);
+    // Format 1 files carry the old behavioural fields: the compatibility
+    // adapter folds them into role, personality and instructions, exactly as
+    // the database migration does. Only the portable keys are read, and
+    // createAgent validates each of them.
+    const QVariantMap input = version == 1 ? canonical(body.toMap(), false) : definition(body.toMap());
+    return AgentRepository::createAgent(database, input, modelCachePath);
 }
 
 void writeFile(const QVariantMap &document, const QString &path)

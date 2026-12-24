@@ -17,8 +17,10 @@ class StudioLabWorker;
 
 // Where Studio drafts are tried out. Every run, a message to one draft
 // agent or the whole harness on an objective, happens in its own disposable
-// profile (harness_profile.h): its own database, its own empty Library, the
-// draft's personalities written as files. It goes through the same
+// profile (harness_profile.h): its own database, one Library per scope
+// holding only that scope's fixture files, the draft's personalities written
+// as files, and a snapshot of each saved Agent a member is bound to (same
+// id, that definition only: never its chats, memories or tasks). It goes through the same
 // HarnessRuns and TaskRunner as any harness, so every runtime rule
 // (permissions, review gates, budgets, connections) applies unchanged, and
 // nothing reaches the person's chats, Agents, memories or Libraries. The
@@ -43,15 +45,24 @@ struct Authorization
 // it would not fit.
 [[nodiscard]] QVariantMap talkObjective(const QString &memberName, const QVariantList &history, const QString &message);
 [[nodiscard]] QVariantMap testObjective(const QString &objective);
+// A one-agent document for trying an Agent definition outside the Studio
+// (the Workbench editor's Try panel): one member bound to `agentId`, which
+// the run's request carries as a snapshot of `definition`. Its permissions
+// are the definition's, without delegation.
+[[nodiscard]] QVariantMap trialDocument(const QVariantMap &definition, const QString &agentId);
 [[nodiscard]] QVariantMap withObjective(const QVariantMap &document, const QVariantMap &objective);
 
 // What the run would cost at most, and whether it sends paid requests:
 // {paid, providers[], models {member: "provider/model"}, capMicros}.
-[[nodiscard]] QVariantMap costProfile(const QVariantMap &document);
+// A member bound to a saved Agent runs that Agent's engine, read from
+// `snapshots` {agentId: definition}.
+[[nodiscard]] QVariantMap costProfile(const QVariantMap &document, const QVariantMap &snapshots = {});
 // The document as it may run under `authorization`: budgets are lowered to
 // the allowed spend, never raised. nullopt with `refusal` {code, message}
 // when it may not run (PAID_NOT_AUTHORIZED, NOT_EXECUTABLE).
-[[nodiscard]] std::optional<QVariantMap> authorized(const QVariantMap &document, const Authorization &authorization, QVariantMap *refusal);
+[[nodiscard]] std::optional<QVariantMap> authorized(const QVariantMap &document, const Authorization &authorization, QVariantMap *refusal, const QVariantMap &snapshots = {});
+// The bound Agents a document needs snapshots of: every member's agentId.
+[[nodiscard]] QStringList boundAgents(const QVariantMap &document);
 
 // HarnessRuns::report as the Studio shows it: {status, outcome {summary,
 // result}, usage {inputTokens, outputTokens, costMicros}, latencyMs,
@@ -75,6 +86,12 @@ public:
         // The document to run, objective included (see StudioLabPlan).
         QVariantMap document;
         StudioLabPlan::Authorization authorization;
+        // {agentId: definition} for every bound member (boundAgents), read
+        // from the main profile when the run starts. A member that has none
+        // fails the run with HARNESS_BINDING.
+        QVariantMap snapshots;
+        // {scope: [{name, text}]}: the files each Library scope starts with.
+        QVariantMap fixtures;
         int timeoutSeconds = 300;
     };
     // Tests replace the provider with a scripted model.

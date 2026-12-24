@@ -218,6 +218,15 @@ QVariantMap createRun(CoreDatabase &database, const QVariantMap &input)
         .bind(13, nullableString(workspace.value(QStringLiteral("branch")).toString()))
         .bind(14, nullableString(workspace.value(QStringLiteral("head")).toString()))
         .run();
+    // Both messages of the exchange belong to the Agent that answers it,
+    // whatever the chat is assigned to later (migration 31).
+    database
+        .prepare(QStringLiteral("UPDATE messages SET agent_id = ? WHERE chat_id = ? AND id IN (?, ?)"))
+        .bind(1, input.value(QStringLiteral("agentId")))
+        .bind(2, chatId)
+        .bind(3, input.value(QStringLiteral("userMessageId")))
+        .bind(4, input.value(QStringLiteral("assistantMessageId")))
+        .run();
 
     return requireRun(database, runId);
 }

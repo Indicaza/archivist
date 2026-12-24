@@ -19,15 +19,22 @@
 //                   runtime reads it (Orchestration/harness_spec.h): members,
 //                   connections, objective, libraries, limits. Nothing is
 //                   added to it, so what validates here runs as written.
-//   personalities   {id: {version, title, role, summary, text}}: the
-//                   personality asset each built member names
-//                   (Agents/personality_assets.h), kept with the draft
-//                   instead of in agents/personalities
+//   personalities   {id: {version, title, role, summary, text,
+//                   instructions, extensions}}: the behaviour of each member
+//                   built here (text is its personality; extensions as in
+//                   Agents/personality_extensions.h), written as the
+//                   personality asset files the runtime reads
+//                   (Agents/personality_assets.h)
 //   sketch          {connections: [{from, to, kind, note}]}: relationships a
 //                   person drew that the runtime can't execute yet (informs).
 //                   They are shown, explained and never run.
 //   variants        {"<member>.<field>": [{name, value}]}: saved alternatives
-//                   of personality, role and summary text
+//                   of personality, instructions, role and summary text
+//   identities      {member: uid}: each member's immutable identity, which
+//                   its private conversations belong to. A rename keeps it,
+//                   a removal drops it, and an agent added under a freed
+//                   handle gets a new one. A member bound to a saved Agent
+//                   is that Agent (its id). Not part of definitionHash.
 //   presentation    {nodes: {member: {x, y}}, camera: {x, y, zoom}, snap}:
 //                   where things are drawn. Never read by the runtime.
 //
@@ -107,6 +114,9 @@ struct Target
 [[nodiscard]] QString targetLabel(const QVariantMap &document, const QString &reference);
 // The text fields that have variants: personality, role, summary.
 [[nodiscard]] QStringList variantFields();
+// The personality asset a built member uses: {name, role, summary, text,
+// instructions, extensions, version}; empty for a bound member.
+[[nodiscard]] QVariantMap memberPersonality(const QVariantMap &document, const QString &memberId);
 [[nodiscard]] QString fieldText(const QVariantMap &document, const QString &memberId, const QString &field);
 // [{name, value, active}] for "<member>.<field>"; active marks the one equal
 // to the field's current text.
@@ -172,6 +182,11 @@ struct Result
 };
 
 [[nodiscard]] Result apply(const QVariantMap &document, const QVariantMap &command);
+// The document with an identity for every member and none for members that
+// are gone (apply() does this after every command; the store after a load).
+[[nodiscard]] QVariantMap withIdentities(const QVariantMap &document);
+// The member's identity ("" when it has none yet).
+[[nodiscard]] QString identityOf(const QVariantMap &document, const QString &memberId);
 // {op, summary, fields} for every command, for documentation and tools.
 [[nodiscard]] QVariantList catalog();
 }

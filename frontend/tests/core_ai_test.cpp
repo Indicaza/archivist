@@ -13,6 +13,7 @@
 #include "Core/Domains/Libraries/library_files.h"
 #include "Core/Domains/Agents/agent_defaults.h"
 #include "Core/Domains/Agents/agent_policy.h"
+#include "Core/Domains/Agents/agent_repository.h"
 #include "Core/Domains/Chats/chat_repository.h"
 #include "Core/Domains/Libraries/library_repository.h"
 #include "Core/Support/core_values.h"
@@ -348,6 +349,62 @@ private slots:
         }
     }
 
+    // Audit finding 2: recall across conversations follows who a message
+    // belongs to when it was written, not which Agent a chat is assigned to
+    // now. Reassigning a chat or deleting an Agent doesn't hand its private
+    // history to another Agent; the chat itself stays shared context.
+    void reassigningOrDeletingAnAgentKeepsItsHistoryPrivate()
+    {
+        const auto say = [this](const QString &chat, const QString &text) {
+            ChatRepository::createMessage(m_database, chat, {{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), text}, {QStringLiteral("status"), QStringLiteral("complete")}});
+        };
+        // `as` is the Agent executing the request, which recall is scoped by.
+        const auto chatsFound = [this](const QString &from, bool across, const QString &as) {
+            QStringList chats;
+            for (const QVariant &candidate : ContextCompilers::searchChatMessages(m_database, QStringLiteral("beacon"), from, 10, across, as).value(QStringLiteral("candidates")).toList()) {
+                chats.append(candidate.toMap().value(QStringLiteral("metadata")).toMap().value(QStringLiteral("chatId")).toString());
+            }
+            return chats;
+        };
+        const auto newChat = [this](const QString &agentId) {
+            QVariantMap input{{QStringLiteral("libraryId"), m_libraryId}};
+            if (!agentId.isEmpty()) {
+                input.insert(QStringLiteral("agentId"), agentId);
+            }
+            return ChatRepository::createChat(m_database, input).value(QStringLiteral("id")).toString();
+        };
+
+        const QString companion = AgentRepository::createAgent(m_database, {{QStringLiteral("name"), QStringLiteral("Companion")}}).value(QStringLiteral("id")).toString();
+        const QString departed = AgentRepository::createAgent(m_database, {{QStringLiteral("name"), QStringLiteral("Departed")}}).value(QStringLiteral("id")).toString();
+        const QString companionChat = newChat(companion);
+        const QString departedChat = newChat(departed);
+        say(companionChat, QStringLiteral("The beacon code is 4417."));
+        say(departedChat, QStringLiteral("My beacon diary, private."));
+
+        // The companion's chat is reassigned to the built-in Agent, and the
+        // departed Agent is deleted (its chat goes to the built-in Agent too).
+        ChatRepository::updateChat(m_database, companionChat, {{QStringLiteral("agentId"), AgentDefaults::defaultAgentId}});
+        QCOMPARE(AgentRepository::deleteAgent(m_database, departed), 1);
+        QCOMPARE(ChatRepository::chatById(m_database, departedChat)->value(QStringLiteral("agentId")).toString(), AgentDefaults::defaultAgentId);
+
+        // The built-in Agent's own chats recall neither.
+        const QString defaultChat = newChat({});
+        say(defaultChat, QStringLiteral("Where is the beacon?"));
+        QCOMPARE(chatsFound(defaultChat, true, AgentDefaults::defaultAgentId), QStringList{defaultChat});
+        // Inside a chat, what was said there is shared context.
+        QVERIFY(chatsFound(companionChat, false, AgentDefaults::defaultAgentId).contains(companionChat));
+        // The companion still recalls what it was told, in a new chat.
+        const QString later = newChat(companion);
+        QVERIFY(chatsFound(later, true, companion).contains(companionChat));
+        QVERIFY(!chatsFound(later, true, companion).contains(departedChat));
+        // Final audit, issue 2: recall follows the Agent executing the
+        // request, not the chat's assignment. The built-in Agent answering
+        // in the companion's new chat recalls its own, none of the companion's.
+        QCOMPARE(chatsFound(later, true, AgentDefaults::defaultAgentId), QStringList{defaultChat});
+        // Without an executing Agent, recall stays in the chat.
+        QCOMPARE(chatsFound(later, true, QString()), QStringList{});
+    }
+
     void searchesChatMessagesAndAddsEvidence()
     {
         message(QStringLiteral("user"), QStringLiteral("The lighthouse keeper paints the stairs blue."));
@@ -355,7 +412,27 @@ private slots:
 
         const QVariantMap found = ContextCompilers::searchChatMessages(m_database, QStringLiteral("lighthouse"), m_chatId, 5);
         QCOMPARE(found.value(QStringLiteral("candidates")).toList().size(), 1);
-        QCOMPARE(ContextCompilers::searchChatMessages(m_database, QStringLiteral("lighthouse"), {}, 5).value(QStringLiteral("candidates")).toList().size(), 1);
+        // Finding 7: without a chat there is no identity to scope recall by,
+        // so nothing is recalled.
+        QVERIFY(ContextCompilers::searchChatMessages(m_database, QStringLiteral("lighthouse"), {}, 5).value(QStringLiteral("candidates")).toList().isEmpty());
+
+        // Beyond the current chat, recall reaches only the chats of the Agent
+        // answering in it: another Agent's conversation stays its own.
+        const QString sameAgentChat = ChatRepository::createChat(m_database, {{QStringLiteral("libraryId"), m_libraryId}}).value(QStringLiteral("id")).toString();
+        ChatRepository::createMessage(m_database, sameAgentChat, {{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), QStringLiteral("The lighthouse has a red door.")}, {QStringLiteral("status"), QStringLiteral("complete")}});
+        const QString companion = AgentRepository::createAgent(m_database, {{QStringLiteral("name"), QStringLiteral("Companion")}}).value(QStringLiteral("id")).toString();
+        const QString otherAgentChat = ChatRepository::createChat(m_database, {{QStringLiteral("libraryId"), m_libraryId}, {QStringLiteral("agentId"), companion}}).value(QStringLiteral("id")).toString();
+        QCOMPARE(ChatRepository::chatById(m_database, otherAgentChat)->value(QStringLiteral("agentId")).toString(), companion);
+        ChatRepository::createMessage(m_database, otherAgentChat, {{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), QStringLiteral("My lighthouse secret is private.")}, {QStringLiteral("status"), QStringLiteral("complete")}});
+        QCOMPARE(ContextCompilers::searchChatMessages(m_database, QStringLiteral("lighthouse"), m_chatId, 5).value(QStringLiteral("candidates")).toList().size(), 1);
+        const QVariantList across = ContextCompilers::searchChatMessages(m_database, QStringLiteral("lighthouse"), m_chatId, 5, true, AgentDefaults::defaultAgentId).value(QStringLiteral("candidates")).toList();
+        QStringList chats;
+        for (const QVariant &candidate : across) {
+            chats.append(candidate.toMap().value(QStringLiteral("metadata")).toMap().value(QStringLiteral("chatId")).toString());
+        }
+        QCOMPARE(across.size(), 2);
+        QVERIFY(chats.contains(sameAgentChat));
+        QVERIFY(!chats.contains(otherAgentChat));
         QCOMPARE(
             ContextCompilers::searchChatMessages(m_database, QStringLiteral("   "), m_chatId, 5).value(QStringLiteral("warnings")).toList(),
             (QVariantList{QStringLiteral("The query did not contain any searchable terms.")})

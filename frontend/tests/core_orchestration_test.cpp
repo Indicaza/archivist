@@ -2,7 +2,6 @@
 #include "Core/Domains/Agents/agent_portable.h"
 #include "Core/Domains/Agents/agent_repository.h"
 #include "Core/Domains/Agents/agent_versions.h"
-#include "Core/Domains/Orchestration/agent_playground.h"
 #include "Core/Domains/Orchestration/agent_tasks.h"
 #include "Core/Domains/Orchestration/task_executor.h"
 #include "Core/Domains/Orchestration/task_contracts.h"
@@ -303,22 +302,26 @@ private slots:
     void versionTimelineNamesWhatChanged()
     {
         const QVariantMap created = lead();
-        AgentRepository::updateAgent(m_database, id(created), {{QStringLiteral("description"), QStringLiteral("Leads.")}}, m_cachePath);
+        AgentRepository::updateAgent(m_database, id(created), {{QStringLiteral("role"), QStringLiteral("Leads.")}}, m_cachePath);
         AgentRepository::updateAgent(
             m_database,
             id(created),
-            {{QStringLiteral("policy"), QVariantMap{{QStringLiteral("maxAttempts"), 3}}}, {QStringLiteral("doctrine"), QStringLiteral("Ship small.")}},
+            {{QStringLiteral("policy"), QVariantMap{{QStringLiteral("maxAttempts"), 3}}}, {QStringLiteral("instructions"), QStringLiteral("Ship small.")}},
             m_cachePath
         );
 
         const QVariantList timeline = AgentVersions::timeline(m_database, id(created));
         QCOMPARE(timeline.size(), 3);
         QCOMPARE(timeline.at(0).toMap().value(QStringLiteral("version")).toInt(), 3);
-        QCOMPARE(timeline.at(0).toMap().value(QStringLiteral("changed")).toStringList(), (QStringList{QStringLiteral("doctrine"), QStringLiteral("policy")}));
-        QCOMPARE(timeline.at(1).toMap().value(QStringLiteral("changed")).toStringList(), QStringList{QStringLiteral("description")});
+        QCOMPARE(timeline.at(0).toMap().value(QStringLiteral("changed")).toStringList(), (QStringList{QStringLiteral("instructions"), QStringLiteral("policy")}));
+        QCOMPARE(timeline.at(1).toMap().value(QStringLiteral("changed")).toStringList(), QStringList{QStringLiteral("role")});
         QVERIFY(timeline.at(2).toMap().value(QStringLiteral("first")).toBool());
         QVERIFY(timeline.at(2).toMap().value(QStringLiteral("changed")).toStringList().isEmpty());
-        QVERIFY(!timeline.at(0).toMap().contains(QStringLiteral("definition")));
+        // Each entry carries its definition, so the editor can restore it.
+        QCOMPARE(
+            timeline.at(1).toMap().value(QStringLiteral("definition")).toMap().value(QStringLiteral("role")).toString(),
+            QStringLiteral("Leads.")
+        );
     }
 
     void exportFileRoundTripsAndBadFilesAreRefused()
@@ -449,43 +452,6 @@ private slots:
         );
         QCOMPARE(budget(capped, QStringLiteral("limitMicros")), 500000);
         QCOMPARE(budget(capped, QStringLiteral("availableMicros")), 500000);
-    }
-
-    void playgroundTrialsAreReadOnlyCappedAndTriedOnce()
-    {
-        const QVariantMap writer = agent(QStringLiteral("Writer"));
-        const QString objective = QStringLiteral("Summarise the release notes.");
-
-        QCOMPARE(
-            codeFrom(errorFrom([&] { AgentPlayground::start(m_database, id(writer), QStringLiteral("   "), {}, 100000); })),
-            QStringLiteral("INVALID_ASSIGNMENT")
-        );
-        QCOMPARE(
-            codeFrom(errorFrom([&] { AgentPlayground::start(m_database, id(writer), objective, {}, 0); })),
-            QStringLiteral("BUDGET_REFUSED")
-        );
-        QCOMPARE(
-            codeFrom(errorFrom([&] {
-                AgentPlayground::start(m_database, id(writer), objective, {}, AgentPlayground::maximumLimitMicros + 1);
-            })),
-            QStringLiteral("BUDGET_REFUSED")
-        );
-
-        const QVariantMap task = AgentPlayground::start(m_database, id(writer), objective, QStringLiteral("Three bullet points."), 100000);
-        QCOMPARE(status(task), TaskLifecycle::queued);
-        QCOMPARE(budget(task, QStringLiteral("limitMicros")), 100000);
-        QCOMPARE(task.value(QStringLiteral("maxAttempts")).toInt(), 1);
-        // The Agent holds propose-edits and arrange; a trial keeps only reading.
-        QCOMPARE(task.value(QStringLiteral("permissions")).toStringList(), QStringList{AgentPolicy::libraryRead});
-        // No Library in scope and no delegation: a trial is offered no tools.
-        QVERIFY(TaskExecutor::toolsFor(m_database, AgentTasks::requireTask(m_database, id(task))).isEmpty());
-
-        const QVariantMap view = AgentPlayground::trial(m_database, id(task));
-        QCOMPARE(view.value(QStringLiteral("agentId")).toString(), id(writer));
-        QCOMPARE(view.value(QStringLiteral("title")).toString(), QStringLiteral("Try: ") + objective);
-        QCOMPARE(view.value(QStringLiteral("status")).toString(), TaskLifecycle::queued);
-        QVERIFY(view.contains(QStringLiteral("lastError")));
-        QVERIFY(view.value(QStringLiteral("result")).toMap().isEmpty());
     }
 
     void anIdempotencyKeyReturnsTheExistingTask()

@@ -1,6 +1,7 @@
 #include "App/Services/qml_services.h"
 
 #include "App/Domains/Account/account_store.h"
+#include "App/Domains/Agent/agent_draft_store.h"
 #include "App/Domains/Agent/agent_store.h"
 #include "App/Domains/Studio/studio_store.h"
 #include "App/Domains/Capabilities/capability_store.h"
@@ -180,6 +181,7 @@ const QList<QmlService> &all()
         QList<QmlService> list{
             singleton<AccountStore>("Account"),
             singleton<AgentStore>("AgentStore"),
+            singleton<AgentDraftStore>("AgentDraftStore"),
             singleton<AISettings>("AISettings"),
             creatable<ChatTextItem>("ChatText"),
             singleton<ChatDraftStore>("ChatDrafts"),

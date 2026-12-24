@@ -16,6 +16,14 @@ Item {
 
     // True while the editor holds text the draft hasn't taken.
     property bool pending: false
+    // The draft's revision the text was taken at. Text typed over an older
+    // revision never replaces a newer draft unasked (STALE_YAML).
+    property int base: -1
+    // The draft's YAML when the text was taken: a change elsewhere is a
+    // conflict only when the definition moved, never for the layout alone.
+    property string taken: ""
+    property bool applying: false
+    property bool conflict: false
     readonly property var error: Studio.yamlError
     readonly property bool hasError: error.message !== undefined && String(error.message).length > 0
     property string notice: ""
@@ -25,14 +33,30 @@ Item {
         if (!Studio.open || !root.pending) {
             return
         }
-        var result = Studio.applyYaml(editor.text)
+        apply(root.base)
+    }
+
+    function apply(revision) {
+        root.applying = true
+        var result = Studio.applyYaml(editor.text, revision)
+        root.applying = false
+        if (result.ok === false && String(result.code) === "STALE_YAML") {
+            root.conflict = true
+            return
+        }
         if (result.ok !== false) {
             root.pending = false
+            root.conflict = false
+            root.base = Studio.revision
+            root.taken = Studio.yaml
         }
     }
 
     // Takes the draft's text, keeping the caret where it was.
     function pull() {
+        root.base = Studio.revision
+        root.taken = Studio.yaml
+        root.conflict = false
         if (editor.text === Studio.yaml) {
             return
         }
@@ -66,10 +90,16 @@ Item {
         target: Studio
 
         function onDocumentChanged() {
-            // Someone else changed the draft. Unsent typing wins only while
-            // it is still being typed; otherwise the draft's text is shown.
+            if (root.applying) {
+                return
+            }
+            // Someone else changed the draft. Untouched text follows it;
+            // typed text is kept, and applying it asks which one wins.
             if (!root.pending) {
                 root.pull()
+            } else if (Studio.yaml !== root.taken) {
+                applyTimer.stop()
+                root.conflict = true
             }
         }
         function onDraftChanged() {
@@ -109,6 +139,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 text: !Studio.open ? "No draft open"
                     : root.notice.length > 0 ? root.notice
+                    : root.conflict ? "Changed elsewhere. Your text is kept."
                     : root.hasError ? "Line " + root.error.line + ": not applied"
                     : root.pending ? "Typing…"
                     : "In step with the draft"
@@ -130,8 +161,16 @@ Item {
 
             StudioButton {
                 theme: root.theme
+                visible: root.conflict
+                tone: "accent"
+                label: "Apply mine"
+                tip: "Replace the newer draft with this text (undoable)"
+                onClicked: root.apply(Studio.revision)
+            }
+            StudioButton {
+                theme: root.theme
                 visible: root.hasError || root.pending
-                label: "Revert"
+                label: root.conflict ? "Use the draft's" : "Revert"
                 tip: "Throw away this text and show the draft again"
                 onClicked: {
                     applyTimer.stop()
@@ -142,6 +181,8 @@ Item {
             }
             StudioButton {
                 theme: root.theme
+                // The choice comes first while a change elsewhere waits.
+                visible: !root.conflict
                 enabled: Studio.open
                 label: "Import"
                 tip: "Open a Studio or harness YAML file as this draft (undoable)"
@@ -149,6 +190,7 @@ Item {
             }
             StudioButton {
                 theme: root.theme
+                visible: !root.conflict
                 enabled: Studio.open
                 label: "Export"
                 tip: "Write this draft to a YAML file. Keys and credentials are never part of it."
@@ -156,6 +198,7 @@ Item {
             }
             StudioButton {
                 theme: root.theme
+                visible: !root.conflict
                 enabled: Studio.open && Studio.executable
                 label: "Export runnable"
                 tip: "Write the files the command-line runner uses, personalities included"
@@ -266,7 +309,7 @@ Item {
             onTextChanged: {
                 if (!loading && Studio.open) {
                     root.pending = text !== Studio.yaml
-                    if (root.pending) {
+                    if (root.pending && !root.conflict) {
                         applyTimer.restart()
                     }
                 }

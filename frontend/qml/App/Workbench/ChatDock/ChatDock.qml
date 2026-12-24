@@ -4,7 +4,6 @@ import QtQuick.Layouts
 import Archivist.Services 1.0
 import "../../Files/FileIdentity.js" as FileIdentity
 import "../../Icons"
-import "AgentEditor"
 import "ChatAgentPicker"
 import "ChatComposer"
 import "ChatEditor"
@@ -292,6 +291,13 @@ Rectangle {
         }
     }
 
+    // The editor opens beside this conversation, so the conversation can
+    // refine the draft too.
+    function editAgent(agent) {
+        AgentDraftStore.openAgent(String(agent.id || ""), String(ChatStore.selectedChatId || ""))
+        AgentDraftStore.requestEditor()
+    }
+
     function createAttachedAgent() {
         if (ChatStore.selectedChatId.length === 0) {
             return
@@ -299,7 +305,8 @@ Rectangle {
 
         attachNextCreatedAgent = true
         pendingCreatedChatId = String(ChatStore.selectedChatId)
-        agentEditor.openForCreate()
+        AgentDraftStore.openNew("", String(ChatStore.selectedChatId || ""))
+        AgentDraftStore.requestEditor()
     }
 
     function submitDraft() {
@@ -1888,9 +1895,7 @@ Rectangle {
                                         ToolTip.text:
                                             "Open Agent settings"
                                         onClicked:
-                                            agentEditor.openForEdit(
-                                                agentRow.modelData
-                                            )
+                                            root.editAgent(agentRow.modelData)
 
                                         contentItem: Text {
                                             text: parent.text
@@ -2036,7 +2041,7 @@ Rectangle {
 
                                     TapHandler {
                                         enabled: !AgentStore.mutating
-                                        onTapped: agentEditor.openForEdit(archivedAgentItem.modelData)
+                                        onTapped: root.editAgent(archivedAgentItem.modelData)
                                     }
                                 }
 
@@ -2084,9 +2089,15 @@ Rectangle {
             ChatStore.refresh()
         }
 
-        function onAgentCreated(agent) {
+    }
+
+    Connections {
+        target: AgentDraftStore
+
+        function onAgentSaved(agent, created) {
             if (
-                root.attachNextCreatedAgent
+                created
+                && root.attachNextCreatedAgent
                 && root.pendingCreatedChatId === String(ChatStore.selectedChatId)
             ) {
                 ChatStore.attachAgentToSelectedChat(String(agent.id || ""))
@@ -2109,17 +2120,4 @@ Rectangle {
         onCreateRequested: root.createAttachedAgent()
     }
 
-    AgentEditor {
-        id: agentEditor
-
-        theme: root.theme
-        onClosed: {
-            Qt.callLater(function() {
-                if (!AgentStore.mutating) {
-                    root.attachNextCreatedAgent = false
-                    root.pendingCreatedChatId = ""
-                }
-            })
-        }
-    }
 }

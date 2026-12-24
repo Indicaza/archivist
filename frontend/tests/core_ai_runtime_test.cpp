@@ -471,10 +471,9 @@ private slots:
         const ProviderTurn turn = providerTurn(
             QStringLiteral("Design an agent that reviews code for security problems."),
             {toolTurn(QStringLiteral("resp_draft"), AgentDraftTool::toolId,
-                      QStringLiteral(R"({"name":"Security Reviewer","description":"Reviews code for security problems.","jobTitle":"",)"
-                                     R"("mission":"","personality":"","voice":"","doctrine":"","responseStyle":"","systemInstructions":"",)"
-                                     R"("expertise":["Threat modelling"],"responsibilities":[],"successCriteria":[],"limitations":[],)"
-                                     R"("permissions":["library.read"],"verbosity":"balanced"})")),
+                      QStringLiteral(R"({"name":"Security Reviewer","role":"Reviews code for security problems.",)"
+                                     R"("personality":"","instructions":"Start with threat modelling.","tuning":null,)"
+                                     R"("permissions":["library.read"]})")),
              textTurn(QStringLiteral("resp_offer"), QStringLiteral("Here's a draft."))}
         );
         QVERIFY(toolNames(turn.requests.first()).contains(AgentDraftTool::toolId));
@@ -883,7 +882,7 @@ private slots:
         QCOMPARE(asked.first().toMap().value(QStringLiteral("commands")).toList().size(), 1);
         QVERIFY(toolNames(openai.requests.first()).contains(QStringLiteral("studio_edit")));
 
-        // The person turned "Edit Studio drafts" off for this agent: the tools
+        // The person turned "Edit drafts" off for this agent: the tools
         // aren't offered, and the model can say which permission it lacks.
         const auto setPermissions = [this](QStringList permissions) {
             CoreDatabase database;
@@ -902,7 +901,7 @@ private slots:
         const Turn lacking = runTurn(runtime, QStringLiteral("Use a mock newsroom to try this out"));
         QVERIFY(!toolNames(openai.requests.at(restricted)).contains(QStringLiteral("studio_edit")));
         const QString told = openai.requests.at(restricted).value(QStringLiteral("instructions")).toString();
-        QVERIFY2(told.contains(QStringLiteral("\"Edit Studio drafts\" (studio.edit)")), qPrintable(told));
+        QVERIFY2(told.contains(QStringLiteral("\"Edit drafts\" (studio.edit)")), qPrintable(told));
         QVERIFY(!lacking.events.contains(QStringLiteral("tool.completed")));
         QCOMPARE(asked.size(), 0);
         setPermissions(everything);
@@ -917,6 +916,58 @@ private slots:
         QVERIFY(!toolNames(openai.requests.at(before)).contains(QStringLiteral("studio_edit")));
         QVERIFY(!refused.events.contains(QStringLiteral("tool.completed")));
         QCOMPARE(asked.size(), 0);
+    }
+
+    // Final audit, issue 3: in the Studio's conversation, with a saved Agent
+    // selected (its draft open beside the chat), agents_edit is offered
+    // beside the Studio's tools; agents_draft is not, and agents_edit still
+    // needs "Edit drafts".
+    void theStudioChatCanEditTheSelectedSavedAgent()
+    {
+        StudioTools::registerStudioTools();
+        const QString conversation = m_chatId;
+        Studio::Gateway::install([&](const QVariantMap &request) -> QVariantMap {
+            if (request.value(QStringLiteral("action")).toString() == QStringLiteral("state")) {
+                return {{QStringLiteral("ok"), true}, {QStringLiteral("open"), true}, {QStringLiteral("title"), QStringLiteral("Desk")}, {QStringLiteral("chatId"), conversation}};
+            }
+            return {{QStringLiteral("ok"), true}, {QStringLiteral("revision"), 1}};
+        });
+        const AITools::AgentDraftHooks before = AITools::agentDraftHooks();
+        AITools::setAgentDraftHooks({[conversation](const QString &chatId) {
+            return chatId == conversation ? QStringLiteral("draft_id: d1\nrevision: 3\nname: Researcher") : QString();
+        }});
+        const auto restore = qScopeGuard([before] {
+            Studio::Gateway::install({});
+            AITools::setAgentDraftHooks(before);
+        });
+        FakeOpenAI openai;
+        qputenv("OPENAI_API_KEY", "test-key");
+        qputenv("OPENAI_BASE_URL", openai.baseUrl().toUtf8());
+        AIRuntime runtime;
+        QVERIFY(runtime.start(m_databasePath));
+
+        openai.responses.append(textTurn(QStringLiteral("e1"), QStringLiteral("Ready.")));
+        runTurn(runtime, QStringLiteral("Make the researcher warmer"));
+        const QStringList offered = toolNames(openai.requests.first());
+        QVERIFY(offered.contains(QStringLiteral("studio_edit")));
+        QVERIFY2(offered.contains(QStringLiteral("agents_edit")), qPrintable(offered.join(QLatin1Char(','))));
+        QVERIFY(!offered.contains(QStringLiteral("agents_draft")));
+        QVERIFY(openai.requests.first().value(QStringLiteral("instructions")).toString().contains(QStringLiteral("<agent-draft>")));
+
+        // Without "Edit drafts", neither is offered.
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            const QString agentId = ChatRepository::chatById(database, m_chatId)->value(QStringLiteral("agentId")).toString();
+            QStringList permissions = AgentPolicy::defaults().value(QStringLiteral("permissions")).toStringList();
+            permissions.removeAll(AgentPolicy::studioEdit);
+            AgentRepository::updateAgent(database, agentId, {{QStringLiteral("policy"), QVariantMap{{QStringLiteral("permissions"), permissions}}}});
+        }
+        const qsizetype restricted = openai.requests.size();
+        openai.responses.append(textTurn(QStringLiteral("e2"), QStringLiteral("Not allowed.")));
+        runTurn(runtime, QStringLiteral("Make the researcher warmer"));
+        QVERIFY(!toolNames(openai.requests.at(restricted)).contains(QStringLiteral("agents_edit")));
+        QVERIFY(!toolNames(openai.requests.at(restricted)).contains(QStringLiteral("studio_edit")));
     }
 
     // "4 panes, chat on bottom left" is a grid the app builds itself: no
@@ -1852,6 +1903,26 @@ private slots:
         }
         QVERIFY(turn.payload(QStringLiteral("retrieval.completed")).value(QStringLiteral("retrievedSourceCount")).toInt() > 0);
         QCOMPARE(turn.reply, QStringLiteral("They are green."));
+    }
+
+    // Finding 6: automatic retrieval is a Library read. An Agent without
+    // "Read the Library" gets nothing from the Chat's Library, retrieved or
+    // through tools, however the question is phrased.
+    void retrievalNeedsTheLibraryReadPermission()
+    {
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            const QString agentId = ChatRepository::chatById(database, m_chatId)->value(QStringLiteral("agentId")).toString();
+            AgentRepository::updateAgent(database, agentId, {{QStringLiteral("policy"), QVariantMap{{QStringLiteral("permissions"), QVariantList{QStringLiteral("models.paid")}}}}});
+        }
+        const ProviderTurn turn = providerTurn(
+            QStringLiteral("What colour are the harbour lights?"), {textTurn(QStringLiteral("resp_1"), QStringLiteral("I can't read your files."))}
+        );
+        QCOMPARE(turn.payload(QStringLiteral("retrieval.completed")).value(QStringLiteral("retrievedSourceCount")).toInt(), 0);
+        const QString sent = QString::fromUtf8(QJsonDocument(turn.requests.value(0)).toJson(QJsonDocument::Compact));
+        QVERIFY2(!sent.contains(QStringLiteral("lights are green")), qPrintable(sent.left(2000)));
+        QCOMPARE(turn.tools(), QStringList());
     }
 
     // M1 7b (G11): on a file-change turn the reply says what really happened,

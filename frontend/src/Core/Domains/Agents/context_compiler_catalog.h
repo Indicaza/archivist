@@ -10,6 +10,8 @@
 namespace ContextCompilerCatalog
 {
 [[nodiscard]] bool has(const QString &id, int version);
+// The newest registered version of a compiler, or 0 when it is unknown.
+[[nodiscard]] int latestVersion(const QString &id);
 
 // Throws CoreError with the same message the Node registry produced when the
 // compiler is unknown or the config does not match its schema.

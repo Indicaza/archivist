@@ -182,8 +182,14 @@ public:
 
     // --- Drafts -----------------------------------------------------------
     Q_INVOKABLE void refreshDrafts();
+    // A saved Agent changed: cards of members bound to it show it again.
+    void refreshBoundAgents();
     // -> the new draft's id. kind: "swarm" or "agent" (one starter agent).
     Q_INVOKABLE QString createDraft(const QString &title, const QString &kind = QStringLiteral("swarm"));
+    // A new Agent Studio draft whose one member is a saved Agent (bound to
+    // it, so its edits go to that Agent), opened and shown. "" when the
+    // Agent can't be found.
+    Q_INVOKABLE QString openSavedAgent(const QString &agentId);
     Q_INVOKABLE bool openDraft(const QString &draftId);
     Q_INVOKABLE void closeDraft();
     Q_INVOKABLE void archiveDraft(const QString &draftId);
@@ -203,7 +209,12 @@ public:
     // Several commands as one undo step; all or nothing.
     Q_INVOKABLE QVariantMap applyAll(const QVariantList &commands, const QString &origin = QStringLiteral("person"), int expectedRevision = -1);
     // -> {ok, line, column, message}. Invalid text leaves the draft alone.
-    Q_INVOKABLE QVariantMap applyYaml(const QString &text);
+    // baseRevision: the revision the text was taken at. When the definition
+    // has changed since (another view, the conversation, undo; moving cards
+    // doesn't count), the text is
+    // refused (STALE_YAML) instead of overwriting the newer change; pass
+    // the current revision to apply it over them on purpose. -1 skips it.
+    Q_INVOKABLE QVariantMap applyYaml(const QString &text, int baseRevision = -1);
     Q_INVOKABLE void undo();
     Q_INVOKABLE void redo();
 
@@ -297,7 +308,9 @@ signals:
     void touched(const QStringList &references, const QString &origin);
 
 private:
-    void setDocument(const QVariantMap &document, bool definitionChanged);
+    QString createDraftFrom(const QVariantMap &document, const QString &kind);
+    // persistNow: write it (and move the revision) before anyone hears of it.
+    void setDocument(const QVariantMap &document, bool definitionChanged, bool persistNow = false);
     QVariantMap commit(const QVariantMap &document, const QString &summary, const QStringList &touchedRefs, bool undoable, const QString &origin);
     void persist();
     void persistSoon();
@@ -325,6 +338,10 @@ private:
     QVariantMap m_document;
     StudioDocument::Validation m_validation;
     int m_revision = 0;
+    // The revision at which the definition (what the YAML holds) last
+    // changed. Writes of the layout alone move m_revision but not this, so
+    // YAML taken before them is not stale.
+    int m_definitionRevision = 0;
     int m_savedVersion = 0;
     QString m_savedHash;
     QString m_definitionHash;
@@ -350,10 +367,14 @@ private:
     bool m_persistQueued = false;
 
     QString m_talkTarget;
+    // The identity (member_uid) being talked to. The handle above follows it;
+    // never the other way round.
+    QString m_talkUid;
     QString m_conversationId;
     QVariantList m_talkMessages;
     // memberId -> {conversationId, messages}: this session's view of each
     // private conversation of the open draft.
+    // By member identity (StudioCommands::identityOf), never by handle.
     QHash<QString, QVariantMap> m_conversationCache;
 
     QVariantList m_runs;

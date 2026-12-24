@@ -42,8 +42,12 @@ harness:            # exactly the archivist.harness contract (agents/README.md)
   coordinator: lead
   members: [...]
   connections: [...]
-personalities:      # each agent's role, summary and personality text
-  reviewer: {role: "...", text: "..."}
+personalities:      # each built agent's role, summary, personality, instructions and extensions
+  reviewer: {role: "...", text: "...", instructions: "...", extensions: {hexaco: {...}}}
+identities:         # each member's immutable id; conversations belong to it, not to the handle
+  reviewer: 6f1c...
+fixtures:           # files each Library scope starts with in a test (20 files, 200 KB each)
+  workspace: [{name: plan.md, text: "..."}]
 sketch:             # relationships the runtime can't execute yet; never run
   connections: [...]
 variants:           # named alternatives of a personality, role or summary
@@ -57,8 +61,16 @@ presentation:       # where cards sit, the camera, snapping; never part of what 
 
 - `harness` and `personalities` are what runs. `definitionHash` covers the
   definition (harness, personalities, sketch, variants) and never
-  `presentation`, so moving a card or panning doesn't make a draft
-  "changed" or a version stale.
+  `presentation`, `identities` or `fixtures`, so moving a card or panning
+  doesn't make a draft "changed" or a version stale.
+- A member is either **built** (its role, personality, instructions and
+  engine live in this document) or **bound** to a saved Agent
+  (`agentId`): then those belong to the Agent, and the swarm only narrows
+  what it may do here. A bound member is edited in the inspector, which
+  edits the saved Agent itself through the Agent editor's draft
+  ([AGENTS.md](../Agents/AGENTS.md)); `agent.set` on its behaviour is
+  refused with that explanation. "Open in Studio" from the Agent editor
+  makes a one-member draft bound to the Agent.
 - A relationship the runtime can't execute (`informs`, or a shape the
   harness rules refuse) is kept under `sketch`, drawn dashed, labelled
   "sketch only" and never sent to the runtime. It isn't pretended to work.
@@ -74,12 +86,18 @@ presentation:       # where cards sit, the camera, snapping; never part of what 
 - **Invalid text never destroys a draft.** YAML that doesn't parse or
   validate leaves the draft as it was and reports the line.
 - **Stale edits fail closed.** An edit from the conversation carries the
-  revision it read; a different revision returns `STALE_DRAFT` and changes
-  nothing.
+  draft id and the revision it read (`studio_edit {draft_id,
+  expected_revision}`); another draft or a different revision returns
+  `STALE_DRAFT` and changes nothing.
 - **Runs are pinned.** A run copies the document it starts with. Editing
   the draft afterwards doesn't change a run in progress.
-- **Tests are isolated.** The lab runs in a new temporary profile with an
-  empty scratch Library. Nothing is read from or written to the person's
+- **Tests are isolated.** The lab runs in a new temporary profile. Each
+  Library scope gets its own folder holding only that scope's fixtures, so
+  one scope's members never see another's files. A bound member runs a
+  snapshot of its saved Agent (the locked version if the draft pins one,
+  else the current definition) under the same id, and nothing else of it:
+  no chats, memories or tasks; a bound member with no snapshot refuses the
+  run (`HARNESS_BINDING`). Nothing is read from or written to the person's
   conversations, memories or Libraries.
 - **Spending is the person's.** A draft on a paid provider is refused
   (`PAID_NOT_AUTHORIZED`) until the person allows spending with a limit in
@@ -88,11 +106,22 @@ presentation:       # where cards sit, the camera, snapping; never part of what 
 - **Only the Studio's conversation edits.** `Studio.chatId` is the chat in
   the Studio's Chat panel. The `studio_*` tools are offered to it, or for one
   message that asks for a team, and `AITools::execute` refuses them anywhere
-  else with `permission_denied`. The chat's agent also needs the "Edit Studio
+  else with `permission_denied`. The chat's agent also needs the "Edit
   drafts" permission (`studio.edit`), which agents have unless a person turns
-  it off in the agent editor. Migration 29 gave it to saved agents that still
+  it off in the agent editor; `agents_edit`, which edits a selected saved
+  Agent's definition (and the Workbench editor's draft), needs the same one. Migration 29 gave it to saved agents that still
   had every default permission; one a person had restricted stays restricted. A draft that is still open after leaving is
   not shown to other conversations.
+- **YAML never overwrites a newer edit.** The YAML view applies its text
+  with the revision it was taken at; text from an older revision is refused
+  (`STALE_YAML`) when the definition changed since; moving cards or the
+  camera doesn't count. A definition change is written, and its revision
+  moved, before views hear of it. While you type, a change from the canvas, inspector or
+  conversation leaves your text alone and the bar offers "Apply mine" or
+  "Use the draft's"; auto-apply waits for that choice.
+- **The inspector shows what runs.** A bound member's card and inspector read
+  `AgentVersions::resolve`, as runs do: its locked version, else the saved
+  Agent. Unsaved edits to it run once saved.
 - **Selection is not authorization.** Selecting an agent puts `@agent`
   references on the conversation as removable chips. It never exposes that
   agent's private conversation: no gateway action or tool returns
@@ -109,14 +138,18 @@ it:
   `studio_*` tools. It edits the draft with the person.
 - **An agent** (`Talk` on a card or in the inspector, or "let me talk to
   the reviewer"): a private conversation with that agent as drafted, run in
-  the lab. It has its own composer and history, kept per agent in
-  `studio_conversations`; the main composer steps aside while it is open.
+  the lab. It has its own composer and history, kept per agent identity in
+  `studio_conversations.member_uid` (migration 30), so a renamed agent keeps
+  its history and a new agent given an old handle starts empty; the main
+  composer steps aside while it is open.
 
 ## The Selection tab
 
-One page per thing, in plain words. An agent: name, role, model (every
-model of every provider in one list), who it works with, personality, what
-it is allowed to do, and a spending limit when it uses a paid model. A
+One page per thing, in plain words. An agent: the same editor as the
+Workbench's Agent sheet (`AgentDefinitionEditor`): name, model (every model
+of every provider in one list), role, personality, instructions, personality
+tuning, and for a bound agent its memory and a Save to the Agent; then "In
+this swarm" (what it may do here, only narrowing) and who it works with. A
 relationship: gives work to, or reviews. The swarm: its name, purpose, who
 starts, and saved versions. Everything else the document can hold (named
 variants, budgets per review, sampling, memory scopes) stays reachable in
@@ -178,20 +211,51 @@ the same compose path every other arrangement uses.
 | Test | Covers |
 | --- | --- |
 | `core-studio-test` | YAML, the document, every command, validation, sketches, variants, references |
-| `core-studio-lab-test` | Planning a run, isolation, authorization, cancellation, failure, with a scripted model |
+| `core-studio-lab-test` | Planning a run, isolation, authorization, cancellation, failure, identity-keyed conversations, snapshots of saved Agents, per-scope fixture Libraries and Agent trials, with a scripted model |
 | `studio-store-test` | The store over a real database: one history across surfaces, stale and invalid edits, privacy of agent conversations, spending, pinned runs, restart, variants, the tools' refusals |
 | `core-ai-runtime-test` | A real turn: the Studio's conversation may edit, any other is refused |
 | `core-ai-tool-contracts-test` | The tools' schemas (snapshot) |
 
 Run one with `npm run test:native -- -R '^studio-store-test$'`.
 
+## Spending
+
+- A test's limit is the run's: `StudioLabPlan::authorized` lowers every
+  budget in the document to fit the allowed spend and never raises one. The
+  run's cap and each member's cap are both enforced by the task runner; a
+  member's own budget (or a saved Agent's `taskBudgetMicros`) can only be
+  smaller than the run's.
+- `costProfile` says whether a draft can bill (any member on a paid provider
+  with `models.paid`), and so whether the Test tab asks for a limit.
+- An authorization belongs to one draft and one Agent. Opening another draft
+  or another Agent stops a running test and clears the limit, so it never
+  carries over.
+- Cancelling a test stops its tasks; what was spent until then is recorded
+  with the run.
+
 ## Limits
 
 - Only `delegates` and `reviews` execute, in the shapes the harness rules
   allow. Everything else is a sketch.
-- A test's Library is empty. Agents that need the person's files can't be
-  tested against them yet.
+- A test's Libraries hold only the draft's fixtures. Agents that need the
+  person's own files can't be tested against them, by design.
 - A real-model run needs the person to allow spending in the Test tab;
   nothing automated does it.
 - The canvas is 2D drawn with depth (shadow, bevel, tilt). There is no 3D
   scene.
+
+## Known gaps
+
+Recorded in the final stabilization pass (PR 212), not built:
+
+- A saved swarm runs only in the Studio's lab (a disposable profile) and from
+  the command line (`Export runnable`, then `npm run harness -- run`). There
+  is no way to start one from a Workbench chat against the person's own
+  Libraries, and so no Workbench view of its delegation, status, cancel,
+  results or artifacts. A saved Agent works in the Workbench as a chat's
+  agent, and an Agent with `tasks.delegate` assigns tasks to other saved
+  Agents (`tasks_*`), whose status and results show in the task views.
+- Locking a member to a version is done in the YAML (`agentVersion`); the
+  inspector shows it but has no control for it.
+- Shared memory between Agents doesn't exist yet: everything an Agent recalls
+  is its own (see "Memory and permissions" in the Agents README).
