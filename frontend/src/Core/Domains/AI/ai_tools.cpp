@@ -3,6 +3,7 @@
 #include "ai_tools_input.h"
 #include "ai_tools_read.h"
 
+#include "Core/Domains/Agents/agent_policy.h"
 #include "Core/Support/core_values.h"
 #include "Core/Support/js_compat.h"
 #include "Core/Support/json_values.h"
@@ -177,20 +178,22 @@ QVariantMap execute(Context context, const QString &toolId, const QVariant &inpu
         throw error;
     }
 
-    // Workspace changes only move views between panels: they never touch
-    // files, and the workspace can undo them.
-    const bool permitted = tool.permission == AITools::readOnlyPermission
-        || (tool.permission == AITools::safeLocalMutationPermission && tool.executionMode == AITools::proposalMode)
-        || (tool.permission == AITools::safeLocalMutationPermission && tool.executionMode == AITools::workspaceMode)
-        // Task tools record and steer work in Archivist's own database; the
-        // task runtime enforces the Agent's permissions and budget.
-        || (tool.permission == AITools::safeLocalMutationPermission && tool.executionMode == AITools::tasksMode);
+    // The Agent's own permissions decide, never the tool's risk level alone:
+    // a person sees and changes them in the agent editor.
+    const auto needed = AITools::requiredAgentPermission(tool.id);
 
-    if (!permitted) {
+    if (!needed || (!needed->isEmpty() && !context.grantedPermissions.contains(*needed))) {
+        const QString message = needed
+            ? QStringLiteral("This agent lacks the \"%1\" permission (%2), which AI tool \"%3\" needs. Turn it on under Permissions in the agent editor.")
+                  .arg(AgentPolicy::permissionTitle(*needed), *needed, tool.id)
+            : QStringLiteral("AI tool \"%1\" isn't tied to any agent permission, so Archivist refuses it.").arg(tool.id);
         const ToolError error(
             QStringLiteral("permission_denied"),
-            QStringLiteral("AI tool \"%1\" requires %2 permission.").arg(tool.id, tool.permission),
-            {{QStringLiteral("requiredPermission"), tool.permission}, {QStringLiteral("grantedPermissions"), QVariantList{QStringLiteral("read-only")}}}
+            message,
+            {
+                {QStringLiteral("requiredPermission"), needed.value_or(QString())},
+                {QStringLiteral("grantedPermissions"), QVariant(context.grantedPermissions)},
+            }
         );
         finishFailed(context, tool, error, elapsedMs(timer));
         throw error;

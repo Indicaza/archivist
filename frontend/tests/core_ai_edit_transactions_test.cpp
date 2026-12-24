@@ -7,6 +7,7 @@
 #include "Core/Domains/AI/edit_proposals.h"
 #include "Core/Domains/AI/edit_transactions.h"
 #include "Core/Domains/Agents/agent_defaults.h"
+#include "Core/Domains/Agents/agent_policy.h"
 #include "Core/Domains/Chats/chat_repository.h"
 #include "Core/Domains/Libraries/library_file_repository.h"
 #include "Core/Domains/Libraries/library_files.h"
@@ -127,6 +128,7 @@ private:
         context.chatId = m_chatId;
         context.libraryId = m_libraryId;
         context.emitEvent = [](const QString &, const QVariantMap &) {};
+        context.grantedPermissions = AgentPolicy::defaults().value(QStringLiteral("permissions")).toStringList();
         QString proposalId;
 
         for (const auto &[toolId, input] : calls) {
