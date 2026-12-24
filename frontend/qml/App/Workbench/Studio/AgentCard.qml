@@ -195,42 +195,31 @@ Item {
                 Behavior on border.color { ColorAnimation { duration: root.tokens.hoverDuration } }
             }
 
-            // The lights, drawn in the pane's own rounded shape so nothing
-            // spills past the corners.
-            Shape {
-                id: lights
-
+            // The lights: warm from the upper left, cool from the lower right,
+            // each a gradient across and one down. Plain rounded rectangles:
+            // a gradient Shape here left a ghost of the card behind after the
+            // camera moved.
+            Rectangle {
                 anchors.fill: parent
                 anchors.margins: 1
-
-                // Key: warm, from the upper left.
-                ShapePath {
-                    strokeColor: "transparent"
-                    fillGradient: LinearGradient {
-                        x1: 0
-                        y1: 0
-                        x2: lights.width * 0.62
-                        y2: lights.height * 1.1
-                        GradientStop { position: 0; color: Qt.rgba(root.tokens.keyLight.r, root.tokens.keyLight.g, root.tokens.keyLight.b, 0.10 + 0.02 * root.glow) }
-                        GradientStop { position: 0.55; color: Qt.rgba(root.tokens.keyLight.r, root.tokens.keyLight.g, root.tokens.keyLight.b, 0.025) }
-                        GradientStop { position: 1; color: Qt.rgba(root.tokens.keyLight.r, root.tokens.keyLight.g, root.tokens.keyLight.b, 0) }
-                    }
-
-                    PathRectangle { width: lights.width; height: lights.height; radius: root.tokens.cardRadius - 1 }
+                radius: root.tokens.cardRadius - 1
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0; color: Qt.rgba(root.tokens.keyLight.r, root.tokens.keyLight.g, root.tokens.keyLight.b, 0.06 + 0.01 * root.glow) }
+                    GradientStop { position: 0.5; color: Qt.rgba(root.tokens.keyLight.r, root.tokens.keyLight.g, root.tokens.keyLight.b, 0.01) }
+                    GradientStop { position: 0.5; color: Qt.rgba(root.tokens.fillLight.r, root.tokens.fillLight.g, root.tokens.fillLight.b, 0.006) }
+                    GradientStop { position: 1; color: Qt.rgba(root.tokens.fillLight.r, root.tokens.fillLight.g, root.tokens.fillLight.b, 0.04) }
                 }
-                // Fill: cool, from the lower right.
-                ShapePath {
-                    strokeColor: "transparent"
-                    fillGradient: LinearGradient {
-                        x1: lights.width * 0.45
-                        y1: 0
-                        x2: lights.width
-                        y2: lights.height
-                        GradientStop { position: 0; color: Qt.rgba(root.tokens.fillLight.r, root.tokens.fillLight.g, root.tokens.fillLight.b, 0) }
-                        GradientStop { position: 1; color: Qt.rgba(root.tokens.fillLight.r, root.tokens.fillLight.g, root.tokens.fillLight.b, 0.085) }
-                    }
-
-                    PathRectangle { width: lights.width; height: lights.height; radius: root.tokens.cardRadius - 1 }
+            }
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 1
+                radius: root.tokens.cardRadius - 1
+                gradient: Gradient {
+                    GradientStop { position: 0; color: Qt.rgba(root.tokens.keyLight.r, root.tokens.keyLight.g, root.tokens.keyLight.b, 0.045 + 0.01 * root.glow) }
+                    GradientStop { position: 0.5; color: Qt.rgba(root.tokens.keyLight.r, root.tokens.keyLight.g, root.tokens.keyLight.b, 0.008) }
+                    GradientStop { position: 0.5; color: Qt.rgba(root.tokens.fillLight.r, root.tokens.fillLight.g, root.tokens.fillLight.b, 0.008) }
+                    GradientStop { position: 1; color: Qt.rgba(root.tokens.fillLight.r, root.tokens.fillLight.g, root.tokens.fillLight.b, 0.045) }
                 }
             }
 
