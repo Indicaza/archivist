@@ -719,6 +719,10 @@ QVariantMap proposeFollowUp(const QString &labRoot, const QString &runId, QStrin
     const QString baseId = definition.value(QStringLiteral("id")).toString();
     definition.insert(QStringLiteral("id"), slug(baseId + QStringLiteral("-followup"), 64));
     definition.insert(QStringLiteral("title"), definition.value(QStringLiteral("title")).toString() + QStringLiteral(" (follow-up)"));
+    // The follow-up tests what this run left open, not the first hypothesis.
+    if (!rationale.isEmpty()) {
+        definition.insert(QStringLiteral("hypothesis"), rationale.join(QLatin1Char(' ')));
+    }
     definition.insert(QStringLiteral("derivedFrom"), QVariantMap{{QStringLiteral("runId"), runId}, {QStringLiteral("experimentId"), baseId}});
     definition.insert(QStringLiteral("candidates"), keep);
     definition.remove(QStringLiteral("factorial"));

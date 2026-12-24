@@ -16,10 +16,18 @@ Column {
     property color seriesColor: theme.mutedText
 
     readonly property var metrics: trial.metrics || ({})
-    // Failed checks first; a detail repeated by the same evaluator is shown once.
+    // Failed checks first, then in catalog order so the two columns line up;
+    // a detail repeated by the same evaluator is shown once.
     readonly property var findings: {
         var list = (trial.findings || []).slice()
-        list.sort(function(a, b) { return (a.passed === false ? 0 : 1) - (b.passed === false ? 0 : 1) })
+        var order = {}
+        for (var i = 0; i < catalog.length; ++i)
+            order[catalog[i].id] = i
+        var rank = function(f) { return order[f.metric] !== undefined ? order[f.metric] : catalog.length }
+        list.sort(function(a, b) {
+            var failed = (a.passed === false ? 0 : 1) - (b.passed === false ? 0 : 1)
+            return failed !== 0 ? failed : rank(a) - rank(b)
+        })
         var seen = {}
         return list.map(function(f) {
             var key = String(f.evaluator) + "|" + String(f.detail || "")

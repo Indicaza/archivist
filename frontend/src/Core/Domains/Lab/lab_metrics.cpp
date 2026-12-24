@@ -465,7 +465,7 @@ QVariantMap aggregate(const QVariantList &variants, const QVariantList &trials, 
         {QStringLiteral("primaryMetric"), primary},
         {QStringLiteral("notes"), QStringList{
                                       QStringLiteral("Intervals are 95% t intervals over trials (Welch for differences); repetitions of one case are not independent of each other, so treat them as a lower bound on uncertainty."),
-                                      QStringLiteral("A difference counts only when its interval excludes zero and it is at least 1 point (ratios) or 2% (efficiency)."),
+                                      QStringLiteral("A difference counts only when its interval excludes zero and it is at least 1 point (ratios) or 2% (efficiency; timings also need 5 ms)."),
                                   }},
     };
 }

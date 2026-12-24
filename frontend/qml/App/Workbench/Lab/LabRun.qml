@@ -653,9 +653,18 @@ Item {
                 text: {
                     var p = root.results.provenance || {}
                     var notes = (root.results.notes || []).join(" ")
-                    return notes + (notes.length > 0 ? "\n" : "") + "Source " + String(p.sourceRevision || "?").slice(0, 10) + (p.sourceDirty ? " (with local changes)" : "")
-                        + " on " + String(p.branch || "?") + " · Qt " + String(p.qt || "?") + " · " + String(p.os || "") + " · " + String(p.engineVersion || "")
-                        + " · " + String(p.mockModels || "") + " · seed " + String(root.results.seed)
+                    // Only what was recorded: a build outside Git has no revision.
+                    var parts = []
+                    if (p.sourceRevision)
+                        parts.push("Source " + String(p.sourceRevision).slice(0, 10) + (p.sourceDirty ? " (with local changes)" : "") + (p.branch ? " on " + p.branch : ""))
+                    if (p.qt)
+                        parts.push("Qt " + p.qt)
+                    for (var key of ["os", "engineVersion", "mockModels"]) {
+                        if (p[key])
+                            parts.push(String(p[key]))
+                    }
+                    parts.push("seed " + String(root.results.seed))
+                    return notes + (notes.length > 0 ? "\n" : "") + parts.join(" · ")
                 }
                 color: Qt.rgba(root.theme.mutedText.r, root.theme.mutedText.g, root.theme.mutedText.b, 0.75)
                 font.family: root.theme.bodyFontFamily
