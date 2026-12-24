@@ -540,7 +540,7 @@ Popup {
                         theme: root.theme
                         width: accessSection.width - root.theme.px(8)
                         title: "Learn how I work"
-                        summary: "Every few conversations, Archivist suggests notes for you to review. Off by default, in every Hat."
+                        summary: "Every few conversations, Archivist suggests notes for you to review. Applies to every Hat; nothing is kept until you keep it."
                         checked: Hats.learningEnabled
                         onToggled: function(checked) { Hats.setLearningEnabled(checked) }
                     }
