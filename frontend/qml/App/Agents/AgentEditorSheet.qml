@@ -8,9 +8,9 @@ import "../Workbench/Studio"
 // The Workbench's Agent editor: a centered modal laid out like a page, with
 // wide margins and the definition read top to bottom. It shows
 // AgentDraftStore's draft; everything it changes goes through that store's
-// commands, the same as the Studio inspector. While it is open the
-// conversation behind it waits; agents_edit changes arrive when it closes
-// and reopens on the same draft.
+// commands, the same as the Studio inspector. Being modal, it keeps the
+// conversation behind it out of reach while it is open; refining an Agent
+// by conversation happens in the Studio, beside its inspector.
 Popup {
     id: root
 
