@@ -539,14 +539,42 @@ QVariantMap duplicateAgent(CoreDatabase &database, const QString &agentId, const
 QVariantMap insertSnapshot(CoreDatabase &database, const QString &agentId, const QVariantMap &definition, const QString &modelCachePath)
 {
     requireAgentId(agentId);
-    if (agentById(database, agentId)) {
-        throw CoreError(QStringLiteral("This profile already has that Agent."), {{QStringLiteral("code"), QStringLiteral("DUPLICATE")}});
-    }
     const QVariantMap normalized = normalizedInput(AgentPortable::definition(definition));
     validateContext(normalized);
     // The model was checked where the Agent was saved; a test profile
     // has no model catalog of its own yet.
     Q_UNUSED(modelCachePath);
+    if (agentById(database, agentId)) {
+        // A fresh test profile seeds its own built-in Agent under the
+        // reserved id. Trying the built-in replaces that seed, in the test
+        // profile only: the definition becomes exactly the snapshot.
+        if (agentId != AgentDefaults::defaultAgentId) {
+            throw CoreError(QStringLiteral("This profile already has that Agent."), {{QStringLiteral("code"), QStringLiteral("DUPLICATE")}});
+        }
+        const QVariantMap context = normalized.contains(QStringLiteral("context")) ? normalized.value(QStringLiteral("context")).toMap() : AgentDefaults::context();
+        const QVariantMap compiler = context.value(QStringLiteral("compiler")).toMap();
+        const QVariantMap personality = normalized.value(QStringLiteral("personality")).toMap();
+        database
+            .prepare(QStringLiteral(
+                "UPDATE agents SET name = ?, role = ?, personality = ?, personality_extensions = ?, instructions = ?, "
+                "generation_config = ?, context_compiler_id = ?, context_compiler_version = ?, context_compiler_config = ?, "
+                "policy_config = ?, definition_format = 2 WHERE id = ?"
+            ))
+            .bind(1, textOr(normalized.value(QStringLiteral("name")), QStringLiteral("Archivist")))
+            .bind(2, normalized.value(QStringLiteral("role")).toString())
+            .bind(3, personality.value(QStringLiteral("text")).toString())
+            .bind(4, extensionsJson(personality))
+            .bind(5, normalized.value(QStringLiteral("instructions")).toString())
+            .bind(6, toJson(merged(AgentDefaults::generation(), normalized.value(QStringLiteral("generation")))))
+            .bind(7, compiler.value(QStringLiteral("id")))
+            .bind(8, compiler.value(QStringLiteral("version")))
+            .bind(9, toJson(context.value(QStringLiteral("config")).toMap()))
+            .bind(10, policyJson(AgentPolicy::defaults(), normalized))
+            .bind(11, agentId)
+            .run();
+        AgentVersions::pin(database, agentId);
+        return *agentById(database, agentId);
+    }
     // The snapshot keeps the original's identity, so a test's record
     // names the individual it tried.
     return insertAgent(database, normalized, agentId);

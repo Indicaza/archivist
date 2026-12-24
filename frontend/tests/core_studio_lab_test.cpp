@@ -18,6 +18,8 @@
 #include <QMutex>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include "Core/Domains/Agents/agent_defaults.h"
+
 #include <QtTest>
 
 #include <atomic>
@@ -412,6 +414,36 @@ private slots:
         }
         QCOMPARE(rowCount(m_database, QStringLiteral("agents")), agentsBefore);
         QVERIFY(!QDir(m_labRoot).exists(QStringLiteral("trial-run")));
+    }
+
+    // Audit finding 4: trying the built-in assistant runs its draft in the
+    // lab, whose fresh profile already holds a built-in Agent under the same
+    // reserved id. The draft takes its place there; the real one is untouched.
+    void aTrialOfTheBuiltInAssistantRunsItsDraft()
+    {
+        const QString word = QStringLiteral("b%1").arg(QRandomGenerator::global()->bounded(100000, 999999));
+        const QString builtIn = AgentDefaults::defaultAgentId;
+        const QString realBefore = m_database.prepare(QStringLiteral("SELECT personality || '|' || updated_at FROM agents WHERE id = ?")).bind(1, builtIn).scalar().toString();
+        Map definition{
+            {QStringLiteral("name"), QStringLiteral("Archivist")},
+            {QStringLiteral("role"), QStringLiteral("Helps in this workspace.")},
+            {QStringLiteral("personality"), Map{{QStringLiteral("text"), QStringLiteral("Edited, not saved. VOICE-%1").arg(word)}, {QStringLiteral("extensions"), Map{}}}},
+            {QStringLiteral("instructions"), QString()},
+            {QStringLiteral("policy"), Map{{QStringLiteral("permissions"), List{QStringLiteral("library.read"), QStringLiteral("models.paid")}}}},
+        };
+        StudioLab::Request request;
+        request.runId = QStringLiteral("builtin-trial");
+        request.kind = QStringLiteral("talk");
+        request.document = StudioLabPlan::withObjective(StudioLabPlan::trialDocument(definition, builtIn), StudioLabPlan::talkObjective(QStringLiteral("Archivist"), {}, QStringLiteral("ASK-%1").arg(word)));
+        request.authorization = allowed();
+        request.snapshots = Map{{builtIn, definition}};
+        const QList<QVariant> ended = runToEnd(request);
+        QVERIFY2(ended.value(0).toString() == QStringLiteral("completed"), qPrintable(ended.value(2).toString() + QStringLiteral(": ") + ended.value(3).toString()));
+        {
+            QMutexLocker lock(&m_seen->mutex);
+            QVERIFY2(m_seen->systems.last().contains(QStringLiteral("VOICE-%1").arg(word)), qPrintable(m_seen->systems.last()));
+        }
+        QCOMPARE(m_database.prepare(QStringLiteral("SELECT personality || '|' || updated_at FROM agents WHERE id = ?")).bind(1, builtIn).scalar().toString(), realBefore);
     }
 
     // Finding 4: a member bound to a saved Agent needs that Agent's
