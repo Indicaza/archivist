@@ -19,6 +19,9 @@ Item {
     // The draft's revision the text was taken at. Text typed over an older
     // revision never replaces a newer draft unasked (STALE_YAML).
     property int base: -1
+    // The draft's YAML when the text was taken: a change elsewhere is a
+    // conflict only when the definition moved, never for the layout alone.
+    property string taken: ""
     property bool applying: false
     property bool conflict: false
     readonly property var error: Studio.yamlError
@@ -45,12 +48,14 @@ Item {
             root.pending = false
             root.conflict = false
             root.base = Studio.revision
+            root.taken = Studio.yaml
         }
     }
 
     // Takes the draft's text, keeping the caret where it was.
     function pull() {
         root.base = Studio.revision
+        root.taken = Studio.yaml
         root.conflict = false
         if (editor.text === Studio.yaml) {
             return
@@ -92,7 +97,7 @@ Item {
             // typed text is kept, and applying it asks which one wins.
             if (!root.pending) {
                 root.pull()
-            } else if (Studio.revision !== root.base) {
+            } else if (Studio.yaml !== root.taken) {
                 applyTimer.stop()
                 root.conflict = true
             }

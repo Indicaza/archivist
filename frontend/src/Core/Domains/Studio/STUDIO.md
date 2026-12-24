@@ -114,7 +114,9 @@ presentation:       # where cards sit, the camera, snapping; never part of what 
   not shown to other conversations.
 - **YAML never overwrites a newer edit.** The YAML view applies its text
   with the revision it was taken at; text from an older revision is refused
-  (`STALE_YAML`). While you type, a change from the canvas, inspector or
+  (`STALE_YAML`) when the definition changed since; moving cards or the
+  camera doesn't count. A definition change is written, and its revision
+  moved, before views hear of it. While you type, a change from the canvas, inspector or
   conversation leaves your text alone and the bar offers "Apply mine" or
   "Use the draft's"; auto-apply waits for that choice.
 - **The inspector shows what runs.** A bound member's card and inspector read

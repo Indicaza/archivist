@@ -258,6 +258,30 @@ private slots:
         QCOMPARE(shown.value(QStringLiteral("role")).toString(), QStringLiteral("First role"));
     }
 
+    // Final audit, issue 5: a definition change moves the revision before
+    // documentChanged, so a YAML view that pulls then has the right base;
+    // and moving cards (layout only) never makes untouched YAML text stale.
+    void cleanYamlNeverConflictsWithItsOwnDraft()
+    {
+        openTeam();
+        int heard = -1;
+        const QMetaObject::Connection listening = connect(m_store.get(), &StudioStore::documentChanged, this, [&] { heard = m_store->revision(); });
+        QVERIFY(m_store->apply(command(QStringLiteral("agent.set"), {{QStringLiteral("id"), QStringLiteral("writer")}, {QStringLiteral("field"), QStringLiteral("role")}, {QStringLiteral("value"), QStringLiteral("Drafts")}})).value(QStringLiteral("ok")).toBool());
+        disconnect(listening);
+        QCOMPARE(heard, m_store->revision());
+
+        // Pulled now, then the person drags a card and pans: the text stays
+        // in step with the definition, so applying it is not refused.
+        const int base = m_store->revision();
+        QString text = m_store->yaml();
+        QVERIFY(m_store->apply(command(QStringLiteral("layout.move"), {{QStringLiteral("positions"), Map{{QStringLiteral("writer"), Map{{QStringLiteral("x"), 640}, {QStringLiteral("y"), 320}}}}}})).value(QStringLiteral("ok")).toBool());
+        m_store->apply(command(QStringLiteral("layout.view"), {{QStringLiteral("camera"), Map{{QStringLiteral("x"), 10}, {QStringLiteral("y"), 20}, {QStringLiteral("zoom"), 1.5}}}}));
+        QVERIFY(m_store->revision() > base);
+        text.replace(QStringLiteral("name: Writer"), QStringLiteral("name: Author"));
+        const Map applied = m_store->applyYaml(text, base);
+        QVERIFY2(applied.value(QStringLiteral("ok")).toBool(), qPrintable(applied.value(QStringLiteral("code")).toString() + QStringLiteral(" ") + applied.value(QStringLiteral("message")).toString()));
+    }
+
     void everySurfaceEditsTheSameDraftAndSharesOneHistory()
     {
         openTeam();
@@ -544,6 +568,38 @@ private slots:
         QCOMPARE(rows(QStringLiteral("chats")), 0);
         QCOMPARE(rows(QStringLiteral("messages")), 0);
         QCOMPARE(rows(QStringLiteral("agent_tasks")), 0);
+    }
+
+    // Final audit, issue 1: the open conversation follows the member's
+    // identity. A batch that replaces the member under the same handle, or
+    // an undo that brings the old one back, never shows one's conversation
+    // as the other's.
+    void theOpenConversationFollowsIdentityNotTheHandle()
+    {
+        openTeam();
+        m_store->authorizeSpending(1.0);
+        m_store->talkTo(QStringLiteral("writer"));
+        QCOMPARE(replyFromAgent(QStringLiteral("ASK-first")), QStringLiteral("writer heard first"));
+        QCOMPARE(m_store->talkMessages().size(), 2);
+
+        const Map replaced = m_store->applyAll({
+            command(QStringLiteral("agent.remove"), {{QStringLiteral("id"), QStringLiteral("writer")}}),
+            command(QStringLiteral("agent.add"), {{QStringLiteral("id"), QStringLiteral("writer")}, {QStringLiteral("name"), QStringLiteral("Writer")}, {QStringLiteral("personality"), QStringLiteral("VOICE-writer. Someone new.")}}),
+        }, QStringLiteral("person"), -1);
+        QVERIFY2(replaced.value(QStringLiteral("ok")).toBool(), qPrintable(replaced.value(QStringLiteral("message")).toString()));
+        QVERIFY(m_store->talkMessages().isEmpty());
+        QVERIFY(m_store->talkTarget().isEmpty());
+
+        // The new member's own conversation starts empty.
+        m_store->talkTo(QStringLiteral("writer"));
+        QVERIFY(m_store->talkMessages().isEmpty());
+
+        // Undo brings the first writer back; talking to it shows its own.
+        m_store->undo();
+        QVERIFY(m_store->talkTarget().isEmpty() || m_store->talkMessages().size() == 2);
+        m_store->talkTo(QString());
+        m_store->talkTo(QStringLiteral("writer"));
+        QCOMPARE(m_store->talkMessages().size(), 2);
     }
 
     void aRenamedAgentKeepsItsConversation()

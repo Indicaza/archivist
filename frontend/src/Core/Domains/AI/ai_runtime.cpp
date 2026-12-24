@@ -1443,7 +1443,7 @@ ChatRunJob::PreparedContext ChatRunJob::prepareCompiled(
         {QStringLiteral("sourceMessages"), sourceMessages.size()},
     });
     const ContextCompilers::Compiled compiled =
-        ContextCompilers::compile(db(), compilerId, compilerVersion, m_chatId, userMessageId, sourceMessages, config);
+        ContextCompilers::compile(db(), compilerId, compilerVersion, m_chatId, userMessageId, sourceMessages, config, m_agent.value(QStringLiteral("id")).toString());
     compileStep.done(1, {
         {QStringLiteral("included"), compiled.manifest.value(QStringLiteral("includedMessageIds")).toList().size()},
         {QStringLiteral("omitted"), compiled.manifest.value(QStringLiteral("omittedMessageIds")).toList().size()},
@@ -1602,8 +1602,9 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
               userContent,
               m_chatId,
               recallLimit,
-              // "all-chats" reaches this Agent's own chats, never another's.
-              config.value(QStringLiteral("recallScope")).toString() == QStringLiteral("all-chats")
+              // "all-chats" reaches this Agent's own messages, never another's.
+              config.value(QStringLiteral("recallScope")).toString() == QStringLiteral("all-chats"),
+              m_agent.value(QStringLiteral("id")).toString()
           );
     // Living Wiki interpretations, ranked below original evidence by policy.
     const int wikiLimit = config.value(QStringLiteral("maxWikiItems")).toInt() * 2;
@@ -1918,10 +1919,25 @@ ChatRunJob::ToolPlan ChatRunJob::planTools(int initialRetrievalSourceCount, cons
 
     // Drafting an Agent: the tool proposes, the person creates it in the
     // editor. It saves nothing, so any Agent may offer it. A team is the
-    // Studio's job, so the two are never offered for the same message.
+    // Studio's job, so drafting a new Agent is never offered beside the
+    // Studio's tools. Editing the saved Agent selected in the Studio (its
+    // draft open beside this chat) is: agents_edit alone, still needing the
+    // draft's id and revision and the "Edit drafts" permission.
     const AITools::AgentDraftHooks drafts = AITools::agentDraftHooks();
-    m_agentDraftSnapshot = !m_studioToolsOffered && drafts.snapshot ? drafts.snapshot(m_chatId) : QString();
-    if (!m_studioToolsOffered && (!m_agentDraftSnapshot.isEmpty() || agentDraftPattern().match(userContent).hasMatch())) {
+    m_agentDraftSnapshot = drafts.snapshot ? drafts.snapshot(m_chatId) : QString();
+    if (m_studioToolsOffered && !m_agentDraftSnapshot.isEmpty()) {
+        AITools::Availability draftsOnly;
+        draftsOnly.discovery = false;
+        draftsOnly.fullFileRead = false;
+        draftsOnly.verification = false;
+        draftsOnly.agentDrafts = true;
+        for (const QVariant &tool : AITools::providerTools(draftsOnly)) {
+            // Orchestration's AgentDraftTool::editToolId; AI doesn't include it.
+            if (tool.toMap().value(QStringLiteral("name")).toString() == QStringLiteral("agents_edit")) {
+                providerTools.append(tool);
+            }
+        }
+    } else if (!m_studioToolsOffered && (!m_agentDraftSnapshot.isEmpty() || agentDraftPattern().match(userContent).hasMatch())) {
         AITools::Availability draftsOnly;
         draftsOnly.discovery = false;
         draftsOnly.fullFileRead = false;

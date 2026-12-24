@@ -486,6 +486,7 @@ void StudioStore::loadDraft(const QVariantMap &draft)
         revokeSpending();
     }
     m_talkTarget.clear();
+    m_talkUid.clear();
     m_conversationId.clear();
     m_talkMessages.clear();
     m_conversationCache.clear();
@@ -535,6 +536,7 @@ void StudioStore::closeDraft()
     m_versions.clear();
     m_runs.clear();
     m_talkTarget.clear();
+    m_talkUid.clear();
     m_talkMessages.clear();
     m_conversationCache.clear();
     m_selectedAgent.clear();
@@ -575,7 +577,7 @@ void StudioStore::refreshBoundAgents()
     }
 }
 
-void StudioStore::setDocument(const QVariantMap &document, bool definitionChanged)
+void StudioStore::setDocument(const QVariantMap &document, bool definitionChanged, bool persistNow)
 {
     const Map oldPresentation = m_document.value(QStringLiteral("presentation")).toMap();
     m_document = document;
@@ -583,6 +585,18 @@ void StudioStore::setDocument(const QVariantMap &document, bool definitionChange
         m_validation = StudioDocument::validate(m_document);
         m_yaml = StudioDocument::toYaml(m_document);
         m_definitionHash = StudioDocument::definitionHash(m_document);
+    }
+    if (persistNow) {
+        if (m_persistTimer.isActive()) {
+            m_persistTimer.stop();
+        }
+        persist();
+    }
+    if (definitionChanged) {
+        // YAML taken at an earlier revision no longer matches the definition.
+        // Definition changes are written at once (commit), so this is the
+        // revision a view reads when it hears of the change.
+        m_definitionRevision = m_revision;
     }
     const Map graph = StudioDocument::graph(m_document, m_validation);
     List nodes = graph.value(QStringLiteral("nodes")).toList();
@@ -694,18 +708,16 @@ QVariantMap StudioStore::commit(const QVariantMap &document, const QString &summ
         }
         m_redo.clear();
     }
-    setDocument(document, definitionChanged);
+    // A definition change is written at once, so its revision has moved
+    // before any view hears of it; layout-only changes wait for the timer.
+    setDocument(document, definitionChanged, undoable || definitionChanged);
     if (undoable) {
-        if (m_persistTimer.isActive()) {
-            m_persistTimer.stop();
-        }
-        persist();
         m_lastChange = Map{{QStringLiteral("summary"), summary}, {QStringLiteral("origin"), origin}, {QStringLiteral("at"), nowIso()}};
         emit lastChangeChanged();
         emit historyChanged();
         emit touched(touchedRefs, origin);
         LiveEvents::marker(QStringLiteral("studio"), QStringLiteral("edit"), {{QStringLiteral("origin"), origin}, {QStringLiteral("definition"), definitionChanged}});
-    } else {
+    } else if (!definitionChanged) {
         persistSoon();
     }
     if (!m_yamlError.isEmpty() && definitionChanged) {
@@ -843,7 +855,7 @@ QVariantMap StudioStore::applyAll(const QVariantList &commands, const QString &o
 
 QVariantMap StudioStore::applyYaml(const QString &text, int baseRevision)
 {
-    if (baseRevision >= 0 && baseRevision != m_revision) {
+    if (baseRevision >= 0 && baseRevision < m_definitionRevision) {
         Map stale = reply(false, QStringLiteral("STALE_YAML"),
                           QStringLiteral("The draft changed while you were editing the YAML. Nothing was applied."));
         stale.insert(QStringLiteral("revision"), m_revision);
@@ -877,8 +889,7 @@ void StudioStore::undo()
     const Map step = m_undo.takeLast().toMap();
     m_redo.append(Map{{QStringLiteral("document"), m_document}, {QStringLiteral("summary"), step.value(QStringLiteral("summary"))}});
     const Map document = step.value(QStringLiteral("document")).toMap();
-    setDocument(document, StudioDocument::definitionHash(document) != m_definitionHash);
-    persist();
+    setDocument(document, StudioDocument::definitionHash(document) != m_definitionHash, true);
     m_lastChange = Map{{QStringLiteral("summary"), QStringLiteral("Undid: %1").arg(step.value(QStringLiteral("summary")).toString())}, {QStringLiteral("origin"), QStringLiteral("person")}, {QStringLiteral("at"), nowIso()}};
     emit lastChangeChanged();
     emit historyChanged();
@@ -892,8 +903,7 @@ void StudioStore::redo()
     const Map step = m_redo.takeLast().toMap();
     m_undo.append(Map{{QStringLiteral("document"), m_document}, {QStringLiteral("summary"), step.value(QStringLiteral("summary"))}});
     const Map document = step.value(QStringLiteral("document")).toMap();
-    setDocument(document, StudioDocument::definitionHash(document) != m_definitionHash);
-    persist();
+    setDocument(document, StudioDocument::definitionHash(document) != m_definitionHash, true);
     m_lastChange = Map{{QStringLiteral("summary"), QStringLiteral("Redid: %1").arg(step.value(QStringLiteral("summary")).toString())}, {QStringLiteral("origin"), QStringLiteral("person")}, {QStringLiteral("at"), nowIso()}};
     emit lastChangeChanged();
     emit historyChanged();
@@ -1146,9 +1156,24 @@ void StudioStore::pruneSelection()
     } else if (contextChanged) {
         emit contextRefsChanged();
     }
-    if (!m_talkTarget.isEmpty() && StudioDocument::member(m_document, m_talkTarget).isEmpty()) {
-        m_talkTarget.clear();
-        m_talkMessages.clear();
+    // The conversation follows the identity, whatever handle it has now:
+    // a rename, undo, redo, YAML or batch replacement that gives the handle
+    // to another member, or removes the identity, never shows one member's
+    // conversation as another's.
+    if (!m_talkTarget.isEmpty() && StudioCommands::identityOf(m_document, m_talkTarget) != m_talkUid) {
+        QString handle;
+        for (const QVariant &item : m_document.value(QStringLiteral("harness")).toMap().value(QStringLiteral("members")).toList()) {
+            const QString id = item.toMap().value(QStringLiteral("id")).toString();
+            if (!m_talkUid.isEmpty() && StudioCommands::identityOf(m_document, id) == m_talkUid) {
+                handle = id;
+            }
+        }
+        m_talkTarget = handle;
+        if (handle.isEmpty()) {
+            m_talkUid.clear();
+            m_conversationId.clear();
+            m_talkMessages.clear();
+        }
         emit talkChanged();
         emit talkMessagesChanged();
     }

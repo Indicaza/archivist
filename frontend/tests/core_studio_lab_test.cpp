@@ -317,6 +317,38 @@ private slots:
         QCOMPARE(generous->value(QStringLiteral("harness")).toMap().value(QStringLiteral("limits")).toMap().value(QStringLiteral("budgetMicros")).toLongLong(), authored);
     }
 
+    // Final audit, issue 4: budgets are clamped to the run's effective limit,
+    // the smaller of the draft's own and the authorization: $1 allowed for a
+    // draft limited to $0.50 runs every member and the objective within $0.50.
+    void budgetsFitTheEffectiveRunLimitNotJustTheAuthorization()
+    {
+        Map document = StudioLabPlan::withObjective(department(), StudioLabPlan::testObjective(QStringLiteral("ASK-anything")));
+        Map harness = document.value(QStringLiteral("harness")).toMap();
+        Map limits = harness.value(QStringLiteral("limits")).toMap();
+        limits.insert(QStringLiteral("budgetMicros"), 500000);
+        harness.insert(QStringLiteral("limits"), limits);
+        List members = harness.value(QStringLiteral("members")).toList();
+        Map first = members.first().toMap();
+        first.insert(QStringLiteral("budgetMicros"), 800000);
+        members[0] = first;
+        harness.insert(QStringLiteral("members"), members);
+        Map objective = harness.value(QStringLiteral("objective")).toMap();
+        objective.insert(QStringLiteral("budget"), Map{{QStringLiteral("limitMicros"), 900000}});
+        harness.insert(QStringLiteral("objective"), objective);
+        document.insert(QStringLiteral("harness"), harness);
+
+        Map refusal;
+        const auto prepared = StudioLabPlan::authorized(document, allowed(1000000), &refusal);
+        QVERIFY2(prepared.has_value(), qPrintable(refusal.value(QStringLiteral("message")).toString()));
+        const Map out = prepared->value(QStringLiteral("harness")).toMap();
+        QCOMPARE(out.value(QStringLiteral("limits")).toMap().value(QStringLiteral("budgetMicros")).toLongLong(), 500000);
+        for (const QVariant &member : out.value(QStringLiteral("members")).toList()) {
+            QVERIFY(member.toMap().value(QStringLiteral("budgetMicros")).toLongLong() <= 500000);
+        }
+        QCOMPARE(out.value(QStringLiteral("members")).toList().first().toMap().value(QStringLiteral("budgetMicros")).toLongLong(), 500000);
+        QCOMPARE(out.value(QStringLiteral("objective")).toMap().value(QStringLiteral("budget")).toMap().value(QStringLiteral("limitMicros")).toLongLong(), 500000);
+    }
+
     void aDraftThatCannotRunIsRefusedWithTheReason()
     {
         Map document = must(department(), command(QStringLiteral("connection.add"), {{QStringLiteral("from"), QStringLiteral("developer")}, {QStringLiteral("to"), QStringLiteral("architect")}, {QStringLiteral("kind"), QStringLiteral("delegates")}}));

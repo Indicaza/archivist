@@ -429,7 +429,7 @@ void StudioStore::onLabFinished(const QString &runId, const QString &status, con
             }
             cached.insert(QStringLiteral("messages"), messages);
             m_conversationCache.insert(uid, cached);
-            if (StudioCommands::identityOf(m_document, m_talkTarget) == uid) {
+            if (m_talkUid == uid) {
                 m_talkMessages = messages;
                 emit talkMessagesChanged();
             }
@@ -477,6 +477,7 @@ void StudioStore::loadConversation()
 {
     m_talkMessages.clear();
     m_conversationId.clear();
+    m_talkUid.clear();
     if (m_talkTarget.isEmpty()) {
         return;
     }
@@ -485,6 +486,7 @@ void StudioStore::loadConversation()
     if (uid.isEmpty()) {
         return;
     }
+    m_talkUid = uid;
     if (!m_conversationCache.contains(uid)) {
         Map cached;
         CoreRuntime *core = CoreRuntime::active();

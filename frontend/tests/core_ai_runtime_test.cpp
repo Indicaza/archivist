@@ -918,6 +918,58 @@ private slots:
         QCOMPARE(asked.size(), 0);
     }
 
+    // Final audit, issue 3: in the Studio's conversation, with a saved Agent
+    // selected (its draft open beside the chat), agents_edit is offered
+    // beside the Studio's tools; agents_draft is not, and agents_edit still
+    // needs "Edit drafts".
+    void theStudioChatCanEditTheSelectedSavedAgent()
+    {
+        StudioTools::registerStudioTools();
+        const QString conversation = m_chatId;
+        Studio::Gateway::install([&](const QVariantMap &request) -> QVariantMap {
+            if (request.value(QStringLiteral("action")).toString() == QStringLiteral("state")) {
+                return {{QStringLiteral("ok"), true}, {QStringLiteral("open"), true}, {QStringLiteral("title"), QStringLiteral("Desk")}, {QStringLiteral("chatId"), conversation}};
+            }
+            return {{QStringLiteral("ok"), true}, {QStringLiteral("revision"), 1}};
+        });
+        const AITools::AgentDraftHooks before = AITools::agentDraftHooks();
+        AITools::setAgentDraftHooks({[conversation](const QString &chatId) {
+            return chatId == conversation ? QStringLiteral("draft_id: d1\nrevision: 3\nname: Researcher") : QString();
+        }});
+        const auto restore = qScopeGuard([before] {
+            Studio::Gateway::install({});
+            AITools::setAgentDraftHooks(before);
+        });
+        FakeOpenAI openai;
+        qputenv("OPENAI_API_KEY", "test-key");
+        qputenv("OPENAI_BASE_URL", openai.baseUrl().toUtf8());
+        AIRuntime runtime;
+        QVERIFY(runtime.start(m_databasePath));
+
+        openai.responses.append(textTurn(QStringLiteral("e1"), QStringLiteral("Ready.")));
+        runTurn(runtime, QStringLiteral("Make the researcher warmer"));
+        const QStringList offered = toolNames(openai.requests.first());
+        QVERIFY(offered.contains(QStringLiteral("studio_edit")));
+        QVERIFY2(offered.contains(QStringLiteral("agents_edit")), qPrintable(offered.join(QLatin1Char(','))));
+        QVERIFY(!offered.contains(QStringLiteral("agents_draft")));
+        QVERIFY(openai.requests.first().value(QStringLiteral("instructions")).toString().contains(QStringLiteral("<agent-draft>")));
+
+        // Without "Edit drafts", neither is offered.
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            const QString agentId = ChatRepository::chatById(database, m_chatId)->value(QStringLiteral("agentId")).toString();
+            QStringList permissions = AgentPolicy::defaults().value(QStringLiteral("permissions")).toStringList();
+            permissions.removeAll(AgentPolicy::studioEdit);
+            AgentRepository::updateAgent(database, agentId, {{QStringLiteral("policy"), QVariantMap{{QStringLiteral("permissions"), permissions}}}});
+        }
+        const qsizetype restricted = openai.requests.size();
+        openai.responses.append(textTurn(QStringLiteral("e2"), QStringLiteral("Not allowed.")));
+        runTurn(runtime, QStringLiteral("Make the researcher warmer"));
+        QVERIFY(!toolNames(openai.requests.at(restricted)).contains(QStringLiteral("agents_edit")));
+        QVERIFY(!toolNames(openai.requests.at(restricted)).contains(QStringLiteral("studio_edit")));
+    }
+
     // "4 panes, chat on bottom left" is a grid the app builds itself: no
     // model call, one compose, and the same answer every time.
     void panesAreANativeGrid()

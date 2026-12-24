@@ -273,12 +273,13 @@ std::optional<QVariantMap> authorized(const QVariantMap &document, const Authori
                           QStringLiteral("This would send paid requests (%1). Nothing was sent. Allow it with a spending limit first.")
                               .arg(profile.value(QStringLiteral("models")).toMap().values().value(0).toString()));
         }
-        // Lower every cap to what was allowed; never raise one.
-        const qint64 allowed = authorization.maxSpendMicros;
+        // Lower every cap to the run's effective limit (the smaller of the
+        // draft's own and what was allowed); never raise one.
         Map harness = harnessOf(document);
         Map limits = harness.value(kLimits).toMap();
         const qint64 cap = limits.value(kBudget).toLongLong();
-        limits.insert(kBudget, cap > 0 ? qMin(cap, allowed) : allowed);
+        const qint64 allowed = cap > 0 ? qMin(cap, authorization.maxSpendMicros) : authorization.maxSpendMicros;
+        limits.insert(kBudget, allowed);
         harness.insert(kLimits, limits);
         List members;
         for (const QVariant &item : harness.value(kMembers).toList()) {
