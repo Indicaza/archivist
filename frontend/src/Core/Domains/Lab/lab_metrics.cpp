@@ -267,7 +267,14 @@ QVariantMap aggregate(const QVariantList &variants, const QVariantList &trials, 
         QVariantMap metricSummaries;
         const QMap<QString, QList<double>> &byMetric = values[id];
         for (auto it = byMetric.constBegin(); it != byMetric.constEnd(); ++it) {
-            metricSummaries.insert(it.key(), summarize(it.value()));
+            QVariantMap summary = summarize(it.value());
+            // A share can't leave [0, 1], whatever a small sample's interval says.
+            const MetricInfo *info = metric(it.key());
+            if (info && info->unit == QStringLiteral("ratio") && summary.contains(QStringLiteral("ci95"))) {
+                const QVariantList ci = summary.value(QStringLiteral("ci95")).toList();
+                summary.insert(QStringLiteral("ci95"), QVariantList{std::clamp(ci.value(0).toDouble(), 0.0, 1.0), std::clamp(ci.value(1).toDouble(), 0.0, 1.0)});
+            }
+            metricSummaries.insert(it.key(), summary);
         }
         summaries.insert(id, metricSummaries);
         variantSummaries.append(QVariantMap{

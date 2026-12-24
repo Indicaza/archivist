@@ -340,13 +340,13 @@ private slots:
 
     void aRequestLimitStopsTheRunAndKeepsWhatFinished()
     {
-        const QString text = definition().replace(QStringLiteral("maxRequests: 400"), QStringLiteral("maxRequests: 7"));
+        const QString text = definition().replace(QStringLiteral("maxRequests: 400"), QStringLiteral("maxRequests: 3"));
         QString error;
         const QString runId = createRun(m_root.path(), text, QStringLiteral("test"), Authorization{}, &error);
         QVERIFY2(!runId.isEmpty(), qPrintable(error));
         QCOMPARE(execute(m_root.path(), runId), Records::stopped);
         const auto run = Records::readRun(m_root.path(), runId);
-        QVERIFY(run->value(QStringLiteral("usage")).toMap().value(QStringLiteral("requests")).toInt() <= 7);
+        QVERIFY(run->value(QStringLiteral("usage")).toMap().value(QStringLiteral("requests")).toInt() <= 3);
         QVERIFY(run->value(QStringLiteral("usage")).toMap().value(QStringLiteral("refused")).toInt() >= 1);
         QVERIFY(Records::results(m_root.path(), runId).has_value());
     }
@@ -358,14 +358,13 @@ private slots:
         QString error;
         const QString runId = createRun(m_root.path(), text, QStringLiteral("test"), Authorization{}, &error);
         QVERIFY2(!runId.isEmpty(), qPrintable(error));
-        QCOMPARE(execute(m_root.path(), runId, 3, 0.2), Records::cancelled);
+        QCOMPARE(execute(m_root.path(), runId, 3, 1.0), Records::cancelled);
         const int afterCancel = Records::trialSummaries(m_root.path(), runId).size();
         QVERIFY2(afterCancel >= 3 && afterCancel < 16, qPrintable(QString::number(afterCancel)));
         QVERIFY(Records::results(m_root.path(), runId).has_value());
 
         // Resume: the remaining trials run, the finished ones are kept.
-        QFile::remove(QDir(Records::runDirectory(m_root.path(), runId)).filePath(QStringLiteral("cancel-requested")));
-        QCOMPARE(execute(m_root.path(), runId), Records::completed);
+        QCOMPARE(execute(m_root.path(), runId, -1, 1.0), Records::completed);
         const QVariantList trials = Records::trialSummaries(m_root.path(), runId);
         QCOMPARE(trials.size(), 16);
         QSet<QString> ids;
@@ -373,6 +372,16 @@ private slots:
             ids.insert(item.toMap().value(QStringLiteral("trialId")).toString());
         }
         QCOMPARE(ids.size(), 16);
+
+        // With simulated latency, every answered trial still records the
+        // request it answered (the gateway records before the turn ends).
+        for (const QVariant &item : trials) {
+            const QVariantMap trial = item.toMap();
+            if (trial.value(QStringLiteral("status")).toString() == QStringLiteral("completed")) {
+                QVERIFY2(trial.value(QStringLiteral("metrics")).toMap().value(QStringLiteral("efficiency.requests")).toDouble() >= 1,
+                         qPrintable(trial.value(QStringLiteral("trialId")).toString()));
+            }
+        }
     }
 
     // ---- evaluators and verdicts ---------------------------------------------------

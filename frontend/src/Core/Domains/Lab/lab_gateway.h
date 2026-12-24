@@ -110,6 +110,8 @@ public:
 
     // Everything the trial sent so far, and forget it.
     [[nodiscard]] QList<RecordedRequest> takeRecords(const QString &trialToken);
+    // Requests from this trial that arrived but aren't recorded yet.
+    [[nodiscard]] int openRequests(const QString &trialToken) const;
     [[nodiscard]] Usage usage() const;
     // Refuse everything from now on (cancellation, runtime limit).
     void close(const QString &reason);
@@ -154,6 +156,7 @@ private:
     PriceLookup m_prices;
     QHash<QTcpSocket *, QByteArray> m_buffers;
     QHash<QString, QList<RecordedRequest>> m_records;
+    QHash<QString, int> m_open;
     mutable QMutex m_recordsMutex;
     QNetworkAccessManager *m_network = nullptr;
 };

@@ -619,6 +619,22 @@ QString renderReport(const QVariantMap &run, const QVariantMap &planned, const Q
     return lines.join(QLatin1Char('\n')) + QLatin1Char('\n');
 }
 
+// The baseline's value for a dimension: set in its config, else the
+// dimension's default (the compiler's own).
+static QVariant baselineValue(const QVariantList &variants, const QString &path)
+{
+    const QVariant set = valueAt(variants.value(0).toMap().value(QStringLiteral("config")).toMap(), path);
+    if (set.isValid() && !set.isNull()) {
+        return set;
+    }
+    for (const QVariant &item : dimensions()) {
+        if (item.toMap().value(QStringLiteral("path")).toString() == path) {
+            return item.toMap().value(QStringLiteral("default"));
+        }
+    }
+    return {};
+}
+
 QVariantMap proposeFollowUp(const QString &labRoot, const QString &runId, QString *error)
 {
     const auto results = Records::results(labRoot, runId);
@@ -649,7 +665,7 @@ QVariantMap proposeFollowUp(const QString &labRoot, const QString &runId, QStrin
         } else if (verdict == verdictTradeoff) {
             keep.append(QVariantMap{{QStringLiteral("id"), id}, {QStringLiteral("label"), variant.value(QStringLiteral("label"))}, {QStringLiteral("changes"), changes}});
             for (auto it = changes.constBegin(); it != changes.constEnd(); ++it) {
-                const QVariant base = valueAt(planned->value(QStringLiteral("variants")).toList().value(0).toMap().value(QStringLiteral("config")).toMap(), it.key());
+                const QVariant base = baselineValue(variantList, it.key());
                 bool numeric = false;
                 const double from = base.toDouble(&numeric);
                 bool numericTo = false;
@@ -670,8 +686,39 @@ QVariantMap proposeFollowUp(const QString &labRoot, const QString &runId, QStrin
             moreEvidence = true;
             rationale << QStringLiteral("%1 showed no clear difference: run more repetitions and cases before deciding.").arg(variant.value(QStringLiteral("label")).toString());
         } else {
-            rationale << QStringLiteral("Dropped %1 (%2).").arg(variant.value(QStringLiteral("label")).toString(), verdict);
+            // A rejected change to a number may still work in a smaller dose.
+            bool softened = false;
+            for (auto it = changes.constBegin(); it != changes.constEnd(); ++it) {
+                const QVariant base = baselineValue(variantList, it.key());
+                bool numeric = false;
+                const double from = base.toDouble(&numeric);
+                bool numericTo = false;
+                const double to = it.value().toDouble(&numericTo);
+                if (numeric && numericTo && from != to && it.value().typeId() != QMetaType::Bool) {
+                    QVariantList values;
+                    for (int step = 1; step <= 3; ++step) {
+                        const double value = from + (to - from) * step / 4.0;
+                        values.append(it.value().typeId() == QMetaType::Double ? QVariant(value) : QVariant(qRound64(value)));
+                    }
+                    sweeps.append(QVariantMap{{QStringLiteral("parameter"), it.key()}, {QStringLiteral("values"), values}});
+                    softened = true;
+                    rationale << QStringLiteral("%1 was %2: sweep %3 between %4 and %5 to find where it starts to break.")
+                                     .arg(variant.value(QStringLiteral("label")).toString(), verdict, it.key(), base.toString(), it.value().toString());
+                }
+            }
+            if (!softened) {
+                rationale << QStringLiteral("Dropped %1 (%2).").arg(variant.value(QStringLiteral("label")).toString(), verdict);
+            }
         }
+    }
+    // The plan keeps the baseline normalized as {label, description, config};
+    // a definition spells its config fields beside the label.
+    QVariantMap baseline = definition.value(QStringLiteral("baseline")).toMap();
+    if (baseline.contains(QStringLiteral("config"))) {
+        QVariantMap flat = baseline.value(QStringLiteral("config")).toMap();
+        flat.insert(QStringLiteral("label"), baseline.value(QStringLiteral("label")));
+        flat.insert(QStringLiteral("description"), baseline.value(QStringLiteral("description")));
+        definition.insert(QStringLiteral("baseline"), flat);
     }
     const QString baseId = definition.value(QStringLiteral("id")).toString();
     definition.insert(QStringLiteral("id"), slug(baseId + QStringLiteral("-followup"), 64));
@@ -684,8 +731,10 @@ QVariantMap proposeFollowUp(const QString &labRoot, const QString &runId, QStrin
         definition.insert(QStringLiteral("sweep"), sweeps);
     }
     QVariantMap dataset = definition.value(QStringLiteral("dataset")).toMap();
-    if (confirm && dataset.value(QStringLiteral("split")).toString() == QStringLiteral("dev")) {
+    if (confirm && dataset.value(QStringLiteral("split")).toString() != QStringLiteral("heldout")) {
+        // Held-out cases are other cases: a list of chosen ids no longer applies.
         dataset.insert(QStringLiteral("split"), QStringLiteral("heldout"));
+        dataset.remove(QStringLiteral("cases"));
     }
     definition.insert(QStringLiteral("dataset"), dataset);
     if (moreEvidence) {
@@ -694,9 +743,11 @@ QVariantMap proposeFollowUp(const QString &labRoot, const QString &runId, QStrin
         definition.insert(QStringLiteral("repetitions"), std::min(std::max(repetitions * 2, 3), maxRepetitions));
     }
     if (keep.isEmpty() && sweeps.isEmpty()) {
-        rationale << QStringLiteral("No candidate earned a follow-up; the proposal re-runs the baseline alone on held-out cases as a reference.");
-        dataset.insert(QStringLiteral("split"), QStringLiteral("heldout"));
-        definition.insert(QStringLiteral("dataset"), dataset);
+        if (error) {
+            *error = QStringLiteral("Nothing to follow up: every candidate was rejected and none changed a number that could be tried in a smaller dose. %1")
+                         .arg(rationale.join(QLatin1Char(' ')));
+        }
+        return {};
     }
     return {{QStringLiteral("definition"), definition}, {QStringLiteral("yaml"), writeYaml(definition)}, {QStringLiteral("rationale"), rationale}};
 }
@@ -768,9 +819,14 @@ bool Engine::start(QString *error)
     m_plan = *planned;
     m_definition = m_plan.value(QStringLiteral("definition")).toMap();
     const QString status = m_run.value(QStringLiteral("status")).toString();
-    if (status == Records::completed || status == Records::cancelled) {
-        return fail(QStringLiteral("Run %1 already finished (%2).").arg(m_runId, status));
+    if (status == Records::completed) {
+        return fail(QStringLiteral("Run %1 already finished.").arg(m_runId));
     }
+    // Resuming a cancelled or stopped run is a new request to finish it.
+    if (status == Records::cancelled || status == Records::stopped) {
+        QFile::remove(QDir(m_directory).filePath(QStringLiteral("cancel-requested")));
+    }
+    m_run.remove(QStringLiteral("cancelled"));
     if (usesPaidProviders(m_definition) && (!m_options.authorization.paid || m_options.authorization.maxSpendMicros <= 0)) {
         return fail(QStringLiteral("This run sends paid requests and nobody allowed it here. Nothing was sent."));
     }
@@ -1253,6 +1309,10 @@ void Engine::pairwisePhase(std::function<void()> done)
 void Engine::complete()
 {
     QString final = Records::completed;
+    if (m_stopReason.isEmpty()) {
+        // A limit may have refused requests between two polls.
+        m_stopReason = limitReason();
+    }
     if (m_run.value(QStringLiteral("cancelled")).toBool()) {
         final = Records::cancelled;
     } else if (!m_stopReason.isEmpty()) {
@@ -1268,7 +1328,8 @@ void Engine::complete()
     }
     m_run.insert(QStringLiteral("finishedAt"), now());
     m_run.remove(QStringLiteral("pid"));
-    setStatus(final, final == Records::failed ? QStringLiteral("No trial completed; see the trials' errors.") : QString());
+    setStatus(final, final == Records::failed ? QStringLiteral("No trial completed; see the trials' errors.")
+                     : final == Records::stopped ? m_stopReason : QString());
     if (m_gateway) {
         m_gateway->close(QStringLiteral("The run finished."));
     }

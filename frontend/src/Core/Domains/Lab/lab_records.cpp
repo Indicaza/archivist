@@ -5,6 +5,7 @@
 
 #include <QDateTime>
 #include <QDir>
+#include <QHash>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -172,7 +173,10 @@ std::optional<QVariantMap> readRun(const QString &root, const QString &runId)
         return std::nullopt;
     }
     const QString status = run->value(QStringLiteral("status")).toString();
-    if (isActive(status) && !processAlive(run->value(QStringLiteral("pid")).toLongLong())) {
+    // A queued run has no process until its runner starts; give it a moment.
+    const bool starting = status == queued && !run->contains(QStringLiteral("pid"))
+                          && QDateTime::fromString(run->value(QStringLiteral("createdAt")).toString(), Qt::ISODateWithMs).secsTo(QDateTime::currentDateTimeUtc()) < 120;
+    if (isActive(status) && !starting && !processAlive(run->value(QStringLiteral("pid")).toLongLong())) {
         run->insert(QStringLiteral("status"), interrupted);
         run->insert(QStringLiteral("statusNote"), QStringLiteral("The run's process is gone. `archivist-lab resume %1` finishes it.").arg(runId));
     }
@@ -237,7 +241,21 @@ QVariantList trialSummaries(const QString &root, const QString &runId)
     if (!isRunId(runId)) {
         return {};
     }
-    return readLines(QDir(runDirectory(root, runId)).filePath(QStringLiteral("trials.jsonl")));
+    // A resumed run appends a trial again after it was cancelled or
+    // stopped; the latest line is the trial's result.
+    const QVariantList lines = readLines(QDir(runDirectory(root, runId)).filePath(QStringLiteral("trials.jsonl")));
+    QVariantList out;
+    QHash<QString, int> at;
+    for (const QVariant &line : lines) {
+        const QString id = line.toMap().value(QStringLiteral("trialId")).toString();
+        if (at.contains(id)) {
+            out[at.value(id)] = line;
+        } else {
+            at.insert(id, out.size());
+            out.append(line);
+        }
+    }
+    return out;
 }
 
 void requestCancel(const QString &root, const QString &runId)

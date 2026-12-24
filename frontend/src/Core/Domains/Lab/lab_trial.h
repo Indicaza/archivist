@@ -102,6 +102,7 @@ signals:
 private:
     void onEvent(const QVariantMap &event);
     void finish(const QString &status, const QString &error);
+    void waitForRecords(const QString &status, const QString &error, int waitedMs);
     QVariantMap collect(const QString &status, const QString &error);
 
     QPointer<Gateway> m_gateway;
@@ -126,5 +127,6 @@ private:
     QString m_cancelReason;
     QTimer m_timeout;
     bool m_done = false;
+
 };
 }

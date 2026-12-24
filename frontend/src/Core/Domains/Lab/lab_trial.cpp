@@ -346,6 +346,17 @@ void TrialRunner::finish(const QString &status, const QString &error)
         disconnect(m_runtime, nullptr, this, nullptr);
         m_runtime->stop();
     }
+    // The runtime can finish its turn a moment before the gateway records
+    // the request it answered; wait (briefly) for every record.
+    waitForRecords(status, error, 0);
+}
+
+void TrialRunner::waitForRecords(const QString &status, const QString &error, int waitedMs)
+{
+    if (m_gateway && m_gateway->openRequests(m_token) > 0 && waitedMs < 3000) {
+        QTimer::singleShot(10, this, [this, status, error, waitedMs]() { waitForRecords(status, error, waitedMs + 10); });
+        return;
+    }
     QVariantMap trial = collect(status, error);
     delete m_runtime;
     m_runtime = nullptr;

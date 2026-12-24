@@ -169,6 +169,14 @@ void pumpMockStream(const std::shared_ptr<MockStream> &stream)
         return;
     }
     stream->socket->write(stream->chunks.takeFirst());
+    if (stream->chunks.isEmpty()) {
+        // Recorded as soon as the last byte is written: the client may
+        // finish its turn (and the trial collect its records) right away.
+        stream->done = true;
+        const auto finish = std::move(stream->finish);
+        finish();
+        return;
+    }
     QTimer::singleShot(stream->gapMs, stream->context, [stream]() { pumpMockStream(stream); });
 }
 } // namespace
@@ -247,6 +255,12 @@ AIProvider::OpenAIConfig Gateway::connectionFor(const QString &trialToken, const
     // Work under a spending cap never resends a request that may have been billed.
     config.resendUnanswered = route == QStringLiteral("mock");
     return config;
+}
+
+int Gateway::openRequests(const QString &trialToken) const
+{
+    QMutexLocker locker(&m_recordsMutex);
+    return m_open.value(trialToken);
 }
 
 QList<RecordedRequest> Gateway::takeRecords(const QString &trialToken)
@@ -338,6 +352,10 @@ void Gateway::dispatch(QTcpSocket *socket, const QByteArray &method, const QStri
         socket->write(httpHead(404, "application/json", -1) + errorBody(QStringLiteral("Unknown route."), QStringLiteral("not_found")));
         socket->disconnectFromHost();
         return;
+    }
+    {
+        QMutexLocker locker(&m_recordsMutex);
+        ++m_open[trial];
     }
     const QJsonObject body = QJsonDocument::fromJson(rawBody).object();
     if (method == "GET") {
@@ -450,6 +468,9 @@ void Gateway::record(const QString &trial, const RecordedRequest &request)
 {
     QMutexLocker locker(&m_recordsMutex);
     m_records[trial].append(request);
+    if (m_open.value(trial) > 0) {
+        --m_open[trial];
+    }
 }
 
 void Gateway::refuse(QTcpSocket *socket, const QString &trial, const QString &route, const QString &endpoint, const QJsonObject &body, int status, const QString &message)

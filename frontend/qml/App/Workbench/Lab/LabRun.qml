@@ -167,7 +167,7 @@ Item {
                     width: parent.width
                     visible: text.length > 0
                     wrapMode: Text.WordWrap
-                    text: String(root.run.note || "")
+                    text: String(root.run.statusNote || root.run.note || "")
                     color: root.theme.warning
                     font.family: root.theme.bodyFontFamily
                     font.pixelSize: root.theme.typeCaption
