@@ -998,6 +998,13 @@ if(ARCHIVIST_BUILD_TESTS)
     set_target_properties(core-agents-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-agents-test COMMAND core-agents-test)
 
+    # Agent definitions without a database: commands, extensions, the
+    # behaviour compiler, legacy consolidation, starters, portability.
+    qt_add_executable(core-agent-behavior-test tests/core_agent_behavior_test.cpp)
+    target_link_libraries(core-agent-behavior-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-agent-behavior-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-agent-behavior-test COMMAND core-agent-behavior-test)
+
     qt_add_executable(core-orchestration-test tests/core_orchestration_test.cpp)
     target_link_libraries(core-orchestration-test PRIVATE archivist-core Qt6::Test)
     set_target_properties(core-orchestration-test PROPERTIES MACOSX_BUNDLE FALSE)
@@ -1032,6 +1039,19 @@ if(ARCHIVIST_BUILD_TESTS)
     target_link_libraries(core-studio-lab-test PRIVATE archivist-core Qt6::Test Qt6::Network)
     set_target_properties(core-studio-lab-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-studio-lab-test COMMAND core-studio-lab-test)
+
+    # The Agent editor's shared draft over the real core and lab.
+    qt_add_executable(agent-draft-store-test
+        tests/agent_draft_store_test.cpp
+        tests/support/scripted_agents.h
+        src/App/Domains/Agent/agent_draft_store.cpp
+        src/App/Domains/Agent/agent_draft_store.h
+    )
+    target_include_directories(agent-draft-store-test PRIVATE src)
+    target_link_libraries(agent-draft-store-test PRIVATE archivist-core Qt6::Network Qt6::Test)
+    set_target_properties(agent-draft-store-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME agent-draft-store-test COMMAND agent-draft-store-test)
+    set_tests_properties(agent-draft-store-test PROPERTIES TIMEOUT 180)
 
     # The Studio store over the real core and lab with a scripted model:
     # one draft for every surface, stale edits, privacy, spending, runs.

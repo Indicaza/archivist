@@ -507,7 +507,7 @@ QVariantMap updateAgent(
     return *agent;
 }
 
-QVariantMap duplicateAgent(CoreDatabase &database, const QString &agentId, const QVariantMap &input)
+QVariantMap duplicateAgent(CoreDatabase &database, const QString &agentId, const QVariantMap &input, const QString &modelCachePath)
 {
     requireAgentId(agentId);
     const auto normalized = AgentSchemas::duplicateInput(input);
@@ -529,7 +529,7 @@ QVariantMap duplicateAgent(CoreDatabase &database, const QString &agentId, const
     );
     if (input.contains(QStringLiteral("generation"))) {
         const QVariantMap checked = normalizedInput({{QStringLiteral("generation"), input.value(QStringLiteral("generation"))}});
-        validateGeneration(checked, source.value(QStringLiteral("generation")).toMap(), cachePath(database, {}));
+        validateGeneration(checked, source.value(QStringLiteral("generation")).toMap(), cachePath(database, modelCachePath));
         copy.insert(QStringLiteral("generation"), merged(source.value(QStringLiteral("generation")).toMap(), checked.value(QStringLiteral("generation"))));
     }
 

@@ -1,5 +1,7 @@
 #include "context_compilers.h"
 
+#include "Core/Domains/Agents/agent_defaults.h"
+
 #include "Core/Domains/Agents/context_compiler_catalog.h"
 #include "Core/Domains/Observatory/live_events.h"
 #include "Core/Support/core_values.h"
@@ -1083,7 +1085,9 @@ QVariantMap searchChatMessages(CoreDatabase &database, const QString &query, con
         return result;
     }
     const QString chatFilter = acrossAgentChats
-        ? QStringLiteral("AND message_search.chat_id IN (SELECT id FROM chats WHERE agent_id = (SELECT agent_id FROM chats WHERE id = ?2))")
+        // A chat with no agent_id is answered by the built-in Agent.
+        ? QStringLiteral("AND message_search.chat_id IN (SELECT id FROM chats WHERE COALESCE(agent_id, '%1') = "
+                         "(SELECT COALESCE(agent_id, '%1') FROM chats WHERE id = ?2))").arg(AgentDefaults::defaultAgentId)
         : QStringLiteral("AND message_search.chat_id = ?2");
     auto statement = database.prepare(QStringLiteral(
         "SELECT message_search.message_id AS messageId, message_search.chat_id AS chatId, chats.title AS chatTitle, "

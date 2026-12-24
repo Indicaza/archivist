@@ -302,22 +302,26 @@ private slots:
     void versionTimelineNamesWhatChanged()
     {
         const QVariantMap created = lead();
-        AgentRepository::updateAgent(m_database, id(created), {{QStringLiteral("description"), QStringLiteral("Leads.")}}, m_cachePath);
+        AgentRepository::updateAgent(m_database, id(created), {{QStringLiteral("role"), QStringLiteral("Leads.")}}, m_cachePath);
         AgentRepository::updateAgent(
             m_database,
             id(created),
-            {{QStringLiteral("policy"), QVariantMap{{QStringLiteral("maxAttempts"), 3}}}, {QStringLiteral("doctrine"), QStringLiteral("Ship small.")}},
+            {{QStringLiteral("policy"), QVariantMap{{QStringLiteral("maxAttempts"), 3}}}, {QStringLiteral("instructions"), QStringLiteral("Ship small.")}},
             m_cachePath
         );
 
         const QVariantList timeline = AgentVersions::timeline(m_database, id(created));
         QCOMPARE(timeline.size(), 3);
         QCOMPARE(timeline.at(0).toMap().value(QStringLiteral("version")).toInt(), 3);
-        QCOMPARE(timeline.at(0).toMap().value(QStringLiteral("changed")).toStringList(), (QStringList{QStringLiteral("doctrine"), QStringLiteral("policy")}));
-        QCOMPARE(timeline.at(1).toMap().value(QStringLiteral("changed")).toStringList(), QStringList{QStringLiteral("description")});
+        QCOMPARE(timeline.at(0).toMap().value(QStringLiteral("changed")).toStringList(), (QStringList{QStringLiteral("instructions"), QStringLiteral("policy")}));
+        QCOMPARE(timeline.at(1).toMap().value(QStringLiteral("changed")).toStringList(), QStringList{QStringLiteral("role")});
         QVERIFY(timeline.at(2).toMap().value(QStringLiteral("first")).toBool());
         QVERIFY(timeline.at(2).toMap().value(QStringLiteral("changed")).toStringList().isEmpty());
-        QVERIFY(!timeline.at(0).toMap().contains(QStringLiteral("definition")));
+        // Each entry carries its definition, so the editor can restore it.
+        QCOMPARE(
+            timeline.at(1).toMap().value(QStringLiteral("definition")).toMap().value(QStringLiteral("role")).toString(),
+            QStringLiteral("Leads.")
+        );
     }
 
     void exportFileRoundTripsAndBadFilesAreRefused()

@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
 import Archivist.Services 1.0
+import "../Tutorials"
 import "../Workbench/Studio"
 
 // The Workbench's Agent editor: a sheet at the side of the window, not a
@@ -129,6 +130,11 @@ Popup {
             var result = AgentDraftStore.openAgent(String(agent.id), AgentDraftStore.chatId)
             root.notice = result.ok === false ? String(result.message) : "This is the copy. The original is unchanged."
         }
+        function onAgentImported(agent) {
+            AgentDraftStore.close(true)
+            var result = AgentDraftStore.openAgent(String(agent.id), AgentDraftStore.chatId)
+            root.notice = result.ok === false ? String(result.message) : "Imported as a new Agent."
+        }
         function onAgentExported(agentId, path) {
             root.notice = "Exported to " + path
         }
@@ -147,6 +153,14 @@ Popup {
         fileMode: FileDialog.SaveFile
         nameFilters: ["Archivist Agent (*.archivist-agent.json)"]
         onAccepted: AgentStore.exportAgent(AgentDraftStore.agentId, selectedFile.toString())
+    }
+
+    FileDialog {
+        id: importDialog
+
+        fileMode: FileDialog.OpenFile
+        nameFilters: ["Archivist Agent (*.archivist-agent.json)", "JSON (*.json)"]
+        onAccepted: AgentStore.importAgent(selectedFile.toString())
     }
 
     contentItem: Item {
@@ -218,6 +232,8 @@ Popup {
                     tip: "Duplicate, export or archive"
                     visible: !AgentDraftStore.isNew
                     onClicked: moreMenu.open()
+
+                    TutorialTarget { targetId: "agentEditor.export" }
 
                     Menu {
                         id: moreMenu
@@ -322,6 +338,16 @@ Popup {
                                         AgentDraftStore.openNew(String(modelData.id), AgentDraftStore.chatId)
                                     }
                                 }
+                            }
+
+                            StudioButton {
+                                theme: root.theme
+                                iconName: "attach"
+                                label: "Import…"
+                                tip: "Create a new Agent from an exported file"
+                                onClicked: importDialog.open()
+
+                                TutorialTarget { targetId: "agentEditor.import" }
                             }
                         }
                     }
@@ -450,6 +476,8 @@ Popup {
                             checked: root.trying
                             tip: "Talk to this draft as it is now, saved or not"
                             onClicked: root.trying = !root.trying
+
+                            TutorialTarget { targetId: "agentEditor.playground" }
                         }
                         StudioButton {
                             theme: root.theme

@@ -275,6 +275,7 @@ private slots:
     void renamingAnAgentFollowsEveryReference()
     {
         Map document = department();
+        document = must(document, command(QStringLiteral("agent.set"), {{QStringLiteral("id"), QStringLiteral("developer")}, {QStringLiteral("field"), QStringLiteral("personality")}, {QStringLiteral("value"), QStringLiteral("Calm and thorough.")}}));
         document = must(document, command(QStringLiteral("variant.save"), {{QStringLiteral("target"), QStringLiteral("@developer.personality")}, {QStringLiteral("name"), QStringLiteral("Original")}}));
         const Map before = document;
         document = must(document, command(QStringLiteral("agent.rename"), {{QStringLiteral("id"), QStringLiteral("developer")}, {QStringLiteral("newId"), QStringLiteral("engineer")}}));
@@ -411,7 +412,10 @@ private slots:
         QCOMPARE(refusal(document, command(QStringLiteral("connection.add"), {{QStringLiteral("from"), QStringLiteral("architect")}, {QStringLiteral("to"), QStringLiteral("developer")}, {QStringLiteral("kind"), QStringLiteral("delegates")}})), QStringLiteral("DUPLICATE"));
         QCOMPARE(refusal(document, command(QStringLiteral("connection.add"), {{QStringLiteral("from"), QStringLiteral("architect")}, {QStringLiteral("to"), QStringLiteral("developer")}, {QStringLiteral("kind"), QStringLiteral("commands")}})), QStringLiteral("INVALID_COMMAND"));
         QCOMPARE(refusal(document, command(QStringLiteral("agent.set"), {{QStringLiteral("id"), QStringLiteral("reviewer")}, {QStringLiteral("field"), QStringLiteral("permissions")}, {QStringLiteral("value"), List{QStringLiteral("root.everything")}}})), QStringLiteral("INVALID_COMMAND"));
-        QCOMPARE(refusal(document, command(QStringLiteral("agent.set"), {{QStringLiteral("id"), QStringLiteral("reviewer")}, {QStringLiteral("field"), QStringLiteral("personality")}, {QStringLiteral("value"), QStringLiteral("  ")}})), QStringLiteral("INVALID_COMMAND"));
+        QCOMPARE(refusal(document, command(QStringLiteral("agent.set"), {{QStringLiteral("id"), QStringLiteral("reviewer")}, {QStringLiteral("field"), QStringLiteral("name")}, {QStringLiteral("value"), QStringLiteral("  ")}})), QStringLiteral("INVALID_COMMAND"));
+        // A blank personality is allowed (Agents start neutral), so blanking
+        // one that is already blank changes nothing.
+        QCOMPARE(refusal(document, command(QStringLiteral("agent.set"), {{QStringLiteral("id"), QStringLiteral("reviewer")}, {QStringLiteral("field"), QStringLiteral("personality")}, {QStringLiteral("value"), QStringLiteral("  ")}})), QStringLiteral("NO_CHANGE"));
         QCOMPARE(refusal(document, command(QStringLiteral("agent.set"), {{QStringLiteral("id"), QStringLiteral("reviewer")}, {QStringLiteral("field"), QStringLiteral("libraries")}, {QStringLiteral("value"), List{QStringLiteral("undeclared")}}})), QStringLiteral("NOT_FOUND"));
         QCOMPARE(refusal(document, command(QStringLiteral("agent.set"), {{QStringLiteral("id"), QStringLiteral("reviewer")}, {QStringLiteral("field"), QStringLiteral("name")}, {QStringLiteral("value"), QStringLiteral("Reviewer")}})), QStringLiteral("NO_CHANGE"));
         QCOMPARE(refusal(document, command(QStringLiteral("fly.away"))), QStringLiteral("INVALID_COMMAND"));
@@ -679,7 +683,7 @@ private slots:
             QVERIFY2(result.ok || !result.message.contains(QStringLiteral("has no command")), qPrintable(op));
             QVERIFY(!item.toMap().value(QStringLiteral("summary")).toString().isEmpty());
         }
-        QCOMPARE(StudioCommands::catalog().size(), 20);
+        QCOMPARE(StudioCommands::catalog().size(), 23);
     }
 };
 

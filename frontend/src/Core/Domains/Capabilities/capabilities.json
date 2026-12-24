@@ -272,9 +272,9 @@
           "id": "agents.policy.edit",
           "title": "Set what an Agent may do",
           "summary": "Choose its permissions (including assigning tasks to other Agents), a spending cap per task and how many attempts a task gets.",
-          "instruction": "Open the Agent from the chat roster, change Permissions and budget, then click Save Agent.",
+          "instruction": "Open the Agent from the chat roster, open Tools and permissions, change what it may do, then click Save.",
           "target": "agentEditor.policy",
-          "fallback": "In the chat roster, click an Agent to open its editor; Permissions and budget is near the end.",
+          "fallback": "In the chat roster, click an Agent to open its editor; Tools and permissions is below Instructions.",
           "permission": "person",
           "reversibility": "persistent",
           "sideEffects": "Changes what the Agent's new tasks may do and records a new version. Tasks already assigned keep the version they started with."
@@ -283,9 +283,9 @@
           "id": "agents.versions.view",
           "title": "See an Agent's versions",
           "summary": "Each save that changes the Agent is a version; the list says what changed and when.",
-          "instruction": "Open the Agent from the chat roster and scroll to Versions.",
+          "instruction": "Open the Agent from the chat roster, open Advanced and choose Versions.",
           "target": "agentEditor.versions",
-          "fallback": "Versions is the last section of the Agent editor.",
+          "fallback": "Versions is a tab in the editor's Advanced section, where a version can also be restored.",
           "permission": "person",
           "reversibility": "undoable",
           "sideEffects": "None. It only shows the history."
@@ -294,9 +294,9 @@
           "id": "agents.export",
           "title": "Export an Agent",
           "summary": "Save the Agent's definition to a file to share or keep. Chats, keys and paths are never included.",
-          "instruction": "Open the Agent, click Export… and choose where to save it.",
+          "instruction": "Open the Agent, click the more button at the top of the editor, choose Export… and pick where to save it.",
           "target": "agentEditor.export",
-          "fallback": "Export… is at the top of the Agent editor.",
+          "fallback": "Export… is in the more menu at the top of the Agent editor.",
           "permission": "person",
           "reversibility": "persistent",
           "sideEffects": "Writes one file where the person chooses."
@@ -305,9 +305,9 @@
           "id": "agents.import",
           "title": "Import an Agent",
           "summary": "Create a new Agent from an exported file. It never replaces an existing Agent.",
-          "instruction": "Click Create a new Agent in the chat roster, then Import… and choose the file.",
+          "instruction": "Click Create a new Agent in the chat roster, then Import… under Start from, and choose the file.",
           "target": "agentEditor.import",
-          "fallback": "Import… is at the top of the Create Agent editor.",
+          "fallback": "Import… is beside the starters at the top of a new Agent's editor.",
           "permission": "person",
           "reversibility": "persistent",
           "sideEffects": "Creates a new Agent from the file."
@@ -315,13 +315,13 @@
         {
           "id": "agents.playground",
           "title": "Try an Agent",
-          "summary": "Run the saved Agent on a sample task: read-only, one attempt, under a small spending cap.",
-          "instruction": "Open the Agent in the editor, write a sample task under Try it, set the cap and click Run trial.",
+          "summary": "Talk to the Agent as it is in the editor, saved or not, in a disposable profile that shares nothing of yours, under a spending limit you set.",
+          "instruction": "Open the Agent in the editor, click Try agent, allow a spending limit for a paid model, and send a message.",
           "target": "agentEditor.playground",
-          "fallback": "Try it is near the bottom of the Edit Agent editor.",
+          "fallback": "Try agent is at the bottom left of the Agent editor.",
           "permission": "person",
           "reversibility": "persistent",
-          "sideEffects": "Runs one task that may spend up to its cap on a paid model. Nothing it produces is applied."
+          "sideEffects": "Each message may spend up to the limit on a paid model. Nothing it produces is applied or kept."
         }
       ]
     },

@@ -221,6 +221,7 @@ private slots:
 
         // The conversation.
         const Map edited = m_store->handleRequest(request(QStringLiteral("edit"), {
+            {QStringLiteral("draftId"), m_store->draftId()},
             {QStringLiteral("expectedRevision"), m_store->revision()},
             {QStringLiteral("commands"), List{command(QStringLiteral("agent.set"), {{QStringLiteral("id"), QStringLiteral("writer")}, {QStringLiteral("field"), QStringLiteral("role")}, {QStringLiteral("value"), QStringLiteral("Writes for experts")}})}},
         }));
@@ -280,6 +281,7 @@ private slots:
         QVERIFY(!pasted.value(QStringLiteral("ok")).toBool());
         QCOMPARE(pasted.value(QStringLiteral("code")).toString(), QStringLiteral("CREDENTIAL_REFUSED"));
         const Map asked = m_store->handleRequest(request(QStringLiteral("edit"), {
+            {QStringLiteral("draftId"), m_store->draftId()},
             {QStringLiteral("expectedRevision"), m_store->revision()},
             {QStringLiteral("commands"), List{command(QStringLiteral("variant.save"), {{QStringLiteral("target"), QStringLiteral("@writer.personality")}, {QStringLiteral("name"), QStringLiteral("keyed")}, {QStringLiteral("value"), QStringLiteral("Authorization: Bearer ") + key}})}},
         }));
@@ -305,6 +307,7 @@ private slots:
         const QString before = m_store->yaml();
 
         const Map stale = m_store->handleRequest(request(QStringLiteral("edit"), {
+            {QStringLiteral("draftId"), m_store->draftId()},
             {QStringLiteral("expectedRevision"), read},
             {QStringLiteral("commands"), List{command(QStringLiteral("agent.remove"), {{QStringLiteral("id"), QStringLiteral("lead")}})}},
         }));
@@ -322,6 +325,7 @@ private slots:
 
         // Read again, repeat: it applies.
         const Map fresh = m_store->handleRequest(request(QStringLiteral("edit"), {
+            {QStringLiteral("draftId"), m_store->draftId()},
             {QStringLiteral("expectedRevision"), state().value(QStringLiteral("revision")).toInt()},
             {QStringLiteral("commands"), List{command(QStringLiteral("agent.set"), {{QStringLiteral("id"), QStringLiteral("lead")}, {QStringLiteral("field"), QStringLiteral("role")}, {QStringLiteral("value"), QStringLiteral("Theirs")}})}},
         }));
@@ -701,14 +705,14 @@ private slots:
         const int revision = m_store->revision();
         const QString before = m_store->yaml();
         // Not JSON, the camera, and the whole-document replacement.
-        QCOMPARE(codeOf({{QStringLiteral("expected_revision"), revision}, {QStringLiteral("commands"), QStringLiteral("remove the lead")}}), QStringLiteral("invalid_input"));
-        QCOMPARE(codeOf({{QStringLiteral("expected_revision"), revision}, {QStringLiteral("commands"), QStringLiteral("[{\"op\":\"layout.view\",\"snap\":false}]")}}), QStringLiteral("invalid_input"));
-        QCOMPARE(codeOf({{QStringLiteral("expected_revision"), revision}, {QStringLiteral("commands"), QStringLiteral("[{\"op\":\"document.replace\",\"document\":{}}]")}}), QStringLiteral("invalid_input"));
+        QCOMPARE(codeOf({{QStringLiteral("draft_id"), m_store->draftId()}, {QStringLiteral("expected_revision"), revision}, {QStringLiteral("commands"), QStringLiteral("remove the lead")}}), QStringLiteral("invalid_input"));
+        QCOMPARE(codeOf({{QStringLiteral("draft_id"), m_store->draftId()}, {QStringLiteral("expected_revision"), revision}, {QStringLiteral("commands"), QStringLiteral("[{\"op\":\"layout.view\",\"snap\":false}]")}}), QStringLiteral("invalid_input"));
+        QCOMPARE(codeOf({{QStringLiteral("draft_id"), m_store->draftId()}, {QStringLiteral("expected_revision"), revision}, {QStringLiteral("commands"), QStringLiteral("[{\"op\":\"document.replace\",\"document\":{}}]")}}), QStringLiteral("invalid_input"));
         // A stale revision comes back as the Studio's own refusal.
-        QCOMPARE(codeOf({{QStringLiteral("expected_revision"), revision - 1}, {QStringLiteral("commands"), QStringLiteral("[{\"op\":\"agent.remove\",\"id\":\"lead\"}]")}}), QStringLiteral("STALE_DRAFT"));
+        QCOMPARE(codeOf({{QStringLiteral("draft_id"), m_store->draftId()}, {QStringLiteral("expected_revision"), revision - 1}, {QStringLiteral("commands"), QStringLiteral("[{\"op\":\"agent.remove\",\"id\":\"lead\"}]")}}), QStringLiteral("STALE_DRAFT"));
         QCOMPARE(m_store->yaml(), before);
         // A real edit applies, as the assistant, and can be undone.
-        QCOMPARE(codeOf({{QStringLiteral("expected_revision"), revision}, {QStringLiteral("commands"), QStringLiteral("[{\"op\":\"agent.set\",\"id\":\"lead\",\"field\":\"role\",\"value\":\"Plans\"}]")}}), QStringLiteral("ok"));
+        QCOMPARE(codeOf({{QStringLiteral("draft_id"), m_store->draftId()}, {QStringLiteral("expected_revision"), revision}, {QStringLiteral("commands"), QStringLiteral("[{\"op\":\"agent.set\",\"id\":\"lead\",\"field\":\"role\",\"value\":\"Plans\"}]")}}), QStringLiteral("ok"));
         QCOMPARE(m_store->agent(QStringLiteral("lead")).value(QStringLiteral("role")).toString(), QStringLiteral("Plans"));
         QCOMPARE(m_store->lastChange().value(QStringLiteral("origin")).toString(), QStringLiteral("assistant"));
         m_store->undo();
@@ -744,7 +748,7 @@ private slots:
         // Without the Studio, every tool is refused rather than guessing.
         code.clear();
         try {
-            edit->run(edit->parse(Map{{QStringLiteral("expected_revision"), 1}, {QStringLiteral("commands"), QStringLiteral("[{\"op\":\"layout.arrange\"}]")}}), context);
+            edit->run(edit->parse(Map{{QStringLiteral("draft_id"), QStringLiteral("gone")}, {QStringLiteral("expected_revision"), 1}, {QStringLiteral("commands"), QStringLiteral("[{\"op\":\"layout.arrange\"}]")}}), context);
         } catch (const AITools::ToolError &error) {
             code = error.code();
         }

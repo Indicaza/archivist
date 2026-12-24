@@ -1,6 +1,7 @@
 #include "studio_lab.h"
 
 #include "studio_document.h"
+#include "Core/Domains/Agents/agent_defaults.h"
 #include "Core/Domains/Agents/agent_repository.h"
 #include "Core/Database/core_database.h"
 #include "Core/Domains/AI/ai_provider.h"
@@ -223,9 +224,16 @@ QVariantMap costProfile(const QVariantMap &document, const QVariantMap &snapshot
     for (const QVariant &item : harness.value(kMembers).toList()) {
         const Map member = item.toMap();
         const QString bound = member.value(QStringLiteral("agentId")).toString();
-        const Map engine = bound.isEmpty()
-            ? member.value(QStringLiteral("engine")).toMap()
-            : snapshots.value(bound).toMap().value(QStringLiteral("generation")).toMap();
+        Map engine = member.value(QStringLiteral("engine")).toMap();
+        if (!bound.isEmpty()) {
+            // What the snapshot will run: its generation over the defaults
+            // the insert fills in, so a partial one is never taken as free.
+            engine = AgentDefaults::generation();
+            const Map own = snapshots.value(bound).toMap().value(QStringLiteral("generation")).toMap();
+            for (auto it = own.constBegin(); it != own.constEnd(); ++it) {
+                engine.insert(it.key(), it.value());
+            }
+        }
         const QString provider = engine.value(QStringLiteral("provider")).toString();
         if (provider.isEmpty()) {
             continue;
@@ -277,6 +285,13 @@ std::optional<QVariantMap> authorized(const QVariantMap &document, const Authori
             Map member = item.toMap();
             const qint64 own = member.value(kBudget).toLongLong();
             if (member.contains(kBudget) && own > allowed) {
+                member.insert(kBudget, allowed);
+            }
+            // A saved Agent with no budget of its own (the default) runs
+            // within what the person just allowed for this run.
+            const QString agentId = member.value(QStringLiteral("agentId")).toString();
+            const qint64 agentBudget = snapshots.value(agentId).toMap().value(QStringLiteral("policy")).toMap().value(QStringLiteral("taskBudgetMicros")).toLongLong();
+            if (!agentId.isEmpty() && !member.contains(kBudget) && agentBudget <= 0) {
                 member.insert(kBudget, allowed);
             }
             members.append(member);

@@ -471,10 +471,9 @@ private slots:
         const ProviderTurn turn = providerTurn(
             QStringLiteral("Design an agent that reviews code for security problems."),
             {toolTurn(QStringLiteral("resp_draft"), AgentDraftTool::toolId,
-                      QStringLiteral(R"({"name":"Security Reviewer","description":"Reviews code for security problems.","jobTitle":"",)"
-                                     R"("mission":"","personality":"","voice":"","doctrine":"","responseStyle":"","systemInstructions":"",)"
-                                     R"("expertise":["Threat modelling"],"responsibilities":[],"successCriteria":[],"limitations":[],)"
-                                     R"("permissions":["library.read"],"verbosity":"balanced"})")),
+                      QStringLiteral(R"({"name":"Security Reviewer","role":"Reviews code for security problems.",)"
+                                     R"("personality":"","instructions":"Start with threat modelling.","tuning":null,)"
+                                     R"("permissions":["library.read"]})")),
              textTurn(QStringLiteral("resp_offer"), QStringLiteral("Here's a draft."))}
         );
         QVERIFY(toolNames(turn.requests.first()).contains(AgentDraftTool::toolId));
@@ -1852,6 +1851,26 @@ private slots:
         }
         QVERIFY(turn.payload(QStringLiteral("retrieval.completed")).value(QStringLiteral("retrievedSourceCount")).toInt() > 0);
         QCOMPARE(turn.reply, QStringLiteral("They are green."));
+    }
+
+    // Finding 6: automatic retrieval is a Library read. An Agent without
+    // "Read the Library" gets nothing from the Chat's Library, retrieved or
+    // through tools, however the question is phrased.
+    void retrievalNeedsTheLibraryReadPermission()
+    {
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            const QString agentId = ChatRepository::chatById(database, m_chatId)->value(QStringLiteral("agentId")).toString();
+            AgentRepository::updateAgent(database, agentId, {{QStringLiteral("policy"), QVariantMap{{QStringLiteral("permissions"), QVariantList{QStringLiteral("models.paid")}}}}});
+        }
+        const ProviderTurn turn = providerTurn(
+            QStringLiteral("What colour are the harbour lights?"), {textTurn(QStringLiteral("resp_1"), QStringLiteral("I can't read your files."))}
+        );
+        QCOMPARE(turn.payload(QStringLiteral("retrieval.completed")).value(QStringLiteral("retrievedSourceCount")).toInt(), 0);
+        const QString sent = QString::fromUtf8(QJsonDocument(turn.requests.value(0)).toJson(QJsonDocument::Compact));
+        QVERIFY2(!sent.contains(QStringLiteral("lights are green")), qPrintable(sent.left(2000)));
+        QCOMPARE(turn.tools(), QStringList());
     }
 
     // M1 7b (G11): on a file-change turn the reply says what really happened,

@@ -386,20 +386,11 @@ private slots:
     {
         return {
             {QStringLiteral("name"), QStringLiteral("Security Reviewer")},
-            {QStringLiteral("description"), QStringLiteral("Reviews changes for security problems.")},
-            {QStringLiteral("jobTitle"), QStringLiteral("Senior security engineer")},
-            {QStringLiteral("mission"), QStringLiteral("Find what an attacker would find first.")},
-            {QStringLiteral("personality"), QStringLiteral("Pragmatic")},
-            {QStringLiteral("voice"), QString()},
-            {QStringLiteral("doctrine"), QString()},
-            {QStringLiteral("responseStyle"), QString()},
-            {QStringLiteral("systemInstructions"), QString()},
-            {QStringLiteral("expertise"), QVariantList{QStringLiteral("Threat modelling"), QStringLiteral("Code review")}},
-            {QStringLiteral("responsibilities"), QVariantList{}},
-            {QStringLiteral("successCriteria"), QVariantList{}},
-            {QStringLiteral("limitations"), QVariantList{QStringLiteral("Never edits files itself")}},
+            {QStringLiteral("role"), QStringLiteral("Reviews changes for security problems.")},
+            {QStringLiteral("personality"), QStringLiteral("Pragmatic and calm.")},
+            {QStringLiteral("instructions"), QStringLiteral("- Find what an attacker would find first.\n- Never edit files yourself.")},
+            {QStringLiteral("tuning"), QVariantMap{{QStringLiteral("hexaco"), QVariantMap{{QStringLiteral("agreeableness"), 0.2}}}}},
             {QStringLiteral("permissions"), QVariantList{AgentPolicy::libraryRead}},
-            {QStringLiteral("verbosity"), QStringLiteral("concise")},
         };
     }
 
@@ -421,7 +412,7 @@ private slots:
         drafts.fullFileRead = false;
         drafts.verification = false;
         drafts.agentDrafts = true;
-        QCOMPARE(names(drafts), QStringList{AgentDraftTool::toolId});
+        QCOMPARE(names(drafts), (QStringList{AgentDraftTool::toolId, AgentDraftTool::editToolId}));
 
         const Call call = lead();
         const int before = AgentRepository::activeAgents(m_database).size();
@@ -439,12 +430,16 @@ private slots:
 
         const QVariantMap draft = output.value(QStringLiteral("draft")).toMap();
         QCOMPARE(draft.value(QStringLiteral("name")).toString(), QStringLiteral("Security Reviewer"));
-        QCOMPARE(draft.value(QStringLiteral("profession")).toMap().value(QStringLiteral("expertise")).toStringList().size(), 2);
-        QCOMPARE(draft.value(QStringLiteral("outputContract")).toMap().value(QStringLiteral("verbosity")).toString(), QStringLiteral("concise"));
+        QCOMPARE(draft.value(QStringLiteral("role")).toString(), QStringLiteral("Reviews changes for security problems."));
+        QCOMPARE(draft.value(QStringLiteral("personality")).toMap().value(QStringLiteral("text")).toString(), QStringLiteral("Pragmatic and calm."));
+        QVERIFY(draft.value(QStringLiteral("instructions")).toString().contains(QStringLiteral("attacker")));
+        const QVariantMap hexaco = draft.value(QStringLiteral("personality")).toMap().value(QStringLiteral("extensions")).toMap().value(QStringLiteral("hexaco")).toMap();
+        QVERIFY(hexaco.value(QStringLiteral("enabled")).toBool());
+        QCOMPARE(hexaco.value(QStringLiteral("traits")).toMap().value(QStringLiteral("agreeableness")).toDouble(), 0.2);
         QCOMPARE(draft.value(QStringLiteral("policy")).toMap().value(QStringLiteral("permissions")).toStringList(), QStringList{AgentPolicy::libraryRead});
-        // Empty fields are left out, not stored as blanks.
-        QVERIFY(!draft.contains(QStringLiteral("doctrine")));
-        QVERIFY(!draft.value(QStringLiteral("identity")).toMap().contains(QStringLiteral("voice")));
+        // The proposal is a definition only: no identity, no format 1 fields.
+        QVERIFY(!draft.contains(QStringLiteral("id")));
+        QVERIFY(!draft.contains(QStringLiteral("identity")));
 
         const auto opened = AgentDraftTool::draftFromExecution(m_database, executionId);
         QVERIFY(opened);

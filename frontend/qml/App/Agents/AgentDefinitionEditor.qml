@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import Archivist.Services 1.0
+import "../Tutorials"
 import "../Workbench/Studio"
 
 // The Agent editor's body, the same in the Workbench and in the Studio:
@@ -260,6 +261,8 @@ Column {
             title: "Tools and permissions"
             summary: root.permissionsSummary
 
+            TutorialTarget { targetId: "agentEditor.policy" }
+
             AgentPermissionsSection {
                 theme: root.theme
                 width: parent.width - root.theme.px(4)
@@ -290,6 +293,8 @@ Column {
             visible: root.showAdvanced
             title: "Advanced"
             summary: "About " + Number(root.compiled.estimatedTokens || 0) + " tokens"
+
+            TutorialTarget { targetId: "agentEditor.versions" }
 
             AgentAdvancedSection {
                 theme: root.theme

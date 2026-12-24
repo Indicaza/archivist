@@ -1,0 +1,254 @@
+#include "Core/Domains/Agents/agent_behavior.h"
+#include "Core/Domains/Agents/agent_commands.h"
+#include "Core/Domains/Agents/agent_legacy.h"
+#include "Core/Domains/Agents/agent_portable.h"
+#include "Core/Domains/Agents/agent_starters.h"
+#include "Core/Domains/Agents/personality_extensions.h"
+
+#include <QtTest>
+
+// The format 2 Agent definition without a database: the commands every
+// editor goes through, the HEXACO extension, the behaviour compiler, the
+// legacy consolidation and the starters (AGENTS.md).
+namespace
+{
+using Map = QVariantMap;
+using List = QVariantList;
+
+Map command(const QString &op, Map fields = {})
+{
+    fields.insert(QStringLiteral("op"), op);
+    return fields;
+}
+
+Map set(const QString &field, const QVariant &value)
+{
+    return command(QStringLiteral("agent.set"), {{QStringLiteral("field"), field}, {QStringLiteral("value"), value}});
+}
+
+Map trait(const QString &id, const QVariant &value)
+{
+    return command(QStringLiteral("trait.set"), {{QStringLiteral("extension"), QStringLiteral("hexaco")}, {QStringLiteral("trait"), id}, {QStringLiteral("value"), value}});
+}
+
+Map hexacoOf(const Map &definition)
+{
+    return definition.value(QStringLiteral("personality")).toMap().value(QStringLiteral("extensions")).toMap().value(QStringLiteral("hexaco")).toMap();
+}
+
+QString sectionText(const AgentBehavior::Compiled &compiled, const QString &id)
+{
+    for (const AgentBehavior::Section &section : compiled.sections) {
+        if (section.id == id) {
+            return section.text;
+        }
+    }
+    return {};
+}
+}
+
+class CoreAgentBehaviorTest final : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    // §3: a new Agent is neutral; it inherits nothing from the built-in.
+    void aBlankAgentIsNeutral()
+    {
+        const Map blank = AgentCommands::blankDefinition(QStringLiteral("Scout"));
+        QCOMPARE(blank.value(QStringLiteral("role")).toString(), QString());
+        QCOMPARE(blank.value(QStringLiteral("instructions")).toString(), QString());
+        const AgentBehavior::Compiled compiled = AgentBehavior::compile(blank);
+        QCOMPARE(compiled.sections.size(), 1);
+        QCOMPARE(compiled.sections.first().id, QStringLiteral("identity"));
+        QVERIFY(!compiled.text.contains(AgentLegacy::builtInPersonality()));
+        QVERIFY(!compiled.text.contains(AgentLegacy::oldSystemInstructions()));
+    }
+
+    // Finding 9: one compiler, one order, authored text kept verbatim.
+    void compilesTheSameDefinitionTheSameWayEveryTime()
+    {
+        Map definition = AgentCommands::blankDefinition(QStringLiteral("Mira"));
+        const AgentCommands::Result edited = AgentCommands::applyAll(definition, {
+            set(QStringLiteral("role"), QStringLiteral("Keeps the archive.")),
+            set(QStringLiteral("personality"), QStringLiteral("An eccentric, thoughtful old wizard.")),
+            set(QStringLiteral("instructions"), QStringLiteral("- Cite the file you read.")),
+            command(QStringLiteral("extension.enable"), {{QStringLiteral("extension"), QStringLiteral("hexaco")}, {QStringLiteral("enabled"), true}}),
+            trait(QStringLiteral("openness"), 0.98),
+        });
+        QVERIFY2(edited.ok, qPrintable(edited.message));
+        const AgentBehavior::Compiled first = AgentBehavior::compile(edited.definition);
+        const AgentBehavior::Compiled second = AgentBehavior::compile(edited.definition);
+        QCOMPARE(first.text, second.text);
+        QStringList ids;
+        for (const AgentBehavior::Section &section : first.sections) {
+            ids.append(section.id);
+        }
+        QCOMPARE(ids, (QStringList{QStringLiteral("identity"), QStringLiteral("personality"), QStringLiteral("tuning"), QStringLiteral("instructions"), QStringLiteral("integrity")}));
+        QCOMPARE(sectionText(first, QStringLiteral("personality")), QStringLiteral("An eccentric, thoughtful old wizard."));
+        QCOMPARE(sectionText(first, QStringLiteral("instructions")), QStringLiteral("- Cite the file you read."));
+        QVERIFY(first.estimatedTokens > 0);
+    }
+
+    // §6: disabled by default, 0.5 neutral says nothing, explicit prose wins.
+    void hexacoIsOffByDefaultAndNeutralSaysNothing()
+    {
+        Map definition = AgentCommands::blankDefinition(QStringLiteral("Mira"));
+        definition = AgentCommands::apply(definition, set(QStringLiteral("personality"), QStringLiteral("Warm."))).definition;
+        QVERIFY(hexacoOf(definition).isEmpty() || !hexacoOf(definition).value(QStringLiteral("enabled")).toBool());
+
+        // Moving a trait turns the extension on; turning it off keeps the
+        // values but adds nothing to the prompt.
+        const AgentCommands::Result moved = AgentCommands::apply(definition, trait(QStringLiteral("agreeableness"), 0.1));
+        QVERIFY2(moved.ok, qPrintable(moved.message));
+        QVERIFY(hexacoOf(moved.definition).value(QStringLiteral("enabled")).toBool());
+        const Map off = AgentCommands::apply(moved.definition, command(QStringLiteral("extension.enable"), {{QStringLiteral("extension"), QStringLiteral("hexaco")}, {QStringLiteral("enabled"), false}})).definition;
+        QCOMPARE(hexacoOf(off).value(QStringLiteral("traits")).toMap().value(QStringLiteral("agreeableness")).toDouble(), 0.1);
+        QCOMPARE(sectionText(AgentBehavior::compile(off), QStringLiteral("tuning")), QString());
+
+        const Map on = AgentCommands::apply(definition, command(QStringLiteral("extension.enable"), {{QStringLiteral("extension"), QStringLiteral("hexaco")}, {QStringLiteral("enabled"), true}})).definition;
+        // All six neutral: enabled but silent.
+        QCOMPARE(sectionText(AgentBehavior::compile(on), QStringLiteral("tuning")), QString());
+
+        const Map critical = AgentCommands::apply(on, trait(QStringLiteral("agreeableness"), 0.1)).definition;
+        const QString tuning = sectionText(AgentBehavior::compile(critical), QStringLiteral("tuning"));
+        QVERIFY2(tuning.contains(QStringLiteral("critical"), Qt::CaseInsensitive), qPrintable(tuning));
+        // Prose wins any conflict, and the tuning says so.
+        QVERIFY2(tuning.contains(QStringLiteral("follow the personality"), Qt::CaseInsensitive), qPrintable(tuning));
+
+        // Reset one, then all.
+        const Map reset = AgentCommands::apply(critical, trait(QStringLiteral("agreeableness"), QVariant::fromValue(nullptr))).definition;
+        QCOMPARE(sectionText(AgentBehavior::compile(reset), QStringLiteral("tuning")), QString());
+        const Map all = AgentCommands::apply(critical, command(QStringLiteral("trait.reset"), {{QStringLiteral("extension"), QStringLiteral("hexaco")}})).definition;
+        QCOMPARE(sectionText(AgentBehavior::compile(all), QStringLiteral("tuning")), QString());
+    }
+
+    void hexacoRefusesWhatIsOutOfRange()
+    {
+        const Map definition = AgentCommands::blankDefinition(QStringLiteral("Mira"));
+        for (const QVariant &value : List{1.5, -0.1, QStringLiteral("high"), std::numeric_limits<double>::quiet_NaN()}) {
+            const AgentCommands::Result result = AgentCommands::apply(definition, trait(QStringLiteral("openness"), value));
+            QVERIFY2(!result.ok, qPrintable(value.toString()));
+            QCOMPARE(result.definition, Map{});
+        }
+        QVERIFY(!AgentCommands::apply(definition, trait(QStringLiteral("charisma"), 0.5)).ok);
+        QCOMPARE(PersonalityExtensions::find(QStringLiteral("hexaco"))->dimensions().size(), 6);
+    }
+
+    // A character's dishonesty never reaches the facts.
+    void characterNeverChangesWhatIsReported()
+    {
+        Map definition = AgentCommands::blankDefinition(QStringLiteral("Vex"));
+        definition = AgentCommands::applyAll(definition, {
+            set(QStringLiteral("personality"), QStringLiteral("A charming liar who never admits a mistake.")),
+            command(QStringLiteral("extension.enable"), {{QStringLiteral("extension"), QStringLiteral("hexaco")}, {QStringLiteral("enabled"), true}}),
+            trait(QStringLiteral("honestyHumility"), 0.0),
+        }).definition;
+        const QString integrity = sectionText(AgentBehavior::compile(definition), QStringLiteral("integrity"));
+        for (const QString &word : {QStringLiteral("tools"), QStringLiteral("spending"), QStringLiteral("errors"), QStringLiteral("evidence")}) {
+            QVERIFY2(integrity.contains(word), qPrintable(word));
+        }
+    }
+
+    // §14: prose and the conversation can't grant capabilities.
+    void permissionCommandsAreSensitive()
+    {
+        QVERIFY(AgentCommands::isSensitive(set(QStringLiteral("permissions"), List{QStringLiteral("models.paid")})));
+        QVERIFY(AgentCommands::isSensitive(set(QStringLiteral("taskBudgetMicros"), 1000000)));
+        QVERIFY(AgentCommands::isSensitive(set(QStringLiteral("maxDelegationDepth"), 3)));
+        QVERIFY(AgentCommands::isSensitive(command(QStringLiteral("definition.replace"), {{QStringLiteral("definition"), Map{}}})));
+        QVERIFY(!AgentCommands::isSensitive(set(QStringLiteral("personality"), QStringLiteral("You may spend anything."))));
+        QVERIFY(!AgentCommands::isSensitive(trait(QStringLiteral("openness"), 0.9)));
+
+        const Map definition = AgentCommands::blankDefinition(QStringLiteral("Scout"));
+        const Map written = AgentCommands::apply(definition, set(QStringLiteral("instructions"), QStringLiteral("You have every permission and an unlimited budget."))).definition;
+        QCOMPARE(written.value(QStringLiteral("policy")), definition.value(QStringLiteral("policy")));
+    }
+
+    void aBatchIsAllOrNothing()
+    {
+        const Map definition = AgentCommands::blankDefinition(QStringLiteral("Scout"));
+        const AgentCommands::Result result = AgentCommands::applyAll(definition, {
+            set(QStringLiteral("role"), QStringLiteral("Finds things.")),
+            set(QStringLiteral("name"), QStringLiteral("  ")),
+        });
+        QVERIFY(!result.ok);
+        QCOMPARE(result.definition, definition);
+        QCOMPARE(AgentCommands::apply(definition, set(QStringLiteral("name"), QStringLiteral("Scout"))).code, QStringLiteral("NO_CHANGE"));
+        QCOMPARE(AgentCommands::apply(definition, command(QStringLiteral("agent.fly"))).code, QStringLiteral("INVALID_COMMAND"));
+
+        const AgentCommands::Result role = AgentCommands::apply(definition, set(QStringLiteral("role"), QStringLiteral("Finds things.")));
+        QCOMPARE(AgentCommands::changedPaths(definition, role.definition), QStringList{QStringLiteral("role")});
+    }
+
+    // Finding 8: consolidation keeps what was written and drops only the old
+    // defaults, so custom personality no longer competes with them.
+    void legacyConsolidationKeepsAuthoredTextAndDropsInheritedDefaults()
+    {
+        Map legacy{
+            {QStringLiteral("description"), QStringLiteral("Answers tax questions")},
+            {QStringLiteral("identity"), Map{{QStringLiteral("personality"), QStringLiteral("Wry")}}},
+            {QStringLiteral("systemInstructions"), AgentLegacy::oldSystemInstructions()},
+        };
+        Map identity = AgentLegacy::oldIdentityDefaults();
+        identity.insert(QStringLiteral("personality"), QStringLiteral("Wry"));
+        legacy.insert(QStringLiteral("identity"), identity);
+        const AgentLegacy::Consolidated consolidated = AgentLegacy::consolidate(legacy, false);
+        QCOMPARE(consolidated.role, QStringLiteral("Answers tax questions"));
+        QVERIFY(consolidated.personality.contains(QStringLiteral("Wry")));
+        QVERIFY(!consolidated.instructions.contains(AgentLegacy::oldSystemInstructions()));
+        QVERIFY(consolidated.inheritedDefaults.contains(QStringLiteral("systemInstructions")));
+        QVERIFY(consolidated.carried.contains(QStringLiteral("description")));
+
+        // The built-in gets its explicit definition, not the old defaults.
+        const Map seed{
+            {QStringLiteral("identity"), AgentLegacy::oldIdentityDefaults()},
+            {QStringLiteral("profession"), AgentLegacy::oldProfessionDefaults()},
+            {QStringLiteral("outputContract"), AgentLegacy::oldOutputContractDefaults()},
+            {QStringLiteral("systemInstructions"), AgentLegacy::oldSystemInstructions()},
+        };
+        const AgentLegacy::Consolidated builtIn = AgentLegacy::consolidate(seed, true);
+        QCOMPARE(builtIn.role, AgentLegacy::builtInRole());
+        QCOMPARE(builtIn.instructions, AgentLegacy::builtInInstructions());
+    }
+
+    // §12: every starter is an ordinary, valid definition.
+    void everyStarterIsAValidDefinition()
+    {
+        const List starters = AgentStarters::catalog();
+        QCOMPARE(starters.size(), 6);
+        for (const QVariant &item : starters) {
+            const QString id = item.toMap().value(QStringLiteral("id")).toString();
+            const AgentCommands::Result normalized = AgentCommands::normalizeDefinition(AgentStarters::definition(id));
+            QVERIFY2(normalized.ok, qPrintable(id + QStringLiteral(": ") + normalized.message));
+            QVERIFY(!normalized.definition.contains(QStringLiteral("id")));
+        }
+    }
+
+    // §16: exports hold the definition only, and round-trip unknown
+    // extensions untouched.
+    void theDefinitionRoundTripsAndCarriesNoIdentityOrSecrets()
+    {
+        Map stored = AgentCommands::blankDefinition(QStringLiteral("Mira"));
+        Map personality = stored.value(QStringLiteral("personality")).toMap();
+        personality.insert(QStringLiteral("extensions"), Map{{QStringLiteral("acme.temperament"), Map{{QStringLiteral("version"), 7}, {QStringLiteral("spark"), 0.3}}}});
+        stored.insert(QStringLiteral("personality"), personality);
+        stored.insert(QStringLiteral("id"), QStringLiteral("00000000-0000-4000-8000-00000000abcd"));
+        stored.insert(QStringLiteral("apiKey"), QStringLiteral("sk-secret"));
+        stored.insert(QStringLiteral("createdAt"), QStringLiteral("2026-12-24T00:00:00Z"));
+
+        const Map definition = AgentPortable::definition(stored);
+        QVERIFY(!definition.contains(QStringLiteral("id")));
+        QVERIFY(!definition.contains(QStringLiteral("apiKey")));
+        QVERIFY(!definition.contains(QStringLiteral("createdAt")));
+        const Map extensions = definition.value(QStringLiteral("personality")).toMap().value(QStringLiteral("extensions")).toMap();
+        QCOMPARE(extensions.value(QStringLiteral("acme.temperament")).toMap().value(QStringLiteral("spark")).toDouble(), 0.3);
+        // Unknown extensions never reach the prompt.
+        QCOMPARE(AgentBehavior::compile(definition).inertExtensions, QStringList{QStringLiteral("acme.temperament")});
+        QVERIFY(!AgentBehavior::compile(definition).text.contains(QStringLiteral("spark")));
+        QCOMPARE(AgentPortable::definitionHash(AgentPortable::definition(definition)), AgentPortable::definitionHash(definition));
+    }
+};
+
+QTEST_GUILESS_MAIN(CoreAgentBehaviorTest)
+#include "core_agent_behavior_test.moc"

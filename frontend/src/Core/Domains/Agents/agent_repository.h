@@ -43,7 +43,10 @@ QVariantMap updateAgent(
 // instead of overwriting the other change.
 // A copy is a new individual with the same definition: `input` may rename
 // it and change its generation (a copy on another model).
-QVariantMap duplicateAgent(CoreDatabase &database, const QString &agentId, const QVariantMap &input = {});
+// A new individual with the source's definition: a new id, no
+// conversations, history or memory. `input` may rename it or put it on
+// another model ({name?, generation?}).
+QVariantMap duplicateAgent(CoreDatabase &database, const QString &agentId, const QVariantMap &input = {}, const QString &modelCachePath = {});
 // A copy of another profile's Agent under the same id, for an isolated
 // test profile (the Studio lab): only the definition, never its chats,
 // memories or tasks. Refused when the id is already taken.

@@ -233,6 +233,14 @@
       "sha256": "c599f3788df0e183f28d83ea6d16f88783bc4f66e433d60c0aa9e1e888926bf4",
       "foreignKeysDisabled": false,
       "checkForeignKeys": false
+    },
+    {
+      "version": 30,
+      "file": "0030.sql",
+      "bytes": 1941,
+      "sha256": "4b360605d3a6b26cb1ec657b6087042048379e0e38743c1d3031aeebb2714a10",
+      "foreignKeysDisabled": false,
+      "checkForeignKeys": false
     }
   ]
 }

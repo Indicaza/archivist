@@ -972,12 +972,12 @@ private slots:
         const QVariantMap first = launch(shippedSpec());
         const QString workerAgent = HarnessRuns::runById(m_database, runOf(first))->value(QStringLiteral("members")).toList().at(1).toMap().value(QStringLiteral("agentId")).toString();
         // A person edits the worker in the Agent editor.
-        AgentRepository::updateAgent(m_database, workerAgent, {{QStringLiteral("systemInstructions"), QStringLiteral("You are a careful worker. Always answer in French.")}}, m_cachePath);
+        AgentRepository::updateAgent(m_database, workerAgent, {{QStringLiteral("instructions"), QStringLiteral("You are a careful worker. Always answer in French.")}}, m_cachePath);
         const int versions = AgentVersions::history(m_database, workerAgent).size();
 
         QCOMPARE(codeFrom([&] { launch(shippedSpec()); }), QStringLiteral("PERSONALITY_DIVERGED"));
         QCOMPARE(m_database.prepare(QStringLiteral("SELECT COUNT(*) FROM agent_harness_runs")).scalar().toInt(), 1);
-        QVERIFY(AgentRepository::agentById(m_database, workerAgent)->value(QStringLiteral("systemInstructions")).toString().contains(QStringLiteral("Always answer in French.")));
+        QVERIFY(AgentRepository::agentById(m_database, workerAgent)->value(QStringLiteral("instructions")).toString().contains(QStringLiteral("Always answer in French.")));
 
         // Replacing it is explicit, keeps the identity, and the edit stays in
         // the Agent's history.
