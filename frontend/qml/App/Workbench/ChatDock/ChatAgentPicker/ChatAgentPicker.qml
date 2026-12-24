@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Archivist.Services 1.0
+import "../../../Agents"
 
 Popup {
     id: root
@@ -265,21 +266,13 @@ Popup {
                         anchors.rightMargin: 8
                         spacing: 10
 
-                        Rectangle {
+                        AgentPortrait {
                             Layout.preferredWidth: 30
                             Layout.preferredHeight: 30
-                            radius: 15
-                            color: root.theme.activeBg
-                            border.width: 1
-                            border.color: root.theme.quietBorder
-
-                            Text {
-                                anchors.centerIn: parent
-                                text: String(agentRow.modelData.name || "A").slice(0, 1).toUpperCase()
-                                color: root.theme.accentBright
-                                font.pixelSize: root.theme.typeSize(10)
-                                font.weight: Font.Bold
-                            }
+                            theme: root.theme
+                            size: 30
+                            agentId: String(agentRow.modelData.id || "")
+                            name: String(agentRow.modelData.name || "A")
                         }
 
                         Column {

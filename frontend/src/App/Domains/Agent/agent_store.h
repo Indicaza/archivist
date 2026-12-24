@@ -21,6 +21,8 @@ class AgentStore final : public QObject
     // The version timeline of the Agent last passed to loadVersions().
     Q_PROPERTY(QVariantList versions READ versions NOTIFY versionsChanged)
     Q_PROPERTY(QString versionsAgentId READ versionsAgentId NOTIFY versionsChanged)
+    // Bumped whenever a profile image changes, so portraits reload.
+    Q_PROPERTY(int avatarRevision READ avatarRevision NOTIFY avatarsChanged)
 
 public:
     explicit AgentStore(QObject *parent = nullptr);
@@ -33,6 +35,7 @@ public:
     [[nodiscard]] QString errorMessage() const;
     [[nodiscard]] QVariantList versions() const;
     [[nodiscard]] QString versionsAgentId() const;
+    [[nodiscard]] int avatarRevision() const { return m_avatarRevision; }
 
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void refreshArchived();
@@ -53,6 +56,18 @@ public:
     // {folder, file} URLs for the export dialog: Documents/<name>.archivist-agent.json.
     Q_INVOKABLE QVariantMap suggestedExportFile(const QString &agentName) const;
 
+    // Profile images. They belong to this profile, not to the definition:
+    // kept as <data>/agent-avatars/<agentId>.png, cropped to a circle, and
+    // never exported, versioned or sent to a model.
+    // avatarUrl: a file URL, or "" when the Agent has none.
+    Q_INVOKABLE QString avatarUrl(const QString &agentId) const;
+    // fileUrl: an image the person chose. {ok, url} or {ok: false, message}.
+    Q_INVOKABLE QVariantMap setAvatar(const QString &agentId, const QString &fileUrl);
+    Q_INVOKABLE void clearAvatar(const QString &agentId);
+    // The image the person chose, prepared for a portrait before the Agent
+    // exists (a new Agent's editor): a temporary file URL, or "".
+    Q_INVOKABLE QVariantMap previewAvatar(const QString &fileUrl);
+
 signals:
     void agentsChanged();
     void archivedAgentsChanged();
@@ -69,6 +84,7 @@ signals:
     void versionsChanged();
     void agentExported(const QString &agentId, const QString &path);
     void agentImported(const QVariantMap &agent);
+    void avatarsChanged();
 
 private:
     using CoreJob = std::function<QVariant(CoreDatabase &)>;
@@ -93,4 +109,5 @@ private:
     QString m_errorMessage;
     QVariantList m_versions;
     QString m_versionsAgentId;
+    int m_avatarRevision = 0;
 };

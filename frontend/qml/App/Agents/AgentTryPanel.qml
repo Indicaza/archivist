@@ -48,16 +48,16 @@ Rectangle {
 
         Item {
             width: parent.width
-            height: root.theme.px(24)
+            height: root.theme.px(32)
 
             Text {
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
                 text: "Try it"
                 color: root.theme.appText
-                font.family: root.theme.bodyFontFamily
-                font.pixelSize: root.theme.textCaptionSize
-                font.weight: root.theme.textWeightEmphasis
+                font.family: root.theme.titleFontFamily
+                font.pixelSize: root.theme.typeTitle - root.theme.px(3)
+                font.weight: Font.Normal
             }
             Row {
                 anchors.right: parent.right
@@ -89,7 +89,7 @@ Rectangle {
                 + " Nothing of yours is shared with it, and this conversation isn't kept."
             color: root.theme.mutedText
             font.family: root.theme.bodyFontFamily
-            font.pixelSize: root.theme.typeMicro
+            font.pixelSize: root.theme.typeCaption
         }
     }
 
@@ -140,7 +140,7 @@ Rectangle {
                     color: String(entry.modelData.status) === "failed" ? root.theme.danger : root.theme.appText
                     selectionColor: root.theme.messageSelectionBg
                     font.family: root.theme.bodyFontFamily
-                    font.pixelSize: root.theme.textCaptionSize
+                    font.pixelSize: root.theme.typeLabel
                 }
             }
             Text {
@@ -161,7 +161,7 @@ Rectangle {
                 }
                 color: root.theme.mutedText
                 font.family: root.theme.bodyFontFamily
-                font.pixelSize: root.theme.typeMicro
+                font.pixelSize: root.theme.typeCaption
             }
         }
 
@@ -174,7 +174,7 @@ Rectangle {
             text: "Say something to see how it answers. A few exchanges show the setup works; they can't prove how it holds up over a long conversation."
             color: root.theme.mutedText
             font.family: root.theme.bodyFontFamily
-            font.pixelSize: root.theme.typeMicro
+            font.pixelSize: root.theme.typeCaption
         }
     }
 
@@ -219,7 +219,7 @@ Rectangle {
             text: root.problem
             color: root.theme.danger
             font.family: root.theme.bodyFontFamily
-            font.pixelSize: root.theme.typeMicro
+            font.pixelSize: root.theme.typeCaption
         }
 
         Row {
@@ -247,7 +247,7 @@ Rectangle {
                     color: root.theme.appText
                     selectionColor: root.theme.messageSelectionBg
                     font.family: root.theme.bodyFontFamily
-                    font.pixelSize: root.theme.textCaptionSize
+                    font.pixelSize: root.theme.typeLabel
                     Accessible.name: "Message to the Agent"
                     onAccepted: root.send()
 

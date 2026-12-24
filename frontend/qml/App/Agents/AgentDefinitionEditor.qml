@@ -38,8 +38,27 @@ Column {
     readonly property var policy: definition.policy || ({})
     readonly property var catalog: AgentDraftStore.extensions
 
+    // Laid out as a page (the Agent editor) rather than a compact form.
+    property bool document: false
+    // A portrait image to show instead of the saved one (a new Agent's).
+    property string portraitSource: ""
+    property bool portraitEditable: false
+    signal portraitClicked()
+
+    readonly property string currentModel: String(generation.provider || "") + "/" + String(generation.model || "")
+
     function focusName() {
-        nameField.forceFocus()
+        if (document) {
+            pageName.forceFocus()
+        } else {
+            nameField.forceFocus()
+        }
+    }
+
+    function refreshModels() {
+        for (var index = 0; index < AISettings.providers.length; index += 1) {
+            AISettings.refreshModelsIfStale(String(AISettings.providers[index].id), 60)
+        }
     }
 
     // Every model of every provider in one list, the provider beside each.
@@ -126,34 +145,26 @@ Column {
         return parts.join(" · ")
     }
 
-    spacing: theme.px(14)
+    spacing: document ? theme.px(22) : theme.px(14)
 
-    // ---- identity ----
+    // ---- identity: a compact form (the Studio inspector) ----
     Row {
         width: parent.width
         spacing: root.theme.px(12)
+        visible: !root.document
 
-        Rectangle {
+        AgentPortrait {
             id: portrait
 
-            readonly property color hue: root.theme.agentHue(root.hueKey)
-
+            theme: root.theme
             visible: root.showPortrait
-            width: visible ? root.theme.px(44) : 0
-            height: width
-            radius: root.theme.px(12)
-            color: Qt.rgba(hue.r, hue.g, hue.b, 0.2)
-            border.width: 1
-            border.color: Qt.rgba(hue.r, hue.g, hue.b, 0.5)
-
-            Text {
-                anchors.centerIn: parent
-                text: String(root.definition.name || "?").trim().charAt(0).toUpperCase()
-                color: Qt.lighter(portrait.hue, 1.45)
-                font.family: root.theme.titleFontFamily
-                font.pixelSize: root.theme.typeTitle
-                font.weight: root.theme.textWeightStrong
-            }
+            size: root.theme.px(44)
+            agentId: root.agentId
+            hueKey: root.hueKey
+            name: String(root.definition.name || "")
+            source: root.portraitSource
+            editable: root.portraitEditable && !root.readOnly
+            onClicked: root.portraitClicked()
         }
 
         Column {
@@ -180,14 +191,10 @@ Column {
                     label: "Model"
                     enabled: !root.readOnly
                     options: root.modelOptions
-                    current: String(root.generation.provider || "") + "/" + String(root.generation.model || "")
+                    current: root.currentModel
                     detail: root.providerLabel(String(root.generation.provider || ""))
                     emptyText: "No models found. Add a provider in Settings."
-                    onAboutToOpen: {
-                        for (var index = 0; index < AISettings.providers.length; index += 1) {
-                            AISettings.refreshModelsIfStale(String(AISettings.providers[index].id), 60)
-                        }
-                    }
+                    onAboutToOpen: root.refreshModels()
                     onChosen: function(id) { root.chooseModel(id) }
                 }
             }
@@ -200,40 +207,146 @@ Column {
                 value: String(root.definition.role || "")
                 onCommitted: function(text) { root.model.set("role", text.trim()) }
             }
+
         }
     }
 
-    StudioField {
-        theme: root.theme
+    // ---- identity: a page heading (the Agent editor) ----
+    Row {
         width: parent.width
-        label: "Personality"
-        hint: "Who it is: character, temperament, voice, background. Markdown is fine."
-        multiline: true
-        minLines: 4
-        maxLines: 12
-        readOnly: root.readOnly
-        placeholder: "Leave empty for a neutral voice"
-        value: String(root.personality.text || "")
-        onCommitted: function(text) { root.model.set("personality", text) }
+        spacing: root.theme.px(20)
+        visible: root.document
+
+        AgentPortrait {
+            id: pagePortrait
+
+            theme: root.theme
+            size: root.theme.px(84)
+            agentId: root.agentId
+            hueKey: root.hueKey
+            name: String(root.definition.name || "")
+            source: root.portraitSource
+            editable: root.portraitEditable && !root.readOnly
+            onClicked: root.portraitClicked()
+        }
+
+        Column {
+            width: parent.width - pagePortrait.width - parent.spacing
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: root.theme.px(2)
+
+            StudioField {
+                id: pageName
+
+                theme: root.theme
+                width: parent.width
+                quiet: true
+                readOnly: root.readOnly
+                textSize: root.theme.typeDisplay - root.theme.px(6)
+                textFamily: root.theme.titleFontFamily
+                placeholder: "Name your Agent"
+                value: String(root.definition.name || "")
+                onCommitted: function(text) { root.model.set("name", text.trim()) }
+            }
+            StudioField {
+                theme: root.theme
+                width: parent.width
+                quiet: true
+                readOnly: root.readOnly
+                textSize: root.theme.typeControl + root.theme.px(1)
+                placeholder: "What it does, in a line"
+                value: String(root.definition.role || "")
+                onCommitted: function(text) { root.model.set("role", text.trim()) }
+            }
+
+            Item { width: 1; height: root.theme.px(4) }
+
+            // The model, under the role: one list, the provider beside each.
+            Row {
+                spacing: root.theme.px(10)
+                leftPadding: root.theme.px(8)
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "Runs on"
+                    color: root.theme.mutedText
+                    font.family: root.theme.bodyFontFamily
+                    font.pixelSize: root.theme.typeLabel
+                }
+                StudioSelect {
+                    theme: root.theme
+                    width: Math.min(root.theme.px(320), pageName.width - root.theme.px(80))
+                    enabled: !root.readOnly
+                    options: root.modelOptions
+                    current: root.currentModel
+                    detail: root.providerLabel(String(root.generation.provider || ""))
+                    emptyText: "No models found. Add a provider in Settings."
+                    onAboutToOpen: root.refreshModels()
+                    onChosen: function(id) { root.chooseModel(id) }
+                }
+            }
+
+        }
     }
 
-    StudioField {
-        theme: root.theme
+    // ---- the two documents a person writes ----
+    Column {
         width: parent.width
-        label: "Instructions"
-        hint: "How it works: goals, steps, rules and the shape of its answers."
-        multiline: true
-        minLines: 5
-        maxLines: 16
-        readOnly: root.readOnly
-        placeholder: "What it should always or never do"
-        value: String(root.definition.instructions || "")
-        onCommitted: function(text) { root.model.set("instructions", text) }
+        spacing: root.theme.px(6)
+
+        AgentSectionHeading {
+            theme: root.theme
+            visible: root.document
+            width: parent.width
+            title: "Personality"
+            hint: "Who it is: character, temperament, voice, background. Markdown is fine."
+        }
+        StudioField {
+            theme: root.theme
+            width: parent.width
+            label: root.document ? "" : "Personality"
+            hint: root.document ? "" : "Who it is: character, temperament, voice, background. Markdown is fine."
+            multiline: true
+            minLines: root.document ? 5 : 4
+            maxLines: root.document ? 18 : 12
+            textSize: root.document ? root.theme.typeControl : root.theme.textCaptionSize
+            readOnly: root.readOnly
+            placeholder: "Leave empty for a neutral voice"
+            value: String(root.personality.text || "")
+            onCommitted: function(text) { root.model.set("personality", text) }
+        }
     }
 
     Column {
         width: parent.width
-        spacing: root.theme.px(2)
+        spacing: root.theme.px(6)
+
+        AgentSectionHeading {
+            theme: root.theme
+            visible: root.document
+            width: parent.width
+            title: "Instructions"
+            hint: "How it works: goals, steps, rules and the shape of its answers."
+        }
+        StudioField {
+            theme: root.theme
+            width: parent.width
+            label: root.document ? "" : "Instructions"
+            hint: root.document ? "" : "How it works: goals, steps, rules and the shape of its answers."
+            multiline: true
+            minLines: root.document ? 6 : 5
+            maxLines: root.document ? 22 : 16
+            textSize: root.document ? root.theme.typeControl : root.theme.textCaptionSize
+            readOnly: root.readOnly
+            placeholder: "What it should always or never do"
+            value: String(root.definition.instructions || "")
+            onCommitted: function(text) { root.model.set("instructions", text) }
+        }
+    }
+
+    Column {
+        width: parent.width
+        spacing: root.document ? 0 : root.theme.px(2)
 
         Rectangle {
             width: parent.width
@@ -244,6 +357,7 @@ Column {
         AgentDisclosure {
             theme: root.theme
             width: parent.width
+            large: root.document
             title: "Personality tuning"
             summary: root.tuningSummary
 
@@ -260,6 +374,7 @@ Column {
         AgentDisclosure {
             theme: root.theme
             width: parent.width
+            large: root.document
             visible: root.showPermissions
             title: "Tools and permissions"
             summary: root.permissionsSummary
@@ -278,6 +393,7 @@ Column {
         AgentDisclosure {
             theme: root.theme
             width: parent.width
+            large: root.document
             visible: root.showMemory
             title: "Memory and knowledge"
             summary: root.memorySummary
@@ -293,6 +409,7 @@ Column {
         AgentDisclosure {
             theme: root.theme
             width: parent.width
+            large: root.document
             visible: root.showAdvanced
             title: "Advanced"
             summary: "About " + Number(root.compiled.estimatedTokens || 0) + " tokens"

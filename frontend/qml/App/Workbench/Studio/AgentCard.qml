@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Shapes
 import QtQuick.Controls
 import "../../Icons"
+import "../../Agents"
 
 // One agent on the canvas: a raised pane of smoked glass under three
 // lights. A warm key light falls from the upper left, a cool fill lifts the
@@ -356,38 +357,17 @@ Item {
             }
 
             // ---- what it says -------------------------------------------------
-            // The emblem: a small beveled disc in the agent's own hue.
-            Rectangle {
+            // The portrait: its photo, or its initial on its own hue.
+            AgentPortrait {
                 id: emblem
 
                 x: 13
                 y: 13
-                width: 34
-                height: 34
-                radius: 10
-                gradient: Gradient {
-                    GradientStop { position: 0; color: Qt.rgba(root.hue.r, root.hue.g, root.hue.b, 0.34) }
-                    GradientStop { position: 1; color: Qt.rgba(root.hue.r, root.hue.g, root.hue.b, 0.14) }
-                }
-                border.width: 1
-                border.color: Qt.rgba(root.hue.r, root.hue.g, root.hue.b, 0.55)
-
-                Rectangle {
-                    x: 5
-                    y: 1
-                    width: parent.width - 10
-                    height: 1
-                    color: Qt.rgba(1, 1, 1, 0.22)
-                }
-
-                Text {
-                    anchors.centerIn: parent
-                    text: String(root.agent.name || "?").trim().charAt(0).toUpperCase()
-                    color: Qt.lighter(root.hue, 1.45)
-                    font.family: root.theme.titleFontFamily
-                    font.pixelSize: root.theme.typeBody
-                    font.weight: root.theme.textWeightStrong
-                }
+                theme: root.theme
+                size: 34
+                agentId: String(root.agent.agentId || "")
+                hueKey: root.agentId
+                name: String(root.agent.name || "")
             }
 
             Text {

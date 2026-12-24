@@ -294,26 +294,14 @@ Item {
                     width: page.width
                     spacing: root.theme.px(10)
 
-                    Rectangle {
+                    AgentPortrait {
                         id: emblem
 
-                        readonly property color hue: root.theme.agentHue(root.agentId)
-
-                        width: root.theme.px(36)
-                        height: width
-                        radius: root.theme.px(10)
-                        color: Qt.rgba(hue.r, hue.g, hue.b, 0.22)
-                        border.width: 1
-                        border.color: Qt.rgba(hue.r, hue.g, hue.b, 0.55)
-
-                        Text {
-                            anchors.centerIn: parent
-                            text: String(root.agent.name || "?").trim().charAt(0).toUpperCase()
-                            color: Qt.lighter(emblem.hue, 1.45)
-                            font.family: root.theme.titleFontFamily
-                            font.pixelSize: root.theme.typeBody
-                            font.weight: root.theme.textWeightStrong
-                        }
+                        theme: root.theme
+                        size: root.theme.px(36)
+                        agentId: root.boundAgentId
+                        hueKey: root.agentId
+                        name: String(root.agent.name || "")
                     }
 
                     Column {

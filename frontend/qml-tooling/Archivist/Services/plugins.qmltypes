@@ -398,6 +398,7 @@ Module {
         Property { name: "errorMessage"; type: "QString"; isReadonly: true; notify: "errorMessageChanged" }
         Property { name: "versions"; type: "QVariantList"; isReadonly: true; notify: "versionsChanged" }
         Property { name: "versionsAgentId"; type: "QString"; isReadonly: true; notify: "versionsChanged" }
+        Property { name: "avatarRevision"; type: "int"; isReadonly: true; notify: "avatarsChanged" }
         Signal {
             name: "agentsChanged"
         }
@@ -452,6 +453,9 @@ Module {
         Signal {
             name: "agentImported"
             Parameter { name: "agent"; type: "QVariantMap" }
+        }
+        Signal {
+            name: "avatarsChanged"
         }
         Method {
             name: "refresh"
@@ -513,6 +517,26 @@ Module {
             name: "suggestedExportFile"
             type: "QVariantMap"
             Parameter { name: "agentName"; type: "QString" }
+        }
+        Method {
+            name: "avatarUrl"
+            type: "QString"
+            Parameter { name: "agentId"; type: "QString" }
+        }
+        Method {
+            name: "setAvatar"
+            type: "QVariantMap"
+            Parameter { name: "agentId"; type: "QString" }
+            Parameter { name: "fileUrl"; type: "QString" }
+        }
+        Method {
+            name: "clearAvatar"
+            Parameter { name: "agentId"; type: "QString" }
+        }
+        Method {
+            name: "previewAvatar"
+            type: "QVariantMap"
+            Parameter { name: "fileUrl"; type: "QString" }
         }
     }
 

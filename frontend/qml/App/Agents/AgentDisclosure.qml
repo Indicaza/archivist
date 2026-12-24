@@ -10,6 +10,8 @@ Column {
     property string title: ""
     property string summary: ""
     property bool expanded: false
+    // Roomier, for the Agent editor's page: larger type, a rule beneath.
+    property bool large: false
     default property alias content: holder.data
 
     spacing: theme.px(8)
@@ -18,7 +20,7 @@ Column {
         id: header
 
         width: parent.width
-        height: root.theme.px(30)
+        height: root.large ? root.theme.px(46) : root.theme.px(30)
         activeFocusOnTab: true
         Accessible.role: Accessible.Button
         Accessible.name: root.title
@@ -43,7 +45,7 @@ Column {
             anchors.verticalCenter: parent.verticalCenter
             name: "chevron-right"
             tone: "muted"
-            iconSize: 12
+            iconSize: root.large ? 14 : 12
             rotation: root.expanded ? 90 : 0
 
             Behavior on rotation { NumberAnimation { duration: root.theme.motionFast; easing.type: Easing.OutCubic } }
@@ -57,8 +59,8 @@ Column {
             text: root.title
             color: root.theme.appText
             font.family: root.theme.bodyFontFamily
-            font.pixelSize: root.theme.textCaptionSize
-            font.weight: root.theme.textWeightEmphasis
+            font.pixelSize: root.large ? root.theme.typeControl : root.theme.textCaptionSize
+            font.weight: root.large ? Font.Medium : root.theme.textWeightEmphasis
         }
         Text {
             anchors.left: titleText.right
@@ -72,7 +74,14 @@ Column {
             horizontalAlignment: Text.AlignRight
             color: root.theme.mutedText
             font.family: root.theme.bodyFontFamily
-            font.pixelSize: root.theme.typeMicro
+            font.pixelSize: root.large ? root.theme.typeLabel : root.theme.typeMicro
+        }
+        Rectangle {
+            visible: root.large
+            anchors.bottom: parent.bottom
+            width: parent.width
+            height: 1
+            color: root.theme.quietBorder
         }
         MouseArea {
             id: area
@@ -89,6 +98,8 @@ Column {
 
         width: parent.width
         leftPadding: root.theme.px(4)
+        topPadding: root.large ? root.theme.px(8) : 0
+        bottomPadding: root.large ? root.theme.px(16) : 0
         spacing: root.theme.px(10)
         visible: root.expanded
     }

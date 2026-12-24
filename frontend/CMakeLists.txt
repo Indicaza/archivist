@@ -695,6 +695,8 @@ qt_add_qml_module(archivist-qt
         qml/App/Agents/AgentMemorySection.qml
         qml/App/Agents/AgentAdvancedSection.qml
         qml/App/Agents/AgentTryPanel.qml
+        qml/App/Agents/AgentPortrait.qml
+        qml/App/Agents/AgentSectionHeading.qml
         qml/App/Workbench/Studio/StudioYamlView.qml
         qml/App/Workbench/Studio/StudioRunsView.qml
         qml/App/Workbench/Studio/StudioStart.qml
@@ -1052,6 +1054,18 @@ if(ARCHIVIST_BUILD_TESTS)
     set_target_properties(agent-draft-store-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME agent-draft-store-test COMMAND agent-draft-store-test)
     set_tests_properties(agent-draft-store-test PROPERTIES TIMEOUT 180)
+
+    # Agent profile images: stored in the profile, circular, never exported.
+    qt_add_executable(agent-avatar-test
+        tests/agent_avatar_test.cpp
+        src/App/Domains/Agent/agent_store.cpp
+        src/App/Domains/Agent/agent_store.h
+    )
+    target_include_directories(agent-avatar-test PRIVATE src)
+    target_link_libraries(agent-avatar-test PRIVATE archivist-core Qt6::Gui Qt6::Test)
+    set_target_properties(agent-avatar-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME agent-avatar-test COMMAND agent-avatar-test)
+    set_tests_properties(agent-avatar-test PROPERTIES TIMEOUT 120)
 
     # The Studio store over the real core and lab with a scripted model:
     # one draft for every surface, stale edits, privacy, spending, runs.

@@ -17,6 +17,12 @@ Column {
     property bool readOnly: false
     property int minLines: 3
     property int maxLines: 14
+    // Type for the text itself; the Agent editor's page uses larger type.
+    property int textSize: theme.textCaptionSize
+    property string textFamily: monospace ? theme.monospaceFontFamily : theme.bodyFontFamily
+    property int textWeight: Font.Normal
+    // No box until it is hovered or focused, for text that reads as a page.
+    property bool quiet: false
     // Marks the field as wrong (a short reason under it).
     property string problem: ""
     // Extra controls on the label's line (variants, for instance).
@@ -77,13 +83,19 @@ Column {
         width: parent.width
         height: root.multiline
             ? Math.max(root.minLines, Math.min(root.maxLines, input.lineCount)) * metrics.height + root.theme.px(14)
-            : root.theme.px(28)
+            : Math.max(root.theme.px(28), metrics.height + root.theme.px(12))
         radius: root.theme.radiusSmall
-        color: root.readOnly ? "transparent" : input.activeFocus ? root.theme.composerCardFocusBg : root.theme.controlSurfaceBg
+        color: root.readOnly ? "transparent"
+            : input.activeFocus ? root.theme.composerCardFocusBg
+            : root.quiet ? (hover.hovered ? Qt.rgba(root.theme.controlSurfaceBg.r, root.theme.controlSurfaceBg.g, root.theme.controlSurfaceBg.b, 0.6) : "transparent")
+            : root.theme.controlSurfaceBg
         border.width: 1
         border.color: root.problem.length > 0 ? root.theme.danger
             : input.activeFocus ? root.theme.accent
-            : hover.hovered && !root.readOnly ? root.theme.panelBorder : root.theme.quietBorder
+            : hover.hovered && !root.readOnly ? root.theme.panelBorder
+            : root.quiet ? "transparent" : root.theme.quietBorder
+
+        Behavior on color { ColorAnimation { duration: root.theme.motionFast } }
 
         Behavior on border.color { ColorAnimation { duration: root.theme.motionFast } }
 
@@ -128,8 +140,9 @@ Column {
                 color: root.readOnly ? root.theme.mutedText : root.theme.appText
                 selectionColor: root.theme.messageSelectionBg
                 selectedTextColor: root.theme.messageSelectionText
-                font.family: root.monospace ? root.theme.monospaceFontFamily : root.theme.bodyFontFamily
-                font.pixelSize: root.theme.textCaptionSize
+                font.family: root.textFamily
+                font.pixelSize: root.textSize
+                font.weight: root.textWeight
                 activeFocusOnTab: true
                 clip: !root.multiline
 

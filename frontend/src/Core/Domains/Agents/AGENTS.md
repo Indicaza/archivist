@@ -90,7 +90,11 @@ A command returns a new definition or a refusal (`INVALID_COMMAND`, `INVALID_VAL
 - save sends the `updatedAt` it started from. If someone saved since, the save is refused (`STALE_AGENT`) and the editor shows both: use the newer one, or save mine over it;
 - the last change and who made it ("from the conversation") are shown in the editor's header.
 
-The Workbench sheet (`qml/App/Agents/AgentEditorSheet.qml`) and the Studio inspector both render `AgentDefinitionEditor`. In the Studio, a member bound to a saved Agent is edited through `AgentDraftStore`; a member that exists only in the swarm is edited through the Studio's own commands (`StudioMemberModel`). Assignment settings ("In this swarm") stay separate from the definition.
+The Workbench editor (`qml/App/Agents/AgentEditorSheet.qml`, a centered modal laid out as a page: `AgentDefinitionEditor` with `document: true`) and the Studio inspector (the same editor as a compact form) both render `AgentDefinitionEditor`. In the Studio, a member bound to a saved Agent is edited through `AgentDraftStore`; a member that exists only in the swarm is edited through the Studio's own commands (`StudioMemberModel`). Assignment settings ("In this swarm") stay separate from the definition.
+
+### Profile images
+
+A portrait is the Agent's photo or, without one, its initial on its hue, always a circle (`qml/App/Agents/AgentPortrait.qml`, used by the editor, Studio cards, the inspector, Talk and the chat's agent picker). The photo belongs to this profile, not to the definition: `AgentStore.setAvatar` crops the chosen image to a 256 px circle (so every renderer shows it round) and keeps it as `<profile data>/agent-avatars/<agentId>.png`. It is not part of a version, an export, a duplicate or anything sent to a model, and deleting the Agent removes it. A new Agent's photo is a preview (`previewAvatar`) until it is created.
 
 ## How behaviour is compiled
 
@@ -159,4 +163,5 @@ The editor shows a consolidated Agent's original fields under Advanced so a pers
 | `agent_starters` | the starters |
 | `agent_draft_gateway` | the hop from the AI thread to the open draft |
 | `App/Domains/Agent/agent_draft_store` | the editor's draft, save, conflicts and trials |
+| `App/Domains/Agent/agent_store` | saved Agents for QML, export and import, profile images |
 | `qml/App/Agents/` | the editor shared by the Workbench sheet and the Studio inspector |

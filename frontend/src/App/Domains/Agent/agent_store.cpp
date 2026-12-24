@@ -6,12 +6,23 @@
 #include "Core/Domains/Agents/agent_versions.h"
 #include "Core/Domains/Orchestration/agent_tasks.h"
 #include "Core/Domains/Orchestration/task_lifecycle.h"
+#include "Core/Support/app_profile.h"
 #include "Core/core_runtime.h"
 
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QImage>
+#include <QImageReader>
+#include <QPainter>
+#include <QPainterPath>
+#include <QTemporaryDir>
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QUrl>
+
+#include <algorithm>
+#include <optional>
 
 namespace
 {
@@ -351,9 +362,114 @@ void AgentStore::deleteAgent(const QString &agentId)
         [this, agentId](const QVariant &value) {
             removeActiveAgent(agentId);
             removeArchivedAgent(agentId);
+            clearAvatar(agentId);
             emit agentDeleted(agentId, value.toInt());
         }
     );
+}
+
+namespace
+{
+constexpr int kAvatarPixels = 256;
+
+QString avatarFolder()
+{
+    return QDir(AppProfile::dataLocation()).filePath(QStringLiteral("agent-avatars"));
+}
+
+bool isAgentId(const QString &agentId)
+{
+    static const QRegularExpression uuid(QStringLiteral("^[0-9a-fA-F-]{36}$"));
+    return uuid.match(agentId).hasMatch();
+}
+
+// The chosen image as a circular portrait: centre-cropped to a square,
+// scaled, outside the circle transparent. nullopt with a reason.
+std::optional<QImage> circularPortrait(const QString &path, QString *reason)
+{
+    QImageReader reader(path);
+    reader.setAutoTransform(true);
+    const QSize size = reader.size();
+    if (size.isValid() && (size.width() > 12000 || size.height() > 12000)) {
+        *reason = QStringLiteral("That image is too large.");
+        return std::nullopt;
+    }
+    const QImage source = reader.read();
+    if (source.isNull()) {
+        *reason = QStringLiteral("That file isn't an image Archivist can read.");
+        return std::nullopt;
+    }
+    const int side = std::min(source.width(), source.height());
+    const QImage square = source.copy((source.width() - side) / 2, (source.height() - side) / 2, side, side)
+                              .scaled(kAvatarPixels, kAvatarPixels, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    QImage out(kAvatarPixels, kAvatarPixels, QImage::Format_ARGB32_Premultiplied);
+    out.fill(Qt::transparent);
+    QPainter painter(&out);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    QPainterPath circle;
+    circle.addEllipse(QRectF(0, 0, kAvatarPixels, kAvatarPixels));
+    painter.setClipPath(circle);
+    painter.drawImage(0, 0, square);
+    painter.end();
+    return out;
+}
+}
+
+QString AgentStore::avatarUrl(const QString &agentId) const
+{
+    if (!isAgentId(agentId)) {
+        return {};
+    }
+    const QString path = QDir(avatarFolder()).filePath(agentId + QStringLiteral(".png"));
+    if (!QFileInfo::exists(path)) {
+        return {};
+    }
+    // The revision makes a changed image reload instead of the cached one.
+    return QUrl::fromLocalFile(path).toString() + QStringLiteral("?v=%1").arg(m_avatarRevision);
+}
+
+QVariantMap AgentStore::setAvatar(const QString &agentId, const QString &fileUrl)
+{
+    if (!isAgentId(agentId)) {
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("message"), QStringLiteral("Save the Agent first.")}};
+    }
+    QString reason;
+    const auto portrait = circularPortrait(localPath(fileUrl), &reason);
+    if (!portrait) {
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("message"), reason}};
+    }
+    QDir().mkpath(avatarFolder());
+    const QString path = QDir(avatarFolder()).filePath(agentId + QStringLiteral(".png"));
+    if (!portrait->save(path, "PNG")) {
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("message"), QStringLiteral("The image couldn't be saved.")}};
+    }
+    m_avatarRevision += 1;
+    emit avatarsChanged();
+    return {{QStringLiteral("ok"), true}, {QStringLiteral("url"), avatarUrl(agentId)}};
+}
+
+void AgentStore::clearAvatar(const QString &agentId)
+{
+    if (isAgentId(agentId) && QFile::remove(QDir(avatarFolder()).filePath(agentId + QStringLiteral(".png")))) {
+        m_avatarRevision += 1;
+        emit avatarsChanged();
+    }
+}
+
+QVariantMap AgentStore::previewAvatar(const QString &fileUrl)
+{
+    QString reason;
+    const auto portrait = circularPortrait(localPath(fileUrl), &reason);
+    if (!portrait) {
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("message"), reason}};
+    }
+    static QTemporaryDir previews;
+    const QString path = previews.filePath(QStringLiteral("preview-%1.png").arg(++m_avatarRevision));
+    if (!previews.isValid() || !portrait->save(path, "PNG")) {
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("message"), QStringLiteral("The image couldn't be prepared.")}};
+    }
+    return {{QStringLiteral("ok"), true}, {QStringLiteral("url"), QUrl::fromLocalFile(path).toString()}, {QStringLiteral("source"), fileUrl}};
 }
 
 void AgentStore::clearError()
