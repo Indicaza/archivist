@@ -111,6 +111,15 @@ final ledger, including tool output, is stored with the context run.
 Run events, Observatory steps, streaming, cancellation, tool permissions and
 edit proposals are shared with the older path.
 
+## The person's preferences
+
+Before either compiler path runs, `ChatRunJob::prepare` calls
+`UserContext::prepare` for the conversation's Hat. Its authored text is
+appended to the instructions after the Agent's own; approved learned notes go
+in one quoted user-role message just before the current request. Both paths
+record the result under `userContext` in the manifest. See
+[Hats and user intelligence](../UserIntelligence/USER_INTELLIGENCE.md).
+
 ## Hybrid Library retrieval
 
 When the Chat's Library opted in to semantic indexing and the Agent's config

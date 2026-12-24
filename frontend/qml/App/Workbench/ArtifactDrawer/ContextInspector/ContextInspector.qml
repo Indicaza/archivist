@@ -444,6 +444,100 @@ Item {
                     }
                 }
 
+                // What the person's Hat, preferences and kept notes added
+                // (UserContext): included items, and how many were left out.
+                Column {
+                    id: userContextColumn
+
+                    readonly property var context: root.manifest.userContext || ({})
+                    readonly property var items: {
+                        var list = context.items || []
+                        var included = []
+                        for (var index = 0; index < list.length; index += 1) {
+                            if (String(list[index].status) === "included") included.push(list[index])
+                        }
+                        return included
+                    }
+                    readonly property int omitted: (context.items || []).length - items.length
+
+                    width: parent.width
+                    spacing: 6
+                    visible: items.length > 0 || String(context.hatName || "").length > 0
+
+                    Text {
+                        width: parent.width
+                        text: "ABOUT YOU  " + (String(userContextColumn.context.hatName || "").length > 0 ? String(userContextColumn.context.hatName).toUpperCase() : "")
+                        color: root.theme.mutedText
+                        font.pixelSize: root.theme.typeEyebrow
+                        font.weight: Font.Bold
+                        font.letterSpacing: 0.55
+                        elide: Text.ElideRight
+                    }
+
+                    Repeater {
+                        model: userContextColumn.items
+
+                        delegate: Rectangle {
+                            id: userItem
+
+                            required property var modelData
+                            readonly property string label: {
+                                var source = String(modelData.source)
+                                var section = String(modelData.section || "")
+                                var names = { about: "About me", workingStyle: "How I like to work", communication: "How I like AI to communicate" }
+                                if (source === "observation") {
+                                    return (String(modelData.origin) === "person" ? "Your note" : "Learned, kept by you") + " · " + String(modelData.category)
+                                }
+                                return (source === "hat" ? "This Hat" : "Every Hat") + " · " + (names[section] || section)
+                            }
+
+                            width: parent.width
+                            height: userItemColumn.implicitHeight + 14
+                            radius: 6
+                            color: root.theme.controlSurfaceBg
+                            border.width: 1
+                            border.color: root.theme.quietBorder
+
+                            Column {
+                                id: userItemColumn
+
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.margins: 7
+                                spacing: 3
+
+                                Text {
+                                    width: parent.width
+                                    text: userItem.label + " · " + String(userItem.modelData.tokens || 0) + " tokens"
+                                    color: root.theme.mutedText
+                                    font.pixelSize: root.theme.typeEyebrow
+                                    elide: Text.ElideRight
+                                }
+                                Text {
+                                    width: parent.width
+                                    text: String(userItem.modelData.excerpt || "")
+                                    color: root.theme.appText
+                                    font.pixelSize: root.theme.typeMicro
+                                    wrapMode: Text.Wrap
+                                    maximumLineCount: 3
+                                    elide: Text.ElideRight
+                                }
+                            }
+                        }
+                    }
+
+                    Text {
+                        width: parent.width
+                        visible: userContextColumn.omitted > 0
+                        text: userContextColumn.omitted + " more left out (not relevant, over budget, or not shared)."
+                        color: root.theme.mutedText
+                        font.pixelSize: root.theme.typeMicro
+                        wrapMode: Text.Wrap
+                        opacity: 0.72
+                    }
+                }
+
                 Text {
                     width: parent.width
                     text: "SOURCES  " + String(root.sources.length)

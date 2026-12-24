@@ -1,0 +1,136 @@
+# Hats and user intelligence
+
+Archivist should understand the person giving a task, not only the task.
+
+```text
+Agents     who the AI is              Core/Domains/Agents (AgentBehavior::compile)
+Hats       how the person works       user_hats.*        (this domain)
+Knowledge  what Archivist learned     user_observations.*, user_learning.*
+Context    what matters right now     user_context.*  →  AI runtime, task runner
+```
+
+## What is what
+
+| Thing | Owns | Where |
+| --- | --- | --- |
+| Account | an identity (sign-in) | Identity/account_identity |
+| Local profile | the data: database, settings, secrets | Identity/local_profiles |
+| Hat | one way the person works, inside a profile | `user_hats` |
+| Global preferences | what applies in every Hat | `user_profile` (one row) |
+| Learned observation | a claim about the person, with evidence | `user_observations` |
+| Agent | the AI's identity, role, personality | `agents` |
+| Conversation, run, task | one piece of work | `chats.hat_id`, `ai_runs.hat_id`, `agent_tasks.hat_id` |
+| Project / Library scope | which files the work may read | unchanged |
+
+A Hat is never an account, a profile or an Agent. It is a row in the profile's
+database with an immutable UUID: renaming it or rewriting its text keeps its
+conversations, runs, tasks and learned notes attached.
+
+## Schema (migration 34)
+
+- `user_hats`: name, icon (an AppIcon name, or "" for the initial), colour,
+  description, the three authored texts (`about`, `working_style`,
+  `communication`), `settings_json` (`learning`, `shareWithDelegates`),
+  `is_default` (exactly one), `archived_at`.
+- `user_profile` (id 1): the same three texts for every Hat,
+  `settings_json.learningEnabled` (opt-in, off) and `active_hat_id`.
+- `user_observations`: `hat_id` (NULL = every Hat), `category`, `content`,
+  `confidence`, `status` (`suggested` → `approved` | `rejected` | `archived`),
+  `origin` (`learned` | `person`), `evidence_json` (`[{chatId, messageId,
+  excerpt}]`), timestamps.
+- `chats.hat_id`, `ai_runs.hat_id`, `agent_tasks.hat_id`, `chats.learned_through`.
+
+The upgrade creates one default Hat ("Everyday", nothing written), makes it
+active and puts every existing conversation, run and task in it, so nothing
+changes for an existing profile until the person writes something.
+
+## Rules
+
+- **New conversations use the active Hat; existing ones keep theirs.** A chat
+  made by a surface that doesn't pick a Hat is bound to the active Hat on its
+  first reply, once (`bindChatToActiveHat`). A run records the chat's Hat when
+  it starts. A task records its parent's Hat, or its conversation's, at
+  creation. Switching Hats never touches any of them.
+- **Archiving** hides a Hat from the menu and moves the active Hat to the
+  default one; its conversations keep it. **Deleting** removes the Hat and what
+  was learned in it; its conversations stay with `hat_id = 'none'` and are
+  never moved into another Hat. The default Hat can be neither.
+- **Explicit beats inferred.** Authored text is the person's own words.
+  Learned notes are suggestions until approved; rewriting one makes it the
+  person's (`origin = person`). Suggested, rejected and archived notes never
+  reach a model.
+- **No silent widening.** The learner writes only to the Hat of the
+  conversation it read; only the person makes a note global.
+- **No sensitive traits.** The learner is told not to infer them, and
+  `UserObservations::touchesSensitiveTraits` drops them whatever comes back.
+- **No cross-Hat leakage.** Recall across chats (`searchChatMessages` with
+  `acrossAgentChats`) is limited to chats of the current chat's Hat.
+
+## Context contract (`UserContext::prepare`)
+
+One call for every surface that talks to a model on the person's behalf:
+
+| Layer | Sent as | Source |
+| --- | --- | --- |
+| Agent identity, role, personality | system instructions, first and whole | `AgentBehavior::compile` |
+| Global preferences, then the Hat's | system instructions, after the Agent, framed as style that never replaces the Agent's identity; the Hat wins where they differ | `user_profile`, `user_hats` |
+| Approved learned notes | one quoted user-role message before the current request, `<archivist-user-observations>`, labelled as notes rather than instructions | `user_observations` |
+| Task and evidence | unchanged | context compilers / assembly |
+
+Selection is bounded (`Budget`: 700 tokens authored, 350 learned, 8 notes).
+Authored sections share the allowance evenly and are cut at a boundary.
+Notes are ranked by category (style and feedback always apply; expertise and
+interests only when the request mentions them), term overlap with the request,
+confidence, and whether the person wrote them.
+
+`Purpose::Delegated` (task runner) sends nothing unless the Hat's
+`shareWithDelegates` is on, and then only how the person works and wants to
+be spoken to: never About me and never learned notes.
+
+Background work (librarians, embeddings, indexing, the Living Wiki) never
+calls `prepare`.
+
+Every item, included or not, is recorded in the run's context manifest under
+`userContext` (`hatId`, `purpose`, `budget`, `usedTokens`, `items[]` with
+source, scope, origin, confidence, tokens, status and reason). The Context
+Inspector shows the included ones under "About you"; the Observatory has an
+`ai.user-context` step with the token count, never content.
+
+## Learning
+
+Opt-in (`user_profile.settings.learningEnabled`, off) and per Hat
+(`user_hats.settings.learning`, on). After a reply settles, the AI worker asks
+`UserLearning` whether the conversation has enough unread messages from the
+person (6, or 2 when one states a lasting preference or corrects the reply).
+If so it sends **one** request through the conversation Agent's own provider
+and model, with the same paid-model permission rule as the reply: no tools, at
+most 600 output tokens, at most 12 messages / 6000 characters of the person's
+own text. The answer is parsed into at most 5 suggestions; each must cite the
+messages it rests on or it is dropped. The messages are then marked read
+(`chats.learned_through`). A failed request keeps nothing, leaves them unread,
+and backs off for ten minutes. "Learn now" in the Hat editor forces a pass on
+the Hat's conversation with the most unread messages.
+
+## Future memory
+
+Observations already carry what the general memory layer needs: scope,
+provenance (evidence), confidence, status and timestamps. The memory sprint
+can add kinds beside these without changing the context contract: another
+retriever feeds `UserContext` (or the assembly's reserved `memory` kind) and
+the manifest records it the same way.
+
+## UI
+
+- `qml/App/Topbar/Topbar.qml`: the portrait at the top right is the active
+  Hat; a dot marks suggestions to review.
+- `qml/App/Hats/HatMenu.qml`: the Hat being worn, the others, Edit, New, and
+  About me and what Archivist knows. Arrow keys and Return work.
+- `qml/App/Hats/HatEditor.qml`: one centered page for a Hat or for About me
+  (global), in the Agent editor's style: identity, About me, How I like to
+  work, How I like AI to communicate, What Archivist has learned, Memory and
+  access, and on About me the archived Hats.
+- `qml/App/Hats/HatKnowledge.qml`: notes by review state, with origin,
+  confidence, category, scope and evidence on each.
+- `App/Domains/Account/hat_store.*` (`Hats` in QML).
+
+Tests: `tests/core_user_intelligence_test.cpp`.
