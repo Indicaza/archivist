@@ -38,23 +38,30 @@ struct OpenAIConfig
     bool resendUnanswered = true;
 };
 
-// OPENAI_API_KEY / OPENAI_BASE_URL from the environment, then backend/.env
-// next to the database's data folder, then the key saved in the app
-// (SecretStore), then the legacy QSettings ai/openaiApiKey.
+// The key saved in Archivist's encrypted vault for the profile of
+// `databasePath` (SecretStore::readProviderKey). Only a disposable test
+// profile (ARCHIVIST_PROFILE_DIR) also takes OPENAI_API_KEY from the
+// environment, ahead of the vault; a real profile never reads a key from
+// the environment or a .env file. The base URL is openAIBaseUrl().
 [[nodiscard]] OpenAIConfig openAIConfig(const QString &databasePath);
-// Where the OpenAI key comes from: "environment", "env-file", "app" or "".
+// OPENAI_BASE_URL from the environment, then from backend/.env next to the
+// database's data folder, then the official API. Reads no key.
+[[nodiscard]] QUrl openAIBaseUrl(const QString &databasePath);
+// Where the OpenAI key comes from: "environment" (test profiles only),
+// "app" or "".
 [[nodiscard]] QString openAIKeySource(const QString &databasePath);
 
 // One place an OpenAI key can come from. Never carries the key itself.
 struct KeySource
 {
-    QString id;       // "environment", "env-file" or "app"
+    QString id;       // "environment" (test profiles only) or "app"
     bool present = false;
-    QString location; // the .env path, or SecretStore::locationName()
+    QString location; // OPENAI_API_KEY, or SecretStore::providerKeyLocationName()
 };
 // Every source in precedence order; the first present one is used.
 [[nodiscard]] QList<KeySource> openAIKeySources(const QString &databasePath);
-// The .env file read beside this database, whether or not it exists.
+// The .env file read beside this database for OPENAI_BASE_URL, whether or
+// not it exists. It never supplies a key.
 [[nodiscard]] QString envFilePath(const QString &databasePath);
 
 // ARCHIVIST_LOCAL_AI_URL, then QSettings ai/localBaseUrl, then Ollama's

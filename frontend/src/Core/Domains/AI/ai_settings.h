@@ -29,16 +29,17 @@ class AISettings final : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(bool openAIKeyConfigured READ openAIKeyConfigured NOTIFY changed)
-    // "environment", "env-file", "app" or "" (no key).
+    // "app" (the encrypted vault) or "" (no key). A disposable test profile
+    // may also say "environment" (OPENAI_API_KEY).
     Q_PROPERTY(QString openAIKeySource READ openAIKeySource NOTIFY changed)
     // [{id, label, present, active, location}] in precedence order: the
-    // environment, the .env file beside the database, then app storage.
-    // Never includes a key.
+    // environment (test profiles only), then the encrypted vault. Never
+    // includes a key.
     Q_PROPERTY(QVariantList openAIKeySources READ openAIKeySources NOTIFY changed)
     Q_PROPERTY(QString envFilePath READ envFilePath NOTIFY changed)
     Q_PROPERTY(QString keyLocation READ keyLocation CONSTANT)
-    // False when no protected store can keep a key (Linux without a
-    // keyring): keys can then be used for this session only.
+    // Always true now that keys go to the encrypted vault, which needs no
+    // keyring; kept for the Settings panel.
     Q_PROPERTY(bool persistentStorageAvailable READ persistentStorageAvailable NOTIFY changed)
     // True when the key in use was given for this session only.
     Q_PROPERTY(bool sessionOnlyKey READ sessionOnlyKey NOTIFY changed)
@@ -64,8 +65,7 @@ class AISettings final : public QObject
     Q_PROPERTY(QString connectionMessage READ connectionMessage NOTIFY connectionChanged)
     // When the key in use last passed a check (ISO 8601, UTC), or "".
     Q_PROPERTY(QString lastCheckedAt READ lastCheckedAt NOTIFY connectionChanged)
-    // A key is saved in Archivist's own storage, in use or not. It can be
-    // removed even while the environment or a .env file overrides it.
+    // A key is saved in Archivist's encrypted vault, in use or not.
     Q_PROPERTY(bool savedKeyPresent READ savedKeyPresent NOTIFY changed)
 
 public:
@@ -131,9 +131,9 @@ public:
     // Stores a key without checking it. Settings uses check-then-save; this
     // remains for scripted setups and tests.
     bool saveOpenAIKey(const QString &key);
-    // Removes the key saved in Archivist (not the environment's or the
-    // .env's), checks it is gone, and says which source, if any, remains in
-    // use. Returns false when the saved key could not be removed.
+    // Removes the key saved in Archivist's vault, checks it is gone, and
+    // says which source, if any, remains in use. Returns false when the
+    // saved key could not be removed.
     Q_INVOKABLE bool removeOpenAIKey();
     Q_INVOKABLE void setLocalBaseUrl(const QString &url);
     // Re-reads the key source and asks the provider for its models.

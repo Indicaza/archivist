@@ -1,6 +1,7 @@
 #include "secret_store.h"
 
 #include "Core/Support/app_profile.h"
+#include "Core/Support/credential_vault.h"
 
 #include <QFile>
 #include <QFileInfo>
@@ -599,6 +600,65 @@ bool persistentAvailable()
     const QMutexLocker locker(&storeMutex());
     Backend *store = protectedStore();
     return !store || store->available();
+}
+
+QString readProviderKey(const QString &databasePath, const QString &name, QString *problem)
+{
+    const QString account = AppProfile::secretAccount(name);
+    {
+        const QMutexLocker locker(&storeMutex());
+        if (sessionSecrets().contains(account)) {
+            return sessionSecrets().value(account);
+        }
+    }
+    // The vault is keyed by the profile's own database, so it files keys
+    // under their plain name.
+    const CredentialVault::ReadResult stored = CredentialVault::read(databasePath, name);
+    // A vault that doesn't exist yet holds nothing; that is no problem.
+    if (problem) {
+        *problem = stored.status == CredentialVault::Status::Unavailable ? QString() : stored.error;
+    }
+    return stored.ok() ? stored.secret : QString();
+}
+
+bool writeProviderKey(const QString &databasePath, const QString &name, const QString &secret, QString *error)
+{
+    const QMutexLocker locker(&storeMutex());
+    if (readOnly()) {
+        if (error) {
+            *error = QStringLiteral("This process may only read saved keys.");
+        }
+        return false;
+    }
+    if (!CredentialVault::write(databasePath, name, secret, error)) {
+        return false;
+    }
+    const QString account = AppProfile::secretAccount(name);
+    sessionSecrets().remove(account);
+    // Only now that the vault holds the key: a plain copy an older build
+    // (or an older test profile) left in the settings file is obsolete.
+    settingsRemove(account);
+    return true;
+}
+
+bool removeProviderKey(const QString &databasePath, const QString &name, QString *error)
+{
+    const QMutexLocker locker(&storeMutex());
+    if (readOnly()) {
+        if (error) {
+            *error = QStringLiteral("This process may only read saved keys.");
+        }
+        return false;
+    }
+    const QString account = AppProfile::secretAccount(name);
+    sessionSecrets().remove(account);
+    settingsRemove(account);
+    return CredentialVault::remove(databasePath, name, error);
+}
+
+QString providerKeyLocationName()
+{
+    return CredentialVault::locationName();
 }
 
 void setSessionSecret(const QString &name, const QString &secret)

@@ -1241,7 +1241,7 @@ void ChatRunJob::prepare()
 
     if (m_config.apiKey.isEmpty() && !m_config.chatCompletions) {
         throw CoreError(QStringLiteral(
-            "The OpenAI API key is not configured. Set OPENAI_API_KEY in the environment or in backend/.env."
+            "The OpenAI API key is not configured. Add it in Settings > AI Providers."
         ));
     }
 

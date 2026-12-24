@@ -20,7 +20,7 @@ CI builds, tests and smoke-tests the app on all three systems, but it can't use 
 | Check | Where | Why CI can't |
 | --- | --- | --- |
 | Type in the editor, open a file, open and switch chats, stream a reply | each system | the smoke stops at a ready window, the IDE bundle and a terminal command |
-| AI chat with a real key; save, replace and remove the key in Settings | each system's keyring (Keychain, Secret Service, Credential Manager) | CI has no provider key and uses a fake key store |
+| AI chat with a real key; save, replace and remove the key in Settings, then restart and rebuild without a prompt | the encrypted credential vault on each system | CI has no provider key; the vault itself is covered by `core-credential-vault-test` |
 | Drag tabs and anchors, minimize to a Gravity Well, float a window | macOS and Windows desktops | needs real input and a compositor |
 | `npm run observatory:ui`, then cancel the job from the dashboard | Windows desktop | the new Windows cancel path (PR 201) is covered by tests on the runner only |
 | `npm run dev` on a physical Ubuntu desktop | Ubuntu 24.04 | only Xvfb and containers have run it |

@@ -1376,9 +1376,9 @@ private slots:
 
         if (started.ok) {
             QTRY_VERIFY_WITH_TIMEOUT(!failure.isEmpty(), 10000);
-            QVERIFY(JsonValues_contains(failure, QStringLiteral("OPENAI_API_KEY")));
+            QVERIFY(JsonValues_contains(failure, QStringLiteral("Add it in Settings")));
         } else {
-            QVERIFY2(started.errorMessage.contains(QStringLiteral("OPENAI_API_KEY")), qPrintable(started.errorMessage));
+            QVERIFY2(started.errorMessage.contains(QStringLiteral("Add it in Settings")), qPrintable(started.errorMessage));
         }
     }
 

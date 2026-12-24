@@ -325,6 +325,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Support/secret_redaction.h
     src/Core/Support/secret_store.cpp
     src/Core/Support/secret_store.h
+    src/Core/Support/credential_vault.cpp
+    src/Core/Support/credential_vault.h
     src/Core/Support/login_environment.cpp
     src/Core/Support/login_environment.h
     src/Core/Support/app_assets.cpp
@@ -373,11 +375,25 @@ cmake_path(GET CMAKE_CURRENT_SOURCE_DIR PARENT_PATH ARCHIVIST_REPOSITORY_ROOT)
 
 target_include_directories(archivist-core PUBLIC src)
 
-# Protected storage for API keys (see src/Core/Support/secret_store.h).
+# Provider API keys go to the encrypted credential vault
+# (src/Core/Support/CREDENTIAL_VAULT.md): XChaCha20-Poly1305 from the
+# vendored Monocypher, built as its own C library so the core's C++
+# precompiled header never applies to it.
+enable_language(C)
+add_library(archivist-monocypher STATIC
+    third_party/monocypher/monocypher.c
+    third_party/monocypher/monocypher.h
+)
+target_include_directories(archivist-monocypher PUBLIC third_party/monocypher)
+set_target_properties(archivist-monocypher PROPERTIES C_STANDARD 99 POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(archivist-core PRIVATE archivist-monocypher)
+
+# Protected storage for the account sign-in (see
+# src/Core/Support/secret_store.h); provider keys never use it.
 # macOS uses the Keychain (Security framework, linked below), Windows uses
 # Credential Manager (Advapi32). Linux uses the Secret Service through
 # libsecret when it is installed (Ubuntu: libsecret-1-dev); without it the
-# app still builds, and keys can be used for a session but not saved.
+# app still builds, and the sign-in lasts for a session but isn't saved.
 if(WIN32)
     target_link_libraries(archivist-core PRIVATE Advapi32)
 elseif(UNIX AND NOT APPLE)
@@ -388,9 +404,9 @@ elseif(UNIX AND NOT APPLE)
     if(LIBSECRET_FOUND)
         target_link_libraries(archivist-core PRIVATE PkgConfig::LIBSECRET)
         target_compile_definitions(archivist-core PRIVATE ARCHIVIST_HAVE_LIBSECRET)
-        message(STATUS "Archivist: saving API keys in the Secret Service (libsecret ${LIBSECRET_VERSION})")
+        message(STATUS "Archivist: saving the account sign-in in the Secret Service (libsecret ${LIBSECRET_VERSION})")
     else()
-        message(WARNING "Archivist: libsecret-1 not found, so API keys can't be saved on this build (session-only). Install libsecret-1-dev and reconfigure.")
+        message(WARNING "Archivist: libsecret-1 not found, so the account sign-in can't be saved on this build (session-only). API keys are unaffected. Install libsecret-1-dev and reconfigure.")
     endif()
 endif()
 # Dev builds fall back to the repository's backend/data/archivist.db, its
@@ -474,7 +490,7 @@ if(WIN32)
     target_link_libraries(archivist-core PUBLIC psapi)
 endif()
 
-# SecretStore keeps the API key in the macOS Keychain.
+# SecretStore keeps the account sign-in in the macOS Keychain.
 if(APPLE)
     target_link_libraries(archivist-core PUBLIC "-framework Security" "-framework CoreFoundation")
 endif()
@@ -915,6 +931,11 @@ if(ARCHIVIST_BUILD_TESTS)
     target_link_libraries(core-ai-credential-check-test PRIVATE archivist-core Qt6::Test)
     set_target_properties(core-ai-credential-check-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-ai-credential-check-test COMMAND core-ai-credential-check-test)
+
+    qt_add_executable(core-credential-vault-test tests/core_credential_vault_test.cpp)
+    target_link_libraries(core-credential-vault-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-credential-vault-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-credential-vault-test COMMAND core-credential-vault-test)
 
     qt_add_executable(core-secret-store-test tests/core_secret_store_test.cpp)
     target_link_libraries(core-secret-store-test PRIVATE archivist-core Qt6::Test)

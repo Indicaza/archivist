@@ -1,8 +1,10 @@
+#include "Core/Database/core_database.h"
 #include "Core/Domains/AI/ai_provider.h"
 #include "Core/Domains/Models/model_prices.h"
 #include "Core/Domains/Orchestration/harness_connections.h"
 #include "Core/Domains/Orchestration/task_pricing.h"
 #include "Core/Support/app_profile.h"
+#include "Core/Support/credential_vault.h"
 #include "Core/Support/secret_store.h"
 
 #include <QDirIterator>
@@ -95,6 +97,10 @@ private slots:
         QVERIFY(AppProfile::isolateSettings());
         QVERIFY(QDir(m_profile->path()).mkpath(QStringLiteral("data")));
         m_databasePath = m_profile->filePath(QStringLiteral("data/archivist.db"));
+        // Saved provider keys live in the encrypted vault in this database.
+        CoreDatabase database;
+        database.open(m_databasePath);
+        database.runMigrations();
         m_store = std::make_shared<StoreState>();
         SecretStore::setBackendForTesting(std::make_unique<FakeStore>(m_store));
     }
@@ -102,7 +108,7 @@ private slots:
     void cleanup()
     {
         SecretStore::clearReadOnlyForTesting();
-        SecretStore::remove(AIProvider::openAIKeyAccount);
+        SecretStore::removeProviderKey(m_databasePath, AIProvider::openAIKeyAccount);
         SecretStore::setBackendForTesting(nullptr);
     }
 
@@ -166,7 +172,7 @@ private slots:
 
     void theSavedKeyIsUsedWithoutBeingCopiedOrShown()
     {
-        QVERIFY(SecretStore::write(AIProvider::openAIKeyAccount, QLatin1String(savedKey)));
+        QVERIFY(SecretStore::writeProviderKey(m_databasePath, AIProvider::openAIKeyAccount, QLatin1String(savedKey)));
         const auto items = m_store->items;
         const int changes = m_store->changes;
 
@@ -177,14 +183,17 @@ private slots:
         QVERIFY(connections->configFor(QStringLiteral("local")).chatCompletions);
 
         const QString described = connections->describe().join(QLatin1Char('\n'));
-        QVERIFY(described.contains(QStringLiteral("openai: api.openai.com, key from fake keyring")));
+        QVERIFY2(described.contains(QStringLiteral("openai: api.openai.com, key from encrypted key vault")), qPrintable(described));
         QVERIFY(!described.contains(QLatin1String(savedKey)));
 
         // From here this process can't change what is saved.
-        QVERIFY(!SecretStore::write(AIProvider::openAIKeyAccount, QStringLiteral("other")));
-        SecretStore::remove(AIProvider::openAIKeyAccount);
+        QVERIFY(!SecretStore::writeProviderKey(m_databasePath, AIProvider::openAIKeyAccount, QStringLiteral("other")));
+        QVERIFY(!SecretStore::removeProviderKey(m_databasePath, AIProvider::openAIKeyAccount));
+        QCOMPARE(CredentialVault::read(m_databasePath, AIProvider::openAIKeyAccount).secret, QLatin1String(savedKey));
+        // The OS credential store was never involved.
         QCOMPARE(m_store->items, items);
         QCOMPARE(m_store->changes, changes);
+        QVERIFY(m_store->items.isEmpty());
 
         // And no file in the profile holds it.
         QSettings().sync();
@@ -196,17 +205,17 @@ private slots:
         }
     }
 
-    // An older build left the key in plain settings. The app moves it to the
-    // protected store; a borrower uses it where it is.
-    void anOlderPlainCopyIsUsedButNotMoved()
+    // An older build left the key in plain settings. Provider keys come only
+    // from the vault now, so a borrower neither uses nor moves it.
+    void anOlderPlainCopyIsNotUsed()
     {
         const QString entry = QStringLiteral("secrets/") + AppProfile::secretAccount(AIProvider::openAIKeyAccount);
         QSettings().setValue(entry, QLatin1String(savedKey));
         QSettings().sync();
 
-        const auto connections = Connections::borrow({QStringLiteral("openai")}, m_databasePath);
-        QVERIFY(connections);
-        QCOMPARE(connections->configFor(QStringLiteral("openai")).apiKey, QLatin1String(savedKey));
+        QString error;
+        QVERIFY(!Connections::borrow({QStringLiteral("openai")}, m_databasePath, &error));
+        QVERIFY2(error.contains(QStringLiteral("isn't connected")), qPrintable(error));
         QVERIFY(m_store->items.isEmpty());
         QCOMPARE(QSettings().value(entry).toString(), QLatin1String(savedKey));
         QSettings().remove(entry);
@@ -214,7 +223,7 @@ private slots:
 
     void onlyTheNamedProvidersAreBorrowed()
     {
-        QVERIFY(SecretStore::write(AIProvider::openAIKeyAccount, QLatin1String(savedKey)));
+        QVERIFY(SecretStore::writeProviderKey(m_databasePath, AIProvider::openAIKeyAccount, QLatin1String(savedKey)));
         const auto connections = Connections::borrow({QStringLiteral("local")}, m_databasePath);
         QVERIFY(connections);
         QVERIFY(connections->configFor(QStringLiteral("openai")).apiKey.isEmpty());

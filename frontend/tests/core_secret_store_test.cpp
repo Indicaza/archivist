@@ -237,8 +237,9 @@ private slots:
         QCOMPARE(SecretStore::read(QStringLiteral("a")), QLatin1String(fakeKey));
     }
 
-    // Settings on a Linux desktop without a keyring: the checked key can be
-    // used for the session, never saved in plain text.
+    // When the key vault can't be written (here: no database yet), the
+    // checked key can be used for the session, never saved in plain text.
+    // Whether an OS keyring runs doesn't matter to API keys.
     void settingsOfferSessionOnlyUse()
     {
         useFreshProfile();
@@ -247,7 +248,7 @@ private slots:
         qputenv("OPENAI_BASE_URL", server.baseUrl().toUtf8());
         AISettings settings;
         settings.setDatabasePath(m_databasePath);
-        QVERIFY(!settings.persistentStorageAvailable());
+        QVERIFY(settings.persistentStorageAvailable());
 
         AIKeyCheck keys(&settings);
         keys.testCandidateKey(QLatin1String(fakeKey), QUrl(server.baseUrl()).toString());

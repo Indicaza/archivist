@@ -85,18 +85,13 @@ std::optional<Connections> Connections::borrow(const QStringList &providers, con
         if (AIProvider::isPaid(provider)) {
             if (entry.config.apiKey.isEmpty()) {
                 if (error) {
-                    *error = QStringLiteral("%1 isn't connected: no API key was found. Add it in Archivist's Settings (AI connection), "
-                                            "or allow this tool to read it if your system asked and it was declined.")
+                    *error = QStringLiteral("%1 isn't connected: no API key was found. Add it in Archivist's Settings (AI connection).")
                                  .arg(AIProvider::displayName(provider));
                 }
                 return std::nullopt;
             }
-            // Only the source in use: listing them all would open the
-            // system's key store even when the key came from elsewhere.
             const QString source = AIProvider::openAIKeySource(databasePath);
-            entry.keyFrom = source == QStringLiteral("environment") ? QStringLiteral("OPENAI_API_KEY")
-                : source == QStringLiteral("env-file")              ? AIProvider::envFilePath(databasePath)
-                                                                    : SecretStore::locationName();
+            entry.keyFrom = source == QStringLiteral("environment") ? QStringLiteral("OPENAI_API_KEY") : SecretStore::providerKeyLocationName();
         }
         connections.m_entries.insert(provider, entry);
     }

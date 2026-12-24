@@ -25,6 +25,6 @@ Before removal, in a disposable clone at `a06ac6c`, `(cd backend && npm install 
 
 ## What stays in `backend/`
 
-- `backend/.env.example`. In a development build that uses `backend/data/archivist.db`, the app still reads the OpenAI key and base URL from `backend/.env` (see "Which database the app opens" in [development.md](development.md)).
+- `backend/.env.example`. In a development build that uses `backend/data/archivist.db`, the app still reads the OpenAI base URL (not the key) from `backend/.env` (see "Which database the app opens" in [development.md](development.md)).
 - Your ignored files: `backend/data/` (an older setup's database, terminals and runtime files) and `backend/.env`. Nothing removes them. Don't remove the `backend/` folder itself.
 - Ignored build output from the old server, `backend/node_modules/` and `backend/dist/`, if you built it before. Nothing uses them now; you can delete those two folders.

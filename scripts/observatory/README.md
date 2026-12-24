@@ -247,8 +247,7 @@ layouts, settings and open documents are never touched. Inherited
 `ARCHIVIST_*` variables are dropped. The profile is deleted afterwards
 (`--keep-profile` keeps it). No network or AI service is used.
 
-Not isolated: macOS Keychain reads (an API key, only if something asks),
-and LibreOffice preview caches in the user cache directory (not used by
+Not isolated: LibreOffice preview caches in the user cache directory (not used by
 these scenarios). A dev instance you already have open keeps running; the
 lab instance takes another IDE port if 3334 is busy.
 
@@ -1055,8 +1054,9 @@ the same request.
   placeholder key, so a mocked audit can't use yours.
 - `real`: refused unless the run says `--allow-provider-calls` (the
   `audit.run` input `allowProviderCalls: true`, which is only accepted for
-  the `provider` preset). The app keeps its own key (environment,
-  `backend/.env` or Keychain); only its base URL is pointed at a local proxy
+  the `provider` preset). The app keeps the key it is given
+  (`OPENAI_API_KEY` from your shell: the lab's disposable profile has no
+  saved key); only its base URL is pointed at a local proxy
   (`startProviderProxy`). The proxy forwards only `authorization`,
   `content-type`, `accept` and the OpenAI organization and project headers.
   It refuses past `maxRequests` (6) with a 429 the app won't retry, and caps

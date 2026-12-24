@@ -246,8 +246,9 @@ export async function providerFor(scenario, { allowProviderCalls = false, upstre
     }
     const limits = { maxRequests: Math.min(PROVIDER_LIMITS.maxRequests, ai.maxRequests ?? PROVIDER_LIMITS.maxRequests), maxOutputTokens: Math.min(PROVIDER_LIMITS.maxOutputTokens, ai.maxOutputTokens ?? PROVIDER_LIMITS.maxOutputTokens) };
     const proxy = await startProviderProxy({ upstream, ...limits });
-    // The app keeps its own key (environment, backend/.env or Keychain): the
-    // key variable is left alone, only the address goes through the proxy.
+    // The app keeps the key it is given (OPENAI_API_KEY: a disposable
+    // profile reads it, and has no saved key of its own): the key variable
+    // is left alone, only the address goes through the proxy.
     return {
       env: { OPENAI_BASE_URL: proxy.baseUrl, ARCHIVIST_LOCAL_AI_URL: OFFLINE_BASE_URL },
       keepKey: true,
