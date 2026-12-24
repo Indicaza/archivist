@@ -72,6 +72,19 @@ bool writeResults(const QString &labRoot, const QString &runId, QString *error =
 // where the evidence was thin. {definition, rationale[]}.
 [[nodiscard]] QVariantMap proposeFollowUp(const QString &labRoot, const QString &runId, QString *error = nullptr);
 
+// A small, valid definition to start from (the CLI's `template`, the app's "New").
+[[nodiscard]] QVariantMap templateDefinition(const QString &id);
+
+// Everything a person or an AI needs to design an experiment: schema, what
+// can vary, scripted models, evaluators, metrics, gates and maxima. The CLI's
+// `capabilities` and the app's designer read this one map.
+[[nodiscard]] QVariantMap capabilities(const QString &labRoot);
+
+// A run as one exportable text: "md" (report.md), "csv" (one row per trial,
+// every metric) or "json" (run, plan, results, trials and human ratings).
+// Empty with `error` for an unknown format.
+[[nodiscard]] QString exportRun(const QString &labRoot, const QString &runId, const QString &format, QString *error = nullptr);
+
 // The report for people and AIs (Markdown).
 [[nodiscard]] QString renderReport(const QVariantMap &run, const QVariantMap &plan, const QVariantMap &results);
 

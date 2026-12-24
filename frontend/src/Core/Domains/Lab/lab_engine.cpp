@@ -17,6 +17,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QProcess>
 #include <QSysInfo>
 #include <QtMath>
@@ -1282,5 +1283,100 @@ void Engine::complete()
     QString error;
     writeResults(m_root, m_runId, &error);
     emit finished(final);
+}
+QVariantMap templateDefinition(const QString &id)
+{
+    return {
+        {QStringLiteral("schema"), experimentSchema},
+        {QStringLiteral("schemaVersion"), experimentSchemaVersion},
+        {QStringLiteral("id"), id},
+        {QStringLiteral("title"), QStringLiteral("More library evidence")},
+        {QStringLiteral("hypothesis"), QStringLiteral("Doubling the library evidence budget raises correctness without breaking the token budget.")},
+        {QStringLiteral("dataset"), QVariantMap{{QStringLiteral("id"), QStringLiteral("archivist-bench")}, {QStringLiteral("version"), 1}, {QStringLiteral("split"), QStringLiteral("dev")}}},
+        {QStringLiteral("repetitions"), 2},
+        {QStringLiteral("seed"), 7},
+        {QStringLiteral("baseline"), QVariantMap{{QStringLiteral("label"), QStringLiteral("Context Assembly v3 defaults")}}},
+        {QStringLiteral("candidates"), QVariantList{QVariantMap{
+                                           {QStringLiteral("id"), QStringLiteral("more-evidence")},
+                                           {QStringLiteral("label"), QStringLiteral("2x library evidence")},
+                                           {QStringLiteral("changes"), QVariantMap{{QStringLiteral("context.config.libraryEvidenceTokens"), 12000}}},
+                                       }}},
+        {QStringLiteral("limits"), QVariantMap{{QStringLiteral("maxRequests"), 500}, {QStringLiteral("maxConcurrent"), 2}, {QStringLiteral("maxSpendUsd"), 0}}},
+    };
+}
+
+QVariantMap capabilities(const QString &labRoot)
+{
+    return {
+        {QStringLiteral("experimentSchema"), QVariantMap{{QStringLiteral("schema"), experimentSchema}, {QStringLiteral("schemaVersion"), experimentSchemaVersion}}},
+        {QStringLiteral("engineVersion"), engineVersion},
+        {QStringLiteral("labRoot"), labRoot},
+        {QStringLiteral("dimensionGroups"), dimensionGroups()},
+        {QStringLiteral("dimensions"), dimensions()},
+        {QStringLiteral("mockModels"), mockModels()},
+        {QStringLiteral("evaluators"), evaluatorCatalog()},
+        {QStringLiteral("judgeDimensions"), judgeDimensions()},
+        {QStringLiteral("humanDimensions"), humanDimensions()},
+        {QStringLiteral("metrics"), metricCatalogVariant()},
+        {QStringLiteral("defaultGates"), defaultGates()},
+        {QStringLiteral("defaultConfiguration"), defaultConfiguration()},
+        {QStringLiteral("maxima"), QVariantMap{{QStringLiteral("variants"), maximumVariants}, {QStringLiteral("repetitions"), maximumRepetitions},
+                                               {QStringLiteral("trials"), maximumTrials}, {QStringLiteral("concurrency"), maximumConcurrency}}},
+        {QStringLiteral("paidRequests"), QStringLiteral("Only with limits.maxSpendUsd > 0 in the definition and --allow-paid --max-spend when starting the run.")},
+    };
+}
+static QString runCsv(const QString &root, const QString &runId)
+{
+    QStringList metricIds;
+    for (const MetricInfo &info : metricCatalog()) {
+        metricIds.append(info.id);
+    }
+    QStringList lines{QStringLiteral("trialId,variantId,caseId,split,domain,repetition,status,") + metricIds.join(QLatin1Char(','))};
+    const auto escape = [](QString value) {
+        value.replace(QLatin1Char('"'), QStringLiteral("\"\""));
+        return value.contains(QLatin1Char(',')) || value.contains(QLatin1Char('"')) || value.contains(QLatin1Char('\n')) ? QStringLiteral("\"%1\"").arg(value) : value;
+    };
+    for (const QVariant &item : Records::trialSummaries(root, runId)) {
+        const QVariantMap trial = item.toMap();
+        QStringList cells{trial.value(QStringLiteral("trialId")).toString(), trial.value(QStringLiteral("variantId")).toString(), trial.value(QStringLiteral("caseId")).toString(),
+                          trial.value(QStringLiteral("split")).toString(), trial.value(QStringLiteral("domain")).toString(), trial.value(QStringLiteral("repetition")).toString(),
+                          trial.value(QStringLiteral("status")).toString()};
+        const QVariantMap metrics = trial.value(QStringLiteral("metrics")).toMap();
+        for (const QString &id : std::as_const(metricIds)) {
+            cells.append(metrics.contains(id) ? QString::number(metrics.value(id).toDouble(), 'g', 8) : QString());
+        }
+        for (QString &cell : cells) {
+            cell = escape(cell);
+        }
+        lines.append(cells.join(QLatin1Char(',')));
+    }
+    return lines.join(QLatin1Char('\n')) + QLatin1Char('\n');
+}
+
+QString exportRun(const QString &labRoot, const QString &runId, const QString &format, QString *error)
+{
+    const QString directory = Records::runDirectory(labRoot, runId);
+    if (format == QStringLiteral("md")) {
+        return Records::readText(QDir(directory).filePath(QStringLiteral("report.md")));
+    }
+    if (format == QStringLiteral("csv")) {
+        return runCsv(labRoot, runId);
+    }
+    if (format == QStringLiteral("json")) {
+        const QJsonObject bundle{
+            {QStringLiteral("schema"), QStringLiteral("archivist.lab-export")},
+            {QStringLiteral("schemaVersion"), 1},
+            {QStringLiteral("run"), QJsonObject::fromVariantMap(Records::readRun(labRoot, runId).value_or(QVariantMap{}))},
+            {QStringLiteral("plan"), QJsonObject::fromVariantMap(Records::readJson(QDir(directory).filePath(QStringLiteral("plan.json"))).value_or(QVariantMap{}))},
+            {QStringLiteral("results"), QJsonObject::fromVariantMap(Records::results(labRoot, runId).value_or(QVariantMap{}))},
+            {QStringLiteral("trials"), QJsonArray::fromVariantList(Records::trialSummaries(labRoot, runId))},
+            {QStringLiteral("humanRatings"), QJsonArray::fromVariantList(Records::humanRatings(labRoot, runId))},
+        };
+        return QString::fromUtf8(QJsonDocument(bundle).toJson(QJsonDocument::Indented));
+    }
+    if (error) {
+        *error = QStringLiteral("The export format is json, md or csv.");
+    }
+    return {};
 }
 }

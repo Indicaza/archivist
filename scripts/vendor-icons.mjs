@@ -63,6 +63,8 @@ const handDrawnUiIcons = new Set([
   // The graph workspace's tools (Agent and Swarm Studio).
   "cursor", "connect", "trash", "origin", "magnet", "undo", "redo", "graph",
   "recenter", "code", "variants", "immersive", "workbench",
+  // The Intelligence Lab.
+  "flask",
 ]);
 // Also hand-drawn only: the "ink" tone (dark, for light controls) of send
 // and stop-square.

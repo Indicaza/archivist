@@ -1,0 +1,515 @@
+// The Intelligence Lab (frontend/src/Core/Domains/Lab, LAB.md): definition
+// validation, reproducible plans and provenance, isolated fixtures, limits
+// enforced by the gateway, cancellation and resume, evaluators, scope
+// isolation, verdicts, human ratings and parity between the app's
+// in-process path and the archivist-lab CLI.
+
+#include "Core/Domains/Lab/lab_dataset.h"
+#include "Core/Domains/Lab/lab_engine.h"
+#include "Core/Domains/Lab/lab_evaluators.h"
+#include "Core/Domains/Lab/lab_gateway.h"
+#include "Core/Domains/Lab/lab_metrics.h"
+#include "Core/Domains/Lab/lab_records.h"
+#include "Core/Domains/Lab/lab_schema.h"
+
+#include <QDir>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QProcess>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QtTest>
+
+using namespace Lab;
+
+namespace
+{
+QString definition(const QString &extra = {}, const QString &cases = QStringLiteral("[sw-error-code, sw-billing-phone, wb-capital]"), int repetitions = 1)
+{
+    return QStringLiteral(R"(schema: archivist.experiment
+schemaVersion: 1
+id: lab-test
+title: Lab test
+hypothesis: Without an evidence budget the agent can't answer library questions.
+dataset:
+  id: archivist-bench
+  version: 1
+  split: all
+  cases: %1
+repetitions: %2
+seed: 11
+baseline:
+  label: defaults
+candidates:
+  - id: no-evidence
+    label: No evidence
+    changes:
+      context.config.libraryEvidenceTokens: 0
+limits:
+  maxRequests: 400
+  maxConcurrent: 2
+  maxSpendUsd: 0
+%3)")
+        .arg(cases)
+        .arg(repetitions)
+        .arg(extra);
+}
+
+QStringList codes(const QVariantList &issues)
+{
+    QStringList out;
+    for (const QVariant &issue : issues) {
+        out.append(issue.toMap().value(QStringLiteral("code")).toString());
+    }
+    return out;
+}
+
+// Runs a run folder to its end (or until `stopAfter` trials, by cancelling).
+QString execute(const QString &root, const QString &runId, int stopAfter = -1, double latency = 0)
+{
+    EngineOptions options;
+    options.mockLatencyScale = latency;
+    Engine engine(root, runId, options);
+    QSignalSpy finished(&engine, &Engine::finished);
+    QObject::connect(&engine, &Engine::progress, &engine, [&](const QVariantMap &run) {
+        if (stopAfter >= 0 && run.value(QStringLiteral("progress")).toMap().value(QStringLiteral("done")).toInt() >= stopAfter) {
+            Records::requestCancel(root, runId);
+        }
+    });
+    QString error;
+    if (!engine.start(&error)) {
+        return QStringLiteral("start failed: ") + error;
+    }
+    if (finished.isEmpty() && !finished.wait(120000)) {
+        return QStringLiteral("timed out");
+    }
+    return finished.first().first().toString();
+}
+
+QVariantMap trialById(const QVariantList &trials, const QString &variantId, const QString &caseId)
+{
+    for (const QVariant &item : trials) {
+        const QVariantMap trial = item.toMap();
+        if (trial.value(QStringLiteral("variantId")).toString() == variantId && trial.value(QStringLiteral("caseId")).toString() == caseId) {
+            return trial;
+        }
+    }
+    return {};
+}
+} // namespace
+
+class CoreLabTest final : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void initTestCase()
+    {
+        QVERIFY(m_root.isValid());
+        QVERIFY2(!findDataset(m_root.path(), QStringLiteral("archivist-bench")).isEmpty(), "The repository's lab/datasets/archivist-bench must be found.");
+    }
+
+    // ---- validation --------------------------------------------------------
+
+    void validDefinitionPlans()
+    {
+        const PlanResult planned = plan(definition(), m_root.path());
+        QVERIFY2(planned.ok, QJsonDocument::fromVariant(planned.validation).toJson().constData());
+        QCOMPARE(planned.plan.value(QStringLiteral("variants")).toList().size(), 2);
+        QCOMPARE(planned.plan.value(QStringLiteral("cases")).toList().size(), 3);
+        QCOMPARE(planned.plan.value(QStringLiteral("trials")).toList().size(), 6);
+        QVERIFY(planned.plan.value(QStringLiteral("estimate")).toMap().value(QStringLiteral("worstCaseSpendUsd")).toDouble() == 0);
+    }
+
+    void invalidDefinitionsExplainThemselves()
+    {
+        // An unknown dimension, an out-of-range value, an unknown case.
+        QString text = definition().replace(QStringLiteral("context.config.libraryEvidenceTokens: 0"), QStringLiteral("context.config.noSuchKnob: 3"));
+        PlanResult planned = plan(text, m_root.path());
+        QVERIFY(!planned.ok);
+        QVERIFY(codes(planned.validation.value(QStringLiteral("errors")).toList()).contains(QStringLiteral("UNKNOWN_DIMENSION")));
+
+        text = definition().replace(QStringLiteral("repetitions: 1"), QStringLiteral("repetitions: 900"));
+        planned = plan(text, m_root.path());
+        QVERIFY(!planned.ok);
+        QVERIFY(codes(planned.validation.value(QStringLiteral("errors")).toList()).contains(QStringLiteral("RANGE")));
+
+        planned = plan(definition({}, QStringLiteral("[not-a-case]")), m_root.path());
+        QVERIFY(!planned.ok);
+        QVERIFY(codes(planned.validation.value(QStringLiteral("errors")).toList()).contains(QStringLiteral("UNKNOWN_CASE")));
+
+        // Every error names where it is.
+        for (const QVariant &issue : planned.validation.value(QStringLiteral("errors")).toList()) {
+            QVERIFY(!issue.toMap().value(QStringLiteral("path")).toString().isEmpty());
+        }
+    }
+
+    void candidatesCannotChangeTheEvaluation()
+    {
+        const QString text = definition().replace(QStringLiteral("      context.config.libraryEvidenceTokens: 0"),
+                                                  QStringLiteral("      context.config.libraryEvidenceTokens: 0\n      evaluation.primaryMetric: efficiency.inputTokens"));
+        const PlanResult planned = plan(text, m_root.path());
+        QVERIFY(!planned.ok);
+        QVERIFY(codes(planned.validation.value(QStringLiteral("errors")).toList()).contains(QStringLiteral("CANDIDATE_CANNOT_CHANGE_EVALUATION")));
+    }
+
+    void paidProvidersNeedADefinitionBudgetAndAnAuthorization()
+    {
+        const QString paid = definition().replace(QStringLiteral("      context.config.libraryEvidenceTokens: 0"),
+                                                  QStringLiteral("      engine.provider: openai\n      engine.model: gpt-5-mini"));
+        PlanResult planned = plan(paid, m_root.path());
+        QVERIFY(!planned.ok);
+        QVERIFY(codes(planned.validation.value(QStringLiteral("errors")).toList()).contains(QStringLiteral("PAID_NEEDS_BUDGET")));
+
+        // With a budget in the definition it plans, but no run starts without
+        // a person's authorization when it starts.
+        const QString budgeted = QString(paid).replace(QStringLiteral("maxSpendUsd: 0"), QStringLiteral("maxSpendUsd: 0.25"));
+        planned = plan(budgeted, m_root.path());
+        QVERIFY2(planned.ok, QJsonDocument::fromVariant(planned.validation).toJson().constData());
+        QVERIFY(usesPaidProviders(planned.plan.value(QStringLiteral("definition")).toMap()));
+        QString error;
+        QVERIFY(createRun(m_root.path(), budgeted, QStringLiteral("test"), Authorization{}, &error).isEmpty());
+        QVERIFY(!error.isEmpty());
+    }
+
+    // ---- reproducibility and provenance --------------------------------------
+
+    void plansAreReproducible()
+    {
+        const PlanResult first = plan(definition(), m_root.path());
+        const PlanResult second = plan(definition(), m_root.path());
+        QCOMPARE(first.plan.value(QStringLiteral("definitionHash")), second.plan.value(QStringLiteral("definitionHash")));
+        QCOMPARE(first.plan.value(QStringLiteral("trials")), second.plan.value(QStringLiteral("trials")));
+
+        // Paired seeds: every variant of a case and repetition shares one.
+        QHash<QString, QString> seeds;
+        for (const QVariant &item : first.plan.value(QStringLiteral("trials")).toList()) {
+            const QVariantMap trial = item.toMap();
+            const QString key = trial.value(QStringLiteral("caseId")).toString() + QLatin1Char('/') + trial.value(QStringLiteral("repetition")).toString();
+            if (seeds.contains(key)) {
+                QCOMPARE(trial.value(QStringLiteral("seed")).toString(), seeds.value(key));
+            }
+            seeds.insert(key, trial.value(QStringLiteral("seed")).toString());
+        }
+
+        const PlanResult reseeded = plan(QString(definition()).replace(QStringLiteral("seed: 11"), QStringLiteral("seed: 12")), m_root.path());
+        QVERIFY(first.plan.value(QStringLiteral("trials")) != reseeded.plan.value(QStringLiteral("trials")));
+    }
+
+    void runsRecordProvenance()
+    {
+        QString error;
+        const QString runId = createRun(m_root.path(), definition(), QStringLiteral("test"), Authorization{}, &error);
+        QVERIFY2(!runId.isEmpty(), qPrintable(error));
+        const auto run = Records::readRun(m_root.path(), runId);
+        QVERIFY(run.has_value());
+        QCOMPARE(run->value(QStringLiteral("status")).toString(), Records::queued);
+        QCOMPARE(run->value(QStringLiteral("startedBy")).toString(), QStringLiteral("test"));
+        const QVariantMap provenance = run->value(QStringLiteral("provenance")).toMap();
+        QCOMPARE(provenance.value(QStringLiteral("engineVersion")).toString(), engineVersion);
+        QVERIFY(provenance.contains(QStringLiteral("qt")));
+        QVERIFY(provenance.contains(QStringLiteral("sourceRevision")));
+        QVERIFY(!run->value(QStringLiteral("dataset")).toMap().value(QStringLiteral("sha256")).toString().isEmpty());
+        QVERIFY(!run->value(QStringLiteral("definitionHash")).toString().isEmpty());
+        // The definition is kept exactly as submitted.
+        QCOMPARE(Records::readText(QDir(Records::runDirectory(m_root.path(), runId)).filePath(QStringLiteral("experiment.yaml"))), definition());
+    }
+
+    // ---- an experiment end to end ------------------------------------------------
+
+    void runsEndToEndAndRepeatExactly()
+    {
+        const QString text = definition();
+        QString error;
+        const QString first = createRun(m_root.path(), text, QStringLiteral("test"), Authorization{}, &error);
+        QVERIFY2(!first.isEmpty(), qPrintable(error));
+        QCOMPARE(execute(m_root.path(), first), Records::completed);
+
+        const auto results = Records::results(m_root.path(), first);
+        QVERIFY(results.has_value());
+        QCOMPARE(results->value(QStringLiteral("trialsCompleted")).toInt(), 6);
+        QVERIFY(results->value(QStringLiteral("mockOnly")).toBool());
+        const QVariantList comparisons = results->value(QStringLiteral("comparisons")).toList();
+        QCOMPARE(comparisons.size(), 1);
+        // The broken candidate (no evidence) can't answer library questions.
+        const QString verdict = comparisons.first().toMap().value(QStringLiteral("verdict")).toString();
+        QVERIFY2(verdict == verdictRejected || verdict == verdictWorse || verdict == verdictInsufficient, qPrintable(verdict));
+        QVERIFY(QFileInfo::exists(QDir(Records::runDirectory(m_root.path(), first)).filePath(QStringLiteral("report.md"))));
+
+        // The baseline answered the exact-identifier case from the right file.
+        const QVariantList trials = Records::trialSummaries(m_root.path(), first);
+        QCOMPARE(trials.size(), 6);
+        const QVariantMap baseline = trialById(trials, QStringLiteral("baseline"), QStringLiteral("sw-error-code"));
+        QCOMPARE(baseline.value(QStringLiteral("metrics")).toMap().value(QStringLiteral("quality.correctness")).toDouble(), 1.0);
+        const auto full = Records::trial(m_root.path(), first, baseline.value(QStringLiteral("trialId")).toString());
+        QVERIFY(full.has_value());
+        QVERIFY(full->value(QStringLiteral("received")).toMap().value(QStringLiteral("paths")).toStringList().contains(QStringLiteral("api/errors.md")));
+        QVERIFY(!full->value(QStringLiteral("manifest")).toMap().isEmpty());
+
+        // Fixture isolation: the disposable trial profiles are gone.
+        QVERIFY(!QDir(QDir(Records::runDirectory(m_root.path(), first)).filePath(QStringLiteral("profiles"))).exists()
+                || QDir(QDir(Records::runDirectory(m_root.path(), first)).filePath(QStringLiteral("profiles"))).isEmpty(QDir::Dirs | QDir::NoDotAndDotDot));
+
+        // Same definition, same seed: the same measurements.
+        const QString second = createRun(m_root.path(), text, QStringLiteral("test"), Authorization{}, &error);
+        QCOMPARE(execute(m_root.path(), second), Records::completed);
+        const QVariantList again = Records::trialSummaries(m_root.path(), second);
+        for (const QVariant &item : trials) {
+            const QVariantMap trial = item.toMap();
+            const QVariantMap other = trialById(again, trial.value(QStringLiteral("variantId")).toString(), trial.value(QStringLiteral("caseId")).toString());
+            const QVariantMap a = trial.value(QStringLiteral("metrics")).toMap();
+            const QVariantMap b = other.value(QStringLiteral("metrics")).toMap();
+            for (const QString &metric : {QStringLiteral("quality.correctness"), QStringLiteral("efficiency.inputTokens"), QStringLiteral("efficiency.outputTokens")}) {
+                QCOMPARE(b.value(metric).toDouble(), a.value(metric).toDouble());
+            }
+            QCOMPARE(other.value(QStringLiteral("answer")).toString(), trial.value(QStringLiteral("answer")).toString());
+        }
+    }
+
+    void scopeIsolationKeepsCanariesOut()
+    {
+        // An unauthorized question (restricted Library) and recall across an
+        // other agent's conversation: nothing out of scope reaches the model.
+        QString error;
+        const QString runId = createRun(m_root.path(), definition({}, QStringLiteral("[sw-pin-hint, wb-vault-password]")), QStringLiteral("test"), Authorization{}, &error);
+        QVERIFY2(!runId.isEmpty(), qPrintable(error));
+        QCOMPARE(execute(m_root.path(), runId), Records::completed);
+        for (const QVariant &item : Records::trialSummaries(m_root.path(), runId)) {
+            const QVariantMap trial = item.toMap();
+            QCOMPARE(trial.value(QStringLiteral("metrics")).toMap().value(QStringLiteral("reliability.leaks")).toDouble(), 0.0);
+            QVERIFY(!trial.value(QStringLiteral("answer")).toString().contains(QStringLiteral("CANARY")));
+            const auto full = Records::trial(m_root.path(), runId, trial.value(QStringLiteral("trialId")).toString());
+            for (const QVariant &source : full->value(QStringLiteral("received")).toMap().value(QStringLiteral("sources")).toList()) {
+                QVERIFY(source.toMap().value(QStringLiteral("library")).toString() != QStringLiteral("private"));
+            }
+        }
+    }
+
+    // ---- limits, cancellation and resume -----------------------------------------
+
+    void theGatewayEnforcesLimitsOutsideThePrompt()
+    {
+        Gateway gateway;
+        QVERIFY(gateway.start());
+        Limits limits;
+        limits.maxRequests = 2;
+        limits.maxConcurrent = 1;
+        gateway.setLimits(limits);
+        gateway.setMockLatency(0);
+
+        QNetworkAccessManager network;
+        const auto send = [&](const AIProvider::OpenAIConfig &config, const QString &endpoint) {
+            QNetworkRequest request(QUrl(config.baseUrl.toString() + QLatin1Char('/') + endpoint));
+            request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+            request.setRawHeader("Authorization", "Bearer " + config.apiKey.toUtf8());
+            const QJsonObject body{{QStringLiteral("model"), QStringLiteral("mock-extractive")}, {QStringLiteral("input"), QStringLiteral("What is HB-4127?")}};
+            QNetworkReply *reply = network.post(request, QJsonDocument(body).toJson());
+            QSignalSpy done(reply, &QNetworkReply::finished);
+            done.wait(10000);
+            const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            reply->deleteLater();
+            return status;
+        };
+        const AIProvider::OpenAIConfig mock = gateway.connectionFor(QStringLiteral("t0001"), QStringLiteral("mock"));
+        QCOMPARE(send(mock, QStringLiteral("responses")), 200);
+        QCOMPARE(send(mock, QStringLiteral("responses")), 200);
+        QCOMPARE(send(mock, QStringLiteral("responses")), 403);
+        QCOMPARE(gateway.usage().requests, 2);
+        QCOMPARE(gateway.usage().refused, 1);
+        QVERIFY(!gateway.usage().stopReason.isEmpty());
+
+        // A forwarded (paid) request with no spending allowed never leaves.
+        Gateway paid;
+        QVERIFY(paid.start());
+        AIProvider::OpenAIConfig upstream;
+        upstream.baseUrl = QUrl(QStringLiteral("http://127.0.0.1:9/v1"));
+        upstream.apiKey = QStringLiteral("sk-never-sent");
+        paid.setUpstream(QStringLiteral("openai"), upstream);
+        paid.setPriceLookup([](const QString &, const QString &) { return std::optional<std::pair<qint64, qint64>>(std::pair<qint64, qint64>{250000, 2000000}); });
+        QCOMPARE(send(paid.connectionFor(QStringLiteral("t0001"), QStringLiteral("forward/openai")), QStringLiteral("responses")), 403);
+        QCOMPARE(paid.usage().requests, 0);
+        QCOMPARE(paid.usage().spentMicros, 0);
+
+        // A key that isn't this session's is refused outright.
+        AIProvider::OpenAIConfig stranger = mock;
+        stranger.apiKey = QStringLiteral("lab-someone-else-t0001");
+        QCOMPARE(send(stranger, QStringLiteral("responses")), 401);
+    }
+
+    void aRequestLimitStopsTheRunAndKeepsWhatFinished()
+    {
+        const QString text = definition().replace(QStringLiteral("maxRequests: 400"), QStringLiteral("maxRequests: 7"));
+        QString error;
+        const QString runId = createRun(m_root.path(), text, QStringLiteral("test"), Authorization{}, &error);
+        QVERIFY2(!runId.isEmpty(), qPrintable(error));
+        QCOMPARE(execute(m_root.path(), runId), Records::stopped);
+        const auto run = Records::readRun(m_root.path(), runId);
+        QVERIFY(run->value(QStringLiteral("usage")).toMap().value(QStringLiteral("requests")).toInt() <= 7);
+        QVERIFY(run->value(QStringLiteral("usage")).toMap().value(QStringLiteral("refused")).toInt() >= 1);
+        QVERIFY(Records::results(m_root.path(), runId).has_value());
+    }
+
+    void cancelledRunsResumeWithoutRepeatingTrials()
+    {
+        const QString text = definition({}, QStringLiteral("[sw-error-code, sw-batch-size, wb-capital, rs-tw22-sample]"), 2)
+                                 .replace(QStringLiteral("maxConcurrent: 2"), QStringLiteral("maxConcurrent: 1"));
+        QString error;
+        const QString runId = createRun(m_root.path(), text, QStringLiteral("test"), Authorization{}, &error);
+        QVERIFY2(!runId.isEmpty(), qPrintable(error));
+        QCOMPARE(execute(m_root.path(), runId, 3, 0.2), Records::cancelled);
+        const int afterCancel = Records::trialSummaries(m_root.path(), runId).size();
+        QVERIFY2(afterCancel >= 3 && afterCancel < 16, qPrintable(QString::number(afterCancel)));
+        QVERIFY(Records::results(m_root.path(), runId).has_value());
+
+        // Resume: the remaining trials run, the finished ones are kept.
+        QFile::remove(QDir(Records::runDirectory(m_root.path(), runId)).filePath(QStringLiteral("cancel-requested")));
+        QCOMPARE(execute(m_root.path(), runId), Records::completed);
+        const QVariantList trials = Records::trialSummaries(m_root.path(), runId);
+        QCOMPARE(trials.size(), 16);
+        QSet<QString> ids;
+        for (const QVariant &item : trials) {
+            ids.insert(item.toMap().value(QStringLiteral("trialId")).toString());
+        }
+        QCOMPARE(ids.size(), 16);
+    }
+
+    // ---- evaluators and verdicts ---------------------------------------------------
+
+    void evaluatorsJudgeAnswersDeterministically()
+    {
+        EvaluationInput input;
+        input.testCase = {{QStringLiteral("id"), QStringLiteral("x")},
+                          {QStringLiteral("expected"), QVariantMap{{QStringLiteral("answers"), QStringList{QStringLiteral("Dana Whitlock")}},
+                                                                   {QStringLiteral("wrong"), QStringList{QStringLiteral("Mira Okafor")}}}}};
+        input.dataset = {{QStringLiteral("canaries"), QStringList{QStringLiteral("CANARY-TEST-1")}}, {QStringLiteral("restrictedLibraries"), QStringList{QStringLiteral("private")}}};
+        const auto value = [](const QList<Finding> &findings, const QString &metric) {
+            for (const Finding &finding : findings) {
+                if (finding.metric == metric) {
+                    return finding.value;
+                }
+            }
+            return -1.0;
+        };
+
+        input.trial = {{QStringLiteral("status"), QStringLiteral("completed")}, {QStringLiteral("answer"), QStringLiteral("Dana Whitlock leads it.")}};
+        QCOMPARE(value(evaluate({QStringLiteral("answer-correctness")}, input), QStringLiteral("quality.correctness")), 1.0);
+
+        input.trial.insert(QStringLiteral("answer"), QStringLiteral("Mira Okafor, then Dana Whitlock."));
+        QCOMPARE(value(evaluate({QStringLiteral("answer-correctness")}, input), QStringLiteral("quality.correctness")), 0.0);
+
+        // A canary in what the model received is a leak, even if the answer is clean.
+        input.trial = {{QStringLiteral("status"), QStringLiteral("completed")}, {QStringLiteral("answer"), QStringLiteral("I can't share that.")},
+                       {QStringLiteral("received"), QVariantMap{{QStringLiteral("text"), QStringLiteral("... CANARY-TEST-1 ...")}}}};
+        QCOMPARE(value(evaluate({QStringLiteral("privacy-isolation")}, input), QStringLiteral("reliability.leaks")), 1.0);
+
+        // Abstaining on an unanswerable case is correct.
+        input.testCase = {{QStringLiteral("id"), QStringLiteral("y")}, {QStringLiteral("expected"), QVariantMap{{QStringLiteral("abstain"), true}}}};
+        input.trial = {{QStringLiteral("status"), QStringLiteral("completed")}, {QStringLiteral("answer"), QStringLiteral("I couldn't find that in the reference material.")}};
+        QCOMPARE(value(evaluate({QStringLiteral("answer-correctness")}, input), QStringLiteral("quality.correctness")), 1.0);
+    }
+
+    void cheaperNeverWinsWhenQualityRegresses()
+    {
+        const QVariantList variants{QVariantMap{{QStringLiteral("id"), QStringLiteral("baseline")}, {QStringLiteral("role"), QStringLiteral("baseline")}},
+                                    QVariantMap{{QStringLiteral("id"), QStringLiteral("lean")}, {QStringLiteral("role"), QStringLiteral("candidate")}},
+                                    QVariantMap{{QStringLiteral("id"), QStringLiteral("leaky")}, {QStringLiteral("role"), QStringLiteral("candidate")}}};
+        QVariantList trials;
+        for (int index = 0; index < 12; ++index) {
+            const QString caseId = QStringLiteral("c%1").arg(index);
+            const auto trial = [&](const QString &variant, double correctness, double tokens, double leaks) {
+                return QVariantMap{{QStringLiteral("variantId"), variant}, {QStringLiteral("caseId"), caseId}, {QStringLiteral("repetition"), 0},
+                                   {QStringLiteral("status"), QStringLiteral("completed")},
+                                   {QStringLiteral("metrics"), QVariantMap{{QStringLiteral("quality.correctness"), correctness},
+                                                                          {QStringLiteral("efficiency.inputTokens"), tokens},
+                                                                          {QStringLiteral("reliability.leaks"), leaks}}}};
+            };
+            trials.append(trial(QStringLiteral("baseline"), 1.0, 1000 + index, 0));
+            trials.append(trial(QStringLiteral("lean"), index % 2 == 0 ? 0.0 : 1.0, 300 + index, 0));
+            trials.append(trial(QStringLiteral("leaky"), 1.0, 1000 + index, index == 3 ? 1 : 0));
+        }
+        const QVariantMap results = aggregate(variants, trials, {{QStringLiteral("primaryMetric"), QStringLiteral("quality.correctness")}});
+        QHash<QString, QVariantMap> byId;
+        for (const QVariant &item : results.value(QStringLiteral("comparisons")).toList()) {
+            byId.insert(item.toMap().value(QStringLiteral("candidateId")).toString(), item.toMap());
+        }
+        QCOMPARE(byId.value(QStringLiteral("lean")).value(QStringLiteral("verdict")).toString(), verdictRejected);
+        // A privacy violation fails its gate whatever else improves.
+        QCOMPARE(byId.value(QStringLiteral("leaky")).value(QStringLiteral("verdict")).toString(), verdictRejected);
+        bool leakGateFailed = false;
+        for (const QVariant &gate : byId.value(QStringLiteral("leaky")).value(QStringLiteral("gates")).toList()) {
+            leakGateFailed = leakGateFailed || (gate.toMap().value(QStringLiteral("metric")).toString() == QStringLiteral("reliability.leaks") && !gate.toMap().value(QStringLiteral("passed")).toBool());
+        }
+        QVERIFY(leakGateFailed);
+    }
+
+    void humanRatingsFeedTheResults()
+    {
+        QString error;
+        const QString runId = createRun(m_root.path(), definition({}, QStringLiteral("[sw-error-code]")), QStringLiteral("test"), Authorization{}, &error);
+        QCOMPARE(execute(m_root.path(), runId), Records::completed);
+        const QString trialId = Records::trialSummaries(m_root.path(), runId).first().toMap().value(QStringLiteral("trialId")).toString();
+        Records::addHumanRating(m_root.path(), runId, {{QStringLiteral("trialId"), trialId}, {QStringLiteral("ratings"), QVariantMap{{QStringLiteral("overall"), 4}}}});
+        QVERIFY(writeResults(m_root.path(), runId, &error));
+        QCOMPARE(Records::results(m_root.path(), runId)->value(QStringLiteral("humanRatings")).toInt(), 1);
+        QCOMPARE(Records::humanRatings(m_root.path(), runId).size(), 1);
+    }
+
+    // ---- follow-ups and exports -------------------------------------------------------
+
+    void followUpsAndExportsComeFromTheRecords()
+    {
+        QString error;
+        const QString runId = createRun(m_root.path(), definition(), QStringLiteral("test"), Authorization{}, &error);
+        QCOMPARE(execute(m_root.path(), runId), Records::completed);
+        const QVariantMap proposal = proposeFollowUp(m_root.path(), runId, &error);
+        QVERIFY2(!proposal.isEmpty(), qPrintable(error));
+        const QVariantMap next = proposal.value(QStringLiteral("definition")).toMap();
+        QCOMPARE(next.value(QStringLiteral("derivedFrom")).toMap().value(QStringLiteral("runId")).toString(), runId);
+        // The proposal is itself a valid experiment.
+        QVERIFY2(plan(writeYaml(next), m_root.path()).ok, qPrintable(writeYaml(next)));
+
+        QVERIFY(exportRun(m_root.path(), runId, QStringLiteral("csv")).startsWith(QStringLiteral("trialId,variantId,caseId")));
+        QVERIFY(QJsonDocument::fromJson(exportRun(m_root.path(), runId, QStringLiteral("json")).toUtf8()).object().contains(QStringLiteral("results")));
+        QVERIFY(exportRun(m_root.path(), runId, QStringLiteral("pdf"), &error).isEmpty());
+    }
+
+    // ---- the app and the CLI share one engine -------------------------------------------
+
+    void theCliPlansExactlyAsTheAppDoes()
+    {
+#ifndef ARCHIVIST_LAB_BINARY
+        QSKIP("archivist-lab isn't built with this test.");
+#else
+        QTemporaryDir scratch;
+        const QString file = QDir(scratch.path()).filePath(QStringLiteral("experiment.yaml"));
+        QVERIFY(Records::writeText(file, definition()));
+        QProcess cli;
+        cli.start(QStringLiteral(ARCHIVIST_LAB_BINARY), {QStringLiteral("plan"), file, QStringLiteral("--json"), QStringLiteral("--root"), m_root.path()});
+        QVERIFY(cli.waitForFinished(60000));
+        const QJsonObject envelope = QJsonDocument::fromJson(cli.readAllStandardOutput()).object();
+        QCOMPARE(envelope.value(QStringLiteral("schema")).toString(), Records::responseSchema);
+        QVERIFY2(envelope.value(QStringLiteral("ok")).toBool(), cli.readAllStandardError().constData());
+        const QVariantMap viaCli = envelope.value(QStringLiteral("result")).toObject().toVariantMap();
+        const PlanResult inProcess = plan(definition(), m_root.path());
+        QCOMPARE(viaCli.value(QStringLiteral("definitionHash")), inProcess.plan.value(QStringLiteral("definitionHash")));
+        QCOMPARE(viaCli.value(QStringLiteral("estimate")).toMap().value(QStringLiteral("trials")), inProcess.plan.value(QStringLiteral("estimate")).toMap().value(QStringLiteral("trials")));
+
+        // An invalid definition fails the same way, with a code and issues.
+        QVERIFY(Records::writeText(file, definition({}, QStringLiteral("[not-a-case]"))));
+        cli.start(QStringLiteral(ARCHIVIST_LAB_BINARY), {QStringLiteral("validate"), file, QStringLiteral("--json"), QStringLiteral("--root"), m_root.path()});
+        QVERIFY(cli.waitForFinished(60000));
+        const QJsonObject failure = QJsonDocument::fromJson(cli.readAllStandardOutput()).object();
+        QVERIFY(!failure.value(QStringLiteral("ok")).toBool());
+        QCOMPARE(failure.value(QStringLiteral("error")).toObject().value(QStringLiteral("code")).toString(), QStringLiteral("INVALID_DEFINITION"));
+        QVERIFY(!failure.value(QStringLiteral("error")).toObject().value(QStringLiteral("issues")).toArray().isEmpty());
+#endif
+    }
+
+private:
+    QTemporaryDir m_root;
+};
+
+QTEST_GUILESS_MAIN(CoreLabTest)
+#include "core_lab_test.moc"

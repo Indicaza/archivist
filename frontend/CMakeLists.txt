@@ -577,6 +577,8 @@ qt_add_executable(archivist-qt
     src/App/Domains/Account/account_store.h
     src/App/Domains/Account/hat_store.cpp
     src/App/Domains/Account/hat_store.h
+    src/App/Domains/Lab/lab_store.cpp
+    src/App/Domains/Lab/lab_store.h
     src/App/Domains/Capabilities/capability_store.cpp
     src/App/Domains/Capabilities/capability_store.h
     src/App/Domains/Tutorials/tutorial_store.cpp
@@ -628,6 +630,7 @@ qt_add_qml_module(archivist-qt
         qml/App/Icons/LanguageRegistry.js
         qml/App/Icons/GeneratedSetiRegistry.js
         qml/App/Files/FileIdentity.js
+        qml/App/Workbench/Lab/LabFormat.js
         qml/App/Files/RendererRegistry.js
         qml/App/Files/Renderers/PlainTextRenderer.qml
         qml/App/Files/Renderers/MarkdownRenderer.qml
@@ -734,6 +737,18 @@ qt_add_qml_module(archivist-qt
         qml/App/Workbench/Studio/StudioSelect.qml
         qml/App/Workbench/Studio/StudioInspector.qml
         qml/App/Workbench/Studio/StudioMemberModel.qml
+        qml/App/Workbench/Lab/LabView.qml
+        qml/App/Workbench/Lab/LabStart.qml
+        qml/App/Workbench/Lab/LabDesigner.qml
+        qml/App/Workbench/Lab/LabRun.qml
+        qml/App/Workbench/Lab/LabTrial.qml
+        qml/App/Workbench/Lab/LabTrialColumn.qml
+        qml/App/Workbench/Lab/LabCaseGrid.qml
+        qml/App/Workbench/Lab/LabMetricChart.qml
+        qml/App/Workbench/Lab/LabMeter.qml
+        qml/App/Workbench/Lab/LabRailRow.qml
+        qml/App/Workbench/Lab/LabEyebrow.qml
+        qml/App/Workbench/Lab/LabTag.qml
         qml/App/Agents/AgentEditorSheet.qml
         qml/App/Agents/AgentDefinitionEditor.qml
         qml/App/Agents/AgentDisclosure.qml
@@ -1240,6 +1255,14 @@ if(ARCHIVIST_BUILD_TESTS)
     target_link_libraries(core-context-assembly-test PRIVATE archivist-core Qt6::Test)
     set_target_properties(core-context-assembly-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-context-assembly-test COMMAND core-context-assembly-test)
+
+    qt_add_executable(core-lab-test tests/core_lab_test.cpp)
+    target_link_libraries(core-lab-test PRIVATE archivist-core Qt6::Test Qt6::Network)
+    set_target_properties(core-lab-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_dependencies(core-lab-test archivist-lab)
+    target_compile_definitions(core-lab-test PRIVATE ARCHIVIST_LAB_BINARY="$<TARGET_FILE:archivist-lab>")
+    add_test(NAME core-lab-test COMMAND core-lab-test)
+    set_tests_properties(core-lab-test PROPERTIES TIMEOUT 300)
 
     qt_add_executable(core-retrieval-test tests/core_retrieval_test.cpp)
     target_link_libraries(core-retrieval-test PRIVATE archivist-core Qt6::Network Qt6::Test)

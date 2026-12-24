@@ -286,6 +286,9 @@ Item {
         if (typeId === "archivist.observatory") {
             return "history"
         }
+        if (typeId === "archivist.lab") {
+            return "flask"
+        }
         if (typeId.indexOf("archivist.studio.") === 0) {
             return ({ graph: "graph", yaml: "code", inspector: "sliders", runs: "play" })[typeId.slice(17)] || "graph"
         }
@@ -678,6 +681,17 @@ Item {
             "archivist.observatory",
             { kind: "observatory", id: "observatory" },
             "Observatory",
+            { anchorId: String(anchorId || ""), reveal: true }
+        )
+    }
+
+    // The Intelligence Lab (experiments on context, prompts and models).
+    // One, like the Observatory.
+    function openLab(anchorId) {
+        Docking.openView(
+            "archivist.lab",
+            { kind: "lab", id: "lab" },
+            "Intelligence Lab",
             { anchorId: String(anchorId || ""), reveal: true }
         )
     }

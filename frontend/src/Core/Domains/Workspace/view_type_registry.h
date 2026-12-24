@@ -92,6 +92,8 @@ inline const QString Preview = QStringLiteral("archivist.preview");
 inline const QString Diff = QStringLiteral("archivist.diff");
 inline const QString Welcome = QStringLiteral("archivist.welcome");
 inline const QString Observatory = QStringLiteral("archivist.observatory");
+// The Intelligence Lab: experiments, runs and comparisons (Core: Lab).
+inline const QString Lab = QStringLiteral("archivist.lab");
 // The Agent and Swarm Studio's surfaces. Each shows the open Studio draft
 // (never a fixed one), so a layout or template that holds them binds to
 // whatever agent or swarm is being worked on.

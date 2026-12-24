@@ -64,6 +64,8 @@ Item {
             return "workspace"
         case "archivist.observatory":
             return "history"
+        case "archivist.lab":
+            return "flask"
         case "archivist.studio.graph":
             return "graph"
         case "archivist.studio.yaml":

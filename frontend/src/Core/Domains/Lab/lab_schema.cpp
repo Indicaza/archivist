@@ -11,6 +11,7 @@
 #include "Core/core_error.h"
 
 #include <QCryptographicHash>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -462,6 +463,51 @@ QVariantList dimensionGroups()
     };
 }
 
+// What each compiler config key does, for the designer and `dimensions`.
+static QString configDescription(const QString &key)
+{
+    static const QHash<QString, QString> descriptions{
+        {QStringLiteral("attachmentPriority"), QStringLiteral("Rank of explicit attachments when budgets compete (higher wins).")},
+        {QStringLiteral("attachmentTokens"), QStringLiteral("Token budget for files the person attached.")},
+        {QStringLiteral("candidateLimit"), QStringLiteral("How many past messages are scored before choosing.")},
+        {QStringLiteral("historyFloorMessages"), QStringLiteral("Recent messages always kept, whatever the budget.")},
+        {QStringLiteral("historyPriority"), QStringLiteral("Rank of conversation history when budgets compete.")},
+        {QStringLiteral("historyTokens"), QStringLiteral("Token budget for conversation history.")},
+        {QStringLiteral("keywordWeight"), QStringLiteral("Weight of keyword overlap against recency (0-100).")},
+        {QStringLiteral("lexicalWeight"), QStringLiteral("Weight of keyword matches in hybrid retrieval.")},
+        {QStringLiteral("libraryEvidencePriority"), QStringLiteral("Rank of library evidence when budgets compete.")},
+        {QStringLiteral("libraryEvidenceTokens"), QStringLiteral("Token budget for library excerpts (retrieved evidence).")},
+        {QStringLiteral("maxEvidenceItems"), QStringLiteral("The most library excerpts sent.")},
+        {QStringLiteral("maxExcerptsPerFile"), QStringLiteral("The most excerpts taken from one file.")},
+        {QStringLiteral("maxMemoryItems"), QStringLiteral("The most memory items sent.")},
+        {QStringLiteral("maxWikiItems"), QStringLiteral("The most wiki pages sent.")},
+        {QStringLiteral("memoryPriority"), QStringLiteral("Rank of memory when budgets compete.")},
+        {QStringLiteral("memoryTokens"), QStringLiteral("Token budget for memory.")},
+        {QStringLiteral("minimumSearchTermLength"), QStringLiteral("Shortest word used as a search term.")},
+        {QStringLiteral("minimumTermMatches"), QStringLiteral("Search terms an excerpt must match to count.")},
+        {QStringLiteral("perFileAttachmentTokens"), QStringLiteral("Token cap for any one attached file.")},
+        {QStringLiteral("recallPriority"), QStringLiteral("Rank of recalled past conversations when budgets compete.")},
+        {QStringLiteral("recallScope"), QStringLiteral("Which past conversations recall may search.")},
+        {QStringLiteral("recallTokens"), QStringLiteral("Token budget for recalled conversations.")},
+        {QStringLiteral("recencyWeight"), QStringLiteral("Weight of recency against keyword overlap (0-100).")},
+        {QStringLiteral("recentHistoryTokens"), QStringLiteral("Token budget for the most recent messages.")},
+        {QStringLiteral("recentMessageFloor"), QStringLiteral("Recent messages always kept.")},
+        {QStringLiteral("responseTokenReserve"), QStringLiteral("Tokens held back for the reply.")},
+        {QStringLiteral("retrievalResultLimit"), QStringLiteral("The most retrieval results sent.")},
+        {QStringLiteral("retrievalTokens"), QStringLiteral("Token budget for retrieval results.")},
+        {QStringLiteral("searchScope"), QStringLiteral("Where retrieval searches.")},
+        {QStringLiteral("semanticMinSimilarity"), QStringLiteral("Lowest semantic similarity (0-100) an excerpt needs.")},
+        {QStringLiteral("semanticRetrieval"), QStringLiteral("Use embeddings in retrieval (auto) or keywords only (off).")},
+        {QStringLiteral("semanticWeight"), QStringLiteral("Weight of semantic similarity in hybrid retrieval.")},
+        {QStringLiteral("toolResultTokens"), QStringLiteral("Token budget for tool results in the turn.")},
+        {QStringLiteral("totalTokens"), QStringLiteral("The whole context window the compiler fills.")},
+        {QStringLiteral("wikiPriority"), QStringLiteral("Rank of wiki pages when budgets compete.")},
+        {QStringLiteral("wikiRetrieval"), QStringLiteral("Whether wiki pages are retrieved.")},
+        {QStringLiteral("wikiTokens"), QStringLiteral("Token budget for wiki pages.")},
+    };
+    return descriptions.value(key);
+}
+
 QVariantList dimensions()
 {
     QVariantList list;
@@ -529,7 +575,7 @@ QVariantList dimensions()
             QVariantMap &entry = configEntries[fieldKey];
             if (entry.isEmpty()) {
                 entry = dimension(QStringLiteral("context.config.") + fieldKey, groupForConfigKey(fieldKey), fieldKey,
-                                  field.value(QStringLiteral("type")).toString(), QString());
+                                  field.value(QStringLiteral("type")).toString(), configDescription(fieldKey));
                 if (field.contains(QStringLiteral("minimum"))) {
                     entry.insert(QStringLiteral("minimum"), field.value(QStringLiteral("minimum")));
                     entry.insert(QStringLiteral("maximum"), field.value(QStringLiteral("maximum")));

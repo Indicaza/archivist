@@ -42,6 +42,11 @@ ViewTypeRegistry ViewTypeRegistry::withBuiltIns()
     observatory.allowsDuplicates = false;
     registry.registerType(observatory);
 
+    // The Intelligence Lab: one per window set, like the Observatory.
+    ViewTypeDescriptor lab = builtIn(ViewTypes::Lab, QStringLiteral("Intelligence Lab"), QStringLiteral("variants"), QStringLiteral("lab"), false);
+    lab.allowsDuplicates = false;
+    registry.registerType(lab);
+
     // The Studio's surfaces: one of each, all showing the open draft.
     const auto studio = [&registry](const QString &typeId, const QString &name, const QString &icon) {
         ViewTypeDescriptor descriptor = builtIn(typeId, name, icon, QStringLiteral("studio"), false);

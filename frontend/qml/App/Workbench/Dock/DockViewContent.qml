@@ -5,6 +5,7 @@ import "../../Files/FileIdentity.js" as FileIdentity
 import "../../Files/FilePreview"
 import "../IdeHost"
 import "../Observatory"
+import "../Lab"
 import "../Studio"
 
 // The content of one view, positioned over its Anchor's content area. It is
@@ -145,6 +146,8 @@ Item {
                 return chatComponent
             case "archivist.observatory":
                 return observatoryComponent
+            case "archivist.lab":
+                return labComponent
             case "archivist.studio.graph":
                 return studioGraphComponent
             case "archivist.studio.yaml":
@@ -228,6 +231,14 @@ Item {
 
             Component.onCompleted: root.workspace.registerTerminal(root.viewId, this)
             Component.onDestruction: root.workspace.unregisterTerminal(root.viewId, this)
+        }
+    }
+
+    Component {
+        id: labComponent
+
+        LabView {
+            theme: root.theme
         }
     }
 

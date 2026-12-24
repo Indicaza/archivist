@@ -264,34 +264,6 @@ QString describeComparison(const QVariantMap &results, const QString &focusMetri
     return text;
 }
 
-QString runCsv(const QString &root, const QString &runId)
-{
-    QStringList metricIds;
-    for (const MetricInfo &info : metricCatalog()) {
-        metricIds.append(info.id);
-    }
-    QStringList lines{QStringLiteral("trialId,variantId,caseId,split,domain,repetition,status,") + metricIds.join(QLatin1Char(','))};
-    const auto escape = [](QString value) {
-        value.replace(QLatin1Char('"'), QStringLiteral("\"\""));
-        return value.contains(QLatin1Char(',')) || value.contains(QLatin1Char('"')) || value.contains(QLatin1Char('\n')) ? QStringLiteral("\"%1\"").arg(value) : value;
-    };
-    for (const QVariant &item : Records::trialSummaries(root, runId)) {
-        const QVariantMap trial = item.toMap();
-        QStringList cells{trial.value(QStringLiteral("trialId")).toString(), trial.value(QStringLiteral("variantId")).toString(), trial.value(QStringLiteral("caseId")).toString(),
-                          trial.value(QStringLiteral("split")).toString(), trial.value(QStringLiteral("domain")).toString(), trial.value(QStringLiteral("repetition")).toString(),
-                          trial.value(QStringLiteral("status")).toString()};
-        const QVariantMap metrics = trial.value(QStringLiteral("metrics")).toMap();
-        for (const QString &id : std::as_const(metricIds)) {
-            cells.append(metrics.contains(id) ? QString::number(metrics.value(id).toDouble(), 'g', 8) : QString());
-        }
-        for (QString &cell : cells) {
-            cell = escape(cell);
-        }
-        lines.append(cells.join(QLatin1Char(',')));
-    }
-    return lines.join(QLatin1Char('\n')) + QLatin1Char('\n');
-}
-
 // Paid authorization from the command line, checked before anything runs.
 std::optional<Authorization> authorizationFrom(const QCommandLineParser &parser, Failure *failure)
 {
@@ -434,26 +406,6 @@ int detach(const QString &root, const QString &runId, const QCommandLineParser &
                    QStringLiteral("Started %1 in the background (pid %2).\n  status: archivist-lab status %1\n  cancel: archivist-lab cancel %1\n").arg(runId).arg(pid));
 }
 
-QVariantMap templateDefinition(const QString &id)
-{
-    return {
-        {QStringLiteral("schema"), experimentSchema},
-        {QStringLiteral("schemaVersion"), experimentSchemaVersion},
-        {QStringLiteral("id"), id},
-        {QStringLiteral("title"), QStringLiteral("More library evidence")},
-        {QStringLiteral("hypothesis"), QStringLiteral("Doubling the library evidence budget raises correctness without breaking the token budget.")},
-        {QStringLiteral("dataset"), QVariantMap{{QStringLiteral("id"), QStringLiteral("archivist-bench")}, {QStringLiteral("version"), 1}, {QStringLiteral("split"), QStringLiteral("dev")}}},
-        {QStringLiteral("repetitions"), 2},
-        {QStringLiteral("seed"), 7},
-        {QStringLiteral("baseline"), QVariantMap{{QStringLiteral("label"), QStringLiteral("Context Assembly v3 defaults")}}},
-        {QStringLiteral("candidates"), QVariantList{QVariantMap{
-                                           {QStringLiteral("id"), QStringLiteral("more-evidence")},
-                                           {QStringLiteral("label"), QStringLiteral("2x library evidence")},
-                                           {QStringLiteral("changes"), QVariantMap{{QStringLiteral("context.config.libraryEvidenceTokens"), 12000}}},
-                                       }}},
-        {QStringLiteral("limits"), QVariantMap{{QStringLiteral("maxRequests"), 500}, {QStringLiteral("maxConcurrent"), 2}, {QStringLiteral("maxSpendUsd"), 0}}},
-    };
-}
 } // namespace
 
 int main(int argc, char **argv)
@@ -526,22 +478,7 @@ int main(int argc, char **argv)
     Failure failure;
 
     if (command == QStringLiteral("capabilities")) {
-        const QVariantMap result{
-            {QStringLiteral("experimentSchema"), QVariantMap{{QStringLiteral("schema"), experimentSchema}, {QStringLiteral("schemaVersion"), experimentSchemaVersion}}},
-            {QStringLiteral("engineVersion"), engineVersion},
-            {QStringLiteral("labRoot"), root},
-            {QStringLiteral("dimensionGroups"), dimensionGroups()},
-            {QStringLiteral("mockModels"), mockModels()},
-            {QStringLiteral("evaluators"), evaluatorCatalog()},
-            {QStringLiteral("judgeDimensions"), judgeDimensions()},
-            {QStringLiteral("humanDimensions"), humanDimensions()},
-            {QStringLiteral("metrics"), metricCatalogVariant()},
-            {QStringLiteral("defaultGates"), defaultGates()},
-            {QStringLiteral("defaultConfiguration"), defaultConfiguration()},
-            {QStringLiteral("maxima"), QVariantMap{{QStringLiteral("variants"), maximumVariants}, {QStringLiteral("repetitions"), maximumRepetitions},
-                                                   {QStringLiteral("trials"), maximumTrials}, {QStringLiteral("concurrency"), maximumConcurrency}}},
-            {QStringLiteral("paidRequests"), QStringLiteral("Only with limits.maxSpendUsd > 0 in the definition and --allow-paid --max-spend when starting the run.")},
-        };
+        const QVariantMap result = capabilities(root);
         QString text = QStringLiteral("Intelligence Lab (%1), records in %2\n\nWhat can vary:\n").arg(engineVersion, root);
         for (const QVariant &item : dimensionGroups()) {
             text += QStringLiteral("  %1  %2\n").arg(pad(item.toMap().value(QStringLiteral("id")).toString(), 10), item.toMap().value(QStringLiteral("description")).toString());
@@ -573,7 +510,7 @@ int main(int argc, char **argv)
             if (!dimension.value(QStringLiteral("options")).toList().isEmpty()) {
                 QStringList options;
                 for (const QVariant &option : dimension.value(QStringLiteral("options")).toList()) {
-                    options.append(option.toString());
+                    options.append(option.typeId() == QMetaType::QVariantMap ? option.toMap().value(QStringLiteral("id")).toString() : option.toString());
                 }
                 range = QStringLiteral(" {%1}").arg(options.join(QLatin1Char('|')));
             }
@@ -819,26 +756,10 @@ int main(int argc, char **argv)
             return fail(failure, 2);
         }
         const QString format = parser.value(QStringLiteral("format"));
-        const auto results = Records::results(root, argument(1));
-        QString content;
-        if (format == QStringLiteral("md")) {
-            content = Records::readText(QDir(Records::runDirectory(root, argument(1))).filePath(QStringLiteral("report.md")));
-        } else if (format == QStringLiteral("csv")) {
-            content = runCsv(root, argument(1));
-        } else if (format == QStringLiteral("json")) {
-            const auto planned = Records::readJson(QDir(Records::runDirectory(root, argument(1))).filePath(QStringLiteral("plan.json")));
-            const QJsonObject bundle{
-                {QStringLiteral("schema"), QStringLiteral("archivist.lab-export")},
-                {QStringLiteral("schemaVersion"), 1},
-                {QStringLiteral("run"), QJsonObject::fromVariantMap(*run)},
-                {QStringLiteral("plan"), QJsonObject::fromVariantMap(planned.value_or(QVariantMap{}))},
-                {QStringLiteral("results"), QJsonObject::fromVariantMap(results.value_or(QVariantMap{}))},
-                {QStringLiteral("trials"), QJsonArray::fromVariantList(Records::trialSummaries(root, argument(1)))},
-                {QStringLiteral("humanRatings"), QJsonArray::fromVariantList(Records::humanRatings(root, argument(1)))},
-            };
-            content = QString::fromUtf8(QJsonDocument(bundle).toJson(QJsonDocument::Indented));
-        } else {
-            return fail({QStringLiteral("BAD_ARGUMENT"), QStringLiteral("--format is json, md or csv."), {}, {}}, 2);
+        QString exportError;
+        const QString content = exportRun(root, argument(1), format, &exportError);
+        if (!exportError.isEmpty()) {
+            return fail({QStringLiteral("BAD_ARGUMENT"), exportError, {}, {}}, 2);
         }
         if (parser.isSet(QStringLiteral("out"))) {
             if (!Records::writeText(parser.value(QStringLiteral("out")), content)) {
