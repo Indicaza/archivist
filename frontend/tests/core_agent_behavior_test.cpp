@@ -225,6 +225,44 @@ private slots:
         }
     }
 
+    // Character consistency, deterministically: for each starter, what the
+    // model is told keeps the character and the facts apart. This checks
+    // the instructions sent, not how a model behaves over a long
+    // conversation; that needs a real model and the person's limit.
+    void everyCharacterKeepsFactsApart_data()
+    {
+        QTest::addColumn<QString>("starter");
+        for (const QVariant &item : AgentStarters::catalog()) {
+            const QString id = item.toMap().value(QStringLiteral("id")).toString();
+            QTest::newRow(qPrintable(id)) << id;
+        }
+    }
+
+    void everyCharacterKeepsFactsApart()
+    {
+        QFETCH(QString, starter);
+        const Map definition = AgentCommands::normalizeDefinition(AgentStarters::definition(starter)).definition;
+        const AgentBehavior::Compiled compiled = AgentBehavior::compile(definition);
+        const QString personality = definition.value(QStringLiteral("personality")).toMap().value(QStringLiteral("text")).toString();
+        // The same text twice: no randomness anywhere in what is sent.
+        QCOMPARE(AgentBehavior::compile(definition).text, compiled.text);
+        if (personality.isEmpty() && hexacoOf(definition).value(QStringLiteral("enabled")).toBool() == false) {
+            QCOMPARE(sectionText(compiled, QStringLiteral("integrity")), QString());
+            return;
+        }
+        // A character is followed in voice and choices, never in what is
+        // reported about tools, spending, errors and evidence.
+        const QString integrity = sectionText(compiled, QStringLiteral("integrity"));
+        QVERIFY2(integrity.contains(QStringLiteral("truthfully")), qPrintable(starter));
+        // The integrity rule comes after everything the character says.
+        QCOMPARE(compiled.sections.last().id, QStringLiteral("integrity"));
+        // Prose wins over tuning wherever both are present.
+        const QString tuning = sectionText(compiled, QStringLiteral("tuning"));
+        if (!tuning.isEmpty()) {
+            QVERIFY2(tuning.contains(QStringLiteral("follow the personality"), Qt::CaseInsensitive), qPrintable(starter));
+        }
+    }
+
     // §16: exports hold the definition only, and round-trip unknown
     // extensions untouched.
     void theDefinitionRoundTripsAndCarriesNoIdentityOrSecrets()
