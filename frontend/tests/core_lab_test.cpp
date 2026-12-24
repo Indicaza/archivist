@@ -501,6 +501,21 @@ private slots:
         // The proposal is itself a valid experiment.
         QVERIFY2(plan(writeYaml(next), m_root.path()).ok, qPrintable(writeYaml(next)));
 
+        // Two rejected doses of one setting become one sweep, between the
+        // baseline and the dose nearest to it.
+        QString twoDoses = definition();
+        twoDoses.replace(QStringLiteral("limits:"), QStringLiteral("  - id: thin-evidence\n    label: Thin evidence\n    changes:\n      context.config.libraryEvidenceTokens: 20\nlimits:"));
+        const QString dosesRun = createRun(m_root.path(), twoDoses, QStringLiteral("test"), Authorization{}, &error);
+        QVERIFY2(!dosesRun.isEmpty(), qPrintable(error));
+        QCOMPARE(execute(m_root.path(), dosesRun), Records::completed);
+        const QVariantList sweeps = proposeFollowUp(m_root.path(), dosesRun, &error).value(QStringLiteral("definition")).toMap().value(QStringLiteral("sweep")).toList();
+        QCOMPARE(sweeps.size(), 1);
+        const QVariantList points = sweeps.first().toMap().value(QStringLiteral("values")).toList();
+        QCOMPARE(points.size(), 3);
+        for (const QVariant &point : points) {
+            QVERIFY2(point.toDouble() > 20 && point.toDouble() < 6000, qPrintable(point.toString()));
+        }
+
         QVERIFY(exportRun(m_root.path(), runId, QStringLiteral("csv")).startsWith(QStringLiteral("trialId,variantId,caseId")));
         QVERIFY(QJsonDocument::fromJson(exportRun(m_root.path(), runId, QStringLiteral("json")).toUtf8()).object().contains(QStringLiteral("results")));
         QVERIFY(exportRun(m_root.path(), runId, QStringLiteral("pdf"), &error).isEmpty());

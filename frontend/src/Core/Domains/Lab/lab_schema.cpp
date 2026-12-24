@@ -332,7 +332,13 @@ bool changeablePath(const QString &path)
 
 QString changeLabel(const QString &path, const QVariant &value)
 {
-    const QString leaf = path.section(QLatin1Char('.'), -1);
+    // libraryEvidenceTokens -> Library evidence tokens
+    QString leaf = path.section(QLatin1Char('.'), -1);
+    leaf.replace(QRegularExpression(QStringLiteral("([a-z0-9])([A-Z])")), QStringLiteral("\\1 \\2"));
+    leaf = leaf.toLower();
+    if (!leaf.isEmpty()) {
+        leaf[0] = leaf.at(0).toUpper();
+    }
     QString text = value.typeId() == QMetaType::QVariantMap || value.typeId() == QMetaType::QVariantList
         ? QString::fromUtf8(canonicalJson(value)).left(24)
         : value.toString();

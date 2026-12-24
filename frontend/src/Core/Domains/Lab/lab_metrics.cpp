@@ -399,6 +399,15 @@ QVariantMap aggregate(const QVariantList &variants, const QVariantList &trials, 
             }
         }
 
+        // Reasons are for people: name metrics by their labels, in lower case.
+        const auto labelsOf = [](const QStringList &ids) {
+            QStringList labels;
+            for (const QString &metricId : ids) {
+                const MetricInfo *info = metric(metricId);
+                labels.append(info ? info->label.toLower() : metricId);
+            }
+            return labels.join(QStringLiteral(", "));
+        };
         QString verdict;
         const int candidateCompleted = completed.value(id);
         const int baseCompleted = completed.value(baselineId);
@@ -409,25 +418,25 @@ QVariantMap aggregate(const QVariantList &variants, const QVariantList &trials, 
             reasons.append(QStringLiteral("Fewer than 3 completed trials on one side."));
         } else if (!regressed.isEmpty() && improved.isEmpty()) {
             verdict = verdictWorse;
-            reasons.append(QStringLiteral("Quality regressed: %1.").arg(regressed.join(QStringLiteral(", "))));
+            reasons.append(QStringLiteral("Quality regressed: %1.").arg(labelsOf(regressed)));
         } else if (!regressed.isEmpty() && !improved.isEmpty()) {
             verdict = verdictTradeoff;
-            reasons.append(QStringLiteral("Better on %1; worse on %2.").arg(improved.join(QStringLiteral(", ")), regressed.join(QStringLiteral(", "))));
+            reasons.append(QStringLiteral("Better on %1; worse on %2.").arg(labelsOf(improved), labelsOf(regressed)));
         } else if (!improved.isEmpty()) {
             verdict = verdictBetter;
-            reasons.append(QStringLiteral("Quality improved: %1.").arg(improved.join(QStringLiteral(", "))));
+            reasons.append(QStringLiteral("Quality improved: %1.").arg(labelsOf(improved)));
             if (!efficiencyRegressed.isEmpty()) {
-                reasons.append(QStringLiteral("At a cost: %1.").arg(efficiencyRegressed.join(QStringLiteral(", "))));
+                reasons.append(QStringLiteral("At a cost: %1.").arg(labelsOf(efficiencyRegressed)));
             }
         } else if (!efficiencyImproved.isEmpty() && efficiencyRegressed.isEmpty()) {
             verdict = verdictBetter;
-            reasons.append(QStringLiteral("Same quality, more efficient: %1.").arg(efficiencyImproved.join(QStringLiteral(", "))));
+            reasons.append(QStringLiteral("Same quality, more efficient: %1.").arg(labelsOf(efficiencyImproved)));
         } else if (!efficiencyImproved.isEmpty() || !efficiencyRegressed.isEmpty()) {
             verdict = efficiencyImproved.isEmpty() ? verdictWorse : verdictTradeoff;
             reasons.append(efficiencyImproved.isEmpty()
-                               ? QStringLiteral("Same quality, less efficient: %1.").arg(efficiencyRegressed.join(QStringLiteral(", ")))
+                               ? QStringLiteral("Same quality, less efficient: %1.").arg(labelsOf(efficiencyRegressed))
                                : QStringLiteral("Same quality; efficiency mixed (better: %1; worse: %2).")
-                                     .arg(efficiencyImproved.join(QStringLiteral(", ")), efficiencyRegressed.join(QStringLiteral(", "))));
+                                     .arg(labelsOf(efficiencyImproved), labelsOf(efficiencyRegressed)));
         } else {
             verdict = verdictNoDifference;
         }

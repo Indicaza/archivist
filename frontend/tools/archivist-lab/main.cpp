@@ -186,7 +186,12 @@ QString formatValue(const QString &id, double value)
 
 QString pad(const QString &text, int width)
 {
-    return text.size() >= width ? text.left(width - 1) + QLatin1Char(' ') : text.leftJustified(width);
+    if (text.size() < width) {
+        return text.leftJustified(width);
+    }
+    // Keep both ends: sweep labels differ only in their trailing value.
+    const qsizetype head = (width - 2) / 2;
+    return text.left(head) + QStringLiteral("\u2026") + text.right(width - 2 - head) + QLatin1Char(' ');
 }
 
 QString describeRun(const QVariantMap &run)

@@ -651,7 +651,23 @@ QVariantMap proposeFollowUp(const QString &labRoot, const QString &runId, QStrin
     QStringList rationale;
     bool confirm = false;
     bool moreEvidence = false;
-    QVariantList sweeps;
+    // One sweep per parameter, between the baseline and the change nearest
+    // to it: two rejected doses of one setting need one sweep, not two.
+    QMap<QString, QPair<double, QVariant>> sweepTargets;
+    const auto addSweep = [&](const QString &parameter, const QVariant &change) {
+        bool numeric = false;
+        const double from = baselineValue(variantList, parameter).toDouble(&numeric);
+        bool numericTo = false;
+        const double to = change.toDouble(&numericTo);
+        if (!numeric || !numericTo || from == to || change.typeId() == QMetaType::Bool) {
+            return false;
+        }
+        const auto existing = sweepTargets.constFind(parameter);
+        if (existing == sweepTargets.constEnd() || std::abs(to - from) < std::abs(existing->second.toDouble() - from)) {
+            sweepTargets.insert(parameter, {from, change});
+        }
+        return true;
+    };
     for (const QVariant &item : results->value(QStringLiteral("comparisons")).toList()) {
         const QVariantMap comparison = item.toMap();
         const QString id = comparison.value(QStringLiteral("candidateId")).toString();
@@ -665,20 +681,10 @@ QVariantMap proposeFollowUp(const QString &labRoot, const QString &runId, QStrin
         } else if (verdict == verdictTradeoff) {
             keep.append(QVariantMap{{QStringLiteral("id"), id}, {QStringLiteral("label"), variant.value(QStringLiteral("label"))}, {QStringLiteral("changes"), changes}});
             for (auto it = changes.constBegin(); it != changes.constEnd(); ++it) {
-                const QVariant base = baselineValue(variantList, it.key());
-                bool numeric = false;
-                const double from = base.toDouble(&numeric);
-                bool numericTo = false;
-                const double to = it.value().toDouble(&numericTo);
-                if (numeric && numericTo && from != to && it.value().typeId() != QMetaType::Bool) {
-                    QVariantList values;
-                    for (int step = 1; step <= 3; ++step) {
-                        const double value = from + (to - from) * step / 4.0;
-                        values.append(it.value().typeId() == QMetaType::Double ? QVariant(value) : QVariant(qRound64(value)));
-                    }
-                    sweeps.append(QVariantMap{{QStringLiteral("parameter"), it.key()}, {QStringLiteral("values"), values}});
+                if (addSweep(it.key(), it.value())) {
                     rationale << QStringLiteral("%1 traded quality for efficiency: sweep %2 between %3 and %4 to find where it stops paying.")
-                                     .arg(variant.value(QStringLiteral("label")).toString(), it.key(), base.toString(), it.value().toString());
+                                     .arg(variant.value(QStringLiteral("label")).toString(), it.key(), baselineValue(variantList, it.key()).toString(),
+                                          it.value().toString());
                 }
             }
         } else if (verdict == verdictNoDifference || verdict == verdictInsufficient) {
@@ -689,21 +695,11 @@ QVariantMap proposeFollowUp(const QString &labRoot, const QString &runId, QStrin
             // A rejected change to a number may still work in a smaller dose.
             bool softened = false;
             for (auto it = changes.constBegin(); it != changes.constEnd(); ++it) {
-                const QVariant base = baselineValue(variantList, it.key());
-                bool numeric = false;
-                const double from = base.toDouble(&numeric);
-                bool numericTo = false;
-                const double to = it.value().toDouble(&numericTo);
-                if (numeric && numericTo && from != to && it.value().typeId() != QMetaType::Bool) {
-                    QVariantList values;
-                    for (int step = 1; step <= 3; ++step) {
-                        const double value = from + (to - from) * step / 4.0;
-                        values.append(it.value().typeId() == QMetaType::Double ? QVariant(value) : QVariant(qRound64(value)));
-                    }
-                    sweeps.append(QVariantMap{{QStringLiteral("parameter"), it.key()}, {QStringLiteral("values"), values}});
+                if (addSweep(it.key(), it.value())) {
                     softened = true;
                     rationale << QStringLiteral("%1 was %2: sweep %3 between %4 and %5 to find where it starts to break.")
-                                     .arg(variant.value(QStringLiteral("label")).toString(), verdict, it.key(), base.toString(), it.value().toString());
+                                     .arg(variant.value(QStringLiteral("label")).toString(), verdict, it.key(), baselineValue(variantList, it.key()).toString(),
+                                          it.value().toString());
                 }
             }
             if (!softened) {
@@ -727,6 +723,25 @@ QVariantMap proposeFollowUp(const QString &labRoot, const QString &runId, QStrin
     definition.insert(QStringLiteral("candidates"), keep);
     definition.remove(QStringLiteral("factorial"));
     definition.remove(QStringLiteral("sweep"));
+    QVariantList sweeps;
+    for (auto it = sweepTargets.constBegin(); it != sweepTargets.constEnd(); ++it) {
+        const double from = it->first;
+        const double to = it->second.toDouble();
+        const bool isDouble = it->second.typeId() == QMetaType::Double;
+        // Budgets break near the small end: space positive ranges
+        // geometrically, and otherwise put the points nearer the change.
+        QVariantList values;
+        for (int step = 1; step <= 3; ++step) {
+            const double value = from > 0 && to > 0 ? from * std::pow(to / from, step / 4.0) : from + (to - from) * (QList<double>{0.5, 0.75, 0.9}.at(step - 1));
+            const QVariant point = isDouble ? QVariant(value) : QVariant(qRound64(value));
+            if (!values.contains(point) && point.toDouble() != from && point.toDouble() != to) {
+                values.append(point);
+            }
+        }
+        if (!values.isEmpty()) {
+            sweeps.append(QVariantMap{{QStringLiteral("parameter"), it.key()}, {QStringLiteral("values"), values}});
+        }
+    }
     if (!sweeps.isEmpty()) {
         definition.insert(QStringLiteral("sweep"), sweeps);
     }
