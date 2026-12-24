@@ -11,6 +11,7 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QSet>
+#include <QUrl>
 #include <QtDebug>
 #include <sqlite3.h>
 
@@ -32,6 +33,29 @@ bool hasColumn(sqlite3 *database, const QString &table, const QString &column)
     return found;
 }
 
+QString normalizedSql(QString sql)
+{
+    sql.remove(QRegularExpression(QStringLiteral("--[^\\n]*")));
+    sql.remove(QRegularExpression(QStringLiteral("[\\s;\"`\\[\\]]")));
+    return sql.toLower();
+}
+
+// True when the existing index `name` is defined exactly as `statement`.
+bool sameIndex(sqlite3 *database, const QString &name, const QString &statement)
+{
+    sqlite3_stmt *query = nullptr;
+    QString existing;
+    if (sqlite3_prepare_v2(database, "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?1", -1, &query, nullptr) == SQLITE_OK) {
+        const QByteArray n = name.toUtf8();
+        sqlite3_bind_text(query, 1, n.constData(), -1, SQLITE_TRANSIENT);
+        if (sqlite3_step(query) == SQLITE_ROW) {
+            existing = QString::fromUtf8(reinterpret_cast<const char *>(sqlite3_column_text(query, 0)));
+        }
+    }
+    sqlite3_finalize(query);
+    return !existing.isEmpty() && normalizedSql(existing) == normalizedSql(statement);
+}
+
 // Runs a migration one statement at a time. A statement that adds a column
 // the table already has is skipped instead of failing the migration: some
 // databases made by older development code (the old backend, early
@@ -42,6 +66,10 @@ void execMigration(sqlite3 *database, const QString &sql)
 {
     static const QRegularExpression addColumn(
         QStringLiteral("^\\s*ALTER\\s+TABLE\\s+[\"`\\[]?(\\w+)[\"`\\]]?\\s+ADD\\s+(?:COLUMN\\s+)?[\"`\\[]?(\\w+)"),
+        QRegularExpression::CaseInsensitiveOption
+    );
+    static const QRegularExpression createIndex(
+        QStringLiteral("^\\s*CREATE\\s+(?:UNIQUE\\s+)?INDEX\\s+[\"`\\[]?(\\w+)"),
         QRegularExpression::CaseInsensitiveOption
     );
     const QByteArray utf8 = sql.toUtf8();
@@ -73,6 +101,14 @@ void execMigration(sqlite3 *database, const QString &sql)
             && hasColumn(database, match.captured(1), match.captured(2))) {
             qWarning().noquote() << "[Core] Migration: column" << match.captured(1) + QLatin1Char('.') + match.captured(2)
                                  << "already exists; keeping it.";
+            continue;
+        }
+        // The same for an index that older code already made on the same
+        // table with the same definition.
+        const QRegularExpressionMatch index = createIndex.match(bare);
+        if (index.hasMatch() && message.contains(QStringLiteral("already exists"), Qt::CaseInsensitive)
+            && sameIndex(database, index.captured(1), bare)) {
+            qWarning().noquote() << "[Core] Migration: index" << index.captured(1) << "already exists; keeping it.";
             continue;
         }
         throw CoreError(QStringLiteral("SQLite exec failed (%1): %2 · %3").arg(code).arg(message, text.simplified().left(160)));
@@ -218,26 +254,36 @@ void CoreDatabase::checkCompatibility(const QString &path, const QString &direct
 
     // Read-only, so a database this build must refuse is left byte for byte
     // as it was (opening it normally would switch it to WAL first).
-    sqlite3 *database = nullptr;
-    const QByteArray utf8Path = info.absoluteFilePath().toUtf8();
-    const int openCode = sqlite3_open_v2(utf8Path.constData(), &database, SQLITE_OPEN_READONLY, nullptr);
     int version = 0;
     QString error;
-
-    if (openCode == SQLITE_OK) {
-        sqlite3_stmt *statement = nullptr;
-        if (sqlite3_prepare_v2(database, "PRAGMA user_version", -1, &statement, nullptr) == SQLITE_OK
-            && sqlite3_step(statement) == SQLITE_ROW) {
-            version = sqlite3_column_int(statement, 0);
+    const auto readVersion = [&](const QByteArray &name, int flags) {
+        sqlite3 *database = nullptr;
+        error.clear();
+        const int openCode = sqlite3_open_v2(name.constData(), &database, flags, nullptr);
+        if (openCode == SQLITE_OK) {
+            sqlite3_stmt *statement = nullptr;
+            if (sqlite3_prepare_v2(database, "PRAGMA user_version", -1, &statement, nullptr) == SQLITE_OK
+                && sqlite3_step(statement) == SQLITE_ROW) {
+                version = sqlite3_column_int(statement, 0);
+            } else {
+                error = QString::fromUtf8(sqlite3_errmsg(database));
+            }
+            sqlite3_finalize(statement);
         } else {
-            error = QString::fromUtf8(sqlite3_errmsg(database));
+            error = database ? QString::fromUtf8(sqlite3_errmsg(database)) : QStringLiteral("out of memory");
         }
-        sqlite3_finalize(statement);
-    } else {
-        error = database ? QString::fromUtf8(sqlite3_errmsg(database)) : QStringLiteral("out of memory");
-    }
+        sqlite3_close_v2(database);
+    };
+    readVersion(info.absoluteFilePath().toUtf8(), SQLITE_OPEN_READONLY);
 
-    sqlite3_close_v2(database);
+    // A WAL database copied or restored without its -shm file can't be
+    // opened read-only. With no write-ahead log holding newer pages, the
+    // file itself is the whole database, so read it as immutable.
+    const QFileInfo wal(info.absoluteFilePath() + QStringLiteral("-wal"));
+    if (!error.isEmpty() && (!wal.exists() || wal.size() == 0)) {
+        const QUrl uri = QUrl::fromLocalFile(info.absoluteFilePath());
+        readVersion(uri.toEncoded() + "?immutable=1", SQLITE_OPEN_READONLY | SQLITE_OPEN_URI);
+    }
 
     if (!error.isEmpty()) {
         throw CoreError(QStringLiteral("Could not read the schema version of %1: %2").arg(path, error));

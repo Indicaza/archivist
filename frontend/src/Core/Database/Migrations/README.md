@@ -24,7 +24,7 @@ Never edit, rename or remove a shipped migration, even a comment: people's datab
 
 ## Columns older builds already added
 
-The runner applies a migration one statement at a time. An `ALTER TABLE … ADD COLUMN` for a column the table already has is skipped with a warning, and the rest of the migration still runs. Some real profiles were made by older development code (the old backend, early branches) that added a column, such as `messages.agent_id`, before a numbered migration did. Any other error still fails the migration and rolls it back.
+The runner applies a migration one statement at a time. An `ALTER TABLE … ADD COLUMN` for a column the table already has, or a `CREATE INDEX` for an index that already exists with the same definition, is skipped with a warning, and the rest of the migration still runs. Some real profiles were made by older development code (the old backend, early branches) that added a column, such as `messages.agent_id`, before a numbered migration did. Any other error still fails the migration and rolls it back.
 
 ## What the app checks at startup
 

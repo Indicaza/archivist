@@ -721,6 +721,7 @@ private slots:
         QCOMPARE(database.runMigrations(v30), 30);
         database.exec(QStringLiteral("ALTER TABLE messages ADD COLUMN agent_id TEXT REFERENCES agents(id) ON DELETE SET NULL"));
         database.exec(QStringLiteral("ALTER TABLE messages ADD COLUMN agent_name TEXT"));
+        database.exec(QStringLiteral("CREATE INDEX messages_agent_id_index ON messages(agent_id)"));
         database.exec(QStringLiteral("INSERT INTO chats (id, title, type) VALUES ('chat', 'Chat', 'standard')"));
         database.exec(QStringLiteral("INSERT INTO messages (id, chat_id, role, content, agent_name) VALUES ('kept', 'chat', 'user', 'text', 'Legacy')"));
         database.exec(QStringLiteral("INSERT INTO messages (id, chat_id, role, content) VALUES ('answer', 'chat', 'assistant', 'text')"));
@@ -734,6 +735,42 @@ private slots:
         // Backfilled like any other message, and the old column's value kept.
         QCOMPARE(database.prepare(QStringLiteral("SELECT agent_id FROM messages WHERE id = 'kept'")).scalar().toString(), owner);
         QCOMPARE(database.prepare(QStringLiteral("SELECT agent_name FROM messages WHERE id = 'kept'")).scalar().toString(), QStringLiteral("Legacy"));
+    }
+
+    // A backup or copy of a WAL database has no -shm beside it. Its schema
+    // version can still be read without writing anything.
+    void aWalCopyWithoutItsSharedMemoryFileCanBeChecked()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.filePath(QStringLiteral("archivist.db"));
+        {
+            CoreDatabase database;
+            database.open(path);
+            database.runMigrations();
+        }
+        QVERIFY(!QFile::exists(path + QStringLiteral("-shm")) || QFile::remove(path + QStringLiteral("-shm")));
+        QVERIFY(!QFile::exists(path + QStringLiteral("-wal")) || QFile::remove(path + QStringLiteral("-wal")));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray header = file.read(20);
+        file.close();
+        QCOMPARE(int(header.at(18)), 2); // still marked as WAL
+        const QByteArray before = [&] { QFile f(path); f.open(QIODevice::ReadOnly); return f.readAll(); }();
+        // Where no -shm can be made beside it (a read-only folder, as a
+        // backup often is), the plain read-only open fails.
+        const QFileDevice::Permissions permissions = QFile::permissions(directory.path());
+        QFile::setPermissions(directory.path(), QFileDevice::ReadOwner | QFileDevice::ExeOwner);
+        bool refused = false;
+        try {
+            CoreDatabase::checkCompatibility(path);
+        } catch (const CoreError &) {
+            refused = true;
+        }
+        QFile::setPermissions(directory.path(), permissions);
+        QVERIFY(!refused);
+        const QByteArray after = [&] { QFile f(path); f.open(QIODevice::ReadOnly); return f.readAll(); }();
+        QVERIFY(before == after);
     }
 
     // Any other failure still fails the migration.
