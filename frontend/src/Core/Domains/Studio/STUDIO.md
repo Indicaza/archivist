@@ -106,11 +106,20 @@ presentation:       # where cards sit, the camera, snapping; never part of what 
 - **Only the Studio's conversation edits.** `Studio.chatId` is the chat in
   the Studio's Chat panel. The `studio_*` tools are offered to it, or for one
   message that asks for a team, and `AITools::execute` refuses them anywhere
-  else with `permission_denied`. The chat's agent also needs the "Edit Studio
+  else with `permission_denied`. The chat's agent also needs the "Edit
   drafts" permission (`studio.edit`), which agents have unless a person turns
-  it off in the agent editor. Migration 29 gave it to saved agents that still
+  it off in the agent editor; `agents_edit`, which edits a selected saved
+  Agent's definition (and the Workbench editor's draft), needs the same one. Migration 29 gave it to saved agents that still
   had every default permission; one a person had restricted stays restricted. A draft that is still open after leaving is
   not shown to other conversations.
+- **YAML never overwrites a newer edit.** The YAML view applies its text
+  with the revision it was taken at; text from an older revision is refused
+  (`STALE_YAML`). While you type, a change from the canvas, inspector or
+  conversation leaves your text alone and the bar offers "Apply mine" or
+  "Use the draft's"; auto-apply waits for that choice.
+- **The inspector shows what runs.** A bound member's card and inspector read
+  `AgentVersions::resolve`, as runs do: its locked version, else the saved
+  Agent. Unsaved edits to it run once saved.
 - **Selection is not authorization.** Selecting an agent puts `@agent`
   references on the conversation as removable chips. It never exposes that
   agent's private conversation: no gateway action or tool returns
@@ -207,6 +216,21 @@ the same compose path every other arrangement uses.
 
 Run one with `npm run test:native -- -R '^studio-store-test$'`.
 
+## Spending
+
+- A test's limit is the run's: `StudioLabPlan::authorized` lowers every
+  budget in the document to fit the allowed spend and never raises one. The
+  run's cap and each member's cap are both enforced by the task runner; a
+  member's own budget (or a saved Agent's `taskBudgetMicros`) can only be
+  smaller than the run's.
+- `costProfile` says whether a draft can bill (any member on a paid provider
+  with `models.paid`), and so whether the Test tab asks for a limit.
+- An authorization belongs to one draft and one Agent. Opening another draft
+  or another Agent stops a running test and clears the limit, so it never
+  carries over.
+- Cancelling a test stops its tasks; what was spent until then is recorded
+  with the run.
+
 ## Limits
 
 - Only `delegates` and `reviews` execute, in the shapes the harness rules
@@ -217,3 +241,19 @@ Run one with `npm run test:native -- -R '^studio-store-test$'`.
   nothing automated does it.
 - The canvas is 2D drawn with depth (shadow, bevel, tilt). There is no 3D
   scene.
+
+## Known gaps
+
+Recorded in the final stabilization pass (PR 212), not built:
+
+- A saved swarm runs only in the Studio's lab (a disposable profile) and from
+  the command line (`Export runnable`, then `npm run harness -- run`). There
+  is no way to start one from a Workbench chat against the person's own
+  Libraries, and so no Workbench view of its delegation, status, cancel,
+  results or artifacts. A saved Agent works in the Workbench as a chat's
+  agent, and an Agent with `tasks.delegate` assigns tasks to other saved
+  Agents (`tasks_*`), whose status and results show in the task views.
+- Locking a member to a version is done in the YAML (`agentVersion`); the
+  inspector shows it but has no control for it.
+- Shared memory between Agents doesn't exist yet: everything an Agent recalls
+  is its own (see "Memory and permissions" in the Agents README).

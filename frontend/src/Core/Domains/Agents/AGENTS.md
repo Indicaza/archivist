@@ -62,8 +62,9 @@ assignment   what a swarm or a chat lets it do there; it only narrows
 - **Restoring a version** replaces the definition only; chats and memories are untouched.
 - **Renaming** keeps the id, history and conversations.
 - **Archiving** keeps the row; an archived id is never reused.
-- The display name, a Studio member's handle (`@writer`), a graph node id and the persistent id are different things. Studio conversations are keyed by the member's identity (`member_uid`, the Agent id for a bound member), never the handle.
-- A swarm owns its topology and assignments. It never rewrites a saved Agent: a bound member's role, personality, instructions and model are edited in the inspector, which edits the Agent itself.
+- The display name, a Studio member's handle (`@writer`), a graph node id and the persistent id are different things. Studio conversations are keyed by the member's identity (`member_uid`), never the handle: a bound member's is its Agent's id, a member made in the swarm gets `member:<uuid>` when it is added. That uid survives renaming the handle, undo, redo and YAML edits; a uid a document doesn't own (a copied one, another member's, an Agent id) is replaced, so no member inherits another's conversation. A swarm holds each saved Agent once.
+- A swarm owns its topology and assignments. It never rewrites a saved Agent: a bound member's role, personality, instructions and model are edited in the inspector, or from the Studio's conversation with `agents_edit` once the member is selected, and both edit the Agent itself.
+- **What a bound member runs** is `AgentVersions::resolve`: the version the swarm locks it to (`agentVersion` in the YAML), else the Agent's saved definition. The Studio's cards, its inspector, its tests and harness launches all read it, and the inspector says which version runs; unsaved edits never run.
 
 ## Editing: one draft, one set of commands
 
@@ -89,7 +90,12 @@ A command returns a new definition or a refusal (`INVALID_COMMAND`, `INVALID_VAL
 - a draft id and a revision. The conversation must send both (`agents_edit {draft_id, expected_revision, commands}`); another draft or an older revision is refused (`STALE_DRAFT`, `STALE_REVISION`) and nothing changes;
 - only the chat the editor is open beside reaches it (`AgentDrafts::Gateway`, the same pattern as the Studio's);
 - save sends the `updatedAt` it started from. If someone saved since, the save is refused (`STALE_AGENT`) and the editor shows both: use the newer one, or save mine over it;
-- the last change and who made it ("from the conversation") are shown in the editor's header.
+- the last change and who made it ("from the conversation") are shown in the editor's header;
+- the YAML view sends the revision its text was taken at (`applyYaml(text, baseRevision)`). Text from an older revision is refused (`STALE_YAML`), so it never replaces a newer edit, permissions included. Untouched text follows the draft; edited text is kept, and when the draft moves under it the editor offers "Use the draft's" or "Apply mine over it" (one undoable step). The Studio's YAML view works the same way.
+
+From a conversation, `agents_edit` needs the "Edit drafts" permission (`studio.edit`), the same as the Studio's tools, and reaches only the draft open beside that chat.
+
+Limits are one set, in `agent_schemas.h`, for the editor, YAML, imports and the Studio: name 120 characters, role 200 (one line), personality 20,000, instructions 50,000.
 
 The Workbench editor (`qml/App/Agents/AgentEditorSheet.qml`, a centered modal laid out as a page: `AgentDefinitionEditor` with `document: true`) and the Studio inspector (the same editor as a compact form) both render `AgentDefinitionEditor`. In the Studio, a member bound to a saved Agent is edited through `AgentDraftStore`; a member that exists only in the swarm is edited through the Studio's own commands (`StudioMemberModel`). Assignment settings ("In this swarm") stay separate from the definition.
 
@@ -131,12 +137,12 @@ The editor, the YAML view, `agents_draft`'s `tuning` schema and `agents_edit` pi
 ## Memory and permissions
 
 - Automatic retrieval from the chat's Library is a Library read: an Agent without `library.read` gets nothing from it, retrieved or through tools (`retrievalNeedsTheLibraryReadPermission`). Explicit attachments are separate from automatic retrieval and are what the person chose to share.
-- Conversation recall beyond the current chat reaches only the chats of the Agent answering in it, never another Agent's (`searchesChatMessagesAndAddsEvidence`).
+- Conversation recall beyond the current chat reaches only the messages the Agent answering in it took part in (`searchesChatMessagesAndAddsEvidence`). Each message records the Agent that answered it when it was written (`messages.agent_id`, migration 31, backfilled from run records), so reassigning a chat to another Agent or deleting an Agent never hands its private history to another (`reassigningOrDeletingAnAgentKeepsItsHistoryPrivate`). This is the ownership contract the memory system builds on; there is no shared memory yet.
 - Delegation and swarm assignments only narrow an Agent's permissions. Paid execution needs `models.paid` and a spending authorization. Prose in a personality or instructions grants nothing.
 
 ## Trying an Agent
 
-**Try agent** in the editor talks to the draft as it is, saved or not. The run happens in the Studio lab (`StudioLabPlan::trialDocument`): a disposable profile with a snapshot of the draft under the Agent's id, no delegation, nothing of the person's chats, memories or Libraries, deleted when the reply arrives. A paid model needs a spending limit the person allows in the panel (`PAID_NOT_AUTHORIZED` otherwise); a saved Agent with no budget of its own runs within that limit. Each reply records the revision, whether it was unsaved, the model, permissions, tokens, cost, latency, tools and errors. A few exchanges show a setup works; they can't prove how a character holds up over a long conversation.
+**Try agent** in the editor talks to the draft as it is, saved or not. The run happens in the Studio lab (`StudioLabPlan::trialDocument`): a disposable profile with a snapshot of the draft under the Agent's id, no delegation, nothing of the person's chats, memories or Libraries, deleted when the reply arrives. A paid model needs a spending limit the person allows in the panel (`PAID_NOT_AUTHORIZED` otherwise); a saved Agent with no budget of its own runs within that limit. Each reply records the revision, whether it was unsaved, the model, permissions, tokens, cost, latency, tools and errors. Trying the built-in assistant runs its draft in place of the lab profile's own seeded copy; the real one is untouched. A spending limit belongs to the Agent it was given for: opening another Agent (or another Studio draft) stops a running trial and clears it. A few exchanges show a setup works; they can't prove how a character holds up over a long conversation.
 
 ## Migration from format 1
 
@@ -147,7 +153,11 @@ Migration 30 adds the format 2 columns and leaves the old ones (`description`, `
 - `mission`, `expertise`, `responsibilities`, `successCriteria`, `limitations`, `doctrine`, `responseStyle`, formatting, citations, follow-up and `systemInstructions` become the instructions, in that order, as markdown;
 - a field equal to the old application default is left out and recorded as inherited in `legacy_review`; an untouched built-in gets its explicit definition.
 
-The editor shows a consolidated Agent's original fields under Advanced so a person can check the result. Running the upgrade again does nothing. Format 1 exports import through the same adapter.
+A format 1 role longer than 200 characters or on several lines keeps its whole text under "Role" in the instructions and is shortened at a word. The editor shows a consolidated Agent's original fields under Advanced so a person can check the result. Running the upgrade again does nothing. Format 1 exports import through the same adapter, and versions pinned before migration 30 are read through it too (`AgentPortable::canonical`), so restoring, comparing, exporting or running an old version keeps its behaviour.
+
+### Personality files
+
+`PersonalityAssets::write` is the one writer of personality Markdown (`agents/personalities/*.md`, Studio exports). Only an unindented `# Personality` or `# Instructions` line splits sections; a line in the text that looks like one is written with a leading backslash and read back without it, so headings and code blocks round-trip exactly.
 
 ## Files
 
