@@ -17,7 +17,7 @@ proposals and `workspace_*` arrangement tools. The rest of the app uses only
 | `ai_tools_workspace.cpp` | Workspace adapter | eight `workspace_*` tools (`workspace_template` lists, applies, saves, defines and deletes workspace templates); the only tools file that includes Workspace headers |
 | `ai_tools_help.cpp` | Lessons and capabilities adapter | `help_lessons`: Archivist's own lessons for "how do I ..." questions (see the [Tutorials README](../Tutorials/README.md)); `help_capabilities`: what the app can do and whether it can now (see the [Capabilities README](../Capabilities/README.md)) |
 | `../Orchestration/task_tools.{h,cpp}` | Tasks adapter (registered) | `tasks_assign`, `tasks_list`, `tasks_get`, `tasks_steer`: assigning and steering delegated Agent tasks, offered only to an Agent with `tasks.delegate` (see [ORCHESTRATION.md](../Orchestration/ORCHESTRATION.md#assigning-from-a-chat-1c)) |
-| `../Orchestration/agent_draft_tool.{h,cpp}` | Agent drafts (registered) | `agents_draft`: proposes an Agent definition, saves nothing; its link opens the editor (see [ORCHESTRATION.md](../Orchestration/ORCHESTRATION.md#drafting-an-agent-in-a-conversation-1d2)) |
+| `../Orchestration/agent_draft_tool.{h,cpp}` | Agent drafts (registered) | `agents_draft`: proposes a format 2 Agent definition, saves nothing; its link opens the editor. `agents_edit`: changes the draft open in the editor beside this chat, by draft id and revision (see [AGENTS.md](../Agents/AGENTS.md#editing-one-draft-one-set-of-commands)) |
 | `../Studio/studio_tools.{h,cpp}` | Studio (registered) | `studio_read`, `studio_session`, `studio_edit`, `studio_test`: the conversation's way into the open Studio draft, offered when a draft is open or a team is asked for; they call the store through `Studio::Gateway` and can't allow spending or read an agent's private conversation (see [STUDIO.md](../Studio/STUDIO.md)) |
 | `../Orchestration/task_executor.{h,cpp}` | Task execution | the same read-only Library `Definition`s, run for delegated tasks under the task's grants (`library.read`, its Library as the only scope), recorded in `agent_task_tool_calls`; plus `agents_delegate` inside a harness (see [AGENT_FOUNDATION.md](../Orchestration/AGENT_FOUNDATION.md)) |
 | `ai_tools.cpp` | Execution | parse → the Agent's permission (see [Permissions](#permissions)) → run → cancellation → `ai_tool_executions` row and `tool.*` events |
@@ -110,7 +110,7 @@ risky it is in `ai_tool_executions`; it grants nothing.
 | `workspace_*` | `workspace.arrange` (Arrange the workspace) |
 | `tasks_*` | `tasks.delegate` (Assign tasks) |
 | `studio_*` | `studio.edit` (Edit Studio drafts), and only from the Studio's own conversation (`Context::studio`) |
-| `help_*`, `agents_draft` | none: they read Archivist itself or save nothing |
+| `help_*`, `agents_draft`, `agents_edit` | none: they read Archivist itself or save nothing (`agents_edit` changes only the unsaved draft in the editor beside the chat, never permissions or budgets; the person saves) |
 | a chat reply on a paid provider | `models.paid` (Use paid models) |
 
 `AITools::requiredAgentPermission` holds this mapping. `execute()` refuses a

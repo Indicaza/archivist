@@ -178,6 +178,7 @@ Why both wait, and how to break them when the time comes, is in [Known gaps and 
 | Keyword and semantic search | [Retrieval](../frontend/src/Core/Domains/Retrieval/RETRIEVAL.md) |
 | Living Wiki and Librarians | [Knowledge](../frontend/src/Core/Domains/Knowledge/KNOWLEDGE.md), [Librarian](../frontend/src/Core/Domains/Knowledge/LIBRARIAN.md) |
 | Git worktrees and the change journal | [Worktrees](../frontend/src/Core/Domains/Worktrees/WORKTREES.md) |
+| What an Agent is: definition format 2, identity and versions, the editor's draft and commands, the behaviour compiler, personality extensions (HEXACO), migration from format 1 | [Agents](../frontend/src/Core/Domains/Agents/AGENTS.md) |
 | Agent policies and versions, delegated tasks, budgets, and the agent/swarm plan | [Orchestration](../frontend/src/Core/Domains/Orchestration/ORCHESTRATION.md) |
 | Designing agents and swarms: the draft document, YAML, commands, tests | [Studio](../frontend/src/Core/Domains/Studio/STUDIO.md) |
 | Database and migrations | [Migrations README](../frontend/src/Core/Database/Migrations/README.md) |

@@ -53,7 +53,9 @@ An Agent is **engine + identity + tools + memory**, and nothing about engineers,
 Kept separate on purpose (`TaskPrompt::Turn`):
 
 ```text
-personality and role      the definition's systemInstructions (from a personality file)
+personality and role      AgentBehavior::compile of the definition: identity, personality, tuning,
+                          instructions, integrity (AGENTS.md); a personality file sets role, personality,
+                          instructions and extensions
 runtime rules             task_prompt.cpp: how to use tools, cite evidence and answer
 tool contracts            the provider tool list, from the executor's grants
 collaborators             harness_runs: who it may delegate to and what they can do
