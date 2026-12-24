@@ -11,7 +11,7 @@
 // What the tools cannot do, by construction:
 //   - read an agent's private conversation (no gateway action returns one;
 //     studio_session talk only switches who the person is talking to);
-//   - allow spending (the limit is set by the person in the Tests view; a
+//   - allow spending (the limit is set by the person in the Test tab; a
 //     test of a paid draft without it is refused before anything is sent);
 //   - make a draft run that the runtime wouldn't run (validation decides).
 //
@@ -26,5 +26,5 @@ void registerStudioTools();
 // The open draft for the model (agents, relationships, problems, and the
 // text of what the person selected), or "" when none is open or the Studio
 // isn't reachable. Never includes any agent's private conversation.
-[[nodiscard]] QString snapshot();
+[[nodiscard]] QString snapshot(const QString &chatId);
 }

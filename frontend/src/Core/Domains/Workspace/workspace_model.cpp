@@ -635,6 +635,18 @@ OpResult WorkspaceModel::contentLockFailure(QString anchorId, Origin origin) con
     );
 }
 
+OpResult WorkspaceModel::viewLockFailure(const QStringList &viewIds, const QString &consequence) const
+{
+    for (const QString &viewId : viewIds) {
+        const auto it = m_views.constFind(viewId);
+        if (it != m_views.constEnd() && it->locked) {
+            const QString name = it->title.isEmpty() ? QStringLiteral("This tab") : QStringLiteral("“%1”").arg(it->title);
+            return OpResult::failure(QStringLiteral("VIEW_LOCKED"), QStringLiteral("%1 is locked, so %2. Unlock it first.").arg(name, consequence));
+        }
+    }
+    return OpResult::success();
+}
+
 void WorkspaceModel::insertBeside(const QString &targetNodeId, const QString &newNodeId, Edge edge)
 {
     const Orientation orientation = orientationForEdge(edge);
@@ -892,6 +904,10 @@ OpResult WorkspaceModel::closeView(QString viewId, Origin origin)
             return locked;
         }
 
+        if (const OpResult locked = viewLockFailure({viewId}, QStringLiteral("it can't be closed")); !locked.ok) {
+            return locked;
+        }
+
         removeViewFromAnchor(viewId);
         m_views.remove(viewId);
         collapseIfIncidental(anchorId);
@@ -1006,6 +1022,7 @@ OpResult WorkspaceModel::duplicateView(QString viewId, QString anchorId, Edge ed
 
         ViewRecord copy = m_views.value(viewId);
         copy.id = newId(QStringLiteral("v"));
+        copy.locked = false;
         m_views.insert(copy.id, copy);
 
         if (edge == Edge::Center) {
@@ -1041,6 +1058,9 @@ OpResult WorkspaceModel::moveView(QString viewId, QString targetAnchorId, int in
 
         // Reordering is navigation; moving between anchors changes content.
         if (sourceAnchor != targetAnchorId) {
+            if (const OpResult locked = viewLockFailure({viewId}, QStringLiteral("it can't leave its panel")); !locked.ok) {
+                return locked;
+            }
             for (const QString &affected : {sourceAnchor, targetAnchorId}) {
                 if (const OpResult locked = contentLockFailure(affected, origin); !locked.ok) {
                     return locked;
@@ -1083,6 +1103,10 @@ OpResult WorkspaceModel::splitView(QString viewId, QString targetAnchorId, Edge 
 
         const QString sourceAnchor = m_anchorOfView.value(viewId);
 
+        if (const OpResult locked = viewLockFailure({viewId}, QStringLiteral("it can't leave its panel")); !locked.ok) {
+            return locked;
+        }
+
         if (const OpResult locked = contentLockFailure(sourceAnchor, origin); !locked.ok) {
             return locked;
         }
@@ -1121,6 +1145,10 @@ OpResult WorkspaceModel::dockViewAtSurfaceEdge(QString viewId, QString surfaceId
 
         const QString sourceAnchor = m_anchorOfView.value(viewId);
 
+        if (const OpResult locked = viewLockFailure({viewId}, QStringLiteral("it can't leave its panel")); !locked.ok) {
+            return locked;
+        }
+
         if (const OpResult locked = contentLockFailure(sourceAnchor, origin); !locked.ok) {
             return locked;
         }
@@ -1155,6 +1183,10 @@ OpResult WorkspaceModel::detachView(QString viewId, const QRectF &geometry, QStr
         }
 
         const QString sourceAnchor = m_anchorOfView.value(viewId);
+
+        if (const OpResult locked = viewLockFailure({viewId}, QStringLiteral("it can't leave its panel")); !locked.ok) {
+            return locked;
+        }
 
         if (const OpResult locked = contentLockFailure(sourceAnchor, origin); !locked.ok) {
             return locked;
@@ -1246,6 +1278,9 @@ OpResult WorkspaceModel::closeAnchor(QString anchorId, Origin origin)
         if (const OpResult locked = layoutLockFailure(anchorId, QStringLiteral("it can't be closed")); !locked.ok) {
             return locked;
         }
+        if (const OpResult locked = viewLockFailure(m_anchors.value(anchorId).views, QStringLiteral("it can't be closed")); !locked.ok) {
+            return locked;
+        }
 
         if (const OpResult locked = contentLockFailure(anchorId, origin); !locked.ok) {
             return locked;
@@ -1281,6 +1316,9 @@ OpResult WorkspaceModel::mergeAnchor(QString anchorId, QString targetAnchorId, O
         }
 
         if (const OpResult locked = layoutLockFailure(anchorId, QStringLiteral("it can't be merged into another panel")); !locked.ok) {
+            return locked;
+        }
+        if (const OpResult locked = viewLockFailure(m_anchors.value(anchorId).views, QStringLiteral("it can't leave its panel")); !locked.ok) {
             return locked;
         }
 
@@ -1573,6 +1611,32 @@ OpResult WorkspaceModel::setAnchorContentLocked(QString anchorId, bool locked, O
 
     if (record.contentLocked != locked) {
         record.contentLocked = locked;
+        bump();
+    }
+    return OpResult::success();
+}
+
+OpResult WorkspaceModel::setArrangementLocked(QString surfaceId, bool locked, Origin origin)
+{
+    if (!m_surfaces.contains(surfaceId)) {
+        return OpResult::failure(QStringLiteral("NOT_FOUND"), QStringLiteral("No such window: ") + surfaceId);
+    }
+    if (!locked && origin != Origin::User) {
+        return unlockRefused(origin);
+    }
+
+    bool changed = false;
+    for (const QString &anchorId : anchorIds(surfaceId)) {
+        AnchorRecord &record = m_anchors[anchorId];
+        changed = changed || record.layoutLocked != locked;
+        record.layoutLocked = locked;
+        for (const QString &viewId : std::as_const(record.views)) {
+            ViewRecord &view = m_views[viewId];
+            changed = changed || view.locked != locked;
+            view.locked = locked;
+        }
+    }
+    if (changed) {
         bump();
     }
     return OpResult::success();
@@ -2154,6 +2218,12 @@ OpResult WorkspaceModel::canDrop(const DragSource &source, const DropTarget &tar
         const QString sourceAnchor = m_anchorOfView.value(source.id);
         const bool alone = m_anchors.value(sourceAnchor).views.size() == 1;
 
+        if (target.edge != Edge::Center || target.anchorId != sourceAnchor) {
+            if (const OpResult locked = viewLockFailure({source.id}, QStringLiteral("it can't leave its panel")); !locked.ok) {
+                return locked;
+            }
+        }
+
         if (target.isSurfaceEdge()) {
             if (alone && surfaceAnchors == QStringList{sourceAnchor}) {
                 return OpResult::failure(QStringLiteral("INVALID_DROP"), QStringLiteral("This tab already fills the window."));
@@ -2704,6 +2774,10 @@ OpResult WorkspaceModel::minimizeView(QString viewId, const Place &place, QStrin
             return OpResult::failure(QStringLiteral("NO_CHANGE"), QStringLiteral("It's already put away."));
         }
         const QString anchorId = m_anchorOfView.value(viewId);
+        if (const OpResult locked = viewLockFailure({viewId}, QStringLiteral("it can't be put away")); !locked.ok) {
+            return locked;
+        }
+
         if (const OpResult locked = contentLockFailure(anchorId, origin); !locked.ok) {
             return locked;
         }
@@ -2758,6 +2832,9 @@ OpResult WorkspaceModel::minimizeAnchor(QString anchorId, const Place &place, QS
             return OpResult::failure(QStringLiteral("EMPTY"), QStringLiteral("There's nothing in it to put away."));
         }
         if (const OpResult locked = layoutLockFailure(anchorId, QStringLiteral("it can't be minimized")); !locked.ok) {
+            return locked;
+        }
+        if (const OpResult locked = viewLockFailure(m_anchors.value(anchorId).views, QStringLiteral("it can't be put away")); !locked.ok) {
             return locked;
         }
         if (const OpResult locked = contentLockFailure(anchorId, origin); !locked.ok) {

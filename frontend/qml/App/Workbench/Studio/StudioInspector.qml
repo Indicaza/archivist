@@ -3,10 +3,11 @@ import QtQuick.Controls
 import Archivist.Services 1.0
 import "../../Icons"
 
-// What the selection is, in four aspects for an agent (Engine, Identity,
-// Tools, Memory), one page for a relationship and one for the swarm itself.
-// Every field edits the shared draft through Studio.apply, so the canvas,
-// the YAML and the conversation see the change at once and it can be undone.
+// What is selected, on one page: an agent (what it is called, what it is
+// for, its model, its personality and what it may do), a relationship, or
+// the swarm itself. Only what a person needs to set is here; the YAML holds
+// the rest. Every field edits the shared draft through Studio.apply, so the
+// canvas, the YAML and the conversation see it at once and it can be undone.
 Item {
     id: root
 
@@ -24,9 +25,13 @@ Item {
     // How tall the page wants to be, for a host that sizes itself to it.
     readonly property real pageHeight: scroll.contentHeight
     readonly property int many: Studio.selection.length
+    // Two columns when there is room, so nothing hides below the fold.
+    readonly property bool wide: width >= theme.px(620)
+    readonly property real gutter: theme.px(20)
+    readonly property real leftWidth: wide ? (width - pad * 2 - gutter) * 0.46 : width - pad * 2
+    readonly property real rightWidth: wide ? (width - pad * 2 - gutter) * 0.54 : width - pad * 2
     property string problem: ""
 
-    signal testRequested(string target)
     signal talkRequested(string agentId)
 
     function run(command) {
@@ -48,6 +53,82 @@ Item {
 
     function setConnection(field, value) {
         return run({ op: "connection.set", connection: String(relationship.id), field: field, value: value })
+    }
+
+    // Every model of every provider, as one list. A model the provider no
+    // longer lists is still shown while an agent uses it.
+    readonly property var modelOptions: {
+        void AISettings.modelRevision
+        var out = []
+        var providers = AISettings.providers
+        for (var p = 0; p < providers.length; p += 1) {
+            var provider = String(providers[p].id)
+            var models = AISettings.models(provider)
+            var listed = provider !== String(agent.provider || "") || String(agent.model || "").length === 0
+            for (var m = 0; m < models.length; m += 1) {
+                var modelId = String(models[m].modelId)
+                listed = listed || modelId === String(agent.model)
+                out.push({ id: provider + "/" + modelId, label: String(models[m].displayName || modelId), group: String(providers[p].label), provider: provider, model: modelId })
+            }
+            if (!listed) {
+                out.push({ id: provider + "/" + agent.model, label: agent.model + " (not listed)", group: String(providers[p].label), provider: provider, model: String(agent.model) })
+            }
+        }
+        return out
+    }
+
+    readonly property var agentOptions: {
+        void Studio.revision
+        var out = []
+        for (var index = 0; index < Studio.nodes.count; index += 1) {
+            var node = Studio.nodes.get(index)
+            out.push({ id: String(node.id), label: String(node.name) })
+        }
+        return out
+    }
+
+    function providerLabel(id) {
+        for (var index = 0; index < AISettings.providers.length; index += 1) {
+            if (String(AISettings.providers[index].id) === id) {
+                return String(AISettings.providers[index].label)
+            }
+        }
+        return id
+    }
+
+    function setModel(id) {
+        for (var index = 0; index < modelOptions.length; index += 1) {
+            var option = modelOptions[index]
+            if (option.id !== id) {
+                continue
+            }
+            var commands = []
+            if (option.provider !== String(agent.provider || "")) {
+                commands.push({ op: "agent.set", id: agentId, field: "provider", value: option.provider })
+            }
+            if (option.model !== String(agent.model || "")) {
+                commands.push({ op: "agent.set", id: agentId, field: "model", value: option.model })
+            }
+            if (commands.length > 0) {
+                var result = Studio.applyAll(commands, "person", -1)
+                root.problem = result.ok === false ? String(result.message || "That model could not be used.") : ""
+            }
+            return
+        }
+    }
+
+    // A relationship as a sentence, from the selected agent's side.
+    function relation(edge) {
+        var outgoing = String(edge.from) === agentId
+        var other = "<b>" + Studio.labelFor("@" + String(outgoing ? edge.to : edge.from)) + "</b>"
+        switch (String(edge.kind)) {
+        case "delegates":
+            return outgoing ? "Gives work to " + other : "Gets work from " + other
+        case "reviews":
+            return outgoing ? "Reviews " + other : "Reviewed by " + other
+        default:
+            return "Note only: " + other
+        }
     }
 
     function toggled(list, id, on) {
@@ -95,7 +176,7 @@ Item {
     Text {
         anchors.centerIn: parent
         visible: !Studio.open
-        text: "Open a Studio draft to inspect it."
+        text: "Nothing is open yet."
         color: root.theme.mutedText
         font.family: root.theme.bodyFontFamily
         font.pixelSize: root.theme.textCaptionSize
@@ -159,19 +240,21 @@ Item {
                         required property var modelData
 
                         readonly property bool isError: String(modelData.severity) === "error"
+                        readonly property bool isNote: String(modelData.severity) === "note"
+                        readonly property color tint: isError ? root.theme.danger : isNote ? root.theme.mutedText : root.theme.warning
 
                         width: page.width
                         height: issueText.implicitHeight + root.theme.px(12)
                         radius: root.theme.radiusSmall
-                        color: Qt.rgba(isError ? root.theme.danger.r : root.theme.warning.r, isError ? root.theme.danger.g : root.theme.warning.g, isError ? root.theme.danger.b : root.theme.warning.b, 0.10)
+                        color: Qt.rgba(tint.r, tint.g, tint.b, isNote ? 0.05 : 0.10)
                         border.width: 1
-                        border.color: Qt.rgba(isError ? root.theme.danger.r : root.theme.warning.r, isError ? root.theme.danger.g : root.theme.warning.g, isError ? root.theme.danger.b : root.theme.warning.b, 0.38)
+                        border.color: Qt.rgba(tint.r, tint.g, tint.b, isNote ? 0.14 : 0.38)
 
                         AppIcon {
                             x: root.theme.px(8)
                             y: root.theme.px(7)
-                            name: "warning"
-                            tone: parent.isError ? "danger" : "warning"
+                            name: parent.isNote ? "info" : "warning"
+                            tone: parent.isError ? "danger" : parent.isNote ? "muted" : "warning"
                             iconSize: 12
                         }
                         Text {
@@ -181,7 +264,9 @@ Item {
                             y: root.theme.px(6)
                             width: parent.width - x - root.theme.px(8)
                             wrapMode: Text.WordWrap
-                            text: String(parent.modelData.message || "")
+                            // The next step says it plainly; the exact refusal is for
+                            // problems without one.
+                            text: String((!parent.isNote && parent.modelData.hint) || parent.modelData.message || "")
                             color: root.theme.appText
                             font.family: root.theme.bodyFontFamily
                             font.pixelSize: root.theme.typeEyebrow
@@ -227,7 +312,7 @@ Item {
                     font.pixelSize: root.theme.typeBody
                 }
                 Note {
-                    text: "Drag to move them together, or press Delete to remove them. Select one to see what it is."
+                    text: "Drag to move them together, or press Delete to remove them."
                 }
             }
 
@@ -277,7 +362,7 @@ Item {
                         }
                         Text {
                             width: parent.width
-                            text: "@" + root.agentId + (root.agent.coordinator === true ? "  ·  leads the swarm" : "")
+                            text: "@" + root.agentId
                             color: root.theme.mutedText
                             elide: Text.ElideRight
                             font.family: root.theme.monospaceFontFamily
@@ -311,359 +396,151 @@ Item {
                     items: { Studio.revision; return root.hasAgent ? Studio.issuesFor("@" + root.agentId) : [] }
                 }
 
-                StudioSegmented {
-                    theme: root.theme
-                    width: page.width
-                    current: Studio.aspect
-                    options: [
-                        { id: "engine", label: "Engine", tip: "What it runs on" },
-                        { id: "identity", label: "Identity", tip: "Who it is" },
-                        { id: "tools", label: "Tools", tip: "What it may do" },
-                        { id: "memory", label: "Memory", tip: "What it can read" }
-                    ]
-                    onChosen: function(id) { Studio.aspect = id }
+                Note {
+                    visible: root.bound
+                    text: "This is one of your existing Agents. Change its model and personality in that Agent."
                 }
 
-                // ---- Engine ----
-                Column {
-                    visible: Studio.aspect === "engine"
+                Flow {
                     width: page.width
-                    spacing: root.theme.px(10)
+                    spacing: root.gutter
 
-                    Note {
-                        visible: root.bound
-                        text: "This is an existing Agent. Its model and personality are set in that Agent; here it only takes a place in the swarm."
-                    }
-
-                    Row {
-                        width: page.width
-                        spacing: root.theme.px(8)
-                        visible: !root.bound
-
-                        StudioField {
-                            theme: root.theme
-                            width: (page.width - parent.spacing) * 0.38
-                            label: "Provider"
-                            monospace: true
-                            placeholder: "openai"
-                            value: String(root.agent.provider || "")
-                            onCommitted: function(text) { root.set("provider", text.trim()) }
-                        }
-                        StudioField {
-                            theme: root.theme
-                            width: (page.width - parent.spacing) * 0.62
-                            label: "Model"
-                            monospace: true
-                            placeholder: "the model's id"
-                            value: String(root.agent.model || "")
-                            onCommitted: function(text) { root.set("model", text.trim()) }
-                        }
-                    }
-
-                    Note {
-                        visible: !root.bound
-                        color: Qt.rgba(root.theme.mutedText.r, root.theme.mutedText.g, root.theme.mutedText.b, 0.8)
-                        font.pixelSize: root.theme.typeMicro
-                        text: "The provider's key stays in Settings. It is never written into a definition or an export."
-                    }
-
-                    StudioButton {
-                        id: moreEngine
-
-                        property bool open: false
-
-                        theme: root.theme
-                        iconName: open ? "chevron-down" : "chevron-right"
-                        label: "Limits and sampling"
-                        onClicked: open = !open
-                    }
-
+                    // Who it is and what it runs on.
                     Column {
-                        visible: moreEngine.open
-                        width: page.width
-                        spacing: root.theme.px(10)
+                        width: root.leftWidth
+                        spacing: root.theme.px(12)
 
-                        Row {
-                            width: page.width
-                            spacing: root.theme.px(8)
+                        StudioField {
+                            theme: root.theme
+                            width: parent.width
+                            label: "Name"
+                            value: String(root.agent.name || "")
+                            onCommitted: function(text) { root.set("name", text.trim()) }
+                        }
+                        StudioField {
+                            theme: root.theme
+                            width: parent.width
+                            label: "Role"
+                            readOnly: root.bound
+                            placeholder: "What it is for, in a line"
+                            value: String(root.agent.role || "")
+                            onFocused: Studio.focusField("@" + root.agentId + ".role")
+                            onCommitted: function(text) { root.set("role", text.trim()) }
+                        }
+                        StudioSelect {
+                            theme: root.theme
+                            width: parent.width
                             visible: !root.bound
-
-                            StudioField {
-                                theme: root.theme
-                                width: (page.width - parent.spacing) / 2
-                                label: "Temperature"
-                                placeholder: "provider default"
-                                value: (root.agent.engine || {}).temperature === undefined ? "" : String(root.agent.engine.temperature)
-                                onCommitted: function(text) { root.set("temperature", root.number(text)) }
+                            label: "Model"
+                            options: root.modelOptions
+                            current: String(root.agent.provider || "") + "/" + String(root.agent.model || "")
+                            detail: root.providerLabel(String(root.agent.provider || ""))
+                            emptyText: "No models found. Add a provider in Settings."
+                            onAboutToOpen: {
+                                for (var index = 0; index < AISettings.providers.length; index += 1) {
+                                    AISettings.refreshModelsIfStale(String(AISettings.providers[index].id), 60)
+                                }
                             }
-                            StudioField {
-                                theme: root.theme
-                                width: (page.width - parent.spacing) / 2
-                                label: "Most output tokens"
-                                placeholder: "provider default"
-                                value: (root.agent.engine || {}).maxOutputTokens === undefined ? "" : String(root.agent.engine.maxOutputTokens)
-                                onCommitted: function(text) { root.set("maxOutputTokens", root.number(text)) }
+                            onChosen: function(id) { root.setModel(id) }
+                        }
+
+                        Column {
+                            width: parent.width
+                            spacing: root.theme.px(2)
+                            visible: links.count > 0
+
+                            Heading { text: "Works with"; bottomPadding: root.theme.px(4) }
+
+                            Repeater {
+                                id: links
+
+                                model: (root.agent.outgoing || []).concat(root.agent.incoming || [])
+
+                                delegate: Rectangle {
+                                    id: link
+
+                                    required property var modelData
+
+                                    width: root.leftWidth
+                                    height: root.theme.px(26)
+                                    radius: root.theme.radiusSmall
+                                    color: linkArea.containsMouse ? root.theme.hoverBg : "transparent"
+
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        x: root.theme.px(8)
+                                        width: parent.width - root.theme.px(16)
+                                        elide: Text.ElideRight
+                                        textFormat: Text.StyledText
+                                        text: root.relation(link.modelData)
+                                        color: root.theme.mutedText
+                                        font.family: root.theme.bodyFontFamily
+                                        font.pixelSize: root.theme.textCaptionSize
+                                    }
+
+                                    MouseArea {
+                                        id: linkArea
+
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: Studio.select("@" + String(link.modelData.id))
+                                    }
+                                }
                             }
                         }
-                        Row {
-                            width: page.width
-                            spacing: root.theme.px(8)
-
-                            StudioField {
-                                theme: root.theme
-                                width: (page.width - parent.spacing) / 2
-                                label: "Budget per task ($)"
-                                placeholder: "the swarm's"
-                                value: root.dollars(root.agent.budgetMicros)
-                                onCommitted: function(text) { root.set("budgetMicros", root.micros(text)) }
-                            }
-                            StudioField {
-                                theme: root.theme
-                                width: (page.width - parent.spacing) / 2
-                                label: "Attempts"
-                                placeholder: "2"
-                                value: root.agent.maxAttempts === undefined || root.agent.maxAttempts === null ? "" : String(root.agent.maxAttempts)
-                                onCommitted: function(text) { root.set("maxAttempts", root.number(text)) }
-                            }
-                        }
                     }
 
-                    Hairline {}
+                    // How it behaves and what it may do.
+                    Column {
+                        width: root.rightWidth
+                        spacing: root.theme.px(12)
 
-                    StudioToggleRow {
-                        theme: root.theme
-                        width: page.width
-                        title: "Leads the swarm"
-                        summary: "Receives the objective first and hands work on. A swarm has one lead."
-                        checked: root.agent.coordinator === true
-                        onToggled: function(checked) { root.set("coordinator", checked) }
-                    }
-                }
-
-                // ---- Identity ----
-                Column {
-                    visible: Studio.aspect === "identity"
-                    width: page.width
-                    spacing: root.theme.px(10)
-
-                    StudioField {
-                        theme: root.theme
-                        width: page.width
-                        label: "Name"
-                        value: String(root.agent.name || "")
-                        onCommitted: function(text) { root.set("name", text.trim()) }
-                    }
-                    StudioField {
-                        theme: root.theme
-                        width: page.width
-                        label: "Reference"
-                        monospace: true
-                        hint: "How the swarm, the YAML and the conversation name this agent."
-                        value: root.agentId
-                        onCommitted: function(text) { root.run({ op: "agent.rename", id: root.agentId, newId: text.trim() }) }
-                    }
-                    StudioField {
-                        id: roleField
-
-                        theme: root.theme
-                        width: page.width
-                        label: "Role"
-                        placeholder: "What it is for, in a line"
-                        value: String(root.agent.role || "")
-                        onFocused: Studio.focusField("@" + root.agentId + ".role")
-                        onCommitted: function(text) { root.set("role", text.trim()) }
-                    }
-                    StudioVariants {
-                        theme: root.theme
-                        width: page.width
-                        visible: !root.bound && (variants.length > 0 || roleField.editing)
-                        target: "@" + root.agentId + ".role"
-                        memberId: root.agentId
-                        field: "role"
-                        currentText: roleField.text
-                        onTestRequested: function(target) { root.testRequested(target) }
-                    }
-                    StudioField {
-                        theme: root.theme
-                        width: page.width
-                        label: "Summary"
-                        multiline: true
-                        minLines: 2
-                        maxLines: 5
-                        placeholder: "What others should know before handing it work"
-                        value: String(root.agent.summary || "")
-                        onFocused: Studio.focusField("@" + root.agentId + ".summary")
-                        onCommitted: function(text) { root.set("summary", text.trim()) }
-                    }
-                    StudioField {
-                        id: personalityField
-
-                        theme: root.theme
-                        width: page.width
-                        label: "Personality"
-                        multiline: true
-                        readOnly: root.bound
-                        minLines: 6
-                        maxLines: root.compact ? 9 : 18
-                        placeholder: "How it thinks, speaks and decides. This is its standing prompt."
-                        value: String(root.agent.personality || "")
-                        onFocused: Studio.focusField("@" + root.agentId + ".personality")
-                        onCommitted: function(text) { root.set("personality", text) }
-                    }
-                    StudioVariants {
-                        theme: root.theme
-                        width: page.width
-                        visible: !root.bound
-                        target: "@" + root.agentId + ".personality"
-                        memberId: root.agentId
-                        field: "personality"
-                        currentText: personalityField.text
-                        onTestRequested: function(target) { root.testRequested(target) }
-                    }
-                }
-
-                // ---- Tools ----
-                Column {
-                    visible: Studio.aspect === "tools"
-                    width: page.width
-                    spacing: root.theme.px(2)
-
-                    Note {
-                        bottomPadding: root.theme.px(6)
-                        text: "What this agent may do. The runtime enforces these; work handed to another agent never carries more than the one handing it over has."
-                    }
-
-                    Repeater {
-                        model: Studio.open ? Studio.permissionCatalog() : []
-
-                        delegate: StudioToggleRow {
-                            required property var modelData
-
+                        StudioField {
                             theme: root.theme
-                            width: page.width
-                            title: String(modelData.title || modelData.id)
-                            summary: String(modelData.summary || "")
-                            checked: (root.agent.permissions || []).indexOf(String(modelData.id)) >= 0
-                            onToggled: function(checked) {
-                                root.set("permissions", root.toggled(root.agent.permissions, String(modelData.id), checked))
+                            width: parent.width
+                            label: "Personality"
+                            multiline: true
+                            readOnly: root.bound
+                            minLines: 5
+                            maxLines: root.compact ? 9 : 14
+                            placeholder: "How it thinks, talks and decides"
+                            value: String(root.agent.personality || "")
+                            onFocused: Studio.focusField("@" + root.agentId + ".personality")
+                            onCommitted: function(text) { root.set("personality", text) }
+                        }
+
+                        Column {
+                            width: parent.width
+                            spacing: root.theme.px(2)
+
+                            Heading { text: "Allowed to"; bottomPadding: root.theme.px(2) }
+
+                            Repeater {
+                                model: Studio.open ? Studio.permissionCatalog() : []
+
+                                delegate: StudioToggleRow {
+                                    required property var modelData
+
+                                    theme: root.theme
+                                    width: root.rightWidth
+                                    title: String(modelData.title || modelData.id)
+                                    summary: String(modelData.summary || "")
+                                    checked: (root.agent.permissions || []).indexOf(String(modelData.id)) >= 0
+                                    onToggled: function(checked) {
+                                        root.set("permissions", root.toggled(root.agent.permissions, String(modelData.id), checked))
+                                    }
+                                }
                             }
                         }
-                    }
-                }
 
-                // ---- Memory ----
-                Column {
-                    visible: Studio.aspect === "memory"
-                    width: page.width
-                    spacing: root.theme.px(2)
-
-                    readonly property var scopes: { Studio.revision; return Studio.open ? Studio.libraryScopes() : [] }
-
-                    Note {
-                        bottomPadding: root.theme.px(6)
-                        text: "Which of the swarm's Library scopes this agent can read. A scope is bound to a real Library when the swarm is run; in a test it is an empty scratch Library."
-                    }
-
-                    Repeater {
-                        model: parent.scopes
-
-                        delegate: StudioToggleRow {
-                            required property var modelData
-
+                        StudioField {
                             theme: root.theme
-                            width: page.width
-                            title: String(modelData.id)
-                            summary: String(modelData.description || "")
-                            checked: (root.agent.scopes || []).indexOf(String(modelData.id)) >= 0
-                            onToggled: function(checked) {
-                                root.set("libraries", root.toggled(root.agent.scopes, String(modelData.id), checked))
-                            }
-                        }
-                    }
-
-                    Note {
-                        visible: parent.scopes.length === 0
-                        color: Qt.rgba(root.theme.mutedText.r, root.theme.mutedText.g, root.theme.mutedText.b, 0.75)
-                        text: "The swarm has no scopes yet."
-                    }
-
-                    Item { width: 1; height: root.theme.px(8) }
-
-                    StudioField {
-                        id: scopeField
-
-                        theme: root.theme
-                        width: page.width
-                        label: "Add a scope"
-                        monospace: true
-                        placeholder: "a short name, such as research"
-                        onCommitted: function(text) {
-                            var scope = text.trim()
-                            if (scope.length === 0) {
-                                return
-                            }
-                            var result = Studio.applyAll([
-                                { op: "library.add", scope: scope },
-                                { op: "agent.set", id: root.agentId, field: "libraries", value: root.toggled(root.agent.scopes, scope, true) }
-                            ], "person", -1)
-                            root.problem = result.ok === false ? String(result.message || "") : ""
-                            if (result.ok !== false) {
-                                scopeField.value = " "
-                                scopeField.value = ""
-                            }
-                        }
-                    }
-                }
-
-                // ---- who it works with ----
-                Hairline { visible: links.count > 0 }
-
-                Column {
-                    width: page.width
-                    spacing: root.theme.px(2)
-                    visible: links.count > 0
-
-                    Heading { text: "Works with"; bottomPadding: root.theme.px(4) }
-
-                    Repeater {
-                        id: links
-
-                        model: (root.agent.outgoing || []).concat(root.agent.incoming || [])
-
-                        delegate: Rectangle {
-                            required property var modelData
-
-                            readonly property bool outgoing: String(modelData.from) === root.agentId
-                            readonly property string other: outgoing ? String(modelData.to) : String(modelData.from)
-
-                            width: page.width
-                            height: root.theme.px(26)
-                            radius: root.theme.radiusSmall
-                            color: linkArea.containsMouse ? root.theme.hoverBg : "transparent"
-
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                x: root.theme.px(8)
-                                width: parent.width - root.theme.px(16)
-                                elide: Text.ElideRight
-                                textFormat: Text.StyledText
-                                text: (parent.outgoing ? "" : "<b>" + Studio.labelFor("@" + parent.other) + "</b> ")
-                                    + String(parent.modelData.kind)
-                                    + (parent.outgoing ? " <b>" + Studio.labelFor("@" + parent.other) + "</b>" : " this one")
-                                    + (parent.modelData.executable === true ? "" : "  ·  sketch")
-                                color: root.theme.mutedText
-                                font.family: root.theme.bodyFontFamily
-                                font.pixelSize: root.theme.textCaptionSize
-                            }
-
-                            MouseArea {
-                                id: linkArea
-
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: Studio.select("@" + String(parent.modelData.id))
-                            }
+                            width: parent.width
+                            visible: (root.agent.permissions || []).indexOf("models.paid") >= 0
+                            label: "Spending limit per task ($)"
+                            value: root.dollars(root.agent.budgetMicros)
+                            onCommitted: function(text) { root.set("budgetMicros", root.micros(text)) }
                         }
                     }
                 }
@@ -726,9 +603,8 @@ Item {
                     width: page.width
                     current: parent.kind
                     options: [
-                        { id: "delegates", label: "Delegates", color: "#b9a7dc", tip: "Hands tasks to the other agent" },
-                        { id: "reviews", label: "Reviews", color: "#7fb3b0", tip: "Checks the other agent's work before it counts" },
-                        { id: "informs", label: "Informs", color: "#8a8479", tip: "A sketch: not run yet" }
+                        { id: "delegates", label: "Gives work to", color: "#b9a7dc" },
+                        { id: "reviews", label: "Reviews", color: "#7fb3b0" }
                     ]
                     onChosen: function(id) {
                         var edge = root.relationship
@@ -740,76 +616,27 @@ Item {
 
                 Note {
                     text: parent.kind === "delegates"
-                        ? String(root.relationship.fromName) + " can hand tasks to " + String(root.relationship.toName) + ". A handed task never carries more permissions than " + String(root.relationship.fromName) + " has, and its budget comes out of the task that created it."
+                        ? String(root.relationship.fromName) + " can hand tasks to " + String(root.relationship.toName) + " and gets the results back."
                         : parent.kind === "reviews"
-                            ? String(root.relationship.fromName) + " checks " + String(root.relationship.toName) + "'s work. The work only counts once it is accepted, or the rounds run out."
-                            : "A sketch only. The runtime doesn't pass information along this line yet, so the swarm runs as if it were not there. It stays in the draft as a note of intent."
+                            ? String(root.relationship.fromName) + " checks " + String(root.relationship.toName) + "'s work before it counts as done."
+                            : "A note on the canvas. It has no effect when the swarm runs."
                 }
 
                 Issues {
                     items: { Studio.revision; return root.hasRelationship ? Studio.issuesFor("@" + String(root.relationship.id)) : [] }
                 }
 
-                // Delegation: what may be handed over, and what comes back.
-                Column {
+                StudioField {
                     visible: parent.kind === "delegates" && !parent.sketch
+                    theme: root.theme
                     width: page.width
-                    spacing: root.theme.px(10)
-
-                    StudioField {
-                        theme: root.theme
-                        width: page.width
-                        label: "Hands over"
-                        multiline: true
-                        minLines: 2
-                        maxLines: 6
-                        placeholder: "One kind of work per line, such as: source checks"
-                        hint: "What this line is for. The receiving agent sees it with each task."
-                        value: (root.relationship.capabilities || []).join("\n")
-                        onCommitted: function(text) { root.setConnection("capabilities", text.split("\n")) }
-                    }
-
-                    Heading { text: "Comes back" }
-
-                    StudioSegmented {
-                        theme: root.theme
-                        width: page.width
-                        current: String(root.relationship.share || "result")
-                        options: [
-                            { id: "result", label: "The result", tip: "Only the finished result returns" },
-                            { id: "result_and_evidence", label: "Result and evidence", tip: "The result and what supports it" }
-                        ]
-                        onChosen: function(id) { root.setConnection("share", id) }
-                    }
-
-                    Note {
-                        color: Qt.rgba(root.theme.mutedText.r, root.theme.mutedText.g, root.theme.mutedText.b, 0.8)
-                        font.pixelSize: root.theme.typeMicro
-                        text: "Private conversations and the other agent's working notes are never shared along a relationship."
-                    }
-                }
-
-                Row {
-                    visible: parent.kind === "reviews" && !parent.sketch
-                    width: page.width
-                    spacing: root.theme.px(8)
-
-                    StudioField {
-                        theme: root.theme
-                        width: (page.width - parent.spacing) / 2
-                        label: "Rounds at most"
-                        placeholder: "1"
-                        value: Number(root.relationship.maxRounds || 0) > 0 ? String(root.relationship.maxRounds) : ""
-                        onCommitted: function(text) { root.setConnection("maxRounds", root.number(text)) }
-                    }
-                    StudioField {
-                        theme: root.theme
-                        width: (page.width - parent.spacing) / 2
-                        label: "Review budget ($)"
-                        placeholder: "the task's"
-                        value: root.dollars(root.relationship.budgetMicros)
-                        onCommitted: function(text) { root.setConnection("budgetMicros", root.micros(text)) }
-                    }
+                    label: "What kind of work (optional)"
+                    multiline: true
+                    minLines: 2
+                    maxLines: 6
+                    placeholder: "One per line, such as: checking sources"
+                    value: (root.relationship.capabilities || []).join("\n")
+                    onCommitted: function(text) { root.setConnection("capabilities", text.split("\n")) }
                 }
 
                 StudioField {
@@ -850,7 +677,7 @@ Item {
                         }
                         Text {
                             text: Studio.agentCount + (Studio.agentCount === 1 ? " agent" : " agents")
-                                + (Studio.savedVersion > 0 ? "  ·  version " + Studio.savedVersion + (Studio.dirty ? ", edited" : "") : "  ·  not saved as a version yet")
+                                + (Studio.savedVersion > 0 ? "  ·  version " + Studio.savedVersion + (Studio.dirty ? ", edited since" : "") : "")
                             color: root.theme.mutedText
                             font.family: root.theme.bodyFontFamily
                             font.pixelSize: root.theme.typeEyebrow
@@ -871,7 +698,7 @@ Item {
                             id: stateText
 
                             anchors.centerIn: parent
-                            text: Studio.executable ? "Can run" : "Draft only"
+                            text: Studio.executable ? "Ready to test" : "Needs a fix"
                             color: Studio.executable ? root.theme.success : root.theme.warning
                             font.family: root.theme.bodyFontFamily
                             font.pixelSize: root.theme.typeMicro
@@ -887,7 +714,7 @@ Item {
                 StudioField {
                     theme: root.theme
                     width: page.width
-                    label: "Title"
+                    label: "Name"
                     value: Studio.title
                     onCommitted: function(text) { root.setHarness("title", text.trim()) }
                 }
@@ -902,36 +729,19 @@ Item {
                     onCommitted: function(text) { root.setHarness("description", text.trim()) }
                 }
 
-                StudioButton {
-                    id: moreSwarm
-
-                    property bool open: false
-
+                StudioSelect {
                     theme: root.theme
-                    iconName: open ? "chevron-down" : "chevron-right"
-                    label: "Limits"
-                    onClicked: open = !open
-                }
-
-                Row {
-                    visible: moreSwarm.open
                     width: page.width
-                    spacing: root.theme.px(8)
-
-                    StudioField {
-                        theme: root.theme
-                        width: (page.width - parent.spacing) / 2
-                        label: "Budget per run ($)"
-                        value: root.dollars((Studio.harness.limits || {}).budgetMicros)
-                        onCommitted: function(text) { root.setHarness("budgetMicros", root.micros(text)) }
-                    }
-                    StudioField {
-                        theme: root.theme
-                        width: (page.width - parent.spacing) / 2
-                        label: "Tasks at most"
-                        value: (Studio.harness.limits || {}).maxTasks === undefined ? "" : String(Studio.harness.limits.maxTasks)
-                        onCommitted: function(text) { root.setHarness("maxTasks", root.number(text)) }
-                    }
+                    visible: Studio.agentCount > 1
+                    label: "Who starts"
+                    options: root.agentOptions
+                    current: String(Studio.harness.coordinator || "")
+                    onChosen: function(id) { root.run({ op: "agent.set", id: id, field: "coordinator", value: true }) }
+                }
+                Note {
+                    visible: Studio.agentCount > 1
+                    font.pixelSize: root.theme.typeEyebrow
+                    text: "Your request goes to this agent first. It shares the work out along the lines you draw."
                 }
 
                 Hairline {}
@@ -952,7 +762,7 @@ Item {
                         tone: Studio.dirty ? "accent" : "plain"
                         iconName: "save"
                         label: "Save a version"
-                        tip: "Keep the draft as it is now. Runs record which version they used."
+                        tip: "Keep this as a point you can come back to"
                         enabled: Studio.dirty || Studio.savedVersion === 0
                         onClicked: {
                             var result = Studio.saveVersion("")
@@ -964,11 +774,11 @@ Item {
                 Note {
                     visible: Studio.versions.length === 0
                     color: Qt.rgba(root.theme.mutedText.r, root.theme.mutedText.g, root.theme.mutedText.b, 0.75)
-                    text: "Edits are kept as you make them and can be undone. A version is a point you can come back to."
+                    text: "Your work saves itself. A version is a point you can come back to."
                 }
 
                 Repeater {
-                    model: Studio.versions.slice(0, 8)
+                    model: Studio.versions.slice(0, 5)
 
                     delegate: Item {
                         required property var modelData
@@ -982,7 +792,7 @@ Item {
                             elide: Text.ElideRight
                             text: "Version " + parent.modelData.version
                                 + (String(parent.modelData.label || "").length > 0 ? "  ·  " + parent.modelData.label : "")
-                                + (parent.modelData.executable === true ? "" : "  ·  draft only")
+                                + (parent.modelData.executable === true ? "" : "  ·  needs a fix")
                             color: Number(parent.modelData.version) === Studio.savedVersion && !Studio.dirty ? root.theme.appText : root.theme.mutedText
                             font.family: root.theme.bodyFontFamily
                             font.pixelSize: root.theme.textCaptionSize

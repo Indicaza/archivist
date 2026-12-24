@@ -126,6 +126,9 @@ public:
     OpResult renameAnchor(QString anchorId, QString name, Origin origin = Origin::User);
     OpResult setAnchorLayoutLocked(QString anchorId, bool locked, Origin origin = Origin::User);
     OpResult setAnchorContentLocked(QString anchorId, bool locked, Origin origin = Origin::User);
+    // Locks a whole window as it stands: every panel in place and every open
+    // tab in its panel. Tabs opened later come and go as usual.
+    OpResult setArrangementLocked(QString surfaceId, bool locked, Origin origin = Origin::User);
     OpResult setAnchorSwitchable(QString anchorId, bool switchable, Origin origin = Origin::User);
     // Empty clears the binding. Existing views keep their own worktree.
     OpResult setAnchorLibrary(QString anchorId, QString libraryId, Origin origin = Origin::User);
@@ -324,6 +327,7 @@ private:
     // Lock checks shared by the operations and canDrop.
     OpResult layoutLockFailure(const QString &anchorId, const QString &action) const;
     OpResult contentLockFailure(QString anchorId, Origin origin) const;
+    OpResult viewLockFailure(const QStringList &viewIds, const QString &consequence) const;
     // Docking along a window edge squeezes the panels already there.
     OpResult surfaceEdgeLockFailure(QString surfaceId, Edge edge) const;
     [[nodiscard]] bool isLayoutLocked(const QString &anchorId) const;

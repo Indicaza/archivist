@@ -14,8 +14,8 @@ QtObject {
 
     // ---- space ---------------------------------------------------------
     readonly property real unit: 8
-    readonly property real gridStep: 2.5          // minor lines, and snapping
-    readonly property real majorStep: 5           // red lines
+    readonly property real gridStep: 5            // minor lines, and snapping
+    readonly property real majorStep: 10          // red lines
     readonly property real breathingRoom: 100     // empty canvas kept around the graph
     readonly property real minZoom: 0.3
     readonly property real maxZoom: 2.2
@@ -58,11 +58,11 @@ QtObject {
     readonly property color shadow: "#000000"
     readonly property real shadowOpacity: 0.34
     readonly property real liftRest: 5                   // px the shadow falls at rest
-    readonly property real liftHover: 8                  // ... and hovered: a slight lift
-    readonly property real hoverScale: 0.012             // how much larger a hovered card is
-    readonly property real tiltDepth: 0.02               // how much smaller a sunk edge is drawn
-    readonly property real orbOpacity: 0.13              // the light under the pointer
-    readonly property real glintOpacity: 0.5             // the rim catching it as an edge sinks
+    readonly property real liftHover: 6                  // ... and hovered: a slight lift
+    readonly property real hoverScale: 0.004             // how much larger a hovered card is
+    readonly property real tiltDepth: 0.011               // how much smaller a sunk edge is drawn
+    readonly property real orbOpacity: 0.065              // the light under the pointer
+    readonly property real glintOpacity: 0.26             // the rim catching it as an edge sinks
 
     // ---- state colours (muted on purpose) ------------------------------
     readonly property color selected: theme.accentBright

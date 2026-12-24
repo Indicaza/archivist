@@ -99,7 +99,7 @@ Item {
                     width: parent.width
                     wrapMode: Text.WordWrap
                     lineHeight: root.theme.textLineHeightCompact
-                    text: "Design agents and the way they work together, on a canvas, as YAML, or by describing what you want in the conversation. All three edit the same draft."
+                    text: "Build one agent, or a team of agents that work together."
                     color: root.theme.mutedText
                     font.family: root.theme.bodyFontFamily
                     font.pixelSize: root.theme.textCaptionSize
@@ -172,13 +172,13 @@ Item {
                     Choice {
                         title: "New swarm"
                         icon: "graph"
-                        line: "Several agents and how work moves between them."
+                        line: "A team of agents that share the work."
                         onPicked: root.begin("swarm")
                     }
                     Choice {
                         title: "New agent"
                         icon: "agent"
-                        line: "One agent: its engine, identity, tools and memory."
+                        line: "One agent, its model and its personality."
                         onPicked: root.begin("agent")
                     }
                 }
@@ -186,7 +186,7 @@ Item {
                 Text {
                     visible: Studio.drafts.length > 0
                     topPadding: root.theme.px(4)
-                    text: "Drafts"
+                    text: "Your work"
                     color: root.theme.mutedText
                     font.family: root.theme.bodyFontFamily
                     font.pixelSize: root.theme.typeEyebrow
@@ -265,7 +265,7 @@ Item {
                                 opacity: rowArea.containsMouse || hovered ? 1 : 0
                                 visible: !row.current
                                 iconName: "archive"
-                                tip: "Put this draft away"
+                                tip: "Archive"
                                 onClicked: Studio.archiveDraft(String(row.modelData.id))
                             }
                         }

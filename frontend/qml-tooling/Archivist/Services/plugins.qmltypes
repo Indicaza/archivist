@@ -1492,6 +1492,15 @@ Module {
             Parameter { name: "locked"; type: "bool" }
         }
         Method {
+            name: "setArrangementLocked"
+            type: "bool"
+            Parameter { name: "locked"; type: "bool" }
+        }
+        Method {
+            name: "isArrangementLocked"
+            type: "bool"
+        }
+        Method {
             name: "setAnchorSwitchable"
             type: "bool"
             Parameter { name: "anchorId"; type: "QString" }
@@ -1649,6 +1658,11 @@ Module {
             name: "minimizeView"
             type: "QVariantMap"
             Parameter { name: "viewId"; type: "QString" }
+        }
+        Method {
+            name: "stepAside"
+            type: "bool"
+            Parameter { name: "keep"; type: "QStringList" }
         }
         Method {
             name: "minimizeAnchor"
@@ -2989,8 +3003,8 @@ Module {
         Property { name: "redoText"; type: "QString"; isReadonly: true; notify: "historyChanged" }
         Property { name: "lastChange"; type: "QVariantMap"; isReadonly: true; notify: "lastChangeChanged" }
         Property { name: "tool"; type: "QString"; notify: "toolChanged" }
-        Property { name: "aspect"; type: "QString"; notify: "aspectChanged" }
         Property { name: "layoutMode"; type: "QString"; notify: "layoutModeChanged" }
+        Property { name: "chatId"; type: "QString"; notify: "chatIdChanged" }
         Property { name: "talkTarget"; type: "QString"; isReadonly: true; notify: "talkChanged" }
         Property { name: "talkAgent"; type: "QVariantMap"; isReadonly: true; notify: "talkChanged" }
         Property { name: "talkMessages"; type: "QVariantList"; isReadonly: true; notify: "talkMessagesChanged" }
@@ -3041,10 +3055,10 @@ Module {
             name: "toolChanged"
         }
         Signal {
-            name: "aspectChanged"
+            name: "layoutModeChanged"
         }
         Signal {
-            name: "layoutModeChanged"
+            name: "chatIdChanged"
         }
         Signal {
             name: "talkChanged"
@@ -3067,6 +3081,7 @@ Module {
         Signal {
             name: "studioRequested"
             Parameter { name: "mode"; type: "QString" }
+            Parameter { name: "fresh"; type: "bool" }
         }
         Signal {
             name: "leaveRequested"

@@ -1049,6 +1049,9 @@ Item {
                     shortcutText: "position and size"
                     checkable: true
                     checked: root.layoutLocked
+                    // Part of a layout locked as a whole: that unlocks as a
+                    // whole too, from the Studio's layout menu.
+                    enabled: root.activeInfo.locked !== true
                     onTriggered: Docking.setAnchorLayoutLocked(root.anchorId, !root.layoutLocked)
                 }
                 DockMenuItem {

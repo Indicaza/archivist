@@ -173,8 +173,8 @@ Rectangle {
                 Repeater {
                     model: {
                         var rows = [
-                            { id: "swarm", icon: "graph", title: "Swarm Studio", detail: "Design a team of agents and how they work together" },
-                            { id: "agent", icon: "variants", title: "Agent Studio", detail: "Shape one agent: engine, identity, tools and memory" },
+                            { id: "swarm", icon: "graph", title: "Swarm Studio", detail: "A team of agents that share the work" },
+                            { id: "agent", icon: "variants", title: "Agent Studio", detail: "One agent: its model and personality" },
                         ]
                         if (root.inStudio) {
                             rows.push({ id: "leave", icon: "workbench", title: "Leave the Studio", detail: "Put your workspace back as it was" })

@@ -3,6 +3,7 @@
 #include "Core/Domains/Workspace/workspace_commands.h"
 #include "Core/Domains/Workspace/workspace_model.h"
 #include "Core/Domains/Workspace/workspace_presets.h"
+#include "Core/Domains/Workspace/workspace_wells.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -983,6 +984,53 @@ private slots:
         QVERIFY(s.model.setAnchorLayoutLocked(s.editors, false).ok);
         QVERIFY(s.model.moveAnchor(s.editors, s.first, Edge::Left).ok);
         QVERIFY(Codec::applyLayout(Presets::layout(QStringLiteral("development")), s.model).ok);
+        QVERIFY(s.model.validate().isEmpty());
+    }
+
+    // The Studio's arrangement: nobody closes, moves or puts away what is in
+    // it until a person unlocks it, and it stays usable meanwhile.
+    void aLockedArrangementKeepsItsTabs()
+    {
+        Arranged s = arranged();
+        const QString primary = s.model.primarySurfaceId();
+        QVERIFY(s.model.setArrangementLocked(primary, true).ok);
+        const QByteArray before = snapshotBytes(s.model);
+        const auto refused = [&](const OpResult &result) {
+            return !result.ok && (result.code == QStringLiteral("VIEW_LOCKED") || result.code == QStringLiteral("LAYOUT_LOCKED"));
+        };
+        QVERIFY(refused(s.model.closeView(s.a)));
+        QVERIFY(refused(s.model.moveView(s.a, s.first)));
+        QVERIFY(refused(s.model.splitView(s.a, s.first, Edge::Right)));
+        QVERIFY(refused(s.model.detachView(s.a, QRectF(0, 0, 300, 200))));
+        QVERIFY(refused(s.model.dockViewAtSurfaceEdge(s.a, primary, Edge::Left)));
+        QVERIFY(refused(Wells::minimize(s.model, s.a)));
+        QVERIFY(refused(Wells::minimizeAnchor(s.model, s.editors)));
+        QVERIFY(refused(s.model.closeAnchor(s.editors)));
+        QVERIFY(refused(s.model.canDrop(DragSource::view(s.a), {primary, s.first, Edge::Center})));
+        QVERIFY(s.model.closeView(s.a).message.contains(QStringLiteral("locked")));
+        QCOMPARE(snapshotBytes(s.model), before);
+
+        // One panel unlocked: its tabs still can't be lost with it.
+        QVERIFY(s.model.setAnchorLayoutLocked(s.editors, false).ok);
+        QCOMPARE(s.model.closeAnchor(s.editors).code, QStringLiteral("VIEW_LOCKED"));
+        QCOMPARE(s.model.mergeAnchor(s.editors, s.first).code, QStringLiteral("VIEW_LOCKED"));
+
+        // Tabs opened later come and go; the chat can show another chat.
+        const QString later = s.model.openView(editorView(QStringLiteral("later.cpp")), s.editors).createdId;
+        QVERIFY(s.model.closeView(later).ok);
+        QVERIFY(s.model.moveView(s.a, s.editors, 1).ok);
+        ResourceRef other;
+        other.kind = QStringLiteral("chat");
+        other.id = QStringLiteral("chat-2");
+        QVERIFY(s.model.setViewResource(s.chat, other).ok);
+
+        // It survives a restart, and only a person unlocks it.
+        WorkspaceModel loaded;
+        QVERIFY(Codec::decodeSnapshot(Codec::encodeSnapshot(s.model), ViewTypeRegistry::withBuiltIns(), loaded).ok);
+        QVERIFY(loaded.view(s.a)->locked);
+        QCOMPARE(s.model.setArrangementLocked(primary, false, Origin::Agent).code, QStringLiteral("UNLOCK_REFUSED"));
+        QVERIFY(s.model.setArrangementLocked(primary, false).ok);
+        QVERIFY(s.model.closeView(s.a).ok);
         QVERIFY(s.model.validate().isEmpty());
     }
 

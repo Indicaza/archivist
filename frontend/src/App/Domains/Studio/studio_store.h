@@ -100,8 +100,10 @@ class StudioStore final : public QObject
     Q_PROPERTY(QVariantMap lastChange READ lastChange NOTIFY lastChangeChanged)
 
     Q_PROPERTY(QString tool READ tool WRITE setTool NOTIFY toolChanged)
-    Q_PROPERTY(QString aspect READ aspect WRITE setAspect NOTIFY aspectChanged)
     Q_PROPERTY(QString layoutMode READ layoutMode WRITE setLayoutMode NOTIFY layoutModeChanged)
+    // The chat in the Studio's Chat panel ("" outside the Studio): the one
+    // conversation whose assistant may edit the draft.
+    Q_PROPERTY(QString chatId READ chatId WRITE setChatId NOTIFY chatIdChanged)
 
     // "" is the Designer (Archivist); otherwise the agent being talked to.
     Q_PROPERTY(QString talkTarget READ talkTarget NOTIFY talkChanged)
@@ -162,9 +164,9 @@ public:
     [[nodiscard]] QVariantMap lastChange() const { return m_lastChange; }
     [[nodiscard]] QString tool() const { return m_tool; }
     void setTool(const QString &tool);
-    [[nodiscard]] QString aspect() const { return m_aspect; }
-    void setAspect(const QString &aspect);
     [[nodiscard]] QString layoutMode() const { return m_layoutMode; }
+    [[nodiscard]] QString chatId() const { return m_chatId; }
+    void setChatId(const QString &chatId);
     void setLayoutMode(const QString &mode);
     [[nodiscard]] QString talkTarget() const { return m_talkTarget; }
     [[nodiscard]] QVariantMap talkAgent() const;
@@ -277,8 +279,8 @@ signals:
     void historyChanged();
     void lastChangeChanged();
     void toolChanged();
-    void aspectChanged();
     void layoutModeChanged();
+    void chatIdChanged();
     void talkChanged();
     void talkMessagesChanged();
     void runsChanged();
@@ -286,7 +288,9 @@ signals:
     void spendingChanged();
     void errorMessageChanged();
     // The workspace should show the Studio (mode: workbench or immersive).
-    void studioRequested(const QString &mode);
+    // `fresh`: the person came in from outside, so the Studio starts a new
+    // conversation; false when a conversation asked for it and carries on.
+    void studioRequested(const QString &mode, bool fresh);
     void leaveRequested();
     void runFinished(const QString &runId, const QString &status);
     // A reference changed (for a brief highlight on its card).
@@ -340,8 +344,8 @@ private:
     QVariantList m_redo;
     QVariantMap m_lastChange;
     QString m_tool = QStringLiteral("select");
-    QString m_aspect = QStringLiteral("identity");
     QString m_layoutMode = QStringLiteral("workbench");
+    QString m_chatId;
     QTimer m_persistTimer;
     bool m_persistQueued = false;
 

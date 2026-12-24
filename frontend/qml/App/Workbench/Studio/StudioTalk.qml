@@ -178,7 +178,7 @@ Rectangle {
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap
             lineHeight: root.theme.textLineHeightCompact
-            text: "It answers as it is drafted right now: its personality, model and tools. The conversation is private to this agent and never joins your other chats."
+            text: "Try it out as it is now. This chat stays here and never joins your other chats."
             color: root.theme.mutedText
             font.family: root.theme.bodyFontFamily
             font.pixelSize: root.theme.textCaptionSize

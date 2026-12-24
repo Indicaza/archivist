@@ -675,7 +675,7 @@ qt_add_qml_module(archivist-qt
         qml/App/Workbench/Studio/StudioField.qml
         qml/App/Workbench/Studio/StudioToggleRow.qml
         qml/App/Workbench/Studio/StudioSegmented.qml
-        qml/App/Workbench/Studio/StudioVariants.qml
+        qml/App/Workbench/Studio/StudioSelect.qml
         qml/App/Workbench/Studio/StudioInspector.qml
         qml/App/Workbench/Studio/StudioYamlView.qml
         qml/App/Workbench/Studio/StudioRunsView.qml
@@ -719,6 +719,7 @@ qt_add_qml_module(archivist-qt
         qml/App/Workbench/ArtifactDrawer/ArtifactDrawer.qml
         qml/App/Workbench/ArtifactDrawer/ContextInspector/ContextInspector.qml
     RESOURCES
+        qml/App/Graph/shaders/grid.frag.qsb
         qml/App/Workbench/Dock/shaders/genie.vert.qsb
         qml/App/Workbench/Dock/shaders/genie.frag.qsb
         qml/App/Workbench/Dock/shaders/genie_shadow.frag.qsb

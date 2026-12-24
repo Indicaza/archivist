@@ -518,7 +518,9 @@ Item {
     // the chat panel at it (as before docking), or open one.
     function followSelectedChat() {
         var chatId = String(ChatStore.selectedChatId || "")
-        if (chatId.length === 0) {
+        // The Studio's new chat gets its own panel; it never takes over the
+        // one showing the chat you were in.
+        if (chatId.length === 0 || studioChatPending) {
             return
         }
         var existing = Docking.viewsForResource("chat", chatId)
@@ -720,20 +722,205 @@ Item {
         return null
     }
 
-    function enterStudio(mode) {
+    // `fresh` when the person comes in from outside: the Studio then opens
+    // with a new chat instead of whatever was used last. A change of layout,
+    // or a conversation that asked for the Studio, keeps its chat.
+    function enterStudio(mode, fresh) {
         var layout = mode === "immersive" ? "immersive" : "workbench"
         Studio.layoutMode = layout
         // The Studio lives in the workspace: leave Home for it.
         Shell.returnToWorkspace()
-        // The Studio's own header says where you are and how to leave, so
-        // the "arranged the workspace" notice would only cover the work.
-        studioArranging = true
-        var result = Docking.applyTemplate("studio_" + layout, String(ChatStore.selectedChatId || ""))
-        studioArranging = false
-        return result
+        if (fresh === true && !root.inStudio) {
+            studioReturnChatId = String(ChatStore.selectedChatId || "")
+            startStudioChat()
+            return
+        }
+        arrangeStudio(String(ChatStore.selectedChatId || ""))
+    }
+
+    // The chat in the Studio's Chat panel is the one whose assistant may
+    // edit the draft. Only the main window says so.
+    Binding {
+        target: Studio
+        property: "chatId"
+        when: root.surfaceId === Docking.primarySurfaceId
+        value: root.inStudio && !root.studioChatPending ? String(ChatStore.selectedChatId || "") : ""
     }
 
     property bool studioArranging: false
+    property bool studioChatPending: false
+    // A reply was streaming, so the new chat waits for it to finish.
+    property bool studioChatOwed: false
+    property string studioChatId: ""
+    property string studioReturnChatId: ""
+    // The last Studio chat, if it was left without a message: used again
+    // rather than leaving a trail of empty ones.
+    property var studioUnusedChat: null
+
+    function arrangeStudio(chatId) {
+        var arrived = !root.inStudio
+        // The Studio's own header says where you are and how to leave, so
+        // the "arranged the workspace" notice would only cover the work.
+        studioArranging = true
+        Docking.setArrangementLocked(false)
+        var arranged = false
+        if (hasStudioLayout(Studio.layoutMode)) {
+            arranged = Docking.applyTemplate(studioLayoutId(Studio.layoutMode), chatId).ok === true && root.inStudio
+        }
+        if (!arranged) {
+            arranged = Docking.applyTemplate("studio_" + Studio.layoutMode, chatId).ok === true
+        }
+        if (arranged) {
+            // What was open steps aside to the shelf, out of the Studio's
+            // panels. Leaving puts all of it back.
+            if (arrived) {
+                var keep = chatId.length > 0 ? Docking.viewsForResource("chat", chatId) : []
+                var parts = ["graph", "inspector", "yaml", "runs"]
+                for (var index = 0; index < parts.length; index += 1) {
+                    keep = keep.concat(Docking.viewIdsOfType("archivist.studio." + parts[index]))
+                }
+                Docking.stepAside(keep)
+            }
+            showFirstStudioTab()
+            // Nothing here closes or moves by accident; the layout menu
+            // unlocks it.
+            Docking.setArrangementLocked(true)
+        }
+        studioArranging = false
+    }
+
+    // The panel under the canvas starts on its first tab.
+    function showFirstStudioTab() {
+        var details = Docking.viewIdsOfType("archivist.studio.inspector")
+        if (details.length > 0) {
+            var beside = Docking.anchor(Docking.view(details[0]).anchorId).views || []
+            if (beside.length > 0 && String(Docking.view(beside[0]).typeId).indexOf("archivist.studio.") === 0) {
+                Docking.activateView(beside[0])
+            }
+        }
+    }
+
+    // The person's own arrangement of a Studio layout, kept as an ordinary
+    // workspace template and used instead of the built-in one.
+    readonly property var studioLayoutNames: ({ workbench: "My Studio layout", immersive: "My Studio large canvas" })
+
+    function studioLayoutId(mode) {
+        return mode === "immersive" ? "my_studio_large_canvas" : "my_studio_layout"
+    }
+
+    function hasStudioLayout(mode) {
+        var saved = Docking.templates
+        for (var index = 0; index < saved.length; index += 1) {
+            if (saved[index].id === studioLayoutId(mode)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    function saveStudioLayout() {
+        var result = Docking.saveTemplate(studioLayoutNames[Studio.layoutMode], "How you arranged the Studio. It opens this way.", "user")
+        if (result.ok !== true) {
+            toast.show(String(result.error || "The layout couldn't be saved."))
+            return
+        }
+        Docking.setArrangementLocked(true)
+        toast.show("Saved and locked. The Studio opens this way from now on.")
+    }
+
+    function restoreStudioLayout() {
+        Docking.deleteTemplate(studioLayoutId(Studio.layoutMode))
+        arrangeStudio(String(ChatStore.selectedChatId || ""))
+        toast.show("The original Studio layout is back.")
+    }
+
+    function setStudioLayoutLocked(locked) {
+        Docking.setArrangementLocked(locked)
+        toast.show(locked ? "Layout locked." : "Layout unlocked. Move things around, then save it as your layout.")
+    }
+
+    function startStudioChat() {
+        studioChatOwed = false
+        var spare = studioUnusedChat
+        studioUnusedChat = null
+        if (spare !== null) {
+            var chats = ChatStore.chats
+            for (var index = 0; index < chats.length; index += 1) {
+                if (String(chats[index].id) === spare.id && String(chats[index].updatedAt) === spare.updatedAt) {
+                    studioChatPending = true
+                    ChatStore.selectChat(spare.id)
+                    studioChatPending = false
+                    studioChatId = spare.id
+                    arrangeStudio(spare.id)
+                    return
+                }
+            }
+        }
+        studioChatPending = true
+        ChatStore.createChat(String(LibraryStore.selectedLibraryId || ""), String(CollectionStore.scope.defaultAgentId || ""))
+        if (!ChatStore.mutating) {
+            // Refused: a reply is still coming in. Open now, chat after.
+            studioChatPending = false
+            studioChatOwed = true
+            arrangeStudio("")
+        }
+    }
+
+    // Back outside: the chat that was in use before is in use again.
+    function returnFromStudioChat() {
+        if (root.inStudio) {
+            return
+        }
+        studioChatOwed = false
+        var back = studioReturnChatId
+        studioReturnChatId = ""
+        if (studioChatId.length === 0 || String(ChatStore.selectedChatId) !== studioChatId) {
+            return
+        }
+        if (ChatStore.messages.length === 0) {
+            studioUnusedChat = { id: studioChatId, updatedAt: String(ChatStore.selectedChat.updatedAt) }
+        }
+        if (back.length > 0 && !ChatStore.responding) {
+            ChatStore.selectChat(back)
+        }
+    }
+
+    onInStudioChanged: {
+        if (!inStudio) {
+            Qt.callLater(returnFromStudioChat)
+        }
+    }
+
+    Connections {
+        target: ChatStore
+        enabled: root.surfaceId === Docking.primarySurfaceId
+
+        function onChatCreated(chat) {
+            if (root.studioChatPending) {
+                root.studioChatPending = false
+                root.studioChatId = String(chat.id)
+                root.arrangeStudio(root.studioChatId)
+            }
+        }
+
+        // It could not be created: the Studio opens without one.
+        function onMutatingChanged() {
+            if (root.studioChatPending && !ChatStore.mutating) {
+                Qt.callLater(function() {
+                    if (root.studioChatPending && !ChatStore.mutating) {
+                        root.studioChatPending = false
+                        root.arrangeStudio("")
+                    }
+                })
+            }
+        }
+
+        function onRespondingChanged() {
+            if (root.studioChatOwed && !ChatStore.responding && root.inStudio) {
+                Qt.callLater(root.startStudioChat)
+            }
+        }
+    }
 
     // The conversation asked for the Studio (a new team, a saved draft, or
     // a change of layout). Only the main window answers.
@@ -741,8 +928,8 @@ Item {
         target: Studio
         enabled: root.surfaceId === Docking.primarySurfaceId
 
-        function onStudioRequested(mode) {
-            root.enterStudio(mode)
+        function onStudioRequested(mode, fresh) {
+            root.enterStudio(mode, fresh)
         }
 
         function onLeaveRequested() {
@@ -754,11 +941,12 @@ Item {
 
     function leaveStudio() {
         Studio.talkTo("")
+        Docking.setArrangementLocked(false)
         Docking.putBackArrangement()
     }
 
     function openStudioView(part) {
-        var titles = { graph: "Canvas", yaml: "YAML", inspector: "Selection", runs: "Tests" }
+        var titles = { graph: "Canvas", yaml: "YAML", inspector: "Selection", runs: "Test" }
         Docking.openView(
             "archivist.studio." + part,
             { kind: "studio", id: "studio-" + part },
@@ -774,10 +962,6 @@ Item {
             studioPendingCompare = target
         }
         openStudioView("runs")
-    }
-
-    function saveStudioTemplate() {
-        return Docking.saveTemplate("", "", "user")
     }
 
     // ---- terminals -------------------------------------------------------

@@ -54,3 +54,19 @@ for (const file of qmlFiles(path.join(root, "frontend/qml"))) {
 }
 assert.deepEqual(problems, [], problems.join("\n"));
 console.log("QML masks OK");
+
+// Repainting the floor on the processor made every sidebar drag, pan and
+// zoom in the Studio cost twice as much. The painted canvas is for the
+// software renderer only; everywhere else a shader draws it.
+const grid = fs.readFileSync(path.join(root, "frontend/qml/App/Graph/GraphGrid.qml"), "utf8");
+const [shaded, painted] = grid.split("Canvas {");
+assert.match(shaded, /fragmentShader: "shaders\/grid\.frag\.qsb"/);
+assert.doesNotMatch(shaded, /requestPaint/, "the graph's floor repaints outside its software canvas");
+assert.match(painted, /visible: root\.software/);
+assert.match(painted, /enabled: root\.software/);
+
+// Cards snap to the lines that are drawn.
+const drawn = fs.readFileSync(path.join(root, "frontend/qml/App/Graph/SpatialTokens.qml"), "utf8").match(/gridStep: ([\d.]+)/)[1];
+const snapped = fs.readFileSync(path.join(root, "frontend/src/Core/Domains/Studio/studio_document.h"), "utf8").match(/gridStep = ([\d.]+)/)[1];
+assert.equal(Number(drawn), Number(snapped), "the drawn grid and the snapping grid differ");
+console.log("Graph floor OK");

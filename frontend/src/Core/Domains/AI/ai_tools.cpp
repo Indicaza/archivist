@@ -184,7 +184,11 @@ QVariantMap execute(Context context, const QString &toolId, const QVariant &inpu
         || (tool.permission == AITools::safeLocalMutationPermission && tool.executionMode == AITools::workspaceMode)
         // Task tools record and steer work in Archivist's own database; the
         // task runtime enforces the Agent's permissions and budget.
-        || (tool.permission == AITools::safeLocalMutationPermission && tool.executionMode == AITools::tasksMode);
+        || (tool.permission == AITools::safeLocalMutationPermission && tool.executionMode == AITools::tasksMode)
+        // Studio tools change the open draft, which the person watches and
+        // can undo, and only from the Studio's own conversation. Spending on
+        // a test stays the person's to allow (see StudioStore).
+        || (tool.permission == AITools::safeLocalMutationPermission && tool.executionMode == AITools::studioMode && context.studio);
 
     if (!permitted) {
         const ToolError error(

@@ -360,7 +360,7 @@ private slots:
         QCOMPARE(sketch.value(QStringLiteral("executable")).toBool(), false);
         bool told = false;
         for (const QVariant &issue : m_store->issues()) {
-            told = told || issue.toMap().value(QStringLiteral("message")).toString().contains(QStringLiteral("sketch"));
+            told = told || issue.toMap().value(QStringLiteral("message")).toString().contains(QStringLiteral("only a note"));
         }
         QVERIFY(told);
         // The conversation is told the same thing.
@@ -718,6 +718,59 @@ private slots:
         QCOMPARE(code, QStringLiteral("UNAVAILABLE"));
     }
 
+    // The Moon Gazette: a conversation in the Studio asks for a team and the
+    // assistant's tool call goes through the same gate a real turn meets.
+    void aStudioConversationBuildsATeamThroughTheRealGate()
+    {
+        Studio::Gateway::install([this](const Map &asked) { return m_store->handleRequest(asked); });
+        const auto uninstall = qScopeGuard([] { Studio::Gateway::install({}); });
+        CoreDatabase database;
+        database.open(m_databasePath);
+        database.exec(QStringLiteral("PRAGMA foreign_keys = OFF"));
+        const QString commands = json(List{
+            command(QStringLiteral("agent.add"), {{QStringLiteral("id"), QStringLiteral("nova")}, {QStringLiteral("name"), QStringLiteral("Nova")}, {QStringLiteral("role"), QStringLiteral("Editor in chief")}, {QStringLiteral("coordinator"), true}}),
+            command(QStringLiteral("agent.add"), {{QStringLiteral("id"), QStringLiteral("pip")}, {QStringLiteral("name"), QStringLiteral("Pip")}, {QStringLiteral("role"), QStringLiteral("Lunar reporter")}}),
+            command(QStringLiteral("agent.add"), {{QStringLiteral("id"), QStringLiteral("dusty")}, {QStringLiteral("name"), QStringLiteral("Dusty")}, {QStringLiteral("role"), QStringLiteral("Space forecaster")}}),
+            command(QStringLiteral("connection.add"), {{QStringLiteral("from"), QStringLiteral("nova")}, {QStringLiteral("to"), QStringLiteral("pip")}, {QStringLiteral("kind"), QStringLiteral("delegates")}}),
+            command(QStringLiteral("connection.add"), {{QStringLiteral("from"), QStringLiteral("nova")}, {QStringLiteral("to"), QStringLiteral("dusty")}, {QStringLiteral("kind"), QStringLiteral("delegates")}}),
+        });
+        const Map input{
+            {QStringLiteral("action"), QStringLiteral("create")}, {QStringLiteral("title"), QStringLiteral("Moon Gazette")}, {QStringLiteral("kind"), QStringLiteral("swarm")},
+            {QStringLiteral("layout"), QStringLiteral("workbench")}, {QStringLiteral("reference"), QString()}, {QStringLiteral("commands"), commands},
+        };
+        AITools::Context context;
+        context.database = &database;
+        context.runId = QStringLiteral("run");
+        context.chatId = QStringLiteral("chat");
+        const auto attempt = [&]() -> QString {
+            try {
+                AITools::execute(context, QStringLiteral("studio_session"), input);
+            } catch (const AITools::ToolError &error) {
+                return error.code();
+            }
+            return QStringLiteral("ok");
+        };
+        // Outside the Studio's conversation nothing is built.
+        QCOMPARE(attempt(), QStringLiteral("permission_denied"));
+        QVERIFY(m_store->title() != QStringLiteral("Moon Gazette"));
+
+        context.studio = true;
+        QCOMPARE(attempt(), QStringLiteral("ok"));
+        QCOMPARE(m_store->title(), QStringLiteral("Moon Gazette"));
+        QCOMPARE(m_store->agentCount(), 3);
+        QCOMPARE(m_store->edges()->count(), 2);
+        QVERIFY(m_store->executable());
+
+        // The draft is shown to the conversation in the Studio and no other.
+        m_store->setChatId(QStringLiteral("chat"));
+        QVERIFY(StudioTools::snapshot(QStringLiteral("chat")).contains(QStringLiteral("Moon Gazette")));
+        QVERIFY(StudioTools::snapshot(QStringLiteral("elsewhere")).isEmpty());
+        m_store->setChatId(QString());
+        QVERIFY(StudioTools::snapshot(QStringLiteral("chat")).isEmpty());
+        // Building it allowed no spending.
+        QVERIFY(!state().value(QStringLiteral("spendingAllowed")).toBool());
+    }
+
     void aDescribedTeamArrivesBuiltAndOpensTheStudio()
     {
         QSignalSpy requested(m_store.get(), &StudioStore::studioRequested);
@@ -738,6 +791,12 @@ private slots:
         QCOMPARE(m_store->edges()->count(), 1);
         QCOMPARE(requested.size(), 1);
         QCOMPARE(requested.first().first().toString(), QStringLiteral("immersive"));
+        // The conversation that asked carries on; coming in from the top bar
+        // starts a new one.
+        QCOMPARE(requested.first().at(1).toBool(), false);
+        m_store->enter(QStringLiteral("swarm"));
+        QCOMPARE(requested.size(), 2);
+        QCOMPARE(requested.last().at(1).toBool(), true);
         // Every agent has a place on the canvas without anyone dragging it.
         for (int row = 0; row < m_store->nodes()->count(); ++row) {
             QVERIFY(m_store->nodes()->get(row).contains(QStringLiteral("x")));

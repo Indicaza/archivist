@@ -500,6 +500,7 @@ QJsonObject encodeView(const ViewRecord &view)
     const QJsonObject resource = encodeResource(view.resource);
     if (!resource.isEmpty()) object.insert(QStringLiteral("resource"), resource);
     if (!view.title.isEmpty()) object.insert(QStringLiteral("title"), view.title);
+    if (view.locked) object.insert(QStringLiteral("locked"), true);
     if (!view.state.isEmpty()) object.insert(QStringLiteral("state"), QJsonObject::fromVariantMap(view.state));
     return object;
 }
@@ -512,6 +513,7 @@ ViewRecord decodeView(const QJsonObject &object)
     view.stateVersion = std::max(1, object.value(QStringLiteral("stateVersion")).toInt(1));
     view.resource = decodeResource(object.value(QStringLiteral("resource")).toObject());
     view.title = object.value(QStringLiteral("title")).toString();
+    view.locked = object.value(QStringLiteral("locked")).toBool();
     view.state = object.value(QStringLiteral("state")).toObject().toVariantMap();
     return view;
 }

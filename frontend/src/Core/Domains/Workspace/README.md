@@ -451,6 +451,11 @@ it survives docking, splitting, floating, layouts and restarts.
   resize, merge, float or dock beside the anchor, take tabs out of it, or apply
   a layout over it. Freed or needed space goes to unlocked siblings, so a
   locked anchor keeps its size. Its content stays usable.
+- **Locked arrangement.** `setArrangementLocked` locks a window as it
+  stands: every panel's layout, and every open tab in its panel
+  (`ViewRecord::locked`: no closing, moving out or putting away, by anyone;
+  `VIEW_LOCKED`). Tabs opened later come and go, and a chat tab can still
+  show another chat. The Studio uses it.
 - **Content lock.** Automation and agents can't replace, retarget or add to
   what the anchor holds (a locked "Architecture" chat never becomes another
   chat). The person still can.

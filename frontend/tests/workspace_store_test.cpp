@@ -1989,6 +1989,66 @@ private slots:
         QCOMPARE(store.undoSummary(), QStringLiteral("Put the workspace back the way it was"));
     }
 
+    // Entering the Studio: its panels come up in order, what was open steps
+    // aside, everything is locked, and leaving puts it all back.
+    void theStudioArrangementLocksAndPutsEverythingBack()
+    {
+        WorkspaceStore store;
+        store.setCollection(QStringLiteral("studio-arrangement"));
+        store.setSurfaceSize(store.primarySurfaceId(), 1440, 900);
+        const QString mine = store.openView(QStringLiteral("archivist.editor"), documentResource("mine.cpp"), "mine.cpp");
+        const QString oldChat = store.openView(QStringLiteral("archivist.chat"), {{"kind", "chat"}, {"id", "old"}}, "Old chat");
+        const QStringList areasBefore = agentAreas(store);
+
+        const auto part = [&store](const char *name) { return store.viewIdsOfType(QStringLiteral("archivist.studio.") + QLatin1String(name)).value(0); };
+        const auto enter = [&](const QString &templateId) {
+            const QVariantMap applied = store.applyTemplate(templateId, QStringLiteral("new"));
+            QVERIFY2(applied.value("ok").toBool(), qPrintable(applied.value("error").toString()));
+            QStringList keep = store.viewsForResource(QStringLiteral("chat"), QStringLiteral("new"));
+            QCOMPARE(keep.size(), 1);
+            keep << part("graph") << part("inspector") << part("yaml") << part("runs");
+            QVERIFY(store.stepAside(keep));
+            QVERIFY(store.setArrangementLocked(true));
+        };
+        enter(QStringLiteral("studio_workbench"));
+        QVERIFY(store.isArrangementLocked());
+        QVERIFY(store.isViewMinimized(mine));
+        QVERIFY(store.isViewMinimized(oldChat));
+        // One panel under the canvas: Selection, YAML, Test.
+        const QString details = store.view(part("inspector")).value("anchorId").toString();
+        QCOMPARE(store.anchor(details).value("views").toStringList(), QStringList({part("inspector"), part("yaml"), part("runs")}));
+        QCOMPARE(store.view(part("inspector")).value("title").toString(), QStringLiteral("Selection"));
+        QCOMPARE(store.view(part("runs")).value("title").toString(), QStringLiteral("Test"));
+
+        for (const char *name : {"graph", "inspector", "yaml", "runs"}) {
+            QVERIFY(!store.closeView(part(name), true).value("closed").toBool());
+            QVERIFY(!store.minimizeView(part(name)).value("ok").toBool());
+        }
+        store.closeOtherViews(part("yaml"), true);
+        QCOMPARE(store.anchor(details).value("views").toStringList().size(), 3);
+
+        // Unlocked, changed and saved, it comes back that way.
+        QVERIFY(store.setArrangementLocked(false));
+        QVERIFY(store.moveView(part("runs"), store.view(part("graph")).value("anchorId").toString(), -1));
+        const QVariantMap saved = store.saveTemplate(QStringLiteral("My Studio layout"), {}, QStringLiteral("user"));
+        QVERIFY2(saved.value("ok").toBool(), qPrintable(saved.value("error").toString()));
+        QCOMPARE(saved.value("id").toString(), QStringLiteral("my_studio_layout"));
+        QVERIFY(store.applyTemplate(QStringLiteral("studio_workbench"), QStringLiteral("new")).value("ok").toBool());
+        QCOMPARE(store.view(part("runs")).value("anchorId").toString(), store.view(part("inspector")).value("anchorId").toString());
+        QVERIFY(store.applyTemplate(QStringLiteral("my_studio_layout"), QStringLiteral("new")).value("ok").toBool());
+        QCOMPARE(store.view(part("runs")).value("anchorId").toString(), store.view(part("graph")).value("anchorId").toString());
+        QVERIFY(store.deleteTemplate(QStringLiteral("my_studio_layout")));
+
+        QVERIFY(store.setArrangementLocked(true));
+        QVERIFY(store.setArrangementLocked(false));
+        QVERIFY(store.putBackArrangement());
+        QCOMPARE(agentAreas(store), areasBefore);
+        QVERIFY(!store.isViewMinimized(mine));
+        QVERIFY(!store.isViewMinimized(oldChat));
+        QVERIFY(part("graph").isEmpty());
+        QVERIFY(!store.isArrangementLocked());
+    }
+
     // Phase D. Preferences: lasting ones survive a restart, one-offs don't,
     // and each changes only what nobody spelled out.
     void preferencesSurviveARestart()

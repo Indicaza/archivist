@@ -328,9 +328,9 @@
     {
       "id": "studio",
       "title": "Agent and Swarm Studio",
-      "summary": "Design one agent or a team of agents on a canvas, as YAML, in an inspector or by asking in the conversation; talk to a draft agent privately and test the draft without touching your own conversations.",
+      "summary": "Design one agent or a team of agents on a canvas, in the Selection tab, as YAML or by asking in the conversation; talk to a draft agent privately and test the draft without touching your own conversations.",
       "owner": "Studio",
-      "keywords": ["studio", "swarm", "agent studio", "team", "department", "harness", "yaml", "canvas", "graph", "relationship", "variant", "personality", "test agents", "immersive", "workbench", "template"],
+      "keywords": ["studio", "swarm", "agent studio", "team", "department", "harness", "yaml", "canvas", "graph", "relationship", "layout", "personality", "test agents", "immersive", "workbench", "template"],
       "actions": [
         {
           "id": "studio.open",
@@ -342,15 +342,15 @@
           "produces": "studio-open",
           "permission": "person",
           "reversibility": "undoable",
-          "sideEffects": "Rearranges panels for the Studio and opens your most recent draft. Leaving puts the panels back; drafts are kept."
+          "sideEffects": "Rearranges panels for the Studio, opens your most recent draft and starts a new chat for it. Leaving puts the panels and your chat back; drafts are kept."
         },
         {
           "id": "studio.layout.switch",
-          "title": "Switch between Workbench and Immersive",
-          "summary": "Workbench shows the canvas with the YAML and the inspector; Immersive gives the canvas the room and keeps a compact inspector over it.",
-          "instruction": "Click Workbench or Immersive in the canvas header.",
+          "title": "Change the Studio's layout",
+          "summary": "Canvas and details puts Selection, YAML and Test in tabs under the canvas; Large canvas gives the canvas the room. The layout is locked so nothing closes by accident, and Restore original layout puts it right.",
+          "instruction": "Click Layout in the canvas header and choose Canvas and details, Large canvas, Unlock layout or Restore original layout.",
           "target": "studio.layout",
-          "fallback": "Ask in the conversation to switch the Studio to immersive or workbench.",
+          "fallback": "Ask in the conversation for the large canvas, or for the canvas with details.",
           "requires": ["studio-open"],
           "permission": "person",
           "reversibility": "undoable",
@@ -359,10 +359,10 @@
         {
           "id": "studio.test",
           "title": "Test the draft",
-          "summary": "Run the draft on an objective in a disposable profile, repeat it, or compare variants, then read outcomes, usage and errors.",
-          "instruction": "Click Test this draft in the canvas header, write an objective and run it.",
+          "summary": "Run the draft on an objective in a disposable profile, or repeat it, then read outcomes, usage and errors.",
+          "instruction": "Click Test in the canvas header, write what to try and run it.",
           "target": "studio.test",
-          "fallback": "Open the Tests tab beside YAML.",
+          "fallback": "Open the Test tab beside YAML.",
           "requires": ["studio-open"],
           "permission": "person",
           "reversibility": "persistent",
@@ -370,11 +370,11 @@
         },
         {
           "id": "studio.template.save",
-          "title": "Save the arrangement as a workspace template",
-          "summary": "Keep the current arrangement of Studio panels as a template you can apply again.",
-          "instruction": "Click Save this arrangement in the canvas header.",
-          "target": "studio.saveTemplate",
-          "fallback": "Ask in the conversation to save this workspace as a template.",
+          "title": "Save your own Studio layout",
+          "summary": "Keep the Studio's panels the way you arranged them. The Studio opens that way from then on.",
+          "instruction": "Click Layout in the canvas header, choose Unlock layout, arrange the panels, then choose Save as my layout.",
+          "target": "studio.layout",
+          "fallback": "Choose Restore original layout in the same menu to go back.",
           "requires": ["studio-open"],
           "permission": "person",
           "reversibility": "persistent",

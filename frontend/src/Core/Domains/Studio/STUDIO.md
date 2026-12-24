@@ -19,7 +19,7 @@ conversation for a team ("set up a research department").
 | AI tools | `studio_tools.{h,cpp}` | `studio_read`, `studio_session`, `studio_edit`, `studio_test` |
 | Store | `App/Domains/Studio/studio_store*.{h,cpp}` (QML `Studio`) | The open draft in memory: revision, undo history, selection, conversations, runs, spending |
 | Canvas primitives | `qml/App/Graph/` | Grid, viewport, node, edge, port, tool palette, design tokens. Nothing about agents |
-| Studio surfaces | `qml/App/Workbench/Studio/` | The graph view, agent card, inspector, YAML view, tests view, private conversation, context chips |
+| Studio surfaces | `qml/App/Workbench/Studio/` | The graph view, agent card, inspector (the Selection tab), YAML view, Test view, private conversation, context chips |
 | Workspace templates | `Core/Domains/Workspace/workspace_compose.cpp`, `App/Domains/Workspace/workspace_store_templates.cpp` | The Workbench and Immersive arrangements, and a person's own |
 
 ```text
@@ -51,7 +51,7 @@ variants:           # named alternatives of a personality, role or summary
     - {name: thorough, value: "..."}
     - {name: concise, value: "..."}
 presentation:       # where cards sit, the camera, snapping; never part of what runs
-  nodes: {lead: {x: 0, y: -15}}
+  nodes: {lead: {x: 0, y: -20}}
   camera: {x: 0, y: 0, zoom: 1}
 ```
 
@@ -83,8 +83,13 @@ presentation:       # where cards sit, the camera, snapping; never part of what 
   conversations, memories or Libraries.
 - **Spending is the person's.** A draft on a paid provider is refused
   (`PAID_NOT_AUTHORIZED`) until the person allows spending with a limit in
-  the Tests view. `StudioStore::authorizeSpending` is not reachable through
+  the Test tab. `StudioStore::authorizeSpending` is not reachable through
   the gateway or any tool. Tests use a scripted model and cost nothing.
+- **Only the Studio's conversation edits.** `Studio.chatId` is the chat in
+  the Studio's Chat panel. The `studio_*` tools are offered to it, or for one
+  message that asks for a team, and `AITools::execute` refuses them anywhere
+  else with `permission_denied`. A draft that is still open after leaving is
+  not shown to other conversations.
 - **Selection is not authorization.** Selecting an agent puts `@agent`
   references on the conversation as removable chips. It never exposes that
   agent's private conversation: no gateway action or tool returns
@@ -104,13 +109,35 @@ it:
   the lab. It has its own composer and history, kept per agent in
   `studio_conversations`; the main composer steps aside while it is open.
 
+## The Selection tab
+
+One page per thing, in plain words. An agent: name, role, model (every
+model of every provider in one list), who it works with, personality, what
+it is allowed to do, and a spending limit when it uses a paid model. A
+relationship: gives work to, or reviews. The swarm: its name, purpose, who
+starts, and saved versions. Everything else the document can hold (named
+variants, budgets per review, sampling, memory scopes) stays reachable in
+the YAML and through the conversation, but isn't a control until it is
+clearly defined.
+
+## Entering, leaving and the lock
+
+Coming in from the top bar starts a new chat, puts what was open away in
+the Well and locks the arrangement (`WorkspaceStore::setArrangementLocked`):
+every panel stays in place and every tab in its panel. Leaving unlocks it,
+puts the previous panels back and selects the previous chat. A Studio chat
+left without a message is used again next time. The Layout menu in the
+canvas header unlocks, saves the arrangement as `my_studio_layout` or
+`my_studio_large_canvas` (ordinary templates, used on entry when present)
+and restores the built-in one.
+
 ## Layouts and templates
 
 A **layout** is where panels are. A **template** is a recipe: named slots
 and what each holds, bound to the current draft when it is applied, so it
 names no ids. `studio_workbench` and `studio_immersive` are built in. A
 person's own are JSON files in `<profile>/workspace-templates/`, saved from
-the canvas header or by asking the conversation (`workspace_template`).
+the Layout menu or by asking the conversation (`workspace_template`).
 
 Entering the Studio applies a template as a temporary arrangement; leaving
 puts the previous arrangement back. Locks and preferences are honoured by
@@ -120,7 +147,7 @@ the same compose path every other arrangement uses.
 
 | To change | Edit |
 | --- | --- |
-| Grid, lights, card glass, relationship colours, motion | `qml/App/Graph/SpatialTokens.qml` |
+| Grid spacing (keep `StudioDocument::gridStep` equal: cards snap to the lines), lights, card glass, relationship colours, motion | `qml/App/Graph/SpatialTokens.qml` |
 | How an agent card looks | `qml/App/Workbench/Studio/AgentCard.qml` |
 | The built-in Studio arrangements | the template list at the top of `workspace_compose.cpp` |
 | What the conversation is told about the Studio | the tool descriptions in `studio_tools.cpp` |
@@ -134,6 +161,7 @@ the same compose path every other arrangement uses.
 | `core-studio-test` | YAML, the document, every command, validation, sketches, variants, references |
 | `core-studio-lab-test` | Planning a run, isolation, authorization, cancellation, failure, with a scripted model |
 | `studio-store-test` | The store over a real database: one history across surfaces, stale and invalid edits, privacy of agent conversations, spending, pinned runs, restart, variants, the tools' refusals |
+| `core-ai-runtime-test` | A real turn: the Studio's conversation may edit, any other is refused |
 | `core-ai-tool-contracts-test` | The tools' schemas (snapshot) |
 
 Run one with `npm run test:native -- -R '^studio-store-test$'`.
@@ -144,7 +172,7 @@ Run one with `npm run test:native -- -R '^studio-store-test$'`.
   allow. Everything else is a sketch.
 - A test's Library is empty. Agents that need the person's files can't be
   tested against them yet.
-- A real-model run needs the person to allow spending in the Tests view;
+- A real-model run needs the person to allow spending in the Test tab;
   nothing automated does it.
 - The canvas is 2D drawn with depth (shadow, bevel, tilt). There is no 3D
   scene.

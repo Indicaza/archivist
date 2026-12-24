@@ -65,6 +65,10 @@ struct Context
     // The message states a lasting preference ("always", "from now on",
     // "I like my ..."), so a workspace preference may be stored.
     bool workspaceLastingPreference = false;
+    // This turn was offered the Studio's tools: it is the Studio's own
+    // conversation, or its message asked for a team of agents. Only then may
+    // they change a draft; no other conversation gets that by calling them.
+    bool studio = false;
     // Reaches the workspace (see Workspace::Gateway). Empty: the installed
     // gateway handler.
     std::function<QVariantMap(const QVariantMap &request)> workspace;
@@ -79,8 +83,9 @@ struct StudioHooks
     std::function<bool()> available;
     // The message asks for a team of agents or the Studio by name.
     std::function<bool(const QString &message)> askedFor;
-    // The open draft as text for the prompt; "" when none is open.
-    std::function<QString()> snapshot;
+    // The open draft as text for the prompt, for the conversation that is in
+    // the Studio; "" for any other, or when none is open.
+    std::function<QString(const QString &chatId)> snapshot;
 };
 void setStudioHooks(StudioHooks hooks);
 [[nodiscard]] StudioHooks studioHooks();

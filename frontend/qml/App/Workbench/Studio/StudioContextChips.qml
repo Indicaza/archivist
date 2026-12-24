@@ -101,7 +101,7 @@ Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 width: parent.width - toLabel.width - who.width - buttons.width - parent.spacing * 3
                 elide: Text.ElideRight
-                text: root.talking ? "private · as drafted · isolated from your chats" : "edits the draft with you"
+                text: root.talking ? "private chat with this agent" : "builds this with you"
                 color: root.theme.mutedText
                 font.family: root.theme.bodyFontFamily
                 font.pixelSize: root.theme.typeEyebrow
@@ -119,7 +119,7 @@ Rectangle {
                     visible: root.candidate.length > 0
                     iconName: "chat"
                     label: "Talk to " + String(Studio.selectedAgent.name || "")
-                    tip: "A private conversation with this agent as drafted"
+                    tip: "Try this agent out in a private chat"
                     onClicked: Studio.talkTo(root.candidate)
                 }
                 StudioButton {
@@ -127,7 +127,7 @@ Rectangle {
                     height: root.theme.px(22)
                     visible: root.talking
                     iconName: "add"
-                    tip: "Start this agent's conversation over"
+                    tip: "Start over"
                     onClicked: Studio.newAgentConversation()
                 }
                 StudioButton {
@@ -136,7 +136,7 @@ Rectangle {
                     visible: root.talking
                     iconName: "arrow-left-right"
                     label: "Designer"
-                    tip: "Back to the Designer conversation"
+                    tip: "Back to building"
                     onClicked: Studio.talkTo("")
                 }
             }

@@ -157,8 +157,8 @@ Item {
             StudioButton {
                 theme: root.theme
                 enabled: Studio.open && Studio.executable
-                label: "Export harness"
-                tip: "Write the runnable harness and its personality files"
+                label: "Export runnable"
+                tip: "Write the files the command-line runner uses, personalities included"
                 onClicked: exportDialog.ask("harness")
             }
         }

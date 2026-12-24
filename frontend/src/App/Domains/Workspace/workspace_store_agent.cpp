@@ -438,7 +438,7 @@ QVariantMap WorkspaceStore::agentIntent(const QVariantMap &request, QVariantMap 
                 {QStringLiteral("graph"), {ViewTypes::StudioGraph, QStringLiteral("Canvas")}},
                 {QStringLiteral("yaml"), {ViewTypes::StudioYaml, QStringLiteral("YAML")}},
                 {QStringLiteral("inspector"), {ViewTypes::StudioInspector, QStringLiteral("Selection")}},
-                {QStringLiteral("runs"), {ViewTypes::StudioRuns, QStringLiteral("Tests")}},
+                {QStringLiteral("runs"), {ViewTypes::StudioRuns, QStringLiteral("Test")}},
             };
             const QString wanted = reference.toLower();
             if (!surfaces.contains(wanted)) {

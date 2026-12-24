@@ -119,7 +119,7 @@ Item {
     Text {
         anchors.centerIn: parent
         visible: !Studio.open
-        text: "Open a Studio draft to test it."
+        text: "Nothing is open yet."
         color: root.theme.mutedText
         font.family: root.theme.bodyFontFamily
         font.pixelSize: root.theme.textCaptionSize
@@ -150,11 +150,11 @@ Item {
 
                 theme: root.theme
                 width: page.width
-                label: "Objective"
+                label: "What to try"
                 multiline: true
                 minLines: 2
                 maxLines: 6
-                placeholder: "What should the swarm do in this test?"
+                placeholder: "Give it a task"
             }
 
             // What to run.
@@ -274,14 +274,14 @@ Item {
                     enabled: Studio.executable && objective.text.trim().length > 0
                     label: root.comparing !== null ? "Run " + root.comparing.names.length * root.repeats + " tests"
                         : root.repeats > 1 ? "Run " + root.repeats + " tests" : "Run the test"
-                    tip: Studio.executable ? "Runs the draft as it is now, in a disposable profile" : "The draft can't run yet: see what is wrong in the inspector"
+                    tip: Studio.executable ? "Runs it as it is now. Your own chats and files aren't touched." : "It needs a fix first"
                     onClicked: root.start()
                 }
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
                     width: parent.width - go.width - parent.spacing
                     wrapMode: Text.WordWrap
-                    text: !Studio.executable ? "The draft can't run yet. Select nothing on the canvas to see why."
+                    text: !Studio.executable ? "It needs a fix first. Click an empty spot on the canvas to see what."
                         : "Runs in its own disposable profile. Your conversations, memories and Libraries are not touched."
                     color: Qt.rgba(root.theme.mutedText.r, root.theme.mutedText.g, root.theme.mutedText.b, 0.85)
                     font.family: root.theme.bodyFontFamily

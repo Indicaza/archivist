@@ -17,6 +17,8 @@
 #include "Core/Domains/Orchestration/task_tools.h"
 #include "Core/Domains/Retrieval/embedding_index.h"
 #include "Core/Domains/Tutorials/tutorial_catalog.h"
+#include "Core/Domains/Studio/studio_gateway.h"
+#include "Core/Domains/Studio/studio_tools.h"
 #include "Core/Domains/Workspace/workspace_gateway.h"
 #include "Core/Support/core_values.h"
 #include "support/fake_openai.h"
@@ -844,6 +846,52 @@ private slots:
         QVERIFY(completed.value(QStringLiteral("workspaceAcknowledged")).toBool());
         QCOMPARE(workspace.actions().count(QStringLiteral("compose")), 1);
         QCOMPARE(turn.streamed, QStringLiteral("Done: Chat (64% wide), Image A (36% wide), Image B (36% wide), Image C (36% wide). “ghost.png” isn't open or in the Library."));
+    }
+
+    // The Studio's own conversation builds a team with no permission to ask
+    // for; any other conversation is refused, even if its model calls the tool.
+    void onlyTheStudiosConversationEditsTheDraft()
+    {
+        StudioTools::registerStudioTools();
+        QString conversation = m_chatId;
+        QVariantList asked;
+        Studio::Gateway::install([&](const QVariantMap &request) -> QVariantMap {
+            if (request.value(QStringLiteral("action")).toString() == QStringLiteral("state")) {
+                return {{QStringLiteral("ok"), true}, {QStringLiteral("open"), true}, {QStringLiteral("title"), QStringLiteral("New agent")}, {QStringLiteral("chatId"), conversation}};
+            }
+            asked.append(request);
+            return {{QStringLiteral("ok"), true}, {QStringLiteral("summary"), QStringLiteral("Built Moon Gazette.")}, {QStringLiteral("revision"), 1}};
+        });
+        const auto uninstall = qScopeGuard([] { Studio::Gateway::install({}); });
+        FakeOpenAI openai;
+        qputenv("OPENAI_API_KEY", "test-key");
+        qputenv("OPENAI_BASE_URL", openai.baseUrl().toUtf8());
+        AIRuntime runtime;
+        QVERIFY(runtime.start(m_databasePath));
+
+        const QString create = QString::fromUtf8(QJsonDocument(QJsonObject{
+            {QStringLiteral("action"), QStringLiteral("create")}, {QStringLiteral("title"), QStringLiteral("Moon Gazette")}, {QStringLiteral("kind"), QStringLiteral("swarm")},
+            {QStringLiteral("layout"), QStringLiteral("workbench")}, {QStringLiteral("reference"), QString()},
+            {QStringLiteral("commands"), QString::fromUtf8(QJsonDocument(QJsonArray{QJsonObject{{QStringLiteral("op"), QStringLiteral("agent.add")}, {QStringLiteral("name"), QStringLiteral("Nova")}}}).toJson(QJsonDocument::Compact))},
+        }).toJson(QJsonDocument::Compact));
+        openai.responses.append(toolTurn(QStringLiteral("s1"), QStringLiteral("studio_session"), create));
+        openai.responses.append(textTurn(QStringLiteral("s2"), QStringLiteral("Built.")));
+        const Turn allowed = runTurn(runtime, QStringLiteral("Use a mock newsroom to try this out"));
+        QVERIFY2(allowed.events.contains(QStringLiteral("tool.completed")), qPrintable(allowed.payloads.value(QStringLiteral("tool.failed")).value(QStringLiteral("message")).toString()));
+        QCOMPARE(asked.size(), 1);
+        QCOMPARE(asked.first().toMap().value(QStringLiteral("commands")).toList().size(), 1);
+        QVERIFY(toolNames(openai.requests.first()).contains(QStringLiteral("studio_edit")));
+
+        // The person is talking somewhere else.
+        conversation = QStringLiteral("another-chat");
+        asked.clear();
+        const qsizetype before = openai.requests.size();
+        openai.responses.append(toolTurn(QStringLiteral("s3"), QStringLiteral("studio_session"), create));
+        openai.responses.append(textTurn(QStringLiteral("s4"), QStringLiteral("Refused.")));
+        const Turn refused = runTurn(runtime, QStringLiteral("Use a mock newsroom to try this out"));
+        QVERIFY(!toolNames(openai.requests.at(before)).contains(QStringLiteral("studio_edit")));
+        QVERIFY(!refused.events.contains(QStringLiteral("tool.completed")));
+        QCOMPARE(asked.size(), 0);
     }
 
     // "4 panes, chat on bottom left" is a grid the app builds itself: no

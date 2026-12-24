@@ -34,6 +34,7 @@ QVariantMap StudioStore::handleRequest(const QVariantMap &request)
     const auto state = [this](bool withYaml) {
         Map out = reply(true);
         out.insert(QStringLiteral("open"), isOpen());
+        out.insert(QStringLiteral("chatId"), m_chatId);
         List known;
         for (const QVariant &item : m_drafts) {
             const Map draft = item.toMap();
@@ -135,7 +136,7 @@ QVariantMap StudioStore::handleRequest(const QVariantMap &request)
             m_undo.clear();
             emit historyChanged();
         }
-        emit studioRequested(request.value(QStringLiteral("layout")).toString() == QStringLiteral("immersive") ? QStringLiteral("immersive") : QStringLiteral("workbench"));
+        emit studioRequested(request.value(QStringLiteral("layout")).toString() == QStringLiteral("immersive") ? QStringLiteral("immersive") : QStringLiteral("workbench"), false);
         return state(false);
     }
     if (action == QStringLiteral("open")) {
@@ -156,7 +157,7 @@ QVariantMap StudioStore::handleRequest(const QVariantMap &request)
             return reply(false, QStringLiteral("NOT_FOUND"), QStringLiteral("There is no such Studio draft. Call with action state to list them."));
         }
         const QString layout = request.value(QStringLiteral("layout")).toString();
-        emit studioRequested(layout == QStringLiteral("immersive") || layout == QStringLiteral("workbench") ? layout : m_layoutMode);
+        emit studioRequested(layout == QStringLiteral("immersive") || layout == QStringLiteral("workbench") ? layout : m_layoutMode, false);
         return state(false);
     }
     if (!isOpen()) {
@@ -285,7 +286,7 @@ QVariantMap StudioStore::handleRequest(const QVariantMap &request)
         if (mode != QStringLiteral("workbench") && mode != QStringLiteral("immersive")) {
             return reply(false, QStringLiteral("INVALID_COMMAND"), QStringLiteral("mode is workbench or immersive."));
         }
-        emit studioRequested(mode);
+        emit studioRequested(mode, false);
         return reply(true);
     }
     if (action == QStringLiteral("select")) {

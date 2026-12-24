@@ -1038,7 +1038,10 @@ QVariantMap WorkspaceStore::closeOtherViews(const QString &viewId, bool force)
     }
 
     QStringList others = anchor->views;
-    others.removeAll(viewId);
+    others.removeIf([&](const QString &other) {
+        const ViewRecord *view = m_model.view(other);
+        return other == viewId || (view && view->locked);
+    });
 
     if (!force) {
         const QStringList unsaved = unsavedDocumentsForViews(others);
@@ -1193,6 +1196,7 @@ QVariantMap WorkspaceStore::view(const QString &viewId) const
         {QStringLiteral("anchorId"), m_model.anchorOfView(viewId)},
         {QStringLiteral("surfaceId"), m_model.surfaceOfAnchor(m_model.anchorOfView(viewId))},
         {QStringLiteral("minimized"), m_model.isMinimized(viewId)},
+        {QStringLiteral("locked"), view->locked},
     };
 }
 
@@ -1411,6 +1415,20 @@ bool WorkspaceStore::setAnchorLayoutLocked(const QString &anchorId, bool locked)
 bool WorkspaceStore::setAnchorContentLocked(const QString &anchorId, bool locked)
 {
     return check(m_model.setAnchorContentLocked(anchorId, locked));
+}
+
+bool WorkspaceStore::setArrangementLocked(bool locked)
+{
+    return check(m_model.setArrangementLocked(primarySurfaceId(), locked));
+}
+
+bool WorkspaceStore::isArrangementLocked() const
+{
+    const QStringList views = m_model.viewIds();
+    return std::any_of(views.cbegin(), views.cend(), [this](const QString &viewId) {
+        const ViewRecord *view = m_model.view(viewId);
+        return view && view->locked && m_model.surfaceOfAnchor(m_model.anchorOfView(viewId)) == primarySurfaceId();
+    });
 }
 
 bool WorkspaceStore::setAnchorSwitchable(const QString &anchorId, bool switchable)

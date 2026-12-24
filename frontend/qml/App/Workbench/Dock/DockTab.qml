@@ -41,6 +41,8 @@ Item {
         Documents.revision
         return documentId.length > 0 && Documents.isDirty(documentId)
     }
+    // Stays in its panel: no closing, dragging out or putting away.
+    readonly property bool locked: info.locked === true
     readonly property string title: root.workspace.viewTitle(info)
     readonly property string worktreeLabel: root.workspace.worktreeLabel(resource)
     readonly property var fileIdentity: FileIdentity.resolve({
@@ -181,7 +183,7 @@ Item {
             if (!pressed || !(pressedButtons & Qt.LeftButton)) {
                 return
             }
-            if (!dragging && Math.abs(mouse.x - pressPoint.x) + Math.abs(mouse.y - pressPoint.y) > 6) {
+            if (!dragging && !root.locked && Math.abs(mouse.x - pressPoint.x) + Math.abs(mouse.y - pressPoint.y) > 6) {
                 dragging = root.workspace.beginDrag("view", root.viewId, root.title)
             }
             if (dragging) {
@@ -195,7 +197,9 @@ Item {
                 return
             }
             if (mouse.button === Qt.MiddleButton) {
-                root.workspace.closeView(root.viewId)
+                if (!root.locked) {
+                    root.workspace.closeView(root.viewId)
+                }
             } else if (mouse.button === Qt.RightButton) {
                 root.openMenu()
             }
@@ -242,10 +246,19 @@ Item {
             iconName: "close"
             iconSize: 10
             toolTipText: ""
-            visible: tabArea.containsMouse || hovered || root.active && !root.dirty
+            visible: !root.locked && (tabArea.containsMouse || hovered || root.active && !root.dirty)
             opacity: tabArea.containsMouse || hovered ? 1 : 0.6
             focusPolicy: Qt.NoFocus
             onClicked: root.workspace.closeView(root.viewId)
+        }
+
+        AppIcon {
+            anchors.centerIn: parent
+            visible: root.locked && !root.dirty
+            name: "lock"
+            tone: "muted"
+            iconSize: 10
+            opacity: tabArea.containsMouse ? 0.8 : 0.4
         }
     }
 
@@ -274,12 +287,13 @@ Item {
                     pinned = Docking.isViewPinned(root.viewId)
                 }
 
-                DockMenuItem { theme: root.theme; text: "Close"; shortcutText: "Ctrl+W"; onTriggered: root.workspace.closeView(root.viewId) }
+                DockMenuItem { theme: root.theme; text: root.locked ? "Close (locked)" : "Close"; shortcutText: "Ctrl+W"; enabled: !root.locked; onTriggered: root.workspace.closeView(root.viewId) }
                 DockMenuItem { theme: root.theme; text: "Close Others"; onTriggered: root.workspace.closeOtherViews(root.viewId) }
                 DockMenuItem {
                     objectName: "well.minimize"
                     theme: root.theme
                     text: "Minimize to Well"
+                    enabled: !root.locked
                     onTriggered: root.workspace.minimizeView(root.viewId)
                 }
                 DockMenuItem {
@@ -297,18 +311,20 @@ Item {
                     visible: tabMenu.canReturn
                     onTriggered: root.workspace.returnToPrevious("view", root.viewId)
                 }
-                DockMenuItem { theme: root.theme; text: "Split Right"; onTriggered: Docking.splitView(root.viewId, root.anchorId, "right") }
-                DockMenuItem { theme: root.theme; text: "Split Down"; onTriggered: Docking.splitView(root.viewId, root.anchorId, "bottom") }
+                DockMenuItem { theme: root.theme; text: "Split Right"; enabled: !root.locked; onTriggered: Docking.splitView(root.viewId, root.anchorId, "right") }
+                DockMenuItem { theme: root.theme; text: "Split Down"; enabled: !root.locked; onTriggered: Docking.splitView(root.viewId, root.anchorId, "bottom") }
                 DockMenuItem {
                     objectName: "magnet.floatView"
                     theme: root.theme
                     text: "Float"
+                    enabled: !root.locked
                     visible: !root.workspace.isPanel || root.workspace.isInSidebar || root.workspace.anchorCount > 1 || (Docking.anchor(root.anchorId).views || []).length > 1
                     onTriggered: root.workspace.floatView(root.viewId)
                 }
                 DockMenuItem {
                     theme: root.theme
                     text: "Move to New Window"
+                    enabled: !root.locked
                     visible: !root.workspace.isFloating || root.workspace.isPanel || root.workspace.anchorCount > 1 || (Docking.anchor(root.anchorId).views || []).length > 1
                     onTriggered: root.workspace.detachView(root.viewId)
                 }
@@ -321,6 +337,7 @@ Item {
                 DockMenuItem {
                     theme: root.theme
                     text: "Open Second View to the Right"
+                    enabled: !root.locked
                     visible: root.typeId !== "archivist.terminal" && root.typeId !== "archivist.welcome"
                     onTriggered: Docking.duplicateView(root.viewId, "right")
                 }

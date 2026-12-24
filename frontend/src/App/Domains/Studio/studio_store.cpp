@@ -285,15 +285,6 @@ void StudioStore::setTool(const QString &tool)
     }
 }
 
-void StudioStore::setAspect(const QString &aspect)
-{
-    static const QStringList aspects{QStringLiteral("engine"), QStringLiteral("identity"), QStringLiteral("tools"), QStringLiteral("memory")};
-    if (aspects.contains(aspect) && m_aspect != aspect) {
-        m_aspect = aspect;
-        emit aspectChanged();
-    }
-}
-
 void StudioStore::setLayoutMode(const QString &mode)
 {
     if ((mode == QStringLiteral("workbench") || mode == QStringLiteral("immersive")) && m_layoutMode != mode) {
@@ -346,7 +337,15 @@ void StudioStore::enter(const QString &kind)
     if (isOpen() && m_kind == QStringLiteral("agent") && m_selection.isEmpty() && m_nodes.count() == 1) {
         select(QStringLiteral("@") + m_nodes.get(0).value(QStringLiteral("id")).toString());
     }
-    emit studioRequested(m_layoutMode);
+    emit studioRequested(m_layoutMode, true);
+}
+
+void StudioStore::setChatId(const QString &chatId)
+{
+    if (m_chatId != chatId) {
+        m_chatId = chatId;
+        emit chatIdChanged();
+    }
 }
 
 void StudioStore::leave()

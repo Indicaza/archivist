@@ -43,7 +43,7 @@ namespace StudioDocument
 inline const QString contractName = QStringLiteral("archivist.studio");
 inline constexpr int contractVersion = 1;
 // World units between grid lines the graph snaps to.
-inline constexpr double gridStep = 2.5;
+inline constexpr double gridStep = 5;
 
 // An empty Studio document.
 [[nodiscard]] QVariantMap blank(const QString &title);

@@ -1866,13 +1866,13 @@ ChatRunJob::ToolPlan ChatRunJob::planTools(int initialRetrievalSourceCount, cons
         m_maximumToolRounds = std::max(m_maximumToolRounds, 4);
     }
 
-    // The Studio: while a draft is open this conversation is its Designer,
+    // The Studio: the conversation in it is the open draft's Designer,
     // and a message asking for a team of agents opens one. The tools edit
     // the draft through the Studio's own commands; they cannot read private
     // agent conversations or allow spending.
     const AITools::StudioHooks studio = AITools::studioHooks();
     const bool studioReachable = studio.available && studio.available();
-    m_studioSnapshot = studioReachable && studio.snapshot ? studio.snapshot() : QString();
+    m_studioSnapshot = studioReachable && studio.snapshot ? studio.snapshot(m_chatId) : QString();
     m_studioToolsOffered = studioReachable && (!m_studioSnapshot.isEmpty() || (studio.askedFor && studio.askedFor(userContent)));
     if (m_studioToolsOffered) {
         AITools::Availability studioOnly;
@@ -2306,6 +2306,7 @@ QVariantMap ChatRunJob::executeToolCall(const QVariantMap &call)
     context.workspaceExplicit = true;
     context.workspaceAsked = m_workspaceRequested;
     context.workspaceLastingPreference = m_workspaceLastingPreference;
+    context.studio = m_studioToolsOffered;
 
     QString code;
     QString message;

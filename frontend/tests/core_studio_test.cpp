@@ -381,7 +381,7 @@ private slots:
             const Map entry = item.toMap();
             noted = noted || (entry.value(QStringLiteral("target")).toString() == QStringLiteral("@reviewer->architect:informs")
                               && entry.value(QStringLiteral("severity")).toString() == QStringLiteral("note")
-                              && entry.value(QStringLiteral("message")).toString().contains(QStringLiteral("doesn't execute")));
+                              && entry.value(QStringLiteral("message")).toString().contains(QStringLiteral("only a note")));
         }
         QVERIFY(noted);
         const List edges = StudioDocument::graph(document, validation).value(QStringLiteral("edges")).toList();

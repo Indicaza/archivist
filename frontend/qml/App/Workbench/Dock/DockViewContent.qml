@@ -251,7 +251,9 @@ Item {
             onObservatoryRequested: root.workspace.openObservatory("")
             onLeaveRequested: root.workspace.leaveStudio()
             onLayoutRequested: function(mode) { root.workspace.enterStudio(mode) }
-            onTemplateRequested: root.workspace.saveStudioTemplate()
+            onSaveLayoutRequested: root.workspace.saveStudioLayout()
+            onRestoreLayoutRequested: root.workspace.restoreStudioLayout()
+            onLockLayoutRequested: function(locked) { root.workspace.setStudioLayoutLocked(locked) }
         }
     }
 
@@ -268,7 +270,6 @@ Item {
 
         StudioInspector {
             theme: root.theme
-            onTestRequested: function(target) { root.workspace.testInStudio(target) }
             onTalkRequested: function(agentId) { Studio.talkTo(agentId) }
         }
     }

@@ -277,7 +277,7 @@ QList<AITools::Definition> studioTools()
     tools.append({
         QStringLiteral("studio_test"),
         QStringLiteral("Studio Test"),
-        QStringLiteral("Run the open draft on an objective, in a disposable profile that touches none of the person's conversations, memories or Libraries. repeats runs it more than once (1 to 3). To compare variants, give compare_target (such as @reviewer.personality) and two or more compare_variants names: the same objective runs once per variant and the draft itself doesn't change. Returns run ids; read outcomes later with studio_read results. A draft on a paid provider is refused (PAID_NOT_AUTHORIZED) until the person allows spending with a limit in the Studio's Tests view; you cannot allow it, so tell them where to do it. A draft that can't run is refused with the reason."),
+        QStringLiteral("Run the open draft on an objective, in a disposable profile that touches none of the person's conversations, memories or Libraries. repeats runs it more than once (1 to 3). To compare variants, give compare_target (such as @reviewer.personality) and two or more compare_variants names: the same objective runs once per variant and the draft itself doesn't change. Returns run ids; read outcomes later with studio_read results. A draft on a paid provider is refused (PAID_NOT_AUTHORIZED) until the person allows spending with a limit in the Studio's Test tab; you cannot allow it, so tell them where to do it. A draft that can't run is refused with the reason."),
         AITools::safeLocalMutationPermission, AITools::studioMode,
         objectSchema(
             {
@@ -321,7 +321,7 @@ void registerStudioTools()
     AITools::setStudioHooks({
         []() { return Studio::Gateway::installed(); },
         [](const QString &message) { return asksForStudio(message); },
-        []() { return snapshot(); },
+        [](const QString &chatId) { return snapshot(chatId); },
     });
 }
 
@@ -337,7 +337,7 @@ bool asksForStudio(const QString &message)
     return pattern.match(message).hasMatch();
 }
 
-QString snapshot()
+QString snapshot(const QString &chatId)
 {
     if (!Studio::Gateway::installed()) {
         return {};
@@ -346,7 +346,13 @@ QString snapshot()
     if (!state.value(QStringLiteral("ok")).toBool() || !state.value(QStringLiteral("open")).toBool()) {
         return {};
     }
+    // A draft stays open after the person leaves the Studio, and other
+    // conversations carry on meanwhile: only the one in the Studio sees it.
+    if (chatId.isEmpty() || state.value(QStringLiteral("chatId")).toString() != chatId) {
+        return {};
+    }
     Map shown = state;
+    shown.remove(QStringLiteral("chatId"));
     shown.remove(QStringLiteral("ok"));
     const QString text = QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(shown)).toJson(QJsonDocument::Compact));
     return text.size() <= 6000 ? text : text.left(6000) + QStringLiteral("…");

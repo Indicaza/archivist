@@ -43,7 +43,7 @@ constexpr qint64 kDefaultMemberBudget = 200000;
 constexpr qint64 kDefaultRunBudget = 500000;
 
 // Where new agents go, in world units (multiples of the grid step).
-constexpr double kColumnGap = 32.5;
+constexpr double kColumnGap = 40.0; // even in grid steps, so centred rows stay on lines
 constexpr double kRowGap = 20.0;
 
 bool isNull(const QVariant &value)
@@ -372,21 +372,22 @@ Map issue(const QString &severity, const QString &target, const QString &path, c
 QString hintFor(const QString &message)
 {
     static const QList<std::pair<QString, QString>> hints{
-        {QStringLiteral("needs models.paid"), QStringLiteral("Allow paid models under Tools, or choose a local model under Engine.")},
-        {QStringLiteral("needs a budget"), QStringLiteral("Set a spending cap for this agent under Tools.")},
-        {QStringLiteral("needs budgetMicros"), QStringLiteral("Set a spending cap for this agent under Tools.")},
-        {QStringLiteral("lacks the tasks.delegate"), QStringLiteral("Allow delegating under Tools for the agent that hands work on.")},
-        {QStringLiteral("can't widen permissions"), QStringLiteral("Give the delegator the same permission, or remove it from the delegate.")},
-        {QStringLiteral("within the reviewed task's permissions"), QStringLiteral("Give the reviewed agent the same permission, or remove it from the reviewer.")},
-        {QStringLiteral("nobody delegates to it"), QStringLiteral("Connect an agent to it with a delegates relationship: reviews apply to delegated work.")},
-        {QStringLiteral("already has a reviewer"), QStringLiteral("Keep one reviews relationship per agent.")},
-        {QStringLiteral("delegation loops"), QStringLiteral("Remove one of the delegates relationships in the loop.")},
-        {QStringLiteral("the coordinator receives the objective"), QStringLiteral("Reverse the relationship, or make another agent the coordinator.")},
+        {QStringLiteral("needs models.paid"), QStringLiteral("Turn on paid models under Allowed to, or pick a local model.")},
+        {QStringLiteral("needs a budget"), QStringLiteral("Set a spending limit for this agent in the Selection tab.")},
+        {QStringLiteral("needs budgetMicros"), QStringLiteral("Set a spending limit for this agent in the Selection tab.")},
+        {QStringLiteral("lacks the tasks.delegate"), QStringLiteral("Turn on handing out work under Allowed to, for the agent that does it.")},
+        {QStringLiteral("can't widen permissions"), QStringLiteral("Allow the agent that gives the work the same thing, or turn it off for the one that receives it.")},
+        {QStringLiteral("within the reviewed task's permissions"), QStringLiteral("Allow the reviewed agent the same thing, or turn it off for the reviewer.")},
+        {QStringLiteral("is never reached"), QStringLiteral("Nobody gives this agent work yet. Draw a line to it from another agent, or remove it.")},
+        {QStringLiteral("nobody delegates to it"), QStringLiteral("Have an agent give it work first: a review checks work that was handed out.")},
+        {QStringLiteral("already has a reviewer"), QStringLiteral("Keep one reviewer per agent.")},
+        {QStringLiteral("delegation loops"), QStringLiteral("Remove one of the lines in the loop.")},
+        {QStringLiteral("the coordinator receives the objective"), QStringLiteral("Reverse the line, or let another agent start.")},
         {QStringLiteral("isn't declared under libraries"), QStringLiteral("Add that memory scope to the swarm, or remove it from the agent.")},
-        {QStringLiteral("needs the library.read"), QStringLiteral("Allow reading Libraries under Tools.")},
-        {QStringLiteral("unknown provider"), QStringLiteral("Pick a provider Archivist is connected to under Engine.")},
-        {QStringLiteral("not reachable"), QStringLiteral("Connect it to the team with a delegates relationship, or remove it.")},
-        {QStringLiteral("nobody reaches"), QStringLiteral("Connect it to the team with a delegates relationship, or remove it.")},
+        {QStringLiteral("needs the library.read"), QStringLiteral("Turn on reading the Library under Allowed to.")},
+        {QStringLiteral("unknown provider"), QStringLiteral("Pick a model from a provider Archivist is connected to.")},
+        {QStringLiteral("not reachable"), QStringLiteral("Have an agent give it work, or remove it.")},
+        {QStringLiteral("nobody reaches"), QStringLiteral("Have an agent give it work, or remove it.")},
     };
     for (const auto &[needle, hint] : hints) {
         if (message.contains(needle)) {
@@ -1067,7 +1068,7 @@ Result connectionSet(const Map &document, const Map &command)
         }
         connection.insert(field, value.toString().left(500));
     } else if (found.sketched) {
-        return refused(QStringLiteral("INVALID_COMMAND"), QStringLiteral("An informs relationship is a sketch: the runtime doesn't run it yet, so it has no settings."));
+        return refused(QStringLiteral("INVALID_COMMAND"), QStringLiteral("A dashed \"informs\" line is only a note for now, so it has no settings."));
     } else if (field == QStringLiteral("capabilities")) {
         if (!isList(value)) {
             return refused(QStringLiteral("INVALID_COMMAND"), QStringLiteral("Capabilities are a list."));
@@ -1961,9 +1962,9 @@ Validation validate(const QVariantMap &document)
         validation.issues.append(issue(
             QStringLiteral("note"), QStringLiteral("@%1").arg(connectionId(connection)), QStringLiteral("sketch.connections"),
             kind == HarnessSpec::informs
-                ? QStringLiteral("An informs relationship is a sketch: the runtime doesn't execute it yet, so runs ignore it.")
-                : QStringLiteral("\"%1\" isn't a relationship the runtime executes, so runs ignore it.").arg(kind),
-            QStringLiteral("Use delegates or reviews for behaviour that runs today.")));
+                ? QStringLiteral("The dashed line is only a note for now: it doesn't change what the agents do.")
+                : QStringLiteral("\"%1\" isn't something agents can do yet, so tests ignore it.").arg(kind),
+            QStringLiteral("Use \"Gives work to\" or \"Reviews\" for something they act on.")));
     }
 
     // A paid model without a known price is refused at launch.

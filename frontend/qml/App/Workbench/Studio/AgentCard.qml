@@ -81,9 +81,9 @@ Item {
         return (value < 0 ? -1 : 1) * amount * amount
     }
 
-    Behavior on glow { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
-    Behavior on leanX { SpringAnimation { spring: 2.4; damping: 0.42; mass: 1.2; epsilon: 0.002 } }
-    Behavior on leanY { SpringAnimation { spring: 2.4; damping: 0.42; mass: 1.2; epsilon: 0.002 } }
+    Behavior on glow { NumberAnimation { duration: 280; easing.type: Easing.OutCubic } }
+    Behavior on leanX { SpringAnimation { spring: 1.8; damping: 0.6; mass: 1.2; epsilon: 0.002 } }
+    Behavior on leanY { SpringAnimation { spring: 1.8; damping: 0.6; mass: 1.2; epsilon: 0.002 } }
 
     width: tokens.cardWidth * tokens.unit
     height: tokens.cardHeight * tokens.unit
@@ -119,7 +119,7 @@ Item {
         readonly property int reach: 10
 
         x: -reach
-        y: -reach + (root.dragging ? -4 : -1.5 * root.glow)
+        y: -reach + (root.dragging ? -4 : -0.75 * root.glow)
         width: root.width + reach * 2
         height: root.height + reach * 2
         // A slight lift: a pixel or two up and barely larger.
@@ -211,7 +211,7 @@ Item {
                         y1: 0
                         x2: lights.width * 0.62
                         y2: lights.height * 1.1
-                        GradientStop { position: 0; color: Qt.rgba(root.tokens.keyLight.r, root.tokens.keyLight.g, root.tokens.keyLight.b, 0.10 + 0.05 * root.glow) }
+                        GradientStop { position: 0; color: Qt.rgba(root.tokens.keyLight.r, root.tokens.keyLight.g, root.tokens.keyLight.b, 0.10 + 0.02 * root.glow) }
                         GradientStop { position: 0.55; color: Qt.rgba(root.tokens.keyLight.r, root.tokens.keyLight.g, root.tokens.keyLight.b, 0.025) }
                         GradientStop { position: 1; color: Qt.rgba(root.tokens.keyLight.r, root.tokens.keyLight.g, root.tokens.keyLight.b, 0) }
                     }
@@ -451,7 +451,7 @@ Item {
                         id: leadText
 
                         anchors.centerIn: parent
-                        text: "LEAD"
+                        text: "START"
                         color: root.tokens.coordinator
                         font.family: root.theme.bodyFontFamily
                         font.pixelSize: root.theme.typeMicro

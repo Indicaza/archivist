@@ -89,6 +89,9 @@ struct ViewRecord
     int stateVersion = 1;
     ResourceRef resource;
     QString title;
+    // A locked tab stays in its panel: nobody can close it, move it out or
+    // put it away until it is unlocked. What it shows can still change.
+    bool locked = false;
     // View-only state: cursor, scroll, zoom, fold state. Never the document
     // text, the conversation or the terminal scrollback.
     QVariantMap state;

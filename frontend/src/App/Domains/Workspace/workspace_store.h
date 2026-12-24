@@ -276,6 +276,9 @@ public:
     Q_INVOKABLE bool renameAnchor(const QString &anchorId, const QString &name);
     Q_INVOKABLE bool setAnchorLayoutLocked(const QString &anchorId, bool locked);
     Q_INVOKABLE bool setAnchorContentLocked(const QString &anchorId, bool locked);
+    // The main window as it stands: panels in place, open tabs in their panels.
+    Q_INVOKABLE bool setArrangementLocked(bool locked);
+    [[nodiscard]] Q_INVOKABLE bool isArrangementLocked() const;
     Q_INVOKABLE bool setAnchorSwitchable(const QString &anchorId, bool switchable);
     // "" clears the binding. Existing views keep their own worktree.
     Q_INVOKABLE bool setAnchorLibrary(const QString &anchorId, const QString &libraryId);
@@ -353,6 +356,9 @@ public:
     // Puts a view away in the main Well. One workspace step.
     // {ok, code, error, entryId}.
     Q_INVOKABLE QVariantMap minimizeView(const QString &viewId);
+    // Puts away every tab in the main window except `keep`, all or nothing.
+    // Part of arranging something (the Studio), so not an undo step itself.
+    Q_INVOKABLE bool stepAside(const QStringList &keep);
     // Puts a whole panel away as one entry. One workspace step.
     // {ok, code, error, entryId}.
     Q_INVOKABLE QVariantMap minimizeAnchor(const QString &anchorId);

@@ -5,7 +5,9 @@ import QtQuick
 // red major lines, and bright red axes through the origin. Lines fade as
 // they crowd together, so zooming out never turns the floor into noise.
 //
-// Drawn once per camera change, not per frame.
+// Drawn by a shader, so moving the camera or resizing the panel around it
+// repaints nothing. The software renderer has no shaders and paints the same
+// floor on a canvas.
 Item {
     id: root
 
@@ -19,16 +21,43 @@ Item {
 
     readonly property real pixelsPerUnit: tokens.unit * zoom
 
-    onCameraXChanged: canvas.requestPaint()
-    onCameraYChanged: canvas.requestPaint()
-    onZoomChanged: canvas.requestPaint()
-    onBoundsChanged: canvas.requestPaint()
-    onWidthChanged: canvas.requestPaint()
-    onHeightChanged: canvas.requestPaint()
+    readonly property bool software: GraphicsInfo.api === GraphicsInfo.Software
 
-    Rectangle {
+    function fade(spacing) {
+        var full = root.tokens.fadeFull
+        var none = root.tokens.fadeNone
+        return Math.max(0, Math.min(1, (spacing - none) / (full - none)))
+    }
+
+    ShaderEffect {
+        id: floor
+
+        objectName: "graph.grid.shader"
+
+        readonly property real majorFade: root.fade(root.tokens.majorStep * root.pixelsPerUnit)
+        function withAlpha(color, alpha) {
+            return Qt.vector4d(color.r, color.g, color.b, alpha)
+        }
+
         anchors.fill: parent
-        color: root.tokens.surfaceEdge
+        visible: !root.software
+        blending: false
+
+        property real ppu: root.pixelsPerUnit
+        property size extent: Qt.size(width, height)
+        property point origin: Qt.point(root.cameraX - width / 2 / ppu, root.cameraY - height / 2 / ppu)
+        property vector4d bounds: Qt.vector4d(root.bounds.x, root.bounds.y, root.bounds.x + root.bounds.width, root.bounds.y + root.bounds.height)
+        property vector4d floorColor: withAlpha(root.tokens.surface, 1)
+        property vector4d liftColor: withAlpha(root.tokens.surfaceLift, 1)
+        property vector4d edgeColor: withAlpha(root.tokens.surfaceEdge, 1)
+        property vector4d minorLine: withAlpha(root.tokens.minorLine, root.tokens.minorOpacity * root.fade(root.tokens.gridStep * ppu))
+        property vector4d majorLine: withAlpha(root.tokens.majorLine, root.tokens.majorOpacity * majorFade)
+        // Far out, a coarser red lattice keeps a sense of scale.
+        property vector4d farLine: withAlpha(root.tokens.majorLine, majorFade < 0.5 ? root.tokens.majorOpacity * 1.2 * root.fade(root.tokens.majorStep * 4 * ppu) : 0)
+        property vector4d axisLine: withAlpha(root.tokens.axisLine, root.tokens.axisOpacity)
+        property vector4d steps: Qt.vector4d(root.tokens.gridStep, root.tokens.majorStep, root.tokens.majorStep * 4, root.tokens.axisWidth)
+
+        fragmentShader: "shaders/grid.frag.qsb"
     }
 
     Canvas {
@@ -36,16 +65,24 @@ Item {
 
         anchors.fill: parent
         antialiasing: false
+        visible: root.software
+        onVisibleChanged: if (visible) requestPaint()
 
-        function fade(spacing) {
-            var full = root.tokens.fadeFull
-            var none = root.tokens.fadeNone
-            return Math.max(0, Math.min(1, (spacing - none) / (full - none)))
+        Connections {
+            target: root
+            enabled: root.software
+
+            function onCameraXChanged() { canvas.requestPaint() }
+            function onCameraYChanged() { canvas.requestPaint() }
+            function onZoomChanged() { canvas.requestPaint() }
+            function onBoundsChanged() { canvas.requestPaint() }
+            function onWidthChanged() { canvas.requestPaint() }
+            function onHeightChanged() { canvas.requestPaint() }
         }
 
         function lines(context, step, color, alpha, width, skipEvery) {
             var spacing = step * root.pixelsPerUnit
-            var strength = alpha * fade(spacing)
+            var strength = alpha * root.fade(spacing)
             if (strength <= 0.004) {
                 return
             }
@@ -118,7 +155,7 @@ Item {
             lines(context, t.gridStep, t.minorLine, t.minorOpacity, 1, ratio)
             lines(context, t.majorStep, t.majorLine, t.majorOpacity, 1, 0)
             // Far out, a coarser red lattice keeps a sense of scale.
-            if (fade(t.majorStep * ppu) < 0.5) {
+            if (root.fade(t.majorStep * ppu) < 0.5) {
                 lines(context, t.majorStep * 4, t.majorLine, t.majorOpacity * 1.2, 1, 0)
             }
 

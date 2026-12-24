@@ -4,6 +4,7 @@ import Archivist.Services 1.0
 import "../../Graph"
 import "../../Icons"
 import "../../Tutorials"
+import "../Dock"
 
 // The swarm on the canvas. This view only shows the Studio draft and turns
 // gestures into the shared commands (Studio.apply); it keeps no copy of the
@@ -32,6 +33,10 @@ Item {
     // Agents and relationships something just changed, for the flash.
     property var flashed: ({})
 
+    readonly property bool layoutLocked: {
+        void Docking.revision
+        return Docking.isArrangementLocked()
+    }
     readonly property bool hasGraph: Studio.open && Studio.nodes.count > 0
 
     signal inspectRequested()
@@ -40,7 +45,9 @@ Item {
     signal observatoryRequested()
     signal leaveRequested()
     signal layoutRequested(string mode)
-    signal templateRequested()
+    signal saveLayoutRequested()
+    signal restoreLayoutRequested()
+    signal lockLayoutRequested(bool locked)
 
     function reference(id) {
         return "@" + id
@@ -272,8 +279,9 @@ Item {
 
     property bool pendingFit: false
 
-    onWidthChanged: if (pendingFit) settle.restart()
-    onHeightChanged: if (pendingFit) settle.restart()
+    // A framed graph stays framed when its panel changes size.
+    onWidthChanged: if (pendingFit || autoFramed) settle.restart()
+    onHeightChanged: if (pendingFit || autoFramed) settle.restart()
 
     Timer {
         id: settle
@@ -286,6 +294,8 @@ Item {
                 if (!root.autoFramed) {
                     root.fit(false)
                 }
+            } else if (root.autoFramed && !canvas.panning) {
+                root.fitAll(true)
             }
         }
     }
@@ -503,8 +513,7 @@ Item {
                     dimmed: root.connectFrom.length > 0
                     // Only a real run moves anything along a line.
                     pulsing: Studio.traffic[itemId] === true
-                    label: String(item.kind) + (sketch ? " · sketch only" : "")
-                        + (Number(item.maxRounds || 0) > 0 ? " · " + item.maxRounds + (Number(item.maxRounds) === 1 ? " round" : " rounds") : "")
+                    label: sketch ? "note only" : item.kind === "delegates" ? "gives work to" : String(item.kind)
 
                     onClicked: function(modifiers) {
                         canvas.forceActiveFocus()
@@ -737,10 +746,10 @@ Item {
                 { id: "delete", icon: "trash", tip: "Remove what you click", shortcut: "X", checked: Studio.tool === "delete" }
             ],
             [
-                { id: "fit", icon: "fit", tip: Studio.selection.length > 0 ? "Fit the selection" : "Fit the graph", shortcut: "F", enabled: root.hasGraph },
-                { id: "origin", icon: "origin", tip: "Centre on the origin", shortcut: "0" },
-                { id: "recenter", icon: "recenter", tip: "Move the graph to the origin, keeping its shape", enabled: root.hasGraph },
-                { id: "arrange", icon: "graph", tip: "Arrange by who delegates to whom", enabled: root.hasGraph }
+                { id: "fit", icon: "fit", tip: Studio.selection.length > 0 ? "Show the selection" : "Show everything", shortcut: "F", enabled: root.hasGraph },
+                { id: "origin", icon: "origin", tip: "Centre the view", shortcut: "0" },
+                { id: "recenter", icon: "recenter", tip: "Move everything to the middle of the grid", enabled: root.hasGraph },
+                { id: "arrange", icon: "graph", tip: "Tidy up", enabled: root.hasGraph }
             ],
             [
                 { id: "snap", icon: "magnet", tip: Studio.snap ? "Snapping to the grid" : "Moving freely", shortcut: "G", checked: Studio.snap }
@@ -883,7 +892,7 @@ Item {
                 theme: root.theme
                 iconName: "chevron-down"
                 label: Studio.title
-                tip: "Open another draft, or start a new one"
+                tip: "Open another, or start a new one"
                 onClicked: start.shown = !start.shown
             }
 
@@ -900,7 +909,7 @@ Item {
                     id: stateLabel
 
                     anchors.centerIn: parent
-                    text: Studio.activeRunCount > 0 ? "Running" : Studio.executable ? "Can run" : "Draft only"
+                    text: Studio.activeRunCount > 0 ? "Running" : Studio.executable ? "Ready to test" : "Needs a fix"
                     color: Studio.activeRunCount > 0 ? spatial.active : Studio.executable ? root.theme.success : root.theme.warning
                     font.family: root.theme.bodyFontFamily
                     font.pixelSize: root.theme.typeMicro
@@ -919,9 +928,10 @@ Item {
 
             Text {
                 anchors.verticalCenter: parent.verticalCenter
+                visible: Studio.savedVersion > 0
                 leftPadding: root.theme.px(4)
                 rightPadding: root.theme.px(4)
-                text: Studio.savedVersion > 0 ? "v" + Studio.savedVersion + (Studio.dirty ? " · edited" : "") : "unsaved"
+                text: Studio.savedVersion > 0 ? "v" + Studio.savedVersion + (Studio.dirty ? " · edited" : "") : ""
                 color: root.theme.mutedText
                 font.family: root.theme.monospaceFontFamily
                 font.pixelSize: root.theme.typeMicro
@@ -935,36 +945,64 @@ Item {
             }
 
             StudioButton {
+                id: layoutButton
+
                 theme: root.theme
-                iconName: "workbench"
-                checked: !root.immersive
-                tip: "Workbench: the canvas with the definition and the inspector beneath"
-                onClicked: root.layoutRequested("workbench")
-            }
-            StudioButton {
-                theme: root.theme
-                iconName: "immersive"
-                checked: root.immersive
-                tip: "Immersive: the conversation and a large canvas"
-                onClicked: root.layoutRequested("immersive")
+                iconName: root.immersive ? "immersive" : "workbench"
+                label: "Layout"
+                checked: layoutMenu.visible
+                tip: layoutMenu.visible ? "" : "Arrange, lock, save or restore the Studio"
+                onClicked: layoutMenu.visible ? layoutMenu.close() : layoutMenu.open()
 
                 TutorialTarget { targetId: "studio.layout" }
+
+                DockMenu {
+                    id: layoutMenu
+
+                    // Right edges line up, so it never leaves the window.
+                    x: layoutButton.width - width
+                    y: layoutButton.height + root.theme.px(6)
+                    theme: root.theme
+
+                    DockMenuItem {
+                        theme: root.theme
+                        text: "Canvas and details"
+                        checkable: true
+                        checked: !root.immersive
+                        onTriggered: root.layoutRequested("workbench")
+                    }
+                    DockMenuItem {
+                        theme: root.theme
+                        text: "Large canvas"
+                        checkable: true
+                        checked: root.immersive
+                        onTriggered: root.layoutRequested("immersive")
+                    }
+                    DockMenuSeparator { theme: root.theme }
+                    DockMenuItem {
+                        theme: root.theme
+                        text: root.layoutLocked ? "Unlock layout" : "Lock layout"
+                        onTriggered: root.lockLayoutRequested(!root.layoutLocked)
+                    }
+                    DockMenuItem {
+                        theme: root.theme
+                        text: "Save as my layout"
+                        onTriggered: root.saveLayoutRequested()
+                    }
+                    DockMenuItem {
+                        theme: root.theme
+                        text: "Restore original layout"
+                        onTriggered: root.restoreLayoutRequested()
+                    }
+                }
             }
             StudioButton {
                 theme: root.theme
                 iconName: "play"
-                tip: "Test this draft"
+                tip: "Test"
                 onClicked: root.testRequested("")
 
                 TutorialTarget { targetId: "studio.test" }
-            }
-            StudioButton {
-                theme: root.theme
-                iconName: "save"
-                tip: "Save this arrangement of panels as a workspace template"
-                onClicked: root.templateRequested()
-
-                TutorialTarget { targetId: "studio.saveTemplate" }
             }
             StudioButton {
                 theme: root.theme
@@ -1025,7 +1063,7 @@ Item {
                 if (String(change.summary || "").length === 0 || origin === "person") {
                     return
                 }
-                changeNote.shown = (origin === "assistant" ? "Designer: " : origin === "yaml" ? "From the definition: " : "") + String(change.summary)
+                changeNote.shown = (origin === "assistant" ? "Designer: " : origin === "yaml" ? "From the YAML: " : "") + String(change.summary)
                 changeFade.restart()
             }
         }
@@ -1051,7 +1089,7 @@ Item {
 
             interval: 30
             onTriggered: {
-                if (root.autoFramed && root.framedZoom() >= 0.7) {
+                if (root.autoFramed && root.framedZoom() >= 0.34) {
                     root.fitAll(true)
                     return
                 }
@@ -1122,7 +1160,6 @@ Item {
                 theme: root.theme
                 compact: true
                 onTalkRequested: function(agentId) { root.talkRequested(agentId) }
-                onTestRequested: function(target) { root.testRequested(target) }
             }
         }
 
@@ -1144,7 +1181,7 @@ Item {
             width: root.theme.px(22)
             height: root.theme.px(22)
             iconName: "close"
-            tip: "Hide (the selection stays)"
+            tip: "Hide"
             onClicked: floating.dismissed = true
             z: 2
         }
@@ -1174,7 +1211,7 @@ Item {
 
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
-            text: "An empty floor"
+            text: "Add your first agent"
             color: root.theme.appText
             font.family: root.theme.titleFontFamily
             font.pixelSize: root.theme.typeTitle
@@ -1185,7 +1222,7 @@ Item {
             width: Math.min(root.width - 80, root.theme.px(360))
             wrapMode: Text.WordWrap
             lineHeight: root.theme.textLineHeightCompact
-            text: "Double-click to place an agent, drag one in from the tools, or describe the team you want in the conversation."
+            text: "Double-click anywhere, or tell the chat what you want."
             color: root.theme.mutedText
             font.family: root.theme.bodyFontFamily
             font.pixelSize: root.theme.textCaptionSize

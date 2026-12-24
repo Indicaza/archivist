@@ -59,15 +59,13 @@ const char *const kTemplates = R"json([
                         {"row": [{"slot": "Terminal", "weight": 0.5}, {"slot": "Changes", "weight": 0.5}], "weight": 0.4}]}
   },
   {
-    "id": "studio_workbench", "name": "Studio Workbench", "version": 1,
-    "description": "Design an agent or a swarm: the conversation on the left, the graph top right, its definition and the inspector below.",
+    "id": "studio_workbench", "name": "Studio Workbench", "version": 2,
+    "description": "Design an agent or a swarm: the conversation on the left, the canvas on the right, and below it one panel with the selection, the YAML and the tests as tabs.",
     "slots": [{"name": "Chat", "holds": ["chat"], "items": [{"kind": "chat"}]},
               {"name": "Swarm", "holds": ["studio-graph"], "items": [{"kind": "studio", "reference": "graph"}]},
-              {"name": "Definition", "holds": ["studio-yaml"], "items": [{"kind": "studio", "reference": "yaml"}, {"kind": "studio", "reference": "runs"}]},
-              {"name": "Inspector", "holds": ["studio-inspector"], "items": [{"kind": "studio", "reference": "inspector"}]}],
+              {"name": "Details", "holds": ["studio-inspector", "studio-yaml", "studio-runs"], "items": [{"kind": "studio", "reference": "inspector"}, {"kind": "studio", "reference": "yaml"}, {"kind": "studio", "reference": "runs"}]}],
     "tree": {"row": [{"slot": "Chat", "weight": 0.32},
-                     {"column": [{"slot": "Swarm", "weight": 0.6},
-                                 {"row": [{"slot": "Definition", "weight": 0.5}, {"slot": "Inspector", "weight": 0.5}], "weight": 0.4}], "weight": 0.68}]}
+                     {"column": [{"slot": "Swarm", "weight": 0.58}, {"slot": "Details", "weight": 0.42}], "weight": 0.68}]}
   },
   {
     "id": "studio_immersive", "name": "Studio Immersive", "version": 1,
