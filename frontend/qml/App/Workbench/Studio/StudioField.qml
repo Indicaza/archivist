@@ -101,6 +101,12 @@ Column {
 
         HoverHandler { id: hover }
 
+        // A click in the empty lines below a short text still edits it.
+        TapHandler {
+            enabled: root.multiline && !root.readOnly
+            onTapped: input.forceActiveFocus()
+        }
+
         FontMetrics {
             id: metrics
 
@@ -132,7 +138,9 @@ Column {
                 id: input
 
                 width: flick.width
-                height: root.multiline ? Math.max(flick.height, implicitHeight) : flick.height
+                // Multiline: its own height, never the box's. The box's
+                // height follows lineCount, so binding to it was a loop.
+                height: root.multiline ? implicitHeight : flick.height
                 verticalAlignment: root.multiline ? TextEdit.AlignTop : TextEdit.AlignVCenter
                 wrapMode: root.multiline ? TextEdit.Wrap : TextEdit.NoWrap
                 readOnly: root.readOnly

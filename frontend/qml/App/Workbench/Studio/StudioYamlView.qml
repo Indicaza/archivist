@@ -134,7 +134,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 text: !Studio.open ? "No draft open"
                     : root.notice.length > 0 ? root.notice
-                    : root.conflict ? "Changed elsewhere while you typed. Nothing was overwritten."
+                    : root.conflict ? "Changed elsewhere. Your text is kept."
                     : root.hasError ? "Line " + root.error.line + ": not applied"
                     : root.pending ? "Typing…"
                     : "In step with the draft"
@@ -176,6 +176,8 @@ Item {
             }
             StudioButton {
                 theme: root.theme
+                // The choice comes first while a change elsewhere waits.
+                visible: !root.conflict
                 enabled: Studio.open
                 label: "Import"
                 tip: "Open a Studio or harness YAML file as this draft (undoable)"
@@ -183,6 +185,7 @@ Item {
             }
             StudioButton {
                 theme: root.theme
+                visible: !root.conflict
                 enabled: Studio.open
                 label: "Export"
                 tip: "Write this draft to a YAML file. Keys and credentials are never part of it."
@@ -190,6 +193,7 @@ Item {
             }
             StudioButton {
                 theme: root.theme
+                visible: !root.conflict
                 enabled: Studio.open && Studio.executable
                 label: "Export runnable"
                 tip: "Write the files the command-line runner uses, personalities included"
