@@ -4,9 +4,9 @@ import QtQuick.Layouts
 import Archivist.Services 1.0
 import "../../../Tutorials"
 
-// What an Agent may do when it works on a task, and what it may assign.
+// What an Agent may do in a chat reply and on a task, and what it may assign.
 // The rules live in Core (agent_policy.h, agent_tasks.h); this only edits
-// them. A Chat reply isn't a task, so only "Assign tasks" changes chat.
+// them.
 Rectangle {
     id: root
 
@@ -23,7 +23,7 @@ Rectangle {
     readonly property bool delegates: granted.indexOf("tasks.delegate") >= 0
     readonly property bool paid: granted.indexOf("models.paid") >= 0
     readonly property var defaults: ({
-        permissions: ["library.read", "library.propose_edits", "workspace.arrange", "models.paid"],
+        permissions: catalog.filter(function(entry) { return entry.onByDefault }).map(function(entry) { return entry.id }),
         approvalRequired: [],
         taskBudgetMicros: null,
         maxAttempts: 2,
@@ -158,7 +158,7 @@ Rectangle {
 
         Text {
             Layout.fillWidth: true
-            text: "What this Agent may do on a task it's assigned. A task never gets more than its Agent, or than whoever assigned it."
+            text: "What this Agent may do, in a chat and on a task it's assigned. A task never gets more than its Agent, or than whoever assigned it."
             color: root.theme.mutedText
             font.pixelSize: root.theme.textCaptionSize
             wrapMode: Text.Wrap

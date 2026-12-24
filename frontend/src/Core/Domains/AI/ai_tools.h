@@ -7,7 +7,9 @@
 #include <QVariant>
 #include <QVariantList>
 #include <QVariantMap>
+#include <QStringList>
 #include <functional>
+#include <optional>
 #include <stdexcept>
 
 // Native port of backend/src/core/tools: the tool registry, the executor that
@@ -72,6 +74,10 @@ struct Context
     // Reaches the workspace (see Workspace::Gateway). Empty: the installed
     // gateway handler.
     std::function<QVariantMap(const QVariantMap &request)> workspace;
+    // The run's Agent permissions (AgentPolicy ids, the ones a person ticks
+    // in the agent editor). execute() refuses a tool whose permission isn't
+    // here. Empty: only tools that need no permission run.
+    QStringList grantedPermissions;
 };
 
 // What the runtime asks a domain whose tools are offered by the state of
@@ -89,6 +95,26 @@ struct StudioHooks
 };
 void setStudioHooks(StudioHooks hooks);
 [[nodiscard]] StudioHooks studioHooks();
+
+// Every tool is gated by one of the Agent permissions a person can see and
+// change (Agents/agent_policy.h), never by a level only the code knows:
+//
+//   Library reads              library.read
+//   edit proposals             library.propose_edits
+//   workspace_*                workspace.arrange
+//   tasks_*                    tasks.delegate
+//   studio_*                   studio.edit, and only with Context::studio
+//   help_*, agents_draft       none: they read Archivist itself or save nothing
+//
+// Returns the permission id, or an empty string for none. std::nullopt: the
+// tool isn't tied to any visible permission, so execute() refuses it; give
+// its execution mode a permission in ai_tools_catalog.cpp.
+[[nodiscard]] std::optional<QString> requiredAgentPermission(const QString &toolId);
+// providerTools output without the tools `granted` doesn't allow.
+[[nodiscard]] QVariantList permittedTools(const QVariantList &tools, const QStringList &granted);
+// The permissions the tools in `tools` need that `granted` lacks, in
+// catalog order. For telling the model what the person could turn on.
+[[nodiscard]] QStringList missingPermissions(const QVariantList &tools, const QStringList &granted);
 
 struct Availability
 {

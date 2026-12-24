@@ -2406,94 +2406,117 @@
     },
     "kinds": {
         "create_directory": {
+            "agentPermission": "library.propose_edits",
             "mutationProposal": true,
             "workspace": false
         },
         "create_file": {
+            "agentPermission": "library.propose_edits",
             "mutationProposal": true,
             "workspace": false
         },
         "help_capabilities": {
+            "agentPermission": "",
             "mutationProposal": false,
             "workspace": false
         },
         "help_compose": {
+            "agentPermission": "",
             "mutationProposal": false,
             "workspace": false
         },
         "help_lessons": {
+            "agentPermission": "",
             "mutationProposal": false,
             "workspace": false
         },
         "help_session": {
+            "agentPermission": "",
             "mutationProposal": false,
             "workspace": false
         },
         "list_directory": {
+            "agentPermission": "library.read",
             "mutationProposal": false,
             "workspace": false
         },
         "move_file": {
+            "agentPermission": "library.propose_edits",
             "mutationProposal": true,
             "workspace": false
         },
         "patch_file": {
+            "agentPermission": "library.propose_edits",
             "mutationProposal": true,
             "workspace": false
         },
         "read_file": {
+            "agentPermission": "library.read",
             "mutationProposal": false,
             "workspace": false
         },
         "read_file_range": {
+            "agentPermission": "library.read",
             "mutationProposal": false,
             "workspace": false
         },
         "read_file_ranges": {
+            "agentPermission": "library.read",
             "mutationProposal": false,
             "workspace": false
         },
         "rename_file": {
+            "agentPermission": "library.propose_edits",
             "mutationProposal": true,
             "workspace": false
         },
         "search_filenames": {
+            "agentPermission": "library.read",
             "mutationProposal": false,
             "workspace": false
         },
         "search_library": {
+            "agentPermission": "library.read",
             "mutationProposal": false,
             "workspace": false
         },
         "workspace_arrange": {
+            "agentPermission": "workspace.arrange",
             "mutationProposal": false,
             "workspace": true
         },
         "workspace_compose": {
+            "agentPermission": "workspace.arrange",
             "mutationProposal": false,
             "workspace": true
         },
         "workspace_layout": {
+            "agentPermission": "workspace.arrange",
             "mutationProposal": false,
             "workspace": true
         },
         "workspace_preference": {
+            "agentPermission": "workspace.arrange",
             "mutationProposal": false,
             "workspace": true
         },
         "workspace_restore": {
+            "agentPermission": "workspace.arrange",
             "mutationProposal": false,
             "workspace": true
         },
         "workspace_show": {
+            "agentPermission": "workspace.arrange",
             "mutationProposal": false,
             "workspace": true
         },
         "workspace_template": {
+            "agentPermission": "workspace.arrange",
             "mutationProposal": false,
             "workspace": true
         },
         "workspace_view": {
+            "agentPermission": "workspace.arrange",
             "mutationProposal": false,
             "workspace": true
         }

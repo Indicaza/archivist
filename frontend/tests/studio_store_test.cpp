@@ -19,6 +19,7 @@
 
 #include "App/Domains/Studio/studio_store.h"
 #include "Core/Database/core_database.h"
+#include "Core/Domains/Agents/agent_policy.h"
 #include "Core/Domains/AI/ai_tools_definition.h"
 #include "Core/Domains/AI/ai_tools_input.h"
 #include "Core/Domains/Studio/studio_document.h"
@@ -782,11 +783,18 @@ private slots:
             }
             return QStringLiteral("ok");
         };
-        // Outside the Studio's conversation nothing is built.
+        // Outside the Studio's conversation nothing is built, whatever the
+        // agent may do; inside it, the agent needs "Edit Studio drafts".
+        context.grantedPermissions = AgentPolicy::permissionIds();
+        QCOMPARE(attempt(), QStringLiteral("permission_denied"));
+        QVERIFY(m_store->title() != QStringLiteral("Moon Gazette"));
+        context.studio = true;
+        context.grantedPermissions.removeAll(AgentPolicy::studioEdit);
         QCOMPARE(attempt(), QStringLiteral("permission_denied"));
         QVERIFY(m_store->title() != QStringLiteral("Moon Gazette"));
 
-        context.studio = true;
+        // What an agent has when nobody changed its permissions is enough.
+        context.grantedPermissions = AgentPolicy::defaults().value(QStringLiteral("permissions")).toStringList();
         QCOMPARE(attempt(), QStringLiteral("ok"));
         QCOMPARE(m_store->title(), QStringLiteral("Moon Gazette"));
         QCOMPARE(m_store->agentCount(), 3);

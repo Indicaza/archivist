@@ -88,7 +88,10 @@ presentation:       # where cards sit, the camera, snapping; never part of what 
 - **Only the Studio's conversation edits.** `Studio.chatId` is the chat in
   the Studio's Chat panel. The `studio_*` tools are offered to it, or for one
   message that asks for a team, and `AITools::execute` refuses them anywhere
-  else with `permission_denied`. A draft that is still open after leaving is
+  else with `permission_denied`. The chat's agent also needs the "Edit Studio
+  drafts" permission (`studio.edit`), which agents have unless a person turns
+  it off in the agent editor. Migration 29 gave it to saved agents that still
+  had every default permission; one a person had restricted stays restricted. A draft that is still open after leaving is
   not shown to other conversations.
 - **Selection is not authorization.** Selecting an agent puts `@agent`
   references on the conversation as removable chips. It never exposes that

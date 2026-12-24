@@ -40,7 +40,7 @@ Code:
 
 | File | Owns |
 | --- | --- |
-| `Agents/agent_policy.{h,cpp}` | The permission catalogue (`library.read`, `library.propose_edits`, `workspace.arrange`, `tasks.delegate`, `models.paid`), policy validation and defaults |
+| `Agents/agent_policy.{h,cpp}` | The permission catalogue (`library.read`, `library.propose_edits`, `workspace.arrange`, `studio.edit`, `tasks.delegate`, `models.paid`), policy validation and defaults |
 | `Agents/agent_versions.{h,cpp}` | Recording and pinning versions; an edit that changes nothing records nothing |
 | `Agents/agent_portable.{h,cpp}` | Export/import (`archivist.agent`, format 1): only designed fields travel; import goes through normal validation and always creates a new Agent |
 | `Orchestration/task_contracts.{h,cpp}` | Assignment v1 and Result v1: typed, versioned, errors name the field |

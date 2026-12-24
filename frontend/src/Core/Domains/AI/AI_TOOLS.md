@@ -20,7 +20,7 @@ proposals and `workspace_*` arrangement tools. The rest of the app uses only
 | `../Orchestration/agent_draft_tool.{h,cpp}` | Agent drafts (registered) | `agents_draft`: proposes an Agent definition, saves nothing; its link opens the editor (see [ORCHESTRATION.md](../Orchestration/ORCHESTRATION.md#drafting-an-agent-in-a-conversation-1d2)) |
 | `../Studio/studio_tools.{h,cpp}` | Studio (registered) | `studio_read`, `studio_session`, `studio_edit`, `studio_test`: the conversation's way into the open Studio draft, offered when a draft is open or a team is asked for; they call the store through `Studio::Gateway` and can't allow spending or read an agent's private conversation (see [STUDIO.md](../Studio/STUDIO.md)) |
 | `../Orchestration/task_executor.{h,cpp}` | Task execution | the same read-only Library `Definition`s, run for delegated tasks under the task's grants (`library.read`, its Library as the only scope), recorded in `agent_task_tool_calls`; plus `agents_delegate` inside a harness (see [AGENT_FOUNDATION.md](../Orchestration/AGENT_FOUNDATION.md)) |
-| `ai_tools.cpp` | Execution | parse → permission → run → cancellation → `ai_tool_executions` row and `tool.*` events |
+| `ai_tools.cpp` | Execution | parse → the Agent's permission (see [Permissions](#permissions)) → run → cancellation → `ai_tool_executions` row and `tool.*` events |
 
 Dependency direction (no cycles):
 
@@ -91,7 +91,38 @@ After an applied edit or an undo, `ChatStore` reports it and the Library's catal
    `tests/core_ai_test.cpp`.
 
 The executor, permission rules and persistence need no change for a new tool
-that uses an existing permission level and execution mode.
+that uses an existing permission level and execution mode. A new execution
+mode needs a line in `requiredPermission` (`ai_tools_catalog.cpp`), or every
+tool in it is refused.
+
+## Permissions
+
+There is one set of permissions: the Agent permissions in
+[`Agents/agent_policy.h`](../Agents/agent_policy.h), which the agent editor and
+the Studio list from `AgentPolicy::permissionCatalog()`. A tool's
+`permission` field (`read-only` or `safe-local-mutation`) only records how
+risky it is in `ai_tool_executions`; it grants nothing.
+
+| Tools | Agent permission (editor title) |
+| --- | --- |
+| Library reads (`directMode`) | `library.read` (Read the Library) |
+| Edit proposals (`proposalMode`) | `library.propose_edits` (Propose edits) |
+| `workspace_*` | `workspace.arrange` (Arrange the workspace) |
+| `tasks_*` | `tasks.delegate` (Assign tasks) |
+| `studio_*` | `studio.edit` (Edit Studio drafts), and only from the Studio's own conversation (`Context::studio`) |
+| `help_*`, `agents_draft` | none: they read Archivist itself or save nothing |
+| a chat reply on a paid provider | `models.paid` (Use paid models) |
+
+`AITools::requiredAgentPermission` holds this mapping. `execute()` refuses a
+tool when `Context::grantedPermissions` lacks its permission, and refuses any
+tool whose mode has no mapping, naming the permission to turn on. A chat
+reply offers only the tools its Agent's permissions allow and tells the model
+which ones it lacks, so it can say what to turn on. An Agent that never set
+a policy has `AgentPolicy::defaults()`, which allows what a chat reply always
+could. To gate something new, add a permission to `agent_policy.cpp` (it then
+shows in both editors) and map the mode to it; never add a check only the
+code knows about. `core-ai-test` fails when a tool needs a permission the
+editor doesn't list.
 
 ## Contract snapshot
 

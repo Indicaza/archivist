@@ -6,8 +6,12 @@
 #include <QVariantMap>
 #include <optional>
 
-// What an Agent may do and spend when it works on a task (agents.policy_config).
-// Chat replies don't read it yet; delegated tasks do (Orchestration/agent_tasks).
+// What an Agent may do and spend (agents.policy_config), in a chat reply and
+// in a delegated task (Orchestration/agent_tasks). These are the only
+// permissions: every AI tool needs one of them or none (AITools::
+// requiredAgentPermission), and a chat reply on a paid provider needs
+// models.paid. Each is shown in the agent editor; add one here, never as a
+// check only the code knows about.
 //
 //   permissions          ids from permissionIds(): what the Agent may be granted
 //   approvalRequired     a subset of permissions a person approves each time
@@ -23,6 +27,7 @@ namespace AgentPolicy
 inline const QString libraryRead = QStringLiteral("library.read");
 inline const QString libraryProposeEdits = QStringLiteral("library.propose_edits");
 inline const QString workspaceArrange = QStringLiteral("workspace.arrange");
+inline const QString studioEdit = QStringLiteral("studio.edit");
 inline const QString tasksDelegate = QStringLiteral("tasks.delegate");
 // Requests to a provider that bills (anything but provider "local").
 inline const QString modelsPaid = QStringLiteral("models.paid");
@@ -32,11 +37,15 @@ inline constexpr int maximumDelegationDepth = 4;
 inline constexpr int maximumDelegatedTasks = 16;
 
 [[nodiscard]] QStringList permissionIds();
-// {id, title, summary} for each permission, for editors and the AI.
+// {id, title, summary, onByDefault} for each permission, for editors and the
+// AI. onByDefault: a new Agent has it (see defaults()).
 [[nodiscard]] QVariantList permissionCatalog();
+// The title a person sees in the agent editor, or the id when unknown.
+[[nodiscard]] QString permissionTitle(const QString &id);
 
 // The policy an Agent has when it never set one: what a chat reply can do
-// today (read, propose edits, arrange, paid models) and no delegation.
+// today (read, propose edits, arrange, edit Studio drafts, paid models) and
+// no delegation.
 [[nodiscard]] QVariantMap defaults();
 
 // Validates a policy. `partial` accepts any subset of keys. Unknown keys are
