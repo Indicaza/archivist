@@ -589,7 +589,8 @@ Compiled autoBalancedV1(
             chatId,
             configInt(config, "retrievalResultLimit"),
             config.value(QStringLiteral("searchScope")).toString() != QStringLiteral("current-chat"),
-            config.value(QStringLiteral("__agentId")).toString()
+            config.value(QStringLiteral("__agentId")).toString(),
+            config.value(QStringLiteral("__hatId")).toString()
         );
 
         for (const QVariant &warning : retrieval.value(QStringLiteral("warnings")).toList()) {
@@ -797,7 +798,8 @@ Compiled autoBalancedV2(
             chatId,
             configInt(config, "retrievalResultLimit"),
             config.value(QStringLiteral("searchScope")).toString() != QStringLiteral("current-chat"),
-            config.value(QStringLiteral("__agentId")).toString()
+            config.value(QStringLiteral("__agentId")).toString(),
+            config.value(QStringLiteral("__hatId")).toString()
         );
 
         for (const QVariant &warning : retrieval.value(QStringLiteral("warnings")).toList()) {
@@ -1005,7 +1007,8 @@ Compiled compile(
     const QString &currentMessageId,
     const QList<SourceMessage> &messages,
     const QVariantMap &config,
-    const QString &agentId
+    const QString &agentId,
+    const QString &hatId
 )
 {
     const QVariantMap compiler = descriptor(id, version);
@@ -1044,6 +1047,7 @@ Compiled compile(
     // is never a setting a person or a file can give.
     QVariantMap scoped = config;
     scoped.insert(QStringLiteral("__agentId"), agentId);
+    scoped.insert(QStringLiteral("__hatId"), hatId);
     if (version == 1) {
         return autoBalancedV1(database, compiler, chatId, currentMessageId, messages, scoped);
     }
@@ -1056,10 +1060,11 @@ QStringList distinctiveSearchTerms(const QString &content, int minimumLength)
     return autoBalancedV2SearchTerms(content, minimumLength);
 }
 
-QVariantMap searchChatMessages(CoreDatabase &database, const QString &query, const QString &chatId, int limit, bool acrossAgentChats, const QString &agentId)
+QVariantMap searchChatMessages(CoreDatabase &database, const QString &query, const QString &chatId, int limit, bool acrossAgentChats, const QString &agentId, const QString &hatId)
 {
-    // Without the executing Agent there is no owner to reach beyond the chat.
-    acrossAgentChats = acrossAgentChats && !agentId.isEmpty();
+    // Without the executing Agent and the run's Hat there is no owner to
+    // reach beyond the chat.
+    acrossAgentChats = acrossAgentChats && !agentId.isEmpty() && !hatId.isEmpty() && hatId != QStringLiteral("none");
     QElapsedTimer timer;
     timer.start();
     const QString normalizedQuery = JsCompat::trimmed(query);
@@ -1100,10 +1105,12 @@ QVariantMap searchChatMessages(CoreDatabase &database, const QString &query, con
     // today: a reassigned chat or a deleted Agent's history stays with its
     // owner, and a message with no reliable owner (NULL) reaches no one.
     const QString chatFilter = acrossAgentChats
-        // ...and only from conversations of the current one's Hat: what was
-        // said under one Hat never surfaces under another (UserHats).
-        ? QStringLiteral("AND (message_search.chat_id = ?2 OR (message_search.message_id IN (SELECT id FROM messages WHERE agent_id = ?4) "
-                         "AND chats.hat_id IS (SELECT hat_id FROM chats WHERE id = ?2) AND COALESCE(chats.hat_id, 'none') <> 'none'))")
+        // ...and only messages written under the Hat this run is pinned to
+        // (messages.hat_id, fixed when the message was written), never by
+        // which Hat a conversation wears today: what was said under one Hat
+        // never surfaces under another, and a message with no Hat reaches
+        // no other conversation.
+        ? QStringLiteral("AND (message_search.chat_id = ?2 OR message_search.message_id IN (SELECT id FROM messages WHERE agent_id = ?4 AND hat_id = ?5))")
         : QStringLiteral("AND message_search.chat_id = ?2");
     auto statement = database.prepare(QStringLiteral(
         "SELECT message_search.message_id AS messageId, message_search.chat_id AS chatId, chats.title AS chatTitle, "
@@ -1118,6 +1125,7 @@ QVariantMap searchChatMessages(CoreDatabase &database, const QString &query, con
     statement.bind(3, clampedLimit);
     if (acrossAgentChats) {
         statement.bind(4, agentId);
+        statement.bind(5, hatId);
     }
     QVariantList candidates;
 

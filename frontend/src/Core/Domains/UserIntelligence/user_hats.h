@@ -60,6 +60,13 @@ QVariantMap setActiveHat(CoreDatabase &database, const QString &hatId);
 QVariantMap updateProfile(CoreDatabase &database, const QVariantMap &input);
 // Opt-in: false until the person turns learning on.
 [[nodiscard]] bool learningEnabled(CoreDatabase &database, const QString &hatId);
+// Clearing learned notes or turning learning off stamps the Hat (every Hat
+// when hatId is ""), so a learning pass that started earlier writes nothing.
+void resetLearning(CoreDatabase &database, const QString &hatId);
+// True when the Hat was reset at or after `since` (a now() value), or is gone.
+[[nodiscard]] bool learningResetSince(CoreDatabase &database, const QString &hatId, const QString &since);
+// The database clock, in the format the reset stamps use.
+[[nodiscard]] QString now(CoreDatabase &database);
 
 // The Hat a conversation belongs to (chats.hat_id), "" when it has none.
 [[nodiscard]] QString chatHatId(CoreDatabase &database, const QString &chatId);

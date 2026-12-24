@@ -34,23 +34,23 @@ QString extractJson(const QString &text)
 
 namespace UserLearning
 {
-Pending pending(CoreDatabase &database, const QString &chatId)
+Pending pending(CoreDatabase &database, const QString &chatId, const QString &hatId)
 {
     Pending result;
     result.chatId = chatId;
-    const auto chat = database.prepare(QStringLiteral("SELECT hat_id, learned_through FROM chats WHERE id = ?")).bind(1, chatId).one();
-    if (!chat) {
+    result.hatId = hatId == QStringLiteral("none") ? QString() : hatId;
+    if (result.hatId.isEmpty()) {
         return result;
     }
-    result.hatId = chat->value(QStringLiteral("hat_id")).toString();
-    const QString through = chat->value(QStringLiteral("learned_through")).toString();
+    // Only what the person wrote under this Hat, and not read yet: a
+    // conversation that changed Hat feeds each Hat only its own messages.
     const auto rows = database
                           .prepare(QStringLiteral(
-                              "SELECT id, content, created_at FROM messages WHERE chat_id = ? AND role = 'user' AND status = 'complete' "
-                              "AND created_at > ? ORDER BY created_at, id LIMIT ?"
+                              "SELECT id, content, created_at FROM messages WHERE chat_id = ? AND hat_id = ? AND role = 'user' "
+                              "AND status = 'complete' AND learned_at IS NULL ORDER BY created_at, id LIMIT ?"
                           ))
                           .bind(1, chatId)
-                          .bind(2, through)
+                          .bind(2, result.hatId)
                           .bind(3, maxMessages)
                           .all();
     int characters = 0;
@@ -67,7 +67,6 @@ Pending pending(CoreDatabase &database, const QString &chatId)
             {QStringLiteral("content"), content},
             {QStringLiteral("createdAt"), row.value(QStringLiteral("created_at"))},
         });
-        result.throughCreatedAt = row.value(QStringLiteral("created_at")).toString();
     }
     return result;
 }
@@ -87,14 +86,14 @@ Pending mostPending(CoreDatabase &database, const QString &hatId)
 {
     const auto rows = database
                           .prepare(QStringLiteral(
-                              "SELECT chats.id FROM chats JOIN messages ON messages.chat_id = chats.id AND messages.role = 'user' "
-                              "AND messages.status = 'complete' AND messages.created_at > COALESCE(chats.learned_through, '') "
-                              "WHERE chats.hat_id = ? AND chats.archived_at IS NULL "
-                              "GROUP BY chats.id ORDER BY COUNT(*) DESC, MAX(messages.created_at) DESC LIMIT 1"
+                              "SELECT messages.chat_id AS id FROM messages JOIN chats ON chats.id = messages.chat_id "
+                              "WHERE messages.hat_id = ? AND messages.role = 'user' AND messages.status = 'complete' "
+                              "AND messages.learned_at IS NULL AND chats.archived_at IS NULL "
+                              "GROUP BY messages.chat_id ORDER BY COUNT(*) DESC, MAX(messages.created_at) DESC LIMIT 1"
                           ))
                           .bind(1, hatId)
                           .all();
-    return rows.isEmpty() ? Pending{} : pending(database, rows.first().value(QStringLiteral("id")).toString());
+    return rows.isEmpty() ? Pending{} : pending(database, rows.first().value(QStringLiteral("id")).toString(), hatId);
 }
 
 QString instructions()
@@ -123,11 +122,20 @@ QString input(const Pending &pending, const QVariantList &known)
     for (const QVariant &value : pending.messages) {
         lines << QStringLiteral("[%1] %2").arg(number++).arg(value.toMap().value(QStringLiteral("content")).toString());
     }
-    if (!known.isEmpty()) {
-        lines << QString() << QStringLiteral("Already known (don't repeat):");
-        for (const QVariant &value : known) {
-            lines << QStringLiteral("- %1").arg(value.toMap().value(QStringLiteral("content")).toString());
+    // A bounded sample of what is already known, newest first, so the
+    // request stays small however much has been learned.
+    QStringList knownLines;
+    int knownCharacters = 0;
+    for (const QVariant &value : known) {
+        const QString line = QStringLiteral("- %1").arg(value.toMap().value(QStringLiteral("content")).toString());
+        if (knownLines.size() >= maxKnown || knownCharacters + line.size() > maxKnownCharacters) {
+            break;
         }
+        knownCharacters += line.size();
+        knownLines << line;
+    }
+    if (!knownLines.isEmpty()) {
+        lines << QString() << QStringLiteral("Already known (don't repeat):") << knownLines;
     }
     return lines.join(QLatin1Char('\n'));
 }
@@ -164,7 +172,6 @@ QVariantList parse(const QString &reply, const Pending &pending, QString *error)
             evidence.append(QVariantMap{
                 {QStringLiteral("chatId"), pending.chatId},
                 {QStringLiteral("messageId"), message.value(QStringLiteral("id"))},
-                {QStringLiteral("excerpt"), message.value(QStringLiteral("content")).toString().simplified().left(160)},
             });
         }
         // An unsupported inference is never kept.
@@ -183,14 +190,11 @@ QVariantList parse(const QString &reply, const Pending &pending, QString *error)
 
 void markRead(CoreDatabase &database, const Pending &pending)
 {
-    if (pending.throughCreatedAt.isEmpty()) {
-        return;
+    for (const QVariant &value : pending.messages) {
+        database
+            .prepare(QStringLiteral("UPDATE messages SET learned_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND learned_at IS NULL"))
+            .bind(1, value.toMap().value(QStringLiteral("id")))
+            .run();
     }
-    database
-        .prepare(QStringLiteral("UPDATE chats SET learned_through = ? WHERE id = ? AND COALESCE(learned_through, '') < ?"))
-        .bind(1, pending.throughCreatedAt)
-        .bind(2, pending.chatId)
-        .bind(3, pending.throughCreatedAt)
-        .run();
 }
 }

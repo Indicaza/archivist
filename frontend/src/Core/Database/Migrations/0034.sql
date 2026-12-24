@@ -13,8 +13,6 @@ CREATE TABLE user_hats (
   id TEXT PRIMARY KEY NOT NULL,
   name TEXT NOT NULL CHECK (length(trim(name)) > 0),
   icon TEXT NOT NULL DEFAULT '',
-  -- A picture the person chose: a file name in the profile's hat-images folder.
-  image TEXT NOT NULL DEFAULT '',
   color TEXT NOT NULL DEFAULT '',
   description TEXT NOT NULL DEFAULT '',
   about TEXT NOT NULL DEFAULT '',

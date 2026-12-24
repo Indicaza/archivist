@@ -197,6 +197,9 @@ Policy policyFromConfig(const QVariantMap &config)
     policy.kinds.insert(Kind::ConversationRecall, {configInt(config, "recallTokens", 1500), configInt(config, "recallPriority", 40), maxEvidenceItems});
     // Below original Library evidence: an interpretation never outranks its sources.
     policy.kinds.insert(Kind::WikiKnowledge, {configInt(config, "wikiTokens", 2000), configInt(config, "wikiPriority", 50), configInt(config, "maxWikiItems", 6)});
+    // Approved notes about the person (UserContext): small, ranked above
+    // retrieved evidence, below what they attached.
+    policy.kinds.insert(Kind::Memory, {configInt(config, "memoryTokens", 400), configInt(config, "memoryPriority", 75), configInt(config, "maxMemoryItems", 8)});
     return policy;
 }
 

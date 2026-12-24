@@ -13,7 +13,7 @@ namespace
 {
 const QString nowSql = QStringLiteral("strftime('%Y-%m-%dT%H:%M:%fZ', 'now')");
 const QString hatColumns = QStringLiteral(
-    "id, name, icon, image, color, description, about, working_style, communication, settings_json, "
+    "id, name, icon, picture, color, description, about, working_style, communication, settings_json, "
     "sort_order, is_default, archived_at, created_at, updated_at"
 );
 
@@ -63,7 +63,7 @@ QVariantMap mapHat(const QVariantMap &row)
         {QStringLiteral("id"), row.value(QStringLiteral("id"))},
         {QStringLiteral("name"), row.value(QStringLiteral("name"))},
         {QStringLiteral("icon"), row.value(QStringLiteral("icon"))},
-        {QStringLiteral("image"), row.value(QStringLiteral("image"))},
+        {QStringLiteral("image"), row.value(QStringLiteral("picture"))},
         {QStringLiteral("color"), row.value(QStringLiteral("color"))},
         {QStringLiteral("description"), row.value(QStringLiteral("description"))},
         {QStringLiteral("about"), row.value(QStringLiteral("about"))},
@@ -153,7 +153,7 @@ QVariantMap createHat(CoreDatabase &database, const QVariantMap &input)
     const int order = database.prepare(QStringLiteral("SELECT COALESCE(MAX(sort_order), 0) + 1 FROM user_hats")).scalar().toInt();
     database
         .prepare(QStringLiteral(
-            "INSERT INTO user_hats (id, name, icon, color, description, about, working_style, communication, settings_json, sort_order, image) "
+            "INSERT INTO user_hats (id, name, icon, color, description, about, working_style, communication, settings_json, sort_order, picture) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         ))
         .bind(1, id)
@@ -189,7 +189,7 @@ QVariantMap updateHat(CoreDatabase &database, const QString &hatId, const QVaria
     text(QStringLiteral("icon"), QStringLiteral("icon"), 40, QStringLiteral("The icon"));
     text(QStringLiteral("color"), QStringLiteral("color"), 16, QStringLiteral("The colour"));
     if (input.contains(QStringLiteral("image"))) {
-        sets.append(QStringLiteral("image = ?"));
+        sets.append(QStringLiteral("picture = ?"));
         values.append(imageName(input.value(QStringLiteral("image"))));
     }
     text(QStringLiteral("description"), QStringLiteral("description"), descriptionLimit, QStringLiteral("The description"));
@@ -204,6 +204,10 @@ QVariantMap updateHat(CoreDatabase &database, const QString &hatId, const QVaria
         }
         sets.append(QStringLiteral("settings_json = ?"));
         values.append(toJson(hatSettings(merged)));
+        if (current.value(QStringLiteral("settings")).toMap().value(QStringLiteral("learning")).toBool()
+            && !hatSettings(merged).value(QStringLiteral("learning")).toBool()) {
+            resetLearning(database, hatId);
+        }
     }
     if (sets.isEmpty()) {
         return current;
@@ -269,7 +273,7 @@ void deleteHat(CoreDatabase &database, const QString &hatId)
     // they are never moved into another Hat's private context.
     // "none" (not NULL) so the next reply doesn't bind them to the active Hat.
     database.prepare(QStringLiteral("UPDATE chats SET hat_id = 'none' WHERE hat_id = ?")).bind(1, hatId).run();
-    for (const QString &table : {QStringLiteral("ai_runs"), QStringLiteral("agent_tasks")}) {
+    for (const QString &table : {QStringLiteral("ai_runs"), QStringLiteral("agent_tasks"), QStringLiteral("messages")}) {
         database.prepare(QStringLiteral("UPDATE %1 SET hat_id = NULL WHERE hat_id = ?").arg(table)).bind(1, hatId).run();
     }
     database.prepare(QStringLiteral("DELETE FROM user_observations WHERE hat_id = ?")).bind(1, hatId).run();
@@ -351,12 +355,42 @@ QVariantMap updateProfile(CoreDatabase &database, const QVariantMap &input)
         }
         sets.append(QStringLiteral("settings_json = ?"));
         values.append(toJson(profileSettings(merged)));
+        if (current.value(QStringLiteral("settings")).toMap().value(QStringLiteral("learningEnabled")).toBool()
+            && !profileSettings(merged).value(QStringLiteral("learningEnabled")).toBool()) {
+            resetLearning(database, {});
+        }
     }
     if (!sets.isEmpty()) {
         sets.append(QStringLiteral("updated_at = %1").arg(nowSql));
         database.prepare(QStringLiteral("UPDATE user_profile SET %1 WHERE id = 1").arg(sets.join(QStringLiteral(", ")))).bindAll(values).run();
     }
     return profile(database);
+}
+
+void resetLearning(CoreDatabase &database, const QString &hatId)
+{
+    auto statement = database.prepare(
+        QStringLiteral("UPDATE user_hats SET learning_reset_at = %1%2").arg(nowSql, hatId.isEmpty() ? QString() : QStringLiteral(" WHERE id = ?"))
+    );
+    if (!hatId.isEmpty()) {
+        statement.bind(1, hatId);
+    }
+    statement.run();
+}
+
+bool learningResetSince(CoreDatabase &database, const QString &hatId, const QString &since)
+{
+    return database
+               .prepare(QStringLiteral("SELECT NOT EXISTS (SELECT 1 FROM user_hats WHERE id = ?2 AND COALESCE(learning_reset_at, '') < ?1)"))
+               .bind(1, since)
+               .bind(2, hatId)
+               .scalar()
+               .toInt() == 1;
+}
+
+QString now(CoreDatabase &database)
+{
+    return database.prepare(QStringLiteral("SELECT %1").arg(nowSql)).scalar().toString();
 }
 
 bool learningEnabled(CoreDatabase &database, const QString &hatId)

@@ -28,7 +28,7 @@ enum class Kind
     Attachment,          // Library files the user attached to the Chat
     LibraryEvidence,     // excerpts retrieved from the Chat's Library
     WikiKnowledge,       // Living Wiki pages and claims (Core/Domains/Knowledge): AI-maintained interpretation, never an original source
-    Memory,              // reserved: personal and relationship memories (not produced yet)
+    Memory,              // notes about the person: approved UserContext observations
     ToolResult,          // output of a tool the model called
 };
 

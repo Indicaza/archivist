@@ -28,6 +28,20 @@ QString toJson(const QVariantList &value)
     return QString::fromUtf8(QJsonDocument(QJsonArray::fromVariantList(value)).toJson(QJsonDocument::Compact));
 }
 
+// What evidence keeps: which message, never a copy of its words.
+QVariantList references(const QVariantList &evidence)
+{
+    QVariantList result;
+    for (const QVariant &value : evidence) {
+        const QVariantMap item = value.toMap();
+        result.append(QVariantMap{
+            {QStringLiteral("chatId"), item.value(QStringLiteral("chatId"))},
+            {QStringLiteral("messageId"), item.value(QStringLiteral("messageId"))},
+        });
+    }
+    return result;
+}
+
 QVariantMap mapObservation(const QVariantMap &row)
 {
     const QVariant hatId = nullable(row.value(QStringLiteral("hat_id")));
@@ -126,7 +140,22 @@ QVariantList observations(CoreDatabase &database, const QString &hatId, bool inc
     }
     QVariantList result;
     for (const QVariantMap &row : statement.all()) {
-        result.append(mapObservation(row));
+        QVariantMap observation = mapObservation(row);
+        // Evidence stores message references only; the words shown beside a
+        // note are read from the message itself, so a deleted message takes
+        // them with it.
+        QVariantList evidence = observation.value(QStringLiteral("evidence")).toList();
+        for (QVariant &value : evidence) {
+            QVariantMap item = value.toMap();
+            const QString text = database.prepare(QStringLiteral("SELECT content FROM messages WHERE id = ?"))
+                                     .bind(1, item.value(QStringLiteral("messageId")))
+                                     .scalar()
+                                     .toString();
+            item.insert(QStringLiteral("excerpt"), text.simplified().left(160));
+            value = item;
+        }
+        observation.insert(QStringLiteral("evidence"), evidence);
+        result.append(observation);
     }
     return result;
 }
@@ -232,7 +261,10 @@ int clearLearned(CoreDatabase &database, const QString &hatId)
         statement.bind(1, hatId);
     }
     statement.run();
-    return database.changes();
+    const int cleared = database.changes();
+    // A pass already in flight must not bring them back.
+    UserHats::resetLearning(database, hatId);
+    return cleared;
 }
 
 QVariantList recordLearned(CoreDatabase &database, const QString &hatId, const QVariantList &observations)
@@ -252,14 +284,14 @@ QVariantList recordLearned(CoreDatabase &database, const QString &hatId, const Q
             || !categories().contains(observation.value(QStringLiteral("category")).toString())) {
             continue;
         }
-        const QVariantList evidence = observation.value(QStringLiteral("evidence")).toList();
+        const QVariantList evidence = references(observation.value(QStringLiteral("evidence")).toList());
         const double confidence = std::clamp(observation.value(QStringLiteral("confidence")).toDouble(), 0.05, 0.95);
         const QString key = normalized(content);
 
         if (existing.contains(key)) {
             // Seen again: more evidence. A rejected note stays rejected.
             const QVariantMap match = existing.value(key);
-            QVariantList merged = match.value(QStringLiteral("evidence")).toList() + evidence;
+            QVariantList merged = references(match.value(QStringLiteral("evidence")).toList()) + evidence;
             while (merged.size() > 8) {
                 merged.removeFirst();
             }

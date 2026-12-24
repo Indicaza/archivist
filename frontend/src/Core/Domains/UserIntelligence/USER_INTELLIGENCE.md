@@ -19,28 +19,39 @@ Context    what matters right now     user_context.*  →  AI runtime, task runn
 | Global preferences | what applies in every Hat | `user_profile` (one row) |
 | Learned observation | a claim about the person, with evidence | `user_observations` |
 | Agent | the AI's identity, role, personality | `agents` |
-| Conversation, run, task | one piece of work | `chats.hat_id`, `ai_runs.hat_id`, `agent_tasks.hat_id` |
+| Conversation, run, task, message | one piece of work | `chats.hat_id`, `ai_runs.hat_id`, `agent_tasks.hat_id`, `messages.hat_id` |
 | Project / Library scope | which files the work may read | unchanged |
 
 A Hat is never an account, a profile or an Agent. It is a row in the profile's
 database with an immutable UUID: renaming it or rewriting its text keeps its
 conversations, runs, tasks and learned notes attached.
 
-## Schema (migration 34)
+## Schema (migrations 34 and 35)
 
-- `user_hats`: name, icon (an AppIcon name, or "" for the initial), image (a
+- `user_hats`: name, icon (an AppIcon name, or "" for the initial), `picture` (35; `image` in the API; a
   bare file name in the profile's `hat-images/` folder; the App copies the
   chosen picture there and removes copies no Hat uses), colour,
   description, the three authored texts (`about`, `working_style`,
   `communication`), `settings_json` (`learning`, `shareWithDelegates`),
-  `is_default` (exactly one), `archived_at`.
+  `is_default` (exactly one), `archived_at`, `learning_reset_at` (35; stamped
+  when learned notes are cleared or learning is turned off).
 - `user_profile` (id 1): the same three texts for every Hat,
   `settings_json.learningEnabled` (opt-in, off) and `active_hat_id`.
 - `user_observations`: `hat_id` (NULL = every Hat), `category`, `content`,
   `confidence`, `status` (`suggested` → `approved` | `rejected` | `archived`),
-  `origin` (`learned` | `person`), `evidence_json` (`[{chatId, messageId,
-  excerpt}]`), timestamps.
-- `chats.hat_id`, `ai_runs.hat_id`, `agent_tasks.hat_id`, `chats.learned_through`.
+  `origin` (`learned` | `person`), `evidence_json` (`[{chatId, messageId}]`:
+  references only; the words shown beside a note are read from the message,
+  so deleting the message removes them), timestamps.
+- `chats.hat_id` (the Hat the conversation wears now), `ai_runs.hat_id` and
+  `agent_tasks.hat_id` (pinned when they start), `messages.hat_id` (35: the Hat
+  the message was written under, never changed afterwards) and
+  `messages.learned_at` (35: when the learner read it). `chats.learned_through`
+  (34) is no longer used; 35 carried it over to `learned_at`.
+
+Migration 35 is additive, so a profile that already ran 34 upgrades in place.
+It fills `messages.hat_id` only from the run that wrote or answered the
+message; a message no run touched stays NULL and reaches no other
+conversation.
 
 The upgrade creates one default Hat ("Everyday", nothing written), makes it
 active and puts every existing conversation, run and task in it, so nothing
@@ -51,22 +62,28 @@ changes for an existing profile until the person writes something.
 - **New conversations use the active Hat; existing ones keep theirs.** A chat
   made by a surface that doesn't pick a Hat is bound to the active Hat on its
   first reply, once (`bindChatToActiveHat`). A run records the chat's Hat when
-  it starts. A task records its parent's Hat, or its conversation's, at
+  it starts, and its two messages get that Hat. A conversation can change Hat
+  (`setChatHat`): later turns use the new one, earlier messages keep theirs.
+  A sub-task records its parent's Hat; a task an AI run delegates, that run's
+  pinned Hat (`originRunId`); any other root task, its conversation's at
   creation. Switching Hats never touches any of them.
 - **Archiving** hides a Hat from the menu and moves the active Hat to the
   default one; its conversations keep it. **Deleting** removes the Hat and what
-  was learned in it; its conversations stay with `hat_id = 'none'` and are
-  never moved into another Hat. The default Hat can be neither.
+  was learned in it; its conversations stay with `hat_id = 'none'`, its runs,
+  tasks and messages with NULL, and none is moved into another Hat. The default Hat can be neither.
 - **Explicit beats inferred.** Authored text is the person's own words.
   Learned notes are suggestions until approved; rewriting one makes it the
   person's (`origin = person`). Suggested, rejected and archived notes never
   reach a model.
-- **No silent widening.** The learner writes only to the Hat of the
-  conversation it read; only the person makes a note global.
+- **No silent widening.** The learner reads only messages written under one
+  Hat and writes only to that Hat; only the person makes a note global.
 - **No sensitive traits.** The learner is told not to infer them, and
   `UserObservations::touchesSensitiveTraits` drops them whatever comes back.
-- **No cross-Hat leakage.** Recall across chats (`searchChatMessages` with
-  `acrossAgentChats`) is limited to chats of the current chat's Hat.
+- **No cross-Hat leakage.** Recall beyond the current chat
+  (`searchChatMessages` with `acrossAgentChats`) reaches only messages of the
+  executing Agent written under the run's pinned Hat (`messages.agent_id`,
+  `messages.hat_id`). The current chat stays shared context whatever Hat it
+  wore when.
 
 ## Context contract (`UserContext::prepare`)
 
@@ -76,7 +93,7 @@ One call for every surface that talks to a model on the person's behalf:
 | --- | --- | --- |
 | Agent identity, role, personality | system instructions, first and whole | `AgentBehavior::compile` |
 | Global preferences, then the Hat's | system instructions, after the Agent, framed as style that never replaces the Agent's identity; the Hat wins where they differ | `user_profile`, `user_hats` |
-| Approved learned notes | one quoted user-role message before the current request, `<archivist-user-observations>`, labelled as notes rather than instructions | `user_observations` |
+| Approved learned notes | v1/v2: one quoted user-role message before the current request, `<archivist-user-observations>`; v3: one `memory` item each in the reference envelope. Always labelled as notes, never instructions | `user_observations` |
 | Task and evidence | unchanged | context compilers / assembly |
 
 Selection is bounded (`Budget`: 700 tokens authored, 350 learned, 8 notes).
@@ -84,6 +101,14 @@ Authored sections share the allowance evenly and are cut at a boundary.
 Notes are ranked by category (style and feedback always apply; expertise and
 interests only when the request mentions them), term overlap with the request,
 confidence, and whether the person wrote them.
+
+Both compiler paths count this inside the Agent's context budget. Context
+Compilers v1/v2 take the preferences and notes out of `totalTokens` before
+compiling (`userContextTokens` in the manifest). Context Assembly v3 charges
+the preferences with the instructions and budgets each note as a
+`Kind::Memory` item (`memoryTokens` 400, `memoryPriority` 75, `maxMemoryItems`
+8), and the `userContext` manifest takes each note's status and reason from
+the ledger.
 
 `Purpose::Delegated` (task runner) sends nothing unless the Hat's
 `shareWithDelegates` is on, and then only how the person works and wants to
@@ -107,10 +132,16 @@ person (6, or 2 when one states a lasting preference or corrects the reply).
 If so it sends **one** request through the conversation Agent's own provider
 and model, with the same paid-model permission rule as the reply: no tools, at
 most 600 output tokens, at most 12 messages / 6000 characters of the person's
-own text. The answer is parsed into at most 5 suggestions; each must cite the
-messages it rests on or it is dropped. The messages are then marked read
-(`chats.learned_through`). A failed request keeps nothing, leaves them unread,
-and backs off for ten minutes. "Learn now" in the Hat editor forces a pass on
+own text, all written under the Hat of the run that just replied, plus at
+most 20 already known notes (2400 characters). The answer is parsed into at
+most 5 suggestions; each must cite the messages it rests on or it is dropped.
+The messages are then marked read (`messages.learned_at`), one by one, so
+each Hat's messages are read only for that Hat. Before writing, the pass checks
+again that learning is still on and that nothing was cleared since it
+started (`learning_reset_at`); otherwise it writes nothing (a cleared pass
+marks its messages read, so they aren't learned again). A failed request
+keeps nothing, leaves them unread, and backs off for ten minutes. Each pass
+is an `ai.user-learning` span in the Observatory with its token usage. "Learn now" in the Hat editor forces a pass on
 the Hat's conversation with the most unread messages.
 
 ## Future memory

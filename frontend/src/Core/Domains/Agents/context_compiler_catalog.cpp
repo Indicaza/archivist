@@ -116,6 +116,10 @@ const QList<CompilerSchema> &schemas()
              {QStringLiteral("wikiTokens"), 0, 200000, true},
              {QStringLiteral("wikiPriority"), 0, 100, true},
              {QStringLiteral("maxWikiItems"), 1, 50, true},
+             // Approved notes about the person (UserIntelligence/USER_INTELLIGENCE.md).
+             {QStringLiteral("memoryTokens"), 0, 200000, true},
+             {QStringLiteral("memoryPriority"), 0, 100, true},
+             {QStringLiteral("maxMemoryItems"), 1, 50, true},
              // Hybrid retrieval (Core/Domains/Retrieval/RETRIEVAL.md), in percent.
              {QStringLiteral("lexicalWeight"), 0, 100, true},
              {QStringLiteral("semanticWeight"), 0, 100, true},

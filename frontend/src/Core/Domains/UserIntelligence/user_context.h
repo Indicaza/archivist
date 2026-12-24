@@ -43,9 +43,14 @@ struct Prepared
     // Appended to the system instructions after the Agent's own. "" when the
     // person wrote nothing that applies.
     QString instructions;
-    // A user-role message sent just before the current request. "" when no
-    // approved observation applies.
+    // A user-role message sent just before the current request (Context
+    // Compilers v1/v2). "" when no approved observation applies.
     QString observations;
+    // The same notes one by one, best first, for Context Assembly v3, which
+    // budgets each as reference material (Context::Kind::Memory) in the one
+    // ledger. `noteIds` are the observation ids, `notes` their text.
+    QStringList noteIds;
+    QStringList notes;
     // Inspectable record: {hatId, hatName, purpose, budget, usedTokens,
     // items [{id, source, scope, section | category, origin, confidence,
     // tokens, status: included | omitted, reason, excerpt}]}

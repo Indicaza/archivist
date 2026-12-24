@@ -758,10 +758,17 @@ QVariantMap createTask(CoreDatabase &database, const QVariantMap &input)
             ? input.value(QStringLiteral("harnessRunId")).toString()
             : parent ? parent->value(QStringLiteral("harnessRunId")).toString() : QString();
         const QString memberId = input.value(QStringLiteral("memberId")).toString();
-        // A sub-task works under its parent's Hat; a root task under its
-        // conversation's. Never the Hat the person happens to wear now.
+        // A sub-task works under its parent's Hat; a root task an AI run
+        // delegated under the Hat that run was pinned to when it started;
+        // otherwise under its conversation's. Never the Hat the person or
+        // the conversation happens to wear now.
         QString hatId = parent ? parent->value(QStringLiteral("hatId")).toString() : QString();
-        if (!parent && !isNullish(input.value(QStringLiteral("originChatId")))) {
+        if (!parent && !input.value(QStringLiteral("originRunId")).toString().isEmpty()) {
+            hatId = database.prepare(QStringLiteral("SELECT hat_id FROM ai_runs WHERE id = ?"))
+                        .bind(1, input.value(QStringLiteral("originRunId")))
+                        .scalar()
+                        .toString();
+        } else if (!parent && !isNullish(input.value(QStringLiteral("originChatId")))) {
             hatId = database.prepare(QStringLiteral("SELECT hat_id FROM chats WHERE id = ?"))
                         .bind(1, input.value(QStringLiteral("originChatId")))
                         .scalar()

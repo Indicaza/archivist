@@ -744,9 +744,11 @@ public:
     // The opt-in learner (UserLearning). After a reply: a pass only when the
     // Hat has learning on and enough new messages accumulated. force: the
     // person asked ("Learn now"). -> {started, chatId, reason}
-    QVariantMap maybeLearn(const QString &chatId, bool force = false);
+    // hatId: the Hat of the run that just replied, never the conversation's
+    // current one, so a switch mid-conversation can't feed another Hat.
+    QVariantMap maybeLearn(const QString &chatId, const QString &hatId, bool force = false);
     QVariantMap learnNow(const QString &hatId);
-    void learningFinished(const QString &chatId, const QString &hatId, int written, const QString &error);
+    void learningFinished(const QString &chatId, const QString &hatId, int written, const QString &error, const QString &discarded = {}, const QVariantMap &usage = {});
 
 signals:
     void runEvent(const QVariantMap &event);
@@ -1223,15 +1225,9 @@ void ChatRunJob::prepare()
                                      )
         ? prepareAssembly(userMessageId, userContent, storedMessages, skipRetrieval)
         : prepareCompiled(userMessageId, userContent, storedMessages, skipRetrieval);
-    // Approved learned notes travel as a quoted user-role note just before
-    // the current request: context about the person, never system text.
-    if (!m_userContext.observations.isEmpty()) {
-        const qsizetype at = std::max<qsizetype>(0, prepared.providerMessages.size() - 1);
-        prepared.providerMessages.insert(at, {QStringLiteral("user"), m_userContext.observations});
-        prepared.estimatedInputTokens += ContextCompilers::estimateTokens(m_userContext.observations);
-    }
     // What the person's Hat and knowledge contributed, for the Context
-    // Inspector and the Observatory.
+    // Inspector and the Observatory. Both paths count it inside the budget
+    // (see prepareCompiled and prepareAssembly).
     m_contextManifest.insert(QStringLiteral("userContext"), m_userContext.manifest);
     m_contextManifest.insert(QStringLiteral("estimatedInputTokens"), prepared.estimatedInputTokens);
 
@@ -1468,7 +1464,16 @@ ChatRunJob::PreparedContext ChatRunJob::prepareCompiled(
     const QString compilerId = compiler.value(QStringLiteral("id")).toString();
     const int compilerVersion = compiler.value(QStringLiteral("version")).toInt();
     (void)ContextCompilers::descriptor(compilerId, compilerVersion);
-    const QVariantMap config = ContextCompilers::parseConfig(compilerId, compilerVersion, context.value(QStringLiteral("config")).toMap());
+    const QVariantMap parsedConfig = ContextCompilers::parseConfig(compilerId, compilerVersion, context.value(QStringLiteral("config")).toMap());
+    // The person's preferences (in the instructions) and approved notes come
+    // out of the compiler's own budget, so what reaches the model stays
+    // within the total the Agent's context settings allow.
+    const int userContextTokens = ContextCompilers::estimateTokens(m_userContext.instructions) + ContextCompilers::estimateTokens(m_userContext.observations);
+    QVariantMap config = parsedConfig;
+    config.insert(QStringLiteral("totalTokens"), std::max(
+        parsedConfig.value(QStringLiteral("responseTokenReserve")).toInt(),
+        parsedConfig.value(QStringLiteral("totalTokens")).toInt() - userContextTokens
+    ));
 
     emitEvent(QStringLiteral("context.started"), {
         {QStringLiteral("compiler"), compiler},
@@ -1482,7 +1487,7 @@ ChatRunJob::PreparedContext ChatRunJob::prepareCompiled(
         {QStringLiteral("sourceMessages"), sourceMessages.size()},
     });
     const ContextCompilers::Compiled compiled =
-        ContextCompilers::compile(db(), compilerId, compilerVersion, m_chatId, userMessageId, sourceMessages, config, m_agent.value(QStringLiteral("id")).toString());
+        ContextCompilers::compile(db(), compilerId, compilerVersion, m_chatId, userMessageId, sourceMessages, config, m_agent.value(QStringLiteral("id")).toString(), m_hatId);
     compileStep.done(1, {
         {QStringLiteral("included"), compiled.manifest.value(QStringLiteral("includedMessageIds")).toList().size()},
         {QStringLiteral("omitted"), compiled.manifest.value(QStringLiteral("omittedMessageIds")).toList().size()},
@@ -1508,6 +1513,14 @@ ChatRunJob::PreparedContext ChatRunJob::prepareCompiled(
     const QVariantList attachmentSources = attachments.contextMessage ? attachments.sources : QVariantList();
     QList<ContextCompilers::ProviderMessage> providerMessages = compiled.providerMessages;
     int estimatedInputTokens = compiled.manifest.value(QStringLiteral("estimatedInputTokens")).toInt();
+
+    // Approved learned notes travel as a quoted user-role note just before
+    // the current request: context about the person, never system text.
+    if (!m_userContext.observations.isEmpty()) {
+        const qsizetype at = std::max<qsizetype>(0, providerMessages.size() - 1);
+        providerMessages.insert(at, {QStringLiteral("user"), m_userContext.observations});
+        estimatedInputTokens += ContextCompilers::estimateTokens(m_userContext.observations);
+    }
 
     if (attachments.contextMessage && !attachmentContextIncluded) {
         providerMessages.prepend({QStringLiteral("system"), attachments.contextMessage->content});
@@ -1548,6 +1561,9 @@ ChatRunJob::PreparedContext ChatRunJob::prepareCompiled(
     }
 
     m_contextManifest = compiled.manifest;
+    // The Agent's whole budget; the person's context was taken out of it.
+    m_contextManifest.insert(QStringLiteral("totalBudget"), parsedConfig.value(QStringLiteral("totalTokens")).toInt());
+    m_contextManifest.insert(QStringLiteral("userContextTokens"), userContextTokens);
     m_contextManifest.insert(QStringLiteral("includedMessageIds"), includedMessageIds);
     m_contextManifest.insert(QStringLiteral("omittedMessageIds"), omittedMessageIds);
     m_contextManifest.insert(QStringLiteral("includedMessageCount"), includedMessageIds.size());
@@ -1643,7 +1659,8 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
               recallLimit,
               // "all-chats" reaches this Agent's own messages, never another's.
               config.value(QStringLiteral("recallScope")).toString() == QStringLiteral("all-chats"),
-              m_agent.value(QStringLiteral("id")).toString()
+              m_agent.value(QStringLiteral("id")).toString(),
+              m_hatId
           );
     // Living Wiki interpretations, ranked below original evidence by policy.
     const int wikiLimit = config.value(QStringLiteral("maxWikiItems")).toInt() * 2;
@@ -1765,6 +1782,19 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
         request.items.append(item);
     }
 
+    // Approved notes about the person: reference material the ledger
+    // budgets like any other, never instructions. The person's own written
+    // preferences are part of the instructions, which it charges first.
+    for (qsizetype index = 0; index < m_userContext.notes.size(); ++index) {
+        Context::ContextItem note;
+        note.id = QStringLiteral("observation:") + m_userContext.noteIds.at(index);
+        note.kind = Context::Kind::Memory;
+        note.content = m_userContext.notes.at(index);
+        note.order = static_cast<int>(index);
+        note.dedupeKey = note.id;
+        request.items.append(note);
+    }
+
     // Library access today: this Chat's Library and the Libraries of its
     // attachments. The identity engine will narrow this later.
     request.scope.restricted = true;
@@ -1820,6 +1850,31 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
         {QStringLiteral("estimatedTokens"), compiled.estimatedInputTokens()},
         {QStringLiteral("warnings"), compiled.warnings.size()},
     });
+
+    // The Context Inspector shows each note as the ledger decided.
+    QHash<QString, QString> noteOutcomes;
+    for (const Context::Outcome &outcome : compiled.outcomes) {
+        if (outcome.item.kind == Context::Kind::Memory) {
+            noteOutcomes.insert(outcome.item.id.mid(QStringLiteral("observation:").size()), outcome.included ? QString() : outcome.reason);
+        }
+    }
+    QVariantList userItems = m_userContext.manifest.value(QStringLiteral("items")).toList();
+    int userTokens = estimator.count(m_userContext.instructions);
+    for (QVariant &value : userItems) {
+        QVariantMap item = value.toMap();
+        const QString id = item.value(QStringLiteral("id")).toString();
+        if (item.value(QStringLiteral("source")).toString() == QStringLiteral("observation") && noteOutcomes.contains(id)) {
+            const QString reason = noteOutcomes.value(id);
+            item.insert(QStringLiteral("status"), reason.isEmpty() ? QStringLiteral("included") : QStringLiteral("omitted"));
+            item.insert(QStringLiteral("reason"), reason);
+            if (reason.isEmpty()) {
+                userTokens += item.value(QStringLiteral("tokens")).toInt();
+            }
+            value = item;
+        }
+    }
+    m_userContext.manifest.insert(QStringLiteral("items"), userItems);
+    m_userContext.manifest.insert(QStringLiteral("usedTokens"), userTokens);
 
     m_assemblyActive = true;
     m_assemblyLedger = compiled.ledger;
@@ -2561,9 +2616,9 @@ void ChatRunJob::finish(const QString &text)
 
     // Never in the way of the reply: queued after it settled, and only
     // when the person opted in.
-    QMetaObject::invokeMethod(&m_worker, [worker = &m_worker, chatId = m_chatId]() {
+    QMetaObject::invokeMethod(&m_worker, [worker = &m_worker, chatId = m_chatId, hatId = m_hatId]() {
         try {
-            worker->maybeLearn(chatId);
+            worker->maybeLearn(chatId, hatId);
         } catch (const std::exception &error) {
             qWarning() << "[UserLearning] Skipped a pass:" << error.what();
         }
@@ -2681,7 +2736,16 @@ public:
             done(QStringLiteral("No API key is configured."));
             return;
         }
+        // A pass that started before a clear or before learning was turned
+        // off writes nothing (UserHats::resetLearning).
+        m_startedAt = UserHats::now(m_worker.database());
         const QString known = UserLearning::input(m_pending, UserObservations::observations(m_worker.database(), m_pending.hatId, true));
+        m_span = LiveEvents::begin(QStringLiteral("ai"), QStringLiteral("user-learning"), {
+            {QStringLiteral("provider"), m_provider},
+            {QStringLiteral("model"), m_model},
+            {QStringLiteral("messages"), m_pending.messages.size()},
+            {QStringLiteral("inputCharacters"), known.size() + UserLearning::instructions().size()},
+        });
         QJsonObject body;
         if (config.chatCompletions) {
             body = {
@@ -2709,14 +2773,26 @@ public:
         connect(stream, &OpenAIResponseStream::textDelta, this, [this](const QString &delta) { m_text += delta; });
         connect(stream, &OpenAIResponseStream::finished, this, [this, stream](const QString &) {
             stream->deleteLater();
+            m_stats = stream->stats();
             QString error;
             int written = 0;
             try {
                 const QVariantList observations = UserLearning::parse(m_text, m_pending, &error);
                 if (error.isEmpty()) {
-                    m_worker.database().transaction([&] {
-                        written = static_cast<int>(UserObservations::recordLearned(m_worker.database(), m_pending.hatId, observations).size());
-                        UserLearning::markRead(m_worker.database(), m_pending);
+                    CoreDatabase &database = m_worker.database();
+                    database.transaction([&] {
+                        // Checked again where it is written: learning may have
+                        // been turned off, cleared or the Hat deleted meanwhile.
+                        if (!UserHats::learningEnabled(database, m_pending.hatId)) {
+                            m_discarded = QStringLiteral("disabled");
+                        } else if (UserHats::learningResetSince(database, m_pending.hatId, m_startedAt)) {
+                            m_discarded = QStringLiteral("cleared");
+                            // What was cleared stays forgotten.
+                            UserLearning::markRead(database, m_pending);
+                        } else {
+                            written = static_cast<int>(UserObservations::recordLearned(database, m_pending.hatId, observations).size());
+                            UserLearning::markRead(database, m_pending);
+                        }
                     });
                 }
             } catch (const std::exception &failure) {
@@ -2726,6 +2802,7 @@ public:
         });
         connect(stream, &OpenAIResponseStream::failed, this, [this, stream](const QString &message) {
             stream->deleteLater();
+            m_stats = stream->stats();
             done(message);
         });
         stream->start();
@@ -2734,7 +2811,21 @@ public:
 private:
     void done(const QString &error, int written = 0)
     {
-        m_worker.learningFinished(m_pending.chatId, m_pending.hatId, written, error);
+        // Usage goes where chat runs report theirs: the Observatory.
+        QVariantMap usage;
+        if (m_stats.inputTokens >= 0) {
+            usage.insert(QStringLiteral("inputTokens"), m_stats.inputTokens);
+        }
+        if (m_stats.outputTokens >= 0) {
+            usage.insert(QStringLiteral("outputTokens"), m_stats.outputTokens);
+        }
+        QVariantMap fields = usage;
+        fields.insert(QStringLiteral("written"), written);
+        if (!m_discarded.isEmpty()) {
+            fields.insert(QStringLiteral("discarded"), m_discarded);
+        }
+        LiveEvents::end(std::exchange(m_span, 0), error.isEmpty() ? 1 : 0, fields);
+        m_worker.learningFinished(m_pending.chatId, m_pending.hatId, written, error, m_discarded, usage);
         deleteLater();
     }
 
@@ -2743,9 +2834,13 @@ private:
     QString m_provider;
     QString m_model;
     QString m_text;
+    QString m_startedAt;
+    QString m_discarded;
+    StreamStats m_stats;
+    quint64 m_span = 0;
 };
 
-QVariantMap AIWorker::maybeLearn(const QString &chatId, bool force)
+QVariantMap AIWorker::maybeLearn(const QString &chatId, const QString &hatId, bool force)
 {
     const auto refuse = [&](const QString &reason) {
         return QVariantMap{{QStringLiteral("started"), false}, {QStringLiteral("chatId"), chatId}, {QStringLiteral("reason"), reason}};
@@ -2756,7 +2851,7 @@ QVariantMap AIWorker::maybeLearn(const QString &chatId, bool force)
     if (!force && m_learnBackoff.value(chatId) > QDateTime::currentMSecsSinceEpoch()) {
         return refuse(QStringLiteral("backoff"));
     }
-    const UserLearning::Pending pending = UserLearning::pending(m_database, chatId);
+    const UserLearning::Pending pending = UserLearning::pending(m_database, chatId, hatId);
     if (!UserHats::learningEnabled(m_database, pending.hatId)) {
         return refuse(QStringLiteral("disabled"));
     }
@@ -2790,10 +2885,10 @@ QVariantMap AIWorker::learnNow(const QString &hatId)
     if (pending.chatId.isEmpty()) {
         return {{QStringLiteral("started"), false}, {QStringLiteral("reason"), QStringLiteral("nothing-new")}};
     }
-    return maybeLearn(pending.chatId, true);
+    return maybeLearn(pending.chatId, hatId, true);
 }
 
-void AIWorker::learningFinished(const QString &chatId, const QString &hatId, int written, const QString &error)
+void AIWorker::learningFinished(const QString &chatId, const QString &hatId, int written, const QString &error, const QString &discarded, const QVariantMap &usage)
 {
     m_learning.remove(chatId);
     if (!error.isEmpty()) {
@@ -2807,6 +2902,8 @@ void AIWorker::learningFinished(const QString &chatId, const QString &hatId, int
         {QStringLiteral("hatId"), hatId},
         {QStringLiteral("written"), written},
         {QStringLiteral("error"), error},
+        {QStringLiteral("discarded"), discarded},
+        {QStringLiteral("usage"), usage},
     });
 }
 
@@ -2855,6 +2952,15 @@ QVariantMap AIWorker::startChatRun(const QString &chatId, const QString &rawCont
 
     const QVariantMap userMessage = ChatRepository::insertMessage(m_database, chatId, QStringLiteral("user"), content, QStringLiteral("complete"));
     const QVariantMap assistantMessage = ChatRepository::insertMessage(m_database, chatId, QStringLiteral("assistant"), QString(), QStringLiteral("streaming"));
+    // Each message keeps the Hat of the run it belongs to. Changing the
+    // conversation's Hat later moves its future turns, never these.
+    if (!hatId.isEmpty()) {
+        m_database.prepare(QStringLiteral("UPDATE messages SET hat_id = ? WHERE id IN (?, ?)"))
+            .bind(1, hatId)
+            .bind(2, userMessage.value(QStringLiteral("id")))
+            .bind(3, assistantMessage.value(QStringLiteral("id")))
+            .run();
+    }
     QVariantList attachedFiles;
 
     for (const QVariant &value : ChatRepository::attachments(m_database, chatId)) {

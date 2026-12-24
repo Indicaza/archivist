@@ -21,18 +21,23 @@ inline constexpr int maxMessages = 12;
 inline constexpr int maxCharacters = 6000;
 inline constexpr int maxObservations = 5;
 inline constexpr int maxOutputTokens = 600;
+// At most this much of what is already known goes with a pass.
+inline constexpr int maxKnown = 20;
+inline constexpr int maxKnownCharacters = 2400;
 
 struct Pending
 {
     QString chatId;
     QString hatId;
-    // [{id, content, createdAt}] of the person's messages not read yet, oldest first.
+    // [{id, content, createdAt}] of the person's messages written under
+    // hatId and not read yet, oldest first.
     QVariantList messages;
-    QString throughCreatedAt;
     bool signal = false; // a stated preference or a correction is among them
 };
 
-[[nodiscard]] Pending pending(CoreDatabase &database, const QString &chatId);
+// What the person wrote in `chatId` under `hatId` (the Hat each message was
+// written under, never the conversation's current one) and not read yet.
+[[nodiscard]] Pending pending(CoreDatabase &database, const QString &chatId, const QString &hatId);
 [[nodiscard]] bool worthAPass(const Pending &pending, bool force = false);
 // The conversation of `hatId` with the most unread messages from the person,
 // for "Learn now". chatId "" when there is none.
@@ -41,9 +46,9 @@ struct Pending
 [[nodiscard]] QString instructions();
 [[nodiscard]] QString input(const Pending &pending, const QVariantList &known);
 // Validated observations [{category, content, confidence, evidence
-// [{chatId, messageId, excerpt}]}], at most maxObservations. Drops unknown
+// [{chatId, messageId}]}], at most maxObservations. Drops unknown
 // categories, sensitive traits and anything without evidence.
 [[nodiscard]] QVariantList parse(const QString &reply, const Pending &pending, QString *error = nullptr);
-// Marks the messages read so the next pass starts after them.
+// Marks these messages read; other messages, and other Hats', are untouched.
 void markRead(CoreDatabase &database, const Pending &pending);
 }

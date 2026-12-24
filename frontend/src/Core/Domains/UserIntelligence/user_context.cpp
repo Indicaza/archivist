@@ -216,6 +216,11 @@ Prepared prepare(CoreDatabase &database, const QString &hatId, Purpose purpose, 
             if (reason.isEmpty()) {
                 lines << line;
                 used += tokens(line);
+                prepared.noteIds << observation.value(QStringLiteral("id")).toString();
+                prepared.notes << QStringLiteral("A note about the person%1, which they reviewed (%2): %3")
+                                      .arg(prepared.hatName.isEmpty() ? QString() : QStringLiteral(" as \"%1\"").arg(prepared.hatName),
+                                           observation.value(QStringLiteral("category")).toString(),
+                                           observation.value(QStringLiteral("content")).toString());
             }
             items.append(QVariantMap{
                 {QStringLiteral("id"), observation.value(QStringLiteral("id"))},
