@@ -22,6 +22,10 @@ CMake bundles every `.sql` and `.json` file in this folder into the app (the `ar
 
 Never edit, rename or remove a shipped migration, even a comment: people's databases already ran it. Fix a mistake with a new version. Both `check:migrations` and `core-database-test` fail if a shipped file changes. Line endings are LF on every platform (see `.gitattributes`), so Windows bundles the same bytes.
 
+## Columns older builds already added
+
+The runner applies a migration one statement at a time. An `ALTER TABLE … ADD COLUMN` for a column the table already has is skipped with a warning, and the rest of the migration still runs. Some real profiles were made by older development code (the old backend, early branches) that added a column, such as `messages.agent_id`, before a numbered migration did. Any other error still fails the migration and rolls it back.
+
 ## What the app checks at startup
 
 Before opening the database for writing, the app checks this manifest (valid JSON, versions 1 to N with no gaps or repeats, `latestVersion` matching, every file readable) and reads the database's version read-only. A database newer than the app is refused and left untouched. Each migration runs in its own transaction: if one fails, it is rolled back, earlier ones stay applied, and the error names the version the database is left at. See `core_database.cpp`.

@@ -9,11 +9,76 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QSet>
+#include <QtDebug>
 #include <sqlite3.h>
 
 namespace
 {
+bool hasColumn(sqlite3 *database, const QString &table, const QString &column)
+{
+    sqlite3_stmt *statement = nullptr;
+    const QByteArray sql = QStringLiteral("SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2 COLLATE NOCASE").toUtf8();
+    bool found = false;
+    if (sqlite3_prepare_v2(database, sql.constData(), -1, &statement, nullptr) == SQLITE_OK) {
+        const QByteArray t = table.toUtf8();
+        const QByteArray c = column.toUtf8();
+        sqlite3_bind_text(statement, 1, t.constData(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(statement, 2, c.constData(), -1, SQLITE_TRANSIENT);
+        found = sqlite3_step(statement) == SQLITE_ROW;
+    }
+    sqlite3_finalize(statement);
+    return found;
+}
+
+// Runs a migration one statement at a time. A statement that adds a column
+// the table already has is skipped instead of failing the migration: some
+// databases made by older development code (the old backend, early
+// branches) already carry a column a later migration adds, and the rest of
+// that migration (backfills guarded by "IS NULL") still applies. Every other
+// error fails the migration as before.
+void execMigration(sqlite3 *database, const QString &sql)
+{
+    static const QRegularExpression addColumn(
+        QStringLiteral("^\\s*ALTER\\s+TABLE\\s+[\"`\\[]?(\\w+)[\"`\\]]?\\s+ADD\\s+(?:COLUMN\\s+)?[\"`\\[]?(\\w+)"),
+        QRegularExpression::CaseInsensitiveOption
+    );
+    const QByteArray utf8 = sql.toUtf8();
+    const char *cursor = utf8.constData();
+    while (cursor && *cursor) {
+        sqlite3_stmt *statement = nullptr;
+        const char *tail = nullptr;
+        int code = sqlite3_prepare_v2(database, cursor, -1, &statement, &tail);
+        const QString text = QString::fromUtf8(cursor, tail ? int(tail - cursor) : -1).trimmed();
+        cursor = tail;
+        if (code == SQLITE_OK && statement) {
+            while ((code = sqlite3_step(statement)) == SQLITE_ROW) {
+            }
+            if (code == SQLITE_DONE) {
+                code = SQLITE_OK;
+            }
+        }
+        const QString message = QString::fromUtf8(sqlite3_errmsg(database));
+        sqlite3_finalize(statement);
+        if (code == SQLITE_OK) {
+            continue;
+        }
+        // Comments before the statement are part of its text; skip them.
+        QString bare = text;
+        static const QRegularExpression leadingComments(QStringLiteral("^(?:\\s*--[^\\n]*\\n)+"));
+        bare.remove(leadingComments);
+        const QRegularExpressionMatch match = addColumn.match(bare);
+        if (match.hasMatch() && message.startsWith(QStringLiteral("duplicate column name"), Qt::CaseInsensitive)
+            && hasColumn(database, match.captured(1), match.captured(2))) {
+            qWarning().noquote() << "[Core] Migration: column" << match.captured(1) + QLatin1Char('.') + match.captured(2)
+                                 << "already exists; keeping it.";
+            continue;
+        }
+        throw CoreError(QStringLiteral("SQLite exec failed (%1): %2 · %3").arg(code).arg(message, text.simplified().left(160)));
+    }
+}
+
 struct MigrationEntry
 {
     int version = 0;
@@ -347,7 +412,7 @@ int CoreDatabase::runMigrations(const QString &directory)
 
         try {
             transaction([&]() {
-                exec(sql);
+                execMigration(m_database, sql);
 
                 if (entry.checkForeignKeys) {
                     const QList<QVariantMap> violations =
