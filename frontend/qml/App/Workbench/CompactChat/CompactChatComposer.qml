@@ -158,6 +158,7 @@ FocusScope {
         optionsToolTip: "Where the message box sits"
         agents: AgentStore.agents || []
         agentId: root.agentId
+        hatChatId: root.chatId
         expandToolTip: "Expand workbench  (" + (Qt.platform.os === "osx" ? "⌘J" : "Ctrl+J") + ")"
         placeholder: root.targetPending
             ? "Message " + (root.targetChatTitle.length > 0 ? root.targetChatTitle : "this chat")

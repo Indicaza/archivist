@@ -23,6 +23,7 @@ Settings > Account            qml/App/Settings/Account/AccountPanel.qml
 
 - An **account** is an identity: the stable Archivist account ID, a UUID the tenant mints once per Auth0 user (see the Action below). It is the same whether the person signs in with Google, GitHub or email once those are linked. Nothing in Archivist keys to a provider's user ID or to an email address.
 - A **local profile** owns data: the database, settings, caches, unsaved-edit recovery, imported themes and saved secrets (AI keys, the session). AI memories, preferences and modes live in the profile's database and settings, so they belong to the profile, not the account.
+- A **Hat** is one way the person of a profile works (see [Hats and user intelligence](../UserIntelligence/USER_INTELLIGENCE.md)). Hats live in the profile's database; switching Hats never restarts Archivist or changes which data is loaded.
 - A profile has at most one account, and an account at most one profile (`LocalProfiles::associate`). Accounts from the development and production tenants never mix (`accountEnvironment`).
 
 The registry is `profiles.json` under `AppProfile::profilesRoot()`: the platform's app-data folder, or the test profile when `ARCHIVIST_PROFILE_DIR` is set. Without it there is one profile, `default`.

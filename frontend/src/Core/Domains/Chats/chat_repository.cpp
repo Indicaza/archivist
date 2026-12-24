@@ -1,5 +1,7 @@
 #include "chat_repository.h"
 
+#include "Core/Domains/UserIntelligence/user_hats.h"
+
 #include "Core/Domains/Agents/agent_defaults.h"
 #include "Core/Domains/Agents/agent_repository.h"
 #include "Core/Domains/Libraries/library_file_repository.h"
@@ -20,7 +22,7 @@ const QString nowSql = QStringLiteral("strftime('%Y-%m-%dT%H:%M:%fZ', 'now')");
 
 const QString chatSelect = QStringLiteral(
     "SELECT chats.id, chats.library_id, libraries.name AS library_name, chats.title, chats.agent_id, "
-    "chats.archived_at, chats.created_at, chats.updated_at "
+    "chats.archived_at, chats.created_at, chats.updated_at, chats.hat_id "
     "FROM chats LEFT JOIN libraries ON libraries.id = chats.library_id "
 );
 
@@ -80,6 +82,9 @@ QVariantMap mapChat(CoreDatabase &database, const QVariantMap &row)
         {QStringLiteral("title"), row.value(QStringLiteral("title"))},
         {QStringLiteral("agentId"), agentId.isEmpty() ? defaultAgentId() : agentId},
         {QStringLiteral("agentIds"), chatAgentIds(database, id)},
+        // The Hat the conversation belongs to: null before its first reply
+        // binds it, "none" after its Hat was deleted (UserHats).
+        {QStringLiteral("hatId"), nullable(row.value(QStringLiteral("hat_id")))},
         {QStringLiteral("archivedAt"), nullable(row.value(QStringLiteral("archived_at")))},
         {QStringLiteral("createdAt"), row.value(QStringLiteral("created_at"))},
         {QStringLiteral("updatedAt"), row.value(QStringLiteral("updated_at"))},
@@ -338,13 +343,19 @@ QVariantMap createChat(CoreDatabase &database, const QVariantMap &input)
 
     requireActiveAgent(database, agentId);
 
+    // New conversations belong to the Hat the person is wearing (or the one
+    // they chose); existing ones keep theirs.
+    const QString requestedHat = input.value(QStringLiteral("hatId")).toString();
+    const QString hatId = requestedHat.isEmpty() ? UserHats::activeHatId(database)
+                                                 : UserHats::requireHat(database, requestedHat).value(QStringLiteral("id")).toString();
     const QString chatId = newId();
     database
-        .prepare(QStringLiteral("INSERT INTO chats (id, library_id, title, type, agent_id) VALUES (?, ?, ?, 'standard', ?)"))
+        .prepare(QStringLiteral("INSERT INTO chats (id, library_id, title, type, agent_id, hat_id) VALUES (?, ?, ?, 'standard', ?, ?)"))
         .bind(1, chatId)
         .bind(2, folderless ? QVariant() : QVariant(libraryId))
         .bind(3, title)
         .bind(4, agentId)
+        .bind(5, hatId)
         .run();
 
     insertChatAgent(database, chatId, agentId);
@@ -573,8 +584,10 @@ QVariantMap createMessage(CoreDatabase &database, const QString &chatId, const Q
     requireActiveChat(database, chatId);
     const QString messageId = newId();
     database
-        .prepare(QStringLiteral("INSERT INTO messages (id, chat_id, role, content, status, agent_id) VALUES (?, ?, ?, ?, ?, "
-                                    "(SELECT COALESCE(agent_id, '%1') FROM chats WHERE id = ?2))").arg(AgentDefaults::defaultAgentId))
+        .prepare(QStringLiteral("INSERT INTO messages (id, chat_id, role, content, status, agent_id, hat_id) VALUES (?, ?, ?, ?, ?, "
+                                    "(SELECT COALESCE(agent_id, '%1') FROM chats WHERE id = ?2), "
+                                    // The Hat the conversation wears as it is written; fixed from then on.
+                                    "(SELECT NULLIF(hat_id, 'none') FROM chats WHERE id = ?2))").arg(AgentDefaults::defaultAgentId))
         .bind(1, messageId)
         .bind(2, chatId)
         .bind(3, role)
@@ -609,8 +622,10 @@ QVariantMap insertMessage(CoreDatabase &database, const QString &chatId, const Q
 
     Transactions::join(database, [&]() {
         database
-            .prepare(QStringLiteral("INSERT INTO messages (id, chat_id, role, content, status, agent_id) VALUES (?, ?, ?, ?, ?, "
-                                    "(SELECT COALESCE(agent_id, '%1') FROM chats WHERE id = ?2))").arg(AgentDefaults::defaultAgentId))
+            .prepare(QStringLiteral("INSERT INTO messages (id, chat_id, role, content, status, agent_id, hat_id) VALUES (?, ?, ?, ?, ?, "
+                                    "(SELECT COALESCE(agent_id, '%1') FROM chats WHERE id = ?2), "
+                                    // The Hat the conversation wears as it is written; fixed from then on.
+                                    "(SELECT NULLIF(hat_id, 'none') FROM chats WHERE id = ?2))").arg(AgentDefaults::defaultAgentId))
             .bind(1, messageId)
             .bind(2, chatId)
             .bind(3, role)

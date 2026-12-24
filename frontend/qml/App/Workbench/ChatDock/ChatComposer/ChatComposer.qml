@@ -3,6 +3,8 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import "../../../Files/FileIdentity.js" as FileIdentity
 import "../../../Icons"
+import "../../../Hats"
+import Archivist.Services 1.0
 
 // The message composer: a raised card with a focus ring in the agent's hue,
 // the agent chip, attached sources, and the Send button that turns into Stop
@@ -441,7 +443,8 @@ Item {
                 font.letterSpacing: root.theme.textTrackingNormal
                 wrapMode: TextEdit.Wrap
                 leftPadding: 14
-                rightPadding: 14
+                // Leaves the Hat its corner.
+                rightPadding: chatHat.visible ? 14 + chatHat.width + 8 : 14
                 topPadding: root.attachments.length > 0 ? 8 : 13
                 bottomPadding: 8
                 onTextChanged: root.saveDraft()
@@ -818,6 +821,29 @@ Item {
                     }
                 }
             }
+        }
+
+        // The conversation's Hat, above Send. Pressing it opens the Hat picker.
+        HatButton {
+            id: chatHat
+
+            readonly property string chatId: String(root.store.selectedChatId || "")
+            readonly property var chatHatValue: {
+                void Hats.revision
+                var id = chatId.length > 0 ? Hats.chatHat(chatId) : ""
+                return id.length > 0 ? Hats.hatById(id) : Hats.activeHat
+            }
+
+            visible: root.hasChat && String(chatHatValue.id || "").length > 0
+            z: 5
+            theme: root.theme
+            size: 22
+            x: face.x + face.width - 7 - sendButton.width / 2 - width / 2
+            y: face.y + 1 + composer.y + (root.attachments.length > 0 ? 6 : 10)
+            hat: chatHatValue
+            tipPlacement: "above"
+            tipAlign: "end"
+            onClicked: Hats.openPicker(chatId)
         }
     }
 

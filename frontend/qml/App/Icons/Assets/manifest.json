@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-16T18:19:34.684Z",
+  "generatedAt": "2026-12-24T20:13:48.627Z",
   "ui": {
     "workspace": "streamline-flex:workspace-desk",
     "archive": "streamline-flex:archive-box",
@@ -78,7 +78,9 @@
     "span-half": "hand-drawn",
     "arrow-left-right": "streamline-flex:line-arrow-rotate-left-2-remix",
     "actual-size": "streamline-flex:focus-frame",
-    "context-memory": "streamline-flex:database"
+    "context-memory": "streamline-flex:database",
+    "hat": "streamline-flex:tall-hat",
+    "image": "streamline-flex:landscape-2"
   },
   "languages": {
     "default": "seti-font:_default",

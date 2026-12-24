@@ -209,6 +209,14 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Identity/local_profiles.h
     src/Core/Domains/Identity/oidc.cpp
     src/Core/Domains/Identity/oidc.h
+    src/Core/Domains/UserIntelligence/user_context.cpp
+    src/Core/Domains/UserIntelligence/user_context.h
+    src/Core/Domains/UserIntelligence/user_hats.cpp
+    src/Core/Domains/UserIntelligence/user_hats.h
+    src/Core/Domains/UserIntelligence/user_learning.cpp
+    src/Core/Domains/UserIntelligence/user_learning.h
+    src/Core/Domains/UserIntelligence/user_observations.cpp
+    src/Core/Domains/UserIntelligence/user_observations.h
     src/Core/Domains/Capabilities/capability_registry.cpp
     src/Core/Domains/Capabilities/capability_registry.h
     src/Core/Domains/Tutorials/lesson_composer.cpp
@@ -547,6 +555,8 @@ qt_add_executable(archivist-qt
     src/App/Domains/Onboarding/onboarding_store.h
     src/App/Domains/Account/account_store.cpp
     src/App/Domains/Account/account_store.h
+    src/App/Domains/Account/hat_store.cpp
+    src/App/Domains/Account/hat_store.h
     src/App/Domains/Capabilities/capability_store.cpp
     src/App/Domains/Capabilities/capability_store.h
     src/App/Domains/Tutorials/tutorial_store.cpp
@@ -606,6 +616,8 @@ qt_add_qml_module(archivist-qt
         qml/App/Files/Renderers/DocumentLoadingState.qml
         qml/App/Topbar/Topbar.qml
         qml/App/Topbar/CodeThemePicker.qml
+        qml/App/Topbar/ProfileButton.qml
+        qml/App/Topbar/ProfileMenu.qml
         qml/App/Dialogs/AppDialog.qml
         qml/App/Dialogs/DialogSection.qml
         qml/App/Settings/SettingsDialog.qml
@@ -712,6 +724,13 @@ qt_add_qml_module(archivist-qt
         qml/App/Agents/AgentAdvancedSection.qml
         qml/App/Agents/AgentTryPanel.qml
         qml/App/Agents/AgentPortrait.qml
+        qml/App/Hats/HatEditor.qml
+        qml/App/Hats/HatKnowledge.qml
+        qml/App/Hats/HatButton.qml
+        qml/App/Hats/HatPicker.qml
+        qml/App/Hats/HatPortrait.qml
+        qml/App/Hats/HatTip.qml
+        qml/App/Hats/HatTipClock.js
         qml/App/Agents/AgentSectionHeading.qml
         qml/App/Workbench/Studio/StudioYamlView.qml
         qml/App/Workbench/Studio/StudioRunsView.qml
@@ -1196,6 +1215,11 @@ if(ARCHIVIST_BUILD_TESTS)
     target_link_libraries(core-retrieval-test PRIVATE archivist-core Qt6::Network Qt6::Test)
     set_target_properties(core-retrieval-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-retrieval-test COMMAND core-retrieval-test)
+
+    qt_add_executable(core-user-intelligence-test tests/core_user_intelligence_test.cpp)
+    target_link_libraries(core-user-intelligence-test PRIVATE archivist-core Qt6::Network Qt6::Test)
+    set_target_properties(core-user-intelligence-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-user-intelligence-test COMMAND core-user-intelligence-test)
 
     qt_add_executable(core-knowledge-test tests/core_knowledge_test.cpp)
     target_link_libraries(core-knowledge-test PRIVATE archivist-core Qt6::Network Qt6::Test)

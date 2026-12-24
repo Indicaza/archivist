@@ -311,6 +311,8 @@ QVariantMap assign(const QVariantMap &input, Context &context)
                 {QStringLiteral("assignment"), assignment},
                 {QStringLiteral("idempotencyKey"), key},
                 {QStringLiteral("originChatId"), context.chatId},
+                // The task works under the Hat this run was pinned to.
+                {QStringLiteral("originRunId"), context.runId},
                 {QStringLiteral("libraryId"), context.libraryId.isEmpty() ? QVariant() : QVariant(context.libraryId)},
                 {QStringLiteral("ceilingPermissions"), ceiling},
                 {QStringLiteral("requiresApproval"), requiresApproval},

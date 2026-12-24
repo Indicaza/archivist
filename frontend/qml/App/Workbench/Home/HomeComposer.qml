@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Archivist.Services 1.0
 import "../../Icons"
+import "../../Hats"
 
 // Home's composer: the centerpiece. A roomy field over a quiet toolbar
 // (add, where the conversation starts, who answers) and one Send button.
@@ -46,6 +47,15 @@ FocusScope {
     // shadow underneath.
     property bool floating: false
     property string expandToolTip: "Expand"
+    // The Hat replies use, above Send: the conversation's (hatChatId) or,
+    // for a new one, the Hat being worn. Pressing it opens the Hat picker.
+    property bool showHat: true
+    property string hatChatId: ""
+    readonly property var hat: {
+        void Hats.revision
+        var id = hatChatId.length > 0 ? Hats.chatHat(hatChatId) : ""
+        return id.length > 0 ? Hats.hatById(id) : Hats.activeHat
+    }
 
     readonly property alias input: field
     readonly property bool hasText: field.text.trim().length > 0
@@ -192,7 +202,8 @@ FocusScope {
 
             x: 12
             y: 8
-            width: parent.width - 24
+            // Leaves the Hat its corner.
+            width: parent.width - 24 - (hatButton.visible ? hatButton.width + 6 : 0)
             height: root.fieldHeight
             clip: true
 
@@ -248,6 +259,21 @@ FocusScope {
                     }
                 }
             }
+        }
+
+        // Above Send, lined up with it.
+        HatButton {
+            id: hatButton
+
+            visible: root.showHat && String(root.hat.id || "").length > 0
+            theme: root.theme
+            size: 22
+            x: parent.width - 10 - sendButton.width / 2 - width / 2
+            y: 14
+            hat: root.hat
+            tipPlacement: "above"
+            tipAlign: "end"
+            onClicked: Hats.openPicker(root.hatChatId)
         }
 
         RowLayout {

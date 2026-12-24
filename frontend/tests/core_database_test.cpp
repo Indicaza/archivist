@@ -705,6 +705,107 @@ private slots:
         QVERIFY(ownerOf(QStringLiteral("orphan")).isNull());
     }
 
+    // A real profile made by older development code already had
+    // messages.agent_id (and agent_name) before migration 31 adds it. The
+    // upgrade keeps the column, still backfills it, and goes on to the latest
+    // version instead of leaving the app without its data.
+    void aColumnAnOlderBuildAlreadyAddedDoesNotBlockTheUpgrade()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString v30 = directory.filePath(QStringLiteral("migrations-v30"));
+        QVERIFY(QDir().mkpath(v30));
+        QVERIFY(copyMigrationsUpTo(30, v30));
+        CoreDatabase database;
+        database.open(directory.filePath(QStringLiteral("archivist.db")));
+        QCOMPARE(database.runMigrations(v30), 30);
+        database.exec(QStringLiteral("ALTER TABLE messages ADD COLUMN agent_id TEXT REFERENCES agents(id) ON DELETE SET NULL"));
+        database.exec(QStringLiteral("ALTER TABLE messages ADD COLUMN agent_name TEXT"));
+        database.exec(QStringLiteral("CREATE INDEX messages_agent_id_index ON messages(agent_id)"));
+        database.exec(QStringLiteral("INSERT INTO chats (id, title, type) VALUES ('chat', 'Chat', 'standard')"));
+        database.exec(QStringLiteral("INSERT INTO messages (id, chat_id, role, content, agent_name) VALUES ('kept', 'chat', 'user', 'text', 'Legacy')"));
+        database.exec(QStringLiteral("INSERT INTO messages (id, chat_id, role, content) VALUES ('answer', 'chat', 'assistant', 'text')"));
+        const QString owner = QStringLiteral("00000000-0000-4000-8000-000000000001");
+        database.prepare(QStringLiteral("INSERT INTO ai_runs (id, chat_id, agent_id, user_message_id, assistant_message_id, context_compiler_id, context_compiler_version, provider, model) "
+                                        "VALUES ('run', 'chat', ?, 'kept', 'answer', 'recent-history', 1, 'openai', 'model')"))
+            .bind(1, owner).run();
+
+        QCOMPARE(database.runMigrations(), CoreDatabase::latestBundledVersion() - 30);
+        QCOMPARE(database.userVersion(), CoreDatabase::latestBundledVersion());
+        // Backfilled like any other message, and the old column's value kept.
+        QCOMPARE(database.prepare(QStringLiteral("SELECT agent_id FROM messages WHERE id = 'kept'")).scalar().toString(), owner);
+        QCOMPARE(database.prepare(QStringLiteral("SELECT agent_name FROM messages WHERE id = 'kept'")).scalar().toString(), QStringLiteral("Legacy"));
+    }
+
+    // A backup or copy of a WAL database has no -shm beside it. Its schema
+    // version can still be read without writing anything.
+    void aWalCopyWithoutItsSharedMemoryFileCanBeChecked()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.filePath(QStringLiteral("archivist.db"));
+        {
+            CoreDatabase database;
+            database.open(path);
+            database.runMigrations();
+        }
+        QVERIFY(!QFile::exists(path + QStringLiteral("-shm")) || QFile::remove(path + QStringLiteral("-shm")));
+        QVERIFY(!QFile::exists(path + QStringLiteral("-wal")) || QFile::remove(path + QStringLiteral("-wal")));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray header = file.read(20);
+        file.close();
+        QCOMPARE(int(header.at(18)), 2); // still marked as WAL
+        const QByteArray before = [&] { QFile f(path); f.open(QIODevice::ReadOnly); return f.readAll(); }();
+        // Where no -shm can be made beside it (a read-only folder, as a
+        // backup often is), the plain read-only open fails.
+        const QFileDevice::Permissions permissions = QFile::permissions(directory.path());
+        QFile::setPermissions(directory.path(), QFileDevice::ReadOwner | QFileDevice::ExeOwner);
+        bool refused = false;
+        try {
+            CoreDatabase::checkCompatibility(path);
+        } catch (const CoreError &) {
+            refused = true;
+        }
+        QFile::setPermissions(directory.path(), permissions);
+        QVERIFY(!refused);
+        const QByteArray after = [&] { QFile f(path); f.open(QIODevice::ReadOnly); return f.readAll(); }();
+        QVERIFY(before == after);
+    }
+
+    // Any other failure still fails the migration.
+    void anAddColumnOnAMissingTableStillFails()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QDir().mkpath(directory.filePath(QStringLiteral("m")));
+        QVERIFY(copyMigrationsUpTo(1, directory.filePath(QStringLiteral("m"))));
+        QFile extra(directory.filePath(QStringLiteral("m/0002.sql")));
+        QVERIFY(extra.open(QIODevice::WriteOnly));
+        extra.write("-- Schema version 2.\nALTER TABLE nowhere ADD COLUMN x TEXT;\n");
+        extra.close();
+        QJsonObject manifest = readJson(directory.filePath(QStringLiteral("m/migrations.json")));
+        QJsonArray entries = manifest.value(QStringLiteral("migrations")).toArray();
+        entries.append(QJsonObject{{QStringLiteral("version"), 2}, {QStringLiteral("file"), QStringLiteral("0002.sql")},
+                                   {QStringLiteral("foreignKeysDisabled"), false}, {QStringLiteral("checkForeignKeys"), false}});
+        manifest.insert(QStringLiteral("migrations"), entries);
+        manifest.insert(QStringLiteral("latestVersion"), 2);
+        QFile out(directory.filePath(QStringLiteral("m/migrations.json")));
+        QVERIFY(out.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        out.write(QJsonDocument(manifest).toJson());
+        out.close();
+        CoreDatabase database;
+        database.open(directory.filePath(QStringLiteral("archivist.db")));
+        bool failed = false;
+        try {
+            database.runMigrations(directory.filePath(QStringLiteral("m")));
+        } catch (const CoreError &) {
+            failed = true;
+        }
+        QVERIFY(failed);
+        QCOMPARE(database.userVersion(), 1);
+    }
+
     void bindsReadsAndRollsBack()
     {
         QTemporaryDir directory;

@@ -59,7 +59,8 @@ struct Limits
 [[nodiscard]] Limits limits();
 
 // input: agentId, assignment (TaskContracts v1), and optionally
-// parentTaskId, idempotencyKey, originChatId, libraryId,
+// parentTaskId, idempotencyKey, originChatId, originRunId (the AI run
+// that delegated it: a root task takes that run's pinned Hat), libraryId,
 // ceilingPermissions (a permission ceiling from whoever assigns it: the
 // Agent behind a Chat, or the harness member the task runs as) and
 // requiresApproval (start in waiting_input, reason approval_required,

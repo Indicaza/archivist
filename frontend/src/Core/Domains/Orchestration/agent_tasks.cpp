@@ -28,7 +28,7 @@ const QString taskColumns = QStringLiteral(
     "checkpoint_json, attempt, max_attempts, budget_limit_micros, budget_reserved_micros, "
     "budget_allocated_micros, spent_charged_micros, spent_estimated_micros, spent_confirmed_micros, "
     "input_tokens, output_tokens, origin_chat_id, library_id, created_at, updated_at, started_at, finished_at, "
-    "harness_run_id, member_id"
+    "harness_run_id, member_id, hat_id"
 );
 
 [[noreturn]] void refuse(const QString &code, const QString &message, QVariantMap details = {})
@@ -139,6 +139,9 @@ QVariantMap mapTask(CoreDatabase &database, const QVariantMap &row)
         {QStringLiteral("libraryId"), nullable(row.value(QStringLiteral("library_id")))},
         {QStringLiteral("harnessRunId"), nullable(row.value(QStringLiteral("harness_run_id")))},
         {QStringLiteral("memberId"), nullable(row.value(QStringLiteral("member_id")))},
+        // The Hat of the conversation the work came from, fixed at creation:
+        // switching Hats never changes a task that is already assigned.
+        {QStringLiteral("hatId"), nullable(row.value(QStringLiteral("hat_id")))},
         {QStringLiteral("createdAt"), row.value(QStringLiteral("created_at"))},
         {QStringLiteral("updatedAt"), row.value(QStringLiteral("updated_at"))},
         {QStringLiteral("startedAt"), nullable(row.value(QStringLiteral("started_at")))},
@@ -755,6 +758,25 @@ QVariantMap createTask(CoreDatabase &database, const QVariantMap &input)
             ? input.value(QStringLiteral("harnessRunId")).toString()
             : parent ? parent->value(QStringLiteral("harnessRunId")).toString() : QString();
         const QString memberId = input.value(QStringLiteral("memberId")).toString();
+        // A sub-task works under its parent's Hat; a root task an AI run
+        // delegated under the Hat that run was pinned to when it started;
+        // otherwise under its conversation's. Never the Hat the person or
+        // the conversation happens to wear now.
+        QString hatId = parent ? parent->value(QStringLiteral("hatId")).toString() : QString();
+        if (!parent && !input.value(QStringLiteral("originRunId")).toString().isEmpty()) {
+            hatId = database.prepare(QStringLiteral("SELECT hat_id FROM ai_runs WHERE id = ?"))
+                        .bind(1, input.value(QStringLiteral("originRunId")))
+                        .scalar()
+                        .toString();
+        } else if (!parent && !isNullish(input.value(QStringLiteral("originChatId")))) {
+            hatId = database.prepare(QStringLiteral("SELECT hat_id FROM chats WHERE id = ?"))
+                        .bind(1, input.value(QStringLiteral("originChatId")))
+                        .scalar()
+                        .toString();
+        }
+        if (hatId == QStringLiteral("none")) {
+            hatId.clear();
+        }
         // A person approves it before it runs (the assigning Agent's policy
         // asked for that); otherwise it waits for dependencies or queues.
         const bool approval = input.value(QStringLiteral("requiresApproval")).toBool();
@@ -766,8 +788,8 @@ QVariantMap createTask(CoreDatabase &database, const QVariantMap &input)
             .prepare(QStringLiteral(
                 "INSERT INTO agent_tasks (id, root_task_id, parent_task_id, depth, agent_id, agent_version_id, "
                 "idempotency_key, title, contract_version, assignment_json, permissions_json, status, max_attempts, "
-                "budget_limit_micros, origin_chat_id, library_id, status_reason, harness_run_id, member_id) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                "budget_limit_micros, origin_chat_id, library_id, status_reason, harness_run_id, member_id, hat_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             ))
             .bind(1, taskId)
             .bind(2, rootId)
@@ -788,6 +810,7 @@ QVariantMap createTask(CoreDatabase &database, const QVariantMap &input)
             .bind(17, approval ? QVariant(QStringLiteral("approval_required")) : QVariant())
             .bind(18, harnessRunId.isEmpty() ? QVariant() : QVariant(harnessRunId))
             .bind(19, memberId.isEmpty() ? QVariant() : QVariant(memberId))
+            .bind(20, hatId.isEmpty() ? QVariant() : QVariant(hatId))
             .run();
 
         for (const QString &dependencyId : dependsOn) {

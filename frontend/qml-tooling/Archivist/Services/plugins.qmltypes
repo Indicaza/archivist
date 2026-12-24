@@ -2382,6 +2382,187 @@ Module {
     }
 
     Component {
+        name: "HatStore"
+        prototype: "QObject"
+        exports: ["Archivist.Services/Hats 1.0"]
+        exportMetaObjectRevisions: [256]
+        isSingleton: true
+        isCreatable: false
+        Property { name: "hats"; type: "QVariantList"; isReadonly: true; notify: "hatsChanged" }
+        Property { name: "archivedHats"; type: "QVariantList"; isReadonly: true; notify: "hatsChanged" }
+        Property { name: "activeHatId"; type: "QString"; isReadonly: true; notify: "hatsChanged" }
+        Property { name: "activeHat"; type: "QVariantMap"; isReadonly: true; notify: "hatsChanged" }
+        Property { name: "profile"; type: "QVariantMap"; isReadonly: true; notify: "profileChanged" }
+        Property { name: "learningEnabled"; type: "bool"; isReadonly: true; notify: "profileChanged" }
+        Property { name: "observations"; type: "QVariantList"; isReadonly: true; notify: "observationsChanged" }
+        Property { name: "observationsHatId"; type: "QString"; isReadonly: true; notify: "observationsChanged" }
+        Property { name: "pendingSuggestions"; type: "int"; isReadonly: true; notify: "observationsChanged" }
+        Property { name: "busy"; type: "bool"; isReadonly: true; notify: "busyChanged" }
+        Property { name: "learningStatus"; type: "QString"; isReadonly: true; notify: "learningStatusChanged" }
+        Property { name: "errorMessage"; type: "QString"; isReadonly: true; notify: "errorMessageChanged" }
+        Property { name: "revision"; type: "int"; isReadonly: true; notify: "hatsChanged" }
+        Signal {
+            name: "hatsChanged"
+        }
+        Signal {
+            name: "profileChanged"
+        }
+        Signal {
+            name: "observationsChanged"
+        }
+        Signal {
+            name: "busyChanged"
+        }
+        Signal {
+            name: "learningStatusChanged"
+        }
+        Signal {
+            name: "errorMessageChanged"
+        }
+        Signal {
+            name: "hatCreated"
+            Parameter { name: "hat"; type: "QVariantMap" }
+        }
+        Signal {
+            name: "hatSaved"
+            Parameter { name: "hat"; type: "QVariantMap" }
+        }
+        Signal {
+            name: "hatSwitched"
+            Parameter { name: "hat"; type: "QVariantMap" }
+        }
+        Signal {
+            name: "hatDeleted"
+            Parameter { name: "hatId"; type: "QString" }
+        }
+        Signal {
+            name: "pickerRequested"
+            Parameter { name: "chatId"; type: "QString" }
+        }
+        Method {
+            name: "refresh"
+        }
+        Method {
+            name: "hatById"
+            type: "QVariantMap"
+            Parameter { name: "hatId"; type: "QString" }
+        }
+        Method {
+            name: "iconChoices"
+            type: "QStringList"
+        }
+        Method {
+            name: "colorChoices"
+            type: "QStringList"
+        }
+        Method {
+            name: "limits"
+            type: "QVariantMap"
+        }
+        Method {
+            name: "createHat"
+            Parameter { name: "input"; type: "QVariantMap" }
+        }
+        Method {
+            name: "updateHat"
+            Parameter { name: "hatId"; type: "QString" }
+            Parameter { name: "input"; type: "QVariantMap" }
+        }
+        Method {
+            name: "duplicateHat"
+            Parameter { name: "hatId"; type: "QString" }
+        }
+        Method {
+            name: "archiveHat"
+            Parameter { name: "hatId"; type: "QString" }
+        }
+        Method {
+            name: "restoreHat"
+            Parameter { name: "hatId"; type: "QString" }
+        }
+        Method {
+            name: "deleteHat"
+            Parameter { name: "hatId"; type: "QString" }
+        }
+        Method {
+            name: "setActiveHat"
+            Parameter { name: "hatId"; type: "QString" }
+        }
+        Method {
+            name: "chatHat"
+            type: "QString"
+            Parameter { name: "chatId"; type: "QString" }
+        }
+        Method {
+            name: "wearInChat"
+            Parameter { name: "chatId"; type: "QString" }
+            Parameter { name: "hatId"; type: "QString" }
+        }
+        Method {
+            name: "importImage"
+            type: "QString"
+            Parameter { name: "file"; type: "QUrl" }
+        }
+        Method {
+            name: "openPicker"
+            Parameter { name: "chatId"; type: "QString" }
+        }
+        Method {
+            name: "openPicker"
+            isCloned: true
+        }
+        Method {
+            name: "updateProfile"
+            Parameter { name: "input"; type: "QVariantMap" }
+        }
+        Method {
+            name: "setLearningEnabled"
+            Parameter { name: "enabled"; type: "bool" }
+        }
+        Method {
+            name: "loadObservations"
+            Parameter { name: "hatId"; type: "QString" }
+        }
+        Method {
+            name: "setObservationStatus"
+            Parameter { name: "id"; type: "QString" }
+            Parameter { name: "status"; type: "QString" }
+        }
+        Method {
+            name: "editObservation"
+            Parameter { name: "id"; type: "QString" }
+            Parameter { name: "content"; type: "QString" }
+        }
+        Method {
+            name: "setObservationScope"
+            Parameter { name: "id"; type: "QString" }
+            Parameter { name: "scope"; type: "QString" }
+            Parameter { name: "hatId"; type: "QString" }
+        }
+        Method {
+            name: "addObservation"
+            Parameter { name: "hatId"; type: "QString" }
+            Parameter { name: "category"; type: "QString" }
+            Parameter { name: "content"; type: "QString" }
+        }
+        Method {
+            name: "deleteObservation"
+            Parameter { name: "id"; type: "QString" }
+        }
+        Method {
+            name: "clearLearned"
+            Parameter { name: "hatId"; type: "QString" }
+        }
+        Method {
+            name: "learnNow"
+            Parameter { name: "hatId"; type: "QString" }
+        }
+        Method {
+            name: "clearError"
+        }
+    }
+
+    Component {
         name: "HomeStore"
         prototype: "QObject"
         exports: ["Archivist.Services/HomeStore 1.0"]

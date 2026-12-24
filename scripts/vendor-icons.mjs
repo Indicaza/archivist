@@ -146,6 +146,9 @@ const uiIcons = {
   "arrow-left-right": ["arrow-left-right", "synchronize-arrows", "move-horizontal"],
   "actual-size": ["expand-6", "focus-frame", "frame"],
   "context-memory": ["brain", "memory-chip", "database"],
+  // Hats: the person's ways of working, and a Hat's own picture.
+  hat: ["tall-hat"],
+  image: ["landscape-2", "image-location"],
 };
 
 

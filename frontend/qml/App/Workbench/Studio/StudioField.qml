@@ -43,6 +43,11 @@ Column {
         input.forceActiveFocus()
     }
 
+    // Replaces what is typed (clearing a field after it was used).
+    function setText(text) {
+        input.text = text
+    }
+
     spacing: theme.px(4)
 
     onValueChanged: {

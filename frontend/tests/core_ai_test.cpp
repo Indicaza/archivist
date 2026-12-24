@@ -15,6 +15,7 @@
 #include "Core/Domains/Agents/agent_policy.h"
 #include "Core/Domains/Agents/agent_repository.h"
 #include "Core/Domains/Chats/chat_repository.h"
+#include "Core/Domains/UserIntelligence/user_hats.h"
 #include "Core/Domains/Libraries/library_repository.h"
 #include "Core/Support/core_values.h"
 #include "Core/Support/json_values.h"
@@ -361,7 +362,7 @@ private slots:
         // `as` is the Agent executing the request, which recall is scoped by.
         const auto chatsFound = [this](const QString &from, bool across, const QString &as) {
             QStringList chats;
-            for (const QVariant &candidate : ContextCompilers::searchChatMessages(m_database, QStringLiteral("beacon"), from, 10, across, as).value(QStringLiteral("candidates")).toList()) {
+            for (const QVariant &candidate : ContextCompilers::searchChatMessages(m_database, QStringLiteral("beacon"), from, 10, across, as, UserHats::activeHatId(m_database)).value(QStringLiteral("candidates")).toList()) {
                 chats.append(candidate.toMap().value(QStringLiteral("metadata")).toMap().value(QStringLiteral("chatId")).toString());
             }
             return chats;
@@ -425,7 +426,7 @@ private slots:
         QCOMPARE(ChatRepository::chatById(m_database, otherAgentChat)->value(QStringLiteral("agentId")).toString(), companion);
         ChatRepository::createMessage(m_database, otherAgentChat, {{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), QStringLiteral("My lighthouse secret is private.")}, {QStringLiteral("status"), QStringLiteral("complete")}});
         QCOMPARE(ContextCompilers::searchChatMessages(m_database, QStringLiteral("lighthouse"), m_chatId, 5).value(QStringLiteral("candidates")).toList().size(), 1);
-        const QVariantList across = ContextCompilers::searchChatMessages(m_database, QStringLiteral("lighthouse"), m_chatId, 5, true, AgentDefaults::defaultAgentId).value(QStringLiteral("candidates")).toList();
+        const QVariantList across = ContextCompilers::searchChatMessages(m_database, QStringLiteral("lighthouse"), m_chatId, 5, true, AgentDefaults::defaultAgentId, UserHats::activeHatId(m_database)).value(QStringLiteral("candidates")).toList();
         QStringList chats;
         for (const QVariant &candidate : across) {
             chats.append(candidate.toMap().value(QStringLiteral("metadata")).toMap().value(QStringLiteral("chatId")).toString());

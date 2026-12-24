@@ -57,7 +57,10 @@ struct Compiled
     const QVariantMap &config,
     // The Agent executing this request: recall beyond the chat reaches only
     // its messages. Empty: recall stays in the current chat.
-    const QString &agentId = {}
+    const QString &agentId = {},
+    // The Hat the run is pinned to: recall beyond the chat reaches only
+    // messages written under it. Empty: recall stays in the current chat.
+    const QString &hatId = {}
 );
 
 // The distinctive terms auto-balanced v2 searches for: quoted phrases first,
@@ -72,5 +75,7 @@ struct Compiled
 // respects identity boundaries whatever a compiler's config says.
 // acrossAgentChats reaches messages owned by `agentId` (the executing
 // Agent) in other chats; with no agentId it stays in the current chat.
-[[nodiscard]] QVariantMap searchChatMessages(CoreDatabase &database, const QString &query, const QString &chatId, int limit, bool acrossAgentChats = false, const QString &agentId = {});
+// Beyond the current chat it also needs `hatId`, the Hat the run is pinned
+// to, and reaches only messages written under that Hat (messages.hat_id).
+[[nodiscard]] QVariantMap searchChatMessages(CoreDatabase &database, const QString &query, const QString &chatId, int limit, bool acrossAgentChats = false, const QString &agentId = {}, const QString &hatId = {});
 }

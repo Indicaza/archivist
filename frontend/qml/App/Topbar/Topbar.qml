@@ -6,6 +6,7 @@ import "../Icons"
 import "../Workbench/Dock"
 import "../Settings"
 import "../Tutorials"
+import "../Hats"
 
 Rectangle {
     id: root
@@ -283,6 +284,45 @@ Rectangle {
         helpPopup.open()
     }
 
+    ProfileMenu {
+        id: profileMenu
+
+        parent: Overlay.overlay
+        theme: root.theme
+        // Under the portrait, right-aligned to the window's edge.
+        x: Math.round(Math.max(8, root.width - width - root.theme.px(12)))
+        y: root.height + 6
+        onHatsRequested: hatPicker.openFor("")
+        onAboutRequested: hatEditor.openProfile("")
+        onSettingsRequested: function(section) { root.openSettings(section) }
+    }
+
+    // One Hat picker for the whole window: the profile menu and every
+    // composer open it through Hats.openPicker(chatId).
+    HatPicker {
+        id: hatPicker
+
+        theme: root.theme
+        onEditRequested: function(kind, hatId, section) {
+            if (kind === "profile") hatEditor.openProfile(section)
+            else hatEditor.openHat(hatId, section)
+        }
+    }
+
+    Connections {
+        target: Hats
+
+        function onPickerRequested(chatId) {
+            hatPicker.openFor(chatId)
+        }
+    }
+
+    HatEditor {
+        id: hatEditor
+
+        theme: root.theme
+    }
+
     HelpPopup {
         id: helpPopup
 
@@ -404,40 +444,16 @@ Rectangle {
             TutorialTarget { targetId: "topbar.settings" }
         }
 
-        Rectangle {
-            Layout.preferredWidth: root.theme.topbarAvatarSize
-            Layout.preferredHeight: root.theme.topbarAvatarSize
-            radius: width / 2
-            border.width: 1
-            border.color: "#3c3656"
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: "#9d8ae8" }
-                GradientStop { position: 0.45; color: "#6f70ca" }
-                GradientStop { position: 1.0; color: "#2b6f69" }
-            }
+        // The person, with the Hat they are wearing on the portrait's edge.
+        ProfileButton {
+            id: profileButton
 
-            Rectangle {
-                x: 6
-                y: 4
-                width: 7
-                height: 5
-                radius: 4
-                color: "#70ffffff"
-                rotation: -18
-            }
-
-            HoverHandler {
-                id: avatarHover
-            }
-
-            scale: avatarHover.hovered ? 1.08 : 1.0
-
-            Behavior on scale {
-                NumberAnimation {
-                    duration: 180
-                    easing.type: Easing.OutCubic
-                }
-            }
+            Layout.preferredWidth: implicitWidth
+            Layout.preferredHeight: implicitHeight
+            theme: root.theme
+            menuOpen: profileMenu.opened
+            onMenuRequested: profileMenu.opened ? profileMenu.close() : profileMenu.open()
+            onPickerRequested: hatPicker.openFor("")
         }
     }
 }

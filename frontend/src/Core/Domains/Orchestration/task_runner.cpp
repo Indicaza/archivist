@@ -1,5 +1,7 @@
 #include "task_runner.h"
 
+#include "Core/Domains/UserIntelligence/user_context.h"
+
 #include "agent_tasks.h"
 #include "task_lifecycle.h"
 #include "task_pricing.h"
@@ -286,6 +288,13 @@ void TaskRunner::launch(const QString &taskId)
         turn.collaborators = HarnessRuns::collaborators(m_database, task);
         turn.delegateResults = HarnessRuns::delegateResults(m_database, task);
         turn.progress = TaskExecutor::progress(m_database, taskId);
+        // The Hat the work was assigned under, never the one worn now.
+        turn.userContext = UserContext::prepare(
+            m_database,
+            task.value(QStringLiteral("hatId")).toString(),
+            UserContext::Purpose::Delegated,
+            task.value(QStringLiteral("assignment")).toMap().value(QStringLiteral("objective")).toString()
+        ).instructions;
         for (const QVariant &tool : turn.tools) {
             turn.parallelTools = turn.parallelTools || tool.toMap().value(QStringLiteral("name")).toString() == TaskExecutor::delegateTool;
         }
