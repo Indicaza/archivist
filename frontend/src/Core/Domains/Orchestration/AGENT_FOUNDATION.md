@@ -310,3 +310,8 @@ An Agent proposing changes to itself is the next step on this path: a proposal p
 | security: `onlyGenuineScopedEvidenceIsSupported`, `reviewersSeeOnlyWhatTheirConnectionShares`, `aReviewThatCantHappenRejectsTheResult` | fabricated, foreign and misquoted evidence; share policy; fail-closed review |
 | security: `experimentsStayOutOfRealProfiles`, `aScopedRunnerTouchesOnlyItsRun` | profile and run isolation |
 | `core_task_runner_test`: `quittingTheAppCheckpointsRunningWork` | normal app quit checkpoints work and the next start continues it |
+
+## Real-model findings (final stabilization pass, Dec 24 2026)
+
+`npm run harness:acceptance -- --allow-paid --max-spend 1.50` on macOS (commit 0f67da3, gpt-6.1-terra): 2 of 3 runs passed, at most $0.16. In the third, the lead asked its worker to "report reviewer findings", which a worker can't see; the reviewer rejected the worker's invented confirmation, and the lead then answered from the rejected result. Two fixes followed: a rejected result is withheld from the delegator (`delegateResults`), and a delegator is told that review is Archivist's step, never a delegate's to report (`collaborators`). Both are asserted in `aResultTheReviewerNeverAcceptsIsRejected`. A one-member run of the worker found the right date for at most $0.0071.
+

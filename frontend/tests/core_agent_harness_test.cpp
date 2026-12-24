@@ -841,6 +841,12 @@ private slots:
         QCOMPARE(tasksOf(rootId, QStringLiteral("reviewer")).size(), 2); // maxRounds 2
         // The lead was woken, told the work was rejected, and claimed nothing.
         QVERIFY(lastFrom(Speaker::Lead)->user.contains(QStringLiteral("Status, set by Archivist: failed (rejected)")));
+        // The rejected claim itself never reaches the lead, so it can't be
+        // passed on as the answer (seen in a real-model run, Dec 24 2026).
+        QVERIFY(lastFrom(Speaker::Lead)->user.contains(QStringLiteral("rejected in review and is withheld")));
+        QVERIFY(!lastFrom(Speaker::Lead)->user.contains(team.firstClaim));
+        // A lead is told review isn't a delegate's to report.
+        QVERIFY((lastFrom(Speaker::Lead)->system + lastFrom(Speaker::Lead)->user).contains(QStringLiteral("never ask a delegate to report, quote or confirm a review")));
         QCOMPARE(load(rootId).value(QStringLiteral("result")).toMap().value(QStringLiteral("acceptanceMet")).toBool(), false);
     }
 
