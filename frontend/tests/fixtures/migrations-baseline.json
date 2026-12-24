@@ -269,8 +269,8 @@
     {
       "version": 34,
       "file": "0034.sql",
-      "bytes": 4219,
-      "sha256": "5ee032d7806e7930fb7ee0ae6ee2d2497860b347f4ff41016ce8b4f8f8782f7e",
+      "bytes": 4223,
+      "sha256": "0ebb244c5700e10fa3dea7b63577d84c08169ba925c42b4d9f55bd5d6a772880",
       "foreignKeysDisabled": false,
       "checkForeignKeys": false
     }

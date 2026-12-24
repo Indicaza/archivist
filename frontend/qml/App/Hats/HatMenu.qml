@@ -49,7 +49,7 @@ Popup {
         var action = actions[index - others.length].id
         close()
         if (action === "edit") {
-            editRequested("hat", Hats.activeHatId, "")
+            editRequested("hat", Hats.activeHatId, Hats.pendingSuggestions > 0 ? "knowledge" : "")
         } else if (action === "new") {
             editRequested("hat", "", "")
         } else {
@@ -254,7 +254,7 @@ Popup {
                     Rectangle {
                         id: badge
 
-                        visible: actionRow.modelData.id === "profile" && Hats.pendingSuggestions > 0
+                        visible: actionRow.modelData.id === "edit" && Hats.pendingSuggestions > 0
                         anchors.right: parent.right
                         anchors.rightMargin: root.theme.px(10)
                         anchors.verticalCenter: parent.verticalCenter

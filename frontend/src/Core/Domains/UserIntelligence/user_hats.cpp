@@ -265,7 +265,7 @@ QString defaultHatId(CoreDatabase &database)
     }
     const QString created = newId();
     database
-        .prepare(QStringLiteral("INSERT INTO user_hats (id, name, icon, is_default) VALUES (?, 'Everyday', '', 1)"))
+        .prepare(QStringLiteral("INSERT INTO user_hats (id, name, icon, is_default) VALUES (?, 'Everyday', 'home', 1)"))
         .bind(1, created)
         .run();
     return created;

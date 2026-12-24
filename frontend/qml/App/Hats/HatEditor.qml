@@ -57,6 +57,9 @@ Popup {
         return ""
     }
 
+    // A new Hat doesn't complain about its missing name before anything is typed.
+    readonly property bool showProblem: dirty && problem.length > 0 && !(isNew && nameField.text.length === 0)
+
     function openHat(id, focusSection) {
         kind = "hat"
         hatId = id || ""
@@ -90,8 +93,17 @@ Popup {
         accessSection.expanded = section === "access"
         archivedSection.expanded = false
         flick.contentY = 0
-        if (!visible) open()
+        // open() also cancels a close still animating, so reopening at once works.
+        open()
         if (isNew) nameField.forceFocus()
+        if (section.length > 0) Qt.callLater(scrollToSection)
+    }
+    // Brings the section asked for into view once the page has laid out.
+    function scrollToSection() {
+        var target = section === "knowledge" ? knowledgeSection : section === "access" ? accessSection
+            : section === "work" ? workSection : section === "communication" ? communicationSection : null
+        if (!target) return
+        flick.contentY = Math.max(0, Math.min(target.y + page.y - theme.px(12), flick.contentHeight - flick.height))
     }
     function save() {
         if (problem.length > 0 || !dirty) return
@@ -126,7 +138,11 @@ Popup {
     parent: Overlay.overlay
     z: 1000
     width: Math.min(parent ? parent.width - theme.px(64) : 720, theme.px(720))
-    height: Math.min(parent ? parent.height - theme.px(56) : 820, theme.px(860))
+    // As tall as the page needs, up to the window.
+    height: Math.min(parent ? parent.height - theme.px(56) : 820, theme.px(860),
+                     page.implicitHeight + theme.px(72) + footer.height)
+
+    Behavior on height { NumberAnimation { duration: root.theme.reducedMotion ? 0 : root.theme.motionFast; easing.type: Easing.OutCubic } }
     x: parent ? Math.round((parent.width - width) / 2) : 0
     y: parent ? Math.round((parent.height - height) / 2) : 0
     padding: 0
@@ -658,9 +674,9 @@ Popup {
                     text: Hats.errorMessage.length > 0 ? Hats.errorMessage
                         : root.confirming === "close" ? "Close without saving? Your changes will be lost."
                         : root.confirming === "delete" ? "Delete this Hat and what Archivist learned in it? Its conversations are kept, without a Hat."
-                        : root.dirty && root.problem.length > 0 ? root.problem
+                        : root.showProblem ? root.problem
                         : root.notice
-                    color: Hats.errorMessage.length > 0 || (root.dirty && root.problem.length > 0) || root.confirming === "delete" ? root.theme.danger
+                    color: Hats.errorMessage.length > 0 || root.showProblem || root.confirming === "delete" ? root.theme.danger
                         : root.confirming === "close" ? root.theme.warning : root.theme.mutedText
                     font.family: root.theme.bodyFontFamily
                     font.pixelSize: root.theme.typeMicro
