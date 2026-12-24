@@ -101,8 +101,11 @@ function listedTests(config, filter) {
 // yet). Tests whose command it can't read get none.
 export function ctestCommands(text) {
   const commands = new Map();
-  for (const match of text.matchAll(/^add_test\(\[=\[(.+?)\]=\]\s+(.*)\)\s*$/gm)) {
-    commands.set(match[1], [...match[2].matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((part) => part[1].replace(/\\(.)/g, "$1")));
+  // CMake writes the name as [=[name]=] up to 3.x and as "name" from 4.x.
+  const unescape = (value) => value.replace(/\\(.)/g, "$1");
+  for (const match of text.matchAll(/^add_test\((?:\[=\[(.+?)\]=\]|"((?:[^"\\]|\\.)*)")\s+(.*)\)\s*$/gm)) {
+    const name = match[1] ?? unescape(match[2]);
+    commands.set(name, [...match[3].matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((part) => unescape(part[1])));
   }
   return commands;
 }
