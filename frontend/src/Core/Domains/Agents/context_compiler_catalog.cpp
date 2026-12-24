@@ -313,4 +313,31 @@ void validateConfig(const QString &id, int version, const QVariantMap &config)
         );
     }
 }
+
+QVariantList describe()
+{
+    QVariantList compilers;
+    for (const CompilerSchema &schema : schemas()) {
+        QVariantList fields;
+        for (const IntegerField &field : schema.integers) {
+            fields.append(QVariantMap{
+                {QStringLiteral("key"), field.key},
+                {QStringLiteral("type"), QStringLiteral("integer")},
+                {QStringLiteral("minimum"), field.minimum},
+                {QStringLiteral("maximum"), field.maximum},
+                {QStringLiteral("optional"), field.hasDefault},
+            });
+        }
+        for (const EnumField &field : schema.enums) {
+            fields.append(QVariantMap{
+                {QStringLiteral("key"), field.key},
+                {QStringLiteral("type"), QStringLiteral("enum")},
+                {QStringLiteral("options"), field.options},
+                {QStringLiteral("optional"), field.hasDefault},
+            });
+        }
+        compilers.append(QVariantMap{{QStringLiteral("id"), schema.id}, {QStringLiteral("version"), schema.version}, {QStringLiteral("fields"), fields}});
+    }
+    return compilers;
+}
 }

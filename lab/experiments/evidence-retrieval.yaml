@@ -1,0 +1,45 @@
+# The Intelligence Lab's worked example (src/Core/Domains/Lab/LAB.md).
+# Run it:  npm run lab -- run lab/experiments/evidence-retrieval.yaml
+schema: archivist.experiment
+schemaVersion: 1
+id: evidence-retrieval
+title: Library evidence and retrieval in Context Assembly v3
+hypothesis: >-
+  A lean evidence budget keeps correctness while cutting input tokens; turning
+  semantic retrieval off loses paraphrased questions; an empty evidence
+  budget (a deliberately broken candidate) must be rejected.
+dataset:
+  id: archivist-bench
+  version: 1
+  split: dev
+repetitions: 3
+seed: 7
+baseline:
+  label: v3 defaults
+  description: Context Assembly v3 with its default budgets, hybrid retrieval on.
+candidates:
+  - id: lean-evidence
+    label: Lean evidence budget
+    description: 300 tokens of Library evidence instead of 6000.
+    changes:
+      context.config.libraryEvidenceTokens: 300
+  - id: keyword-only
+    label: Keyword search only
+    description: Semantic retrieval off; Library search is FTS only.
+    changes:
+      context.config.semanticRetrieval: "off"
+  - id: no-evidence
+    label: "Broken: no evidence budget"
+    description: Deliberately broken. The Library evidence budget is 0, so nothing from the Library reaches the model.
+    changes:
+      context.config.libraryEvidenceTokens: 0
+evaluation:
+  judge:
+    enabled: true
+    pairwise: true
+  primaryMetric: quality.correctness
+limits:
+  maxRequests: 800
+  maxConcurrent: 4
+  maxSpendUsd: 0
+  maxRuntimeSeconds: 900

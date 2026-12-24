@@ -23,6 +23,9 @@ namespace ModelCatalogCache
 // refreshProvider in ModelCatalog.ts: `discovered` is [{modelId, createdAt,
 // ownedBy}] from the provider's model list. Writes the provider's entry.
 void applyDiscovery(const QString &cachePath, const QString &provider, const QVariantList &discovered);
+// applyDiscovery without the OpenAI model-name filter, for model ids a
+// disposable profile serves itself (the Intelligence Lab's scripted models).
+void registerModels(const QString &cachePath, const QString &provider, const QVariantList &models);
 // Keeps the previous models and marks the provider unavailable.
 void recordDiscoveryFailure(const QString &cachePath, const QString &provider, const QString &message);
 

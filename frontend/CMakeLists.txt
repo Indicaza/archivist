@@ -99,6 +99,26 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Studio/studio_document.h
     src/Core/Domains/Studio/studio_gateway.cpp
     src/Core/Domains/Studio/studio_gateway.h
+    src/Core/Domains/Lab/lab_schema.cpp
+    src/Core/Domains/Lab/lab_schema.h
+    src/Core/Domains/Lab/lab_metrics.cpp
+    src/Core/Domains/Lab/lab_metrics.h
+    src/Core/Domains/Lab/lab_dataset.cpp
+    src/Core/Domains/Lab/lab_dataset.h
+    src/Core/Domains/Lab/lab_evaluators.cpp
+    src/Core/Domains/Lab/lab_evaluators.h
+    src/Core/Domains/Lab/lab_mock_models.cpp
+    src/Core/Domains/Lab/lab_mock_models.h
+    src/Core/Domains/Lab/lab_gateway.cpp
+    src/Core/Domains/Lab/lab_gateway.h
+    src/Core/Domains/Lab/lab_records.cpp
+    src/Core/Domains/Lab/lab_records.h
+    src/Core/Domains/Lab/lab_fixtures.cpp
+    src/Core/Domains/Lab/lab_fixtures.h
+    src/Core/Domains/Lab/lab_trial.cpp
+    src/Core/Domains/Lab/lab_trial.h
+    src/Core/Domains/Lab/lab_engine.cpp
+    src/Core/Domains/Lab/lab_engine.h
     src/Core/Domains/Studio/studio_lab.cpp
     src/Core/Domains/Studio/studio_lab.h
     src/Core/Domains/Studio/studio_repository.cpp
@@ -823,6 +843,16 @@ set_target_properties(archivist-qt PROPERTIES
     WIN32_EXECUTABLE TRUE
 )
 
+# The Intelligence Lab's runner (src/Core/Domains/Lab/LAB.md): one program
+# for people, coding agents and the app, which starts it for every run so
+# a run outlives the window and the CLI and the UI run exactly the same
+# engine. Built with the app; dev builds find it at its build path.
+qt_add_executable(archivist-lab tools/archivist-lab/main.cpp)
+target_link_libraries(archivist-lab PRIVATE archivist-core)
+set_target_properties(archivist-lab PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)
+add_dependencies(archivist-qt archivist-lab)
+target_compile_definitions(archivist-qt PRIVATE ARCHIVIST_LAB_BINARY="$<TARGET_FILE:archivist-lab>")
+
 # Web folders the app serves: the IDE bundle (built by npm run build:ide)
 # and the Observatory page. Dev builds read them from this repository. A
 # build without repository paths gets a staged copy where AppAssets looks:
@@ -1425,11 +1455,12 @@ if(ARCHIVIST_BUILD_TESTS)
             set_target_properties(${archivist_target} PROPERTIES WIN32_EXECUTABLE FALSE)
             # Every test that can reach the core runs in a disposable
             # profile: never the person's Keychain, settings or AI key.
-            # archivist-harness is a tool, not a test: a person runs it with
+            # archivist-harness and archivist-lab are tools, not tests: a person runs them with
             # their own connections (harness_connections.h), and CTest gives
             # it a profile and a scripted key.
             get_target_property(archivist_target_links ${archivist_target} LINK_LIBRARIES)
-            if("archivist-core" IN_LIST archivist_target_links AND NOT archivist_target STREQUAL "archivist-harness")
+            if("archivist-core" IN_LIST archivist_target_links AND NOT archivist_target STREQUAL "archivist-harness"
+               AND NOT archivist_target STREQUAL "archivist-lab")
                 target_sources(${archivist_target} PRIVATE tests/support/test_profile_guard.cpp)
             endif()
         endif()

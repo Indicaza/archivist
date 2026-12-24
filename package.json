@@ -71,6 +71,7 @@
     "ci:scope": "node scripts/ci-scope.mjs",
     "harness": "node scripts/harness.mjs",
     "harness:acceptance": "node scripts/harness-acceptance.mjs",
+    "lab": "node scripts/lab.mjs",
     "observatory": "node scripts/observatory/cli.mjs",
     "observatory:build": "npm run check-node && node scripts/observatory/cli.mjs build",
     "observatory:cpp-profile": "npm run check-node && node scripts/observatory/cpp-profile.mjs",

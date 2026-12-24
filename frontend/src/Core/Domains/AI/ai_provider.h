@@ -9,6 +9,8 @@
 #include <QUrl>
 #include <QVariantList>
 #include <QVariantMap>
+#include <functional>
+#include <optional>
 
 class QNetworkAccessManager;
 class QNetworkReply;
@@ -44,6 +46,14 @@ struct OpenAIConfig
 // environment, ahead of the vault; a real profile never reads a key from
 // the environment or a .env file. The base URL is openAIBaseUrl().
 [[nodiscard]] OpenAIConfig openAIConfig(const QString &databasePath);
+
+// For a tool that runs Archivist's Core in a process of its own (the
+// Intelligence Lab's archivist-lab): when installed, the override decides
+// every connection first, for every provider and database, ahead of the
+// vault, the environment and .env. Returning nullopt falls through to the
+// usual rules. The app never installs one.
+using ConnectionOverride = std::function<std::optional<OpenAIConfig>(const QString &provider, const QString &databasePath)>;
+void setConnectionOverride(ConnectionOverride resolver);
 // OPENAI_BASE_URL from the environment, then from backend/.env next to the
 // database's data folder, then the official API. Reads no key.
 [[nodiscard]] QUrl openAIBaseUrl(const QString &databasePath);
@@ -114,6 +124,7 @@ struct StreamStats
     int longGaps = 0;          // waits of 1 s or more
     int inputTokens = -1;      // as the provider reported them, if it did
     int outputTokens = -1;
+    int cachedTokens = -1;     // cached input tokens, when the provider reports them
     int status = 0;            // HTTP status of the last attempt (always collected)
     // False when the last attempt was never sent (no connection), so it
     // can't have been billed. Always collected.

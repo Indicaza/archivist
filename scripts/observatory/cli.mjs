@@ -51,6 +51,7 @@ const USAGE = `Archivist Observatory
   npm run observatory:ui [-- --scenario sidebar|workspace|chat|startup|ai-pipeline|ai-turn] [--skip-build] [--keep-profile]
   npm run observatory -- show [runId]
   npm run observatory:dashboard [-- --port <n>] [--no-open] [--control]
+  npm run observatory -- lab <command>     Intelligence Lab experiments (same as npm run lab; see LAB.md)
 
   npm run observatory -- baseline set <run-id> [<run-id> ...] [--note <text>]
   npm run observatory -- baseline list
@@ -935,6 +936,11 @@ async function dashboardCommand(options) {
 }
 
 async function main(argv) {
+  // The Intelligence Lab has its own runner and flags (scripts/lab.mjs).
+  if (argv[0] === "lab") {
+    const { runLab } = await import("../lab.mjs");
+    return runLab(argv.slice(1));
+  }
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
