@@ -20,18 +20,10 @@ Column {
     readonly property var granted: (definition.policy || ({})).permissions || []
     readonly property bool readsLibrary: granted.indexOf("library.read") >= 0
 
-    function setContext(compilerId, nextConfig) {
-        var base = {
-            totalTokens: Number(config.totalTokens || 32000),
-            responseTokenReserve: Number(config.responseTokenReserve || 4000)
-        }
-        for (var key in nextConfig) {
-            base[key] = nextConfig[key]
-        }
-        model.set("context", {
-            compiler: compilerId === "context-assembly" ? { id: "context-assembly", version: 3 } : { id: "recent-history", version: 1 },
-            config: base
-        })
+    // One setting at a time (AgentCommands context.set): everything else in
+    // the configuration is kept.
+    function setContext(compilerId, settings) {
+        model.apply({ op: "context.set", compiler: compilerId, settings: settings || {} })
     }
 
     spacing: theme.px(12)
@@ -56,7 +48,7 @@ Column {
                 { id: "recent-history", label: "Recent messages", tip: "The latest messages of the conversation, newest first" },
                 { id: "context-assembly", label: "Assembled context", tip: "Attachments, Library evidence, recall and history, balanced to fit" }
             ]
-            onChosen: function(id) { root.setContext(id, id === "context-assembly" ? { recallScope: "current-chat" } : {}) }
+            onChosen: function(id) { root.setContext(id, {}) }
         }
     }
 

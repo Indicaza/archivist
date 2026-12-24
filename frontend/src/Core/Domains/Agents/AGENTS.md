@@ -73,6 +73,7 @@ Every edit goes through `AgentCommands`, whoever makes it: a field in the Workbe
 agent.set           {field, value}   name, role, personality, instructions, provider, model, controls,
                                      permissions, approvalRequired, taskBudgetMicros, maxAttempts,
                                      maxDelegationDepth, maxDelegatedTasks, context
+context.set         {compiler?, settings}   one context setting at a time; the rest is kept (null removes a key)
 extension.enable    {extension, enabled}
 trait.set           {extension, trait, value}   value null resets it; turns the extension on
 trait.reset         {extension}

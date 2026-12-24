@@ -4,6 +4,8 @@
 #include "agent_policy.h"
 #include "agent_portable.h"
 #include "agent_schemas.h"
+#include "context_compiler_catalog.h"
+#include "Core/core_error.h"
 #include "personality_extensions.h"
 
 #include <QJsonDocument>
@@ -184,6 +186,16 @@ Result normalizeDefinition(const QVariantMap &definition)
         generation.insert(entry.key(), entry.value());
     }
     complete.insert(QStringLiteral("generation"), generation);
+    // The context settings are checked here too, so an editor learns of a
+    // bad value when it is made, not when the Agent is saved.
+    const QVariantMap context = complete.value(QStringLiteral("context")).toMap();
+    try {
+        ContextCompilerCatalog::validateConfig(context.value(QStringLiteral("compiler")).toMap().value(QStringLiteral("id")).toString(),
+                                               context.value(QStringLiteral("compiler")).toMap().value(QStringLiteral("version")).toInt(),
+                                               context.value(QStringLiteral("config")).toMap());
+    } catch (const CoreError &error) {
+        return refuse(QStringLiteral("INVALID_VALUE"), error.message());
+    }
     Result result;
     result.ok = true;
     result.definition = complete;
@@ -213,6 +225,44 @@ Result apply(const QVariantMap &definition, const QVariantMap &command)
             return refuse(QStringLiteral("INVALID_COMMAND"), QStringLiteral("definition.replace needs the whole definition."));
         }
         return finish(definition, AgentPortable::definition(replacement.toMap()), command.value(QStringLiteral("summary"), QStringLiteral("Replaced the definition")).toString());
+    }
+
+    // One context setting at a time: the rest of the configuration stays
+    // as it is (a recall scope never resets the budgets). `compiler`
+    // switches the compiler, at its newest version; `settings` sets keys,
+    // and a null value removes one so the compiler's default applies.
+    if (op == QLatin1String("context.set")) {
+        QVariantMap context = definition.value(QStringLiteral("context")).toMap();
+        if (context.isEmpty()) {
+            context = AgentDefaults::context();
+        }
+        QVariantMap compiler = context.value(QStringLiteral("compiler")).toMap();
+        const QString switchTo = command.value(QStringLiteral("compiler")).toString();
+        if (!switchTo.isEmpty() && switchTo != compiler.value(QStringLiteral("id")).toString()) {
+            const int version = ContextCompilerCatalog::latestVersion(switchTo);
+            if (version == 0) {
+                return refuse(QStringLiteral("NOT_FOUND"), QStringLiteral("\"%1\" isn't a context compiler.").arg(switchTo));
+            }
+            compiler = QVariantMap{{QStringLiteral("id"), switchTo}, {QStringLiteral("version"), version}};
+        }
+        const QVariant settings = command.value(QStringLiteral("settings"));
+        if (settings.isValid() && !settings.isNull() && settings.typeId() != QMetaType::QVariantMap) {
+            return refuse(QStringLiteral("INVALID_VALUE"), QStringLiteral("settings must be a block of keys."));
+        }
+        QVariantMap config = context.value(QStringLiteral("config")).toMap();
+        const QVariantMap changes = settings.toMap();
+        for (auto entry = changes.constBegin(); entry != changes.constEnd(); ++entry) {
+            if (!entry.value().isValid() || entry.value().isNull()) {
+                config.remove(entry.key());
+            } else {
+                config.insert(entry.key(), entry.value());
+            }
+        }
+        context.insert(QStringLiteral("compiler"), compiler);
+        context.insert(QStringLiteral("config"), config);
+        QVariantMap next = definition;
+        next.insert(QStringLiteral("context"), context);
+        return finish(definition, next, QStringLiteral("Changed context settings"));
     }
 
     Result refusal;

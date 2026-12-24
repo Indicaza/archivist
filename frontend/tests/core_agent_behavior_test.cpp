@@ -52,6 +52,38 @@ class CoreAgentBehaviorTest final : public QObject
     Q_OBJECT
 
 private slots:
+    // Audit finding 9: changing one context setting (the recall scope, the
+    // compiler) keeps every other setting instead of rebuilding the block.
+    void oneContextSettingChangesAlone()
+    {
+        Map definition = AgentCommands::blankDefinition(QStringLiteral("Keeper"));
+        definition.insert(QStringLiteral("context"), Map{
+            {QStringLiteral("compiler"), Map{{QStringLiteral("id"), QStringLiteral("context-assembly")}, {QStringLiteral("version"), 3}}},
+            {QStringLiteral("config"), Map{{QStringLiteral("totalTokens"), 64000}, {QStringLiteral("responseTokenReserve"), 6000}, {QStringLiteral("recallTokens"), 5000}, {QStringLiteral("semanticRetrieval"), QStringLiteral("off")}}},
+        });
+        const AgentCommands::Result scoped = AgentCommands::apply(definition, Map{{QStringLiteral("op"), QStringLiteral("context.set")}, {QStringLiteral("settings"), Map{{QStringLiteral("recallScope"), QStringLiteral("all-chats")}}}});
+        QVERIFY2(scoped.ok, qPrintable(scoped.message));
+        const Map config = scoped.definition.value(QStringLiteral("context")).toMap().value(QStringLiteral("config")).toMap();
+        QCOMPARE(config.value(QStringLiteral("recallScope")).toString(), QStringLiteral("all-chats"));
+        QCOMPARE(config.value(QStringLiteral("totalTokens")).toInt(), 64000);
+        QCOMPARE(config.value(QStringLiteral("responseTokenReserve")).toInt(), 6000);
+        QCOMPARE(config.value(QStringLiteral("recallTokens")).toInt(), 5000);
+        QCOMPARE(config.value(QStringLiteral("semanticRetrieval")).toString(), QStringLiteral("off"));
+        QCOMPARE(scoped.touched, QStringList{QStringLiteral("context")});
+
+        // Switching the compiler keeps the settings; switching back finds them.
+        const AgentCommands::Result plain = AgentCommands::apply(scoped.definition, Map{{QStringLiteral("op"), QStringLiteral("context.set")}, {QStringLiteral("compiler"), QStringLiteral("recent-history")}});
+        QVERIFY2(plain.ok, qPrintable(plain.message));
+        QCOMPARE(plain.definition.value(QStringLiteral("context")).toMap().value(QStringLiteral("compiler")).toMap().value(QStringLiteral("version")).toInt(), 1);
+        const AgentCommands::Result back = AgentCommands::apply(plain.definition, Map{{QStringLiteral("op"), QStringLiteral("context.set")}, {QStringLiteral("compiler"), QStringLiteral("context-assembly")}});
+        QVERIFY2(back.ok, qPrintable(back.message));
+        QCOMPARE(back.definition.value(QStringLiteral("context")), scoped.definition.value(QStringLiteral("context")));
+        // A bad value is refused, with the reason.
+        const AgentCommands::Result bad = AgentCommands::apply(definition, Map{{QStringLiteral("op"), QStringLiteral("context.set")}, {QStringLiteral("settings"), Map{{QStringLiteral("recallScope"), QStringLiteral("everyone")}}}});
+        QVERIFY(!bad.ok);
+        QVERIFY2(bad.message.contains(QStringLiteral("recallScope")), qPrintable(bad.message));
+    }
+
     // §3: a new Agent is neutral; it inherits nothing from the built-in.
     void aBlankAgentIsNeutral()
     {
