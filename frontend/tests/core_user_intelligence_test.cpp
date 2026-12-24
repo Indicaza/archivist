@@ -446,7 +446,9 @@ private slots:
             {QStringLiteral("agentId"), AgentDefaults::defaultAgentId},
             {QStringLiteral("originChatId"), chatId},
             {QStringLiteral("assignment"), QVariantMap{{QStringLiteral("title"), QStringLiteral("Review")}, {QStringLiteral("objective"), QStringLiteral("Review the design.")},
-                                                       {QStringLiteral("acceptanceCriteria"), QVariantList{QStringLiteral("Done")}}}},
+                                                       {QStringLiteral("acceptanceCriteria"), QVariantList{QStringLiteral("Done")}},
+                                                       // The default Agent may use a paid model, so the task needs a cap.
+                                                       {QStringLiteral("budget"), QVariantMap{{QStringLiteral("limitMicros"), 100000}}}}},
         }).value(QStringLiteral("task")).toMap();
         QCOMPARE(task.value(QStringLiteral("hatId")).toString(), architect);
 
