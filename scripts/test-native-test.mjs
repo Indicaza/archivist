@@ -162,6 +162,17 @@ describe("targetsForTests", () => {
     assert.deepEqual(commands.get("core-a-test"), ["/b/core-a-test"]);
     assert.deepEqual(commands.get("harness"), ["/usr/bin/node", "/repo/scripts/x.mjs", "--scripted", "--binary", "/b/archivist-harness"]);
   });
+
+  test("reads the quoted names CMake 4 writes", () => {
+    const commands = ctestCommands([
+      'add_test("core-a-test" "/b with spaces/core-a-test")',
+      'set_tests_properties("core-a-test" PROPERTIES TIMEOUT "60")',
+      'add_test("harness" "/usr/bin/node" "/repo/scripts/x.mjs" "--binary" "/b/archivist-harness")',
+    ].join("\n"));
+    assert.deepEqual([...commands.keys()], ["core-a-test", "harness"]);
+    assert.deepEqual(commands.get("core-a-test"), ["/b with spaces/core-a-test"]);
+    assert.deepEqual(commands.get("harness"), ["/usr/bin/node", "/repo/scripts/x.mjs", "--binary", "/b/archivist-harness"]);
+  });
   test("a test that names no built program means build everything", () => {
     assert.equal(targetsForTests([{ name: "x", command: [path.resolve("/usr/bin/true")] }], build), null);
   });
