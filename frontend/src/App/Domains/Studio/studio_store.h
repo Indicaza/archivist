@@ -184,6 +184,10 @@ public:
     Q_INVOKABLE void refreshDrafts();
     // -> the new draft's id. kind: "swarm" or "agent" (one starter agent).
     Q_INVOKABLE QString createDraft(const QString &title, const QString &kind = QStringLiteral("swarm"));
+    // A new Agent Studio draft whose one member is a saved Agent (bound to
+    // it, so its edits go to that Agent), opened and shown. "" when the
+    // Agent can't be found.
+    Q_INVOKABLE QString openSavedAgent(const QString &agentId);
     Q_INVOKABLE bool openDraft(const QString &draftId);
     Q_INVOKABLE void closeDraft();
     Q_INVOKABLE void archiveDraft(const QString &draftId);
@@ -297,6 +301,7 @@ signals:
     void touched(const QStringList &references, const QString &origin);
 
 private:
+    QString createDraftFrom(const QVariantMap &document, const QString &kind);
     void setDocument(const QVariantMap &document, bool definitionChanged);
     QVariantMap commit(const QVariantMap &document, const QString &summary, const QStringList &touchedRefs, bool undoable, const QString &origin);
     void persist();

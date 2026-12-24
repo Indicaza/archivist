@@ -2,7 +2,6 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Archivist.Services 1.0
-import "../AgentEditor"
 import "../ChatAgentPicker"
 
 Popup {
@@ -193,7 +192,8 @@ Popup {
         ensureEditingChatSelected()
         attachNextCreatedAgent = true
         pendingCreatedChatId = String(editingChat.id || "")
-        agentEditor.openForCreate()
+        AgentDraftStore.openNew("", String(editingChat.id || ""))
+        AgentDraftStore.requestEditor()
     }
 
     function detachAgent(agentId) {
@@ -326,11 +326,12 @@ Popup {
     }
 
     Connections {
-        target: AgentStore
+        target: AgentDraftStore
 
-        function onAgentCreated(agent) {
+        function onAgentSaved(agent, created) {
             if (
-                editorRoot.attachNextCreatedAgent
+                created
+                && editorRoot.attachNextCreatedAgent
                 && editorRoot.pendingCreatedChatId
                     === String(editorRoot.editingChat.id || "")
             ) {
@@ -354,20 +355,6 @@ Popup {
             ChatStore.attachAgentToSelectedChat(agentId)
         }
         onCreateRequested: editorRoot.createAttachedAgent()
-    }
-
-    AgentEditor {
-        id: agentEditor
-
-        theme: editorRoot.theme
-        onClosed: {
-            Qt.callLater(function() {
-                if (!AgentStore.mutating) {
-                    editorRoot.attachNextCreatedAgent = false
-                    editorRoot.pendingCreatedChatId = ""
-                }
-            })
-        }
     }
 
     contentItem: ColumnLayout {
@@ -587,10 +574,7 @@ Popup {
                         Layout.fillWidth: true
                         text: editorRoot.selectedAgent
                             ? String(
-                                editorRoot.selectedAgent.description
-                                || (editorRoot.selectedAgent.profession
-                                    ? editorRoot.selectedAgent.profession.mission
-                                    : "")
+                                editorRoot.selectedAgent.role
                                 || "This Agent controls future responses."
                             )
                             : "This Chat references an unavailable Agent."

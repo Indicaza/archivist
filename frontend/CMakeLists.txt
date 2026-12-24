@@ -93,8 +93,6 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Orchestration/task_service.h
     src/Core/Domains/Orchestration/agent_draft_tool.cpp
     src/Core/Domains/Orchestration/agent_draft_tool.h
-    src/Core/Domains/Orchestration/agent_playground.cpp
-    src/Core/Domains/Orchestration/agent_playground.h
     src/Core/Domains/Orchestration/task_tools.cpp
     src/Core/Domains/Orchestration/task_tools.h
     src/Core/Domains/Studio/studio_document.cpp
@@ -670,10 +668,6 @@ qt_add_qml_module(archivist-qt
         qml/App/Workbench/ChatDock/ChatAgentPicker/ChatAgentPicker.qml
         qml/App/Workbench/ChatDock/ChatComposer/ChatComposer.qml
         qml/App/Workbench/ChatDock/ChatEditor/ChatEditor.qml
-        qml/App/Workbench/ChatDock/AgentEditor/AgentEditor.qml
-        qml/App/Workbench/ChatDock/AgentEditor/AgentPolicySection.qml
-        qml/App/Workbench/ChatDock/AgentEditor/AgentPlaygroundSection.qml
-        qml/App/Workbench/ChatDock/AgentEditor/AgentVersionsSection.qml
         qml/App/Workbench/IdeHost/IdeHost.qml
         qml/App/Workbench/Observatory/ObservatoryView.qml
         qml/App/Graph/SpatialTokens.qml
@@ -691,6 +685,16 @@ qt_add_qml_module(archivist-qt
         qml/App/Workbench/Studio/StudioSegmented.qml
         qml/App/Workbench/Studio/StudioSelect.qml
         qml/App/Workbench/Studio/StudioInspector.qml
+        qml/App/Workbench/Studio/StudioMemberModel.qml
+        qml/App/Agents/AgentEditorSheet.qml
+        qml/App/Agents/AgentDefinitionEditor.qml
+        qml/App/Agents/AgentDisclosure.qml
+        qml/App/Agents/AgentTuningSection.qml
+        qml/App/Agents/AgentTraitSlider.qml
+        qml/App/Agents/AgentPermissionsSection.qml
+        qml/App/Agents/AgentMemorySection.qml
+        qml/App/Agents/AgentAdvancedSection.qml
+        qml/App/Agents/AgentTryPanel.qml
         qml/App/Workbench/Studio/StudioYamlView.qml
         qml/App/Workbench/Studio/StudioRunsView.qml
         qml/App/Workbench/Studio/StudioStart.qml

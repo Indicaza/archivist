@@ -147,6 +147,8 @@ QVariantList timeline(CoreDatabase &database, const QString &agentId)
             {QStringLiteral("createdAt"), version.value(QStringLiteral("createdAt"))},
             {QStringLiteral("changed"), changed},
             {QStringLiteral("first"), index + 1 == versions.size()},
+            // For restoring it into a draft; restoring never touches memory.
+            {QStringLiteral("definition"), definition},
         });
     }
 

@@ -1,5 +1,7 @@
 #include "studio_store.h"
 
+#include "Core/Domains/Agents/agent_repository.h"
+
 #include "Core/Domains/Agents/agent_policy.h"
 #include "Core/Domains/Observatory/live_events.h"
 #include "Core/Domains/Orchestration/harness_profile.h"
@@ -353,6 +355,41 @@ void StudioStore::leave()
     emit leaveRequested();
 }
 
+QString StudioStore::openSavedAgent(const QString &agentId)
+{
+    CoreRuntime *core = CoreRuntime::active();
+    if (!core) {
+        return {};
+    }
+    std::optional<QVariantMap> agent;
+    try {
+        agent = AgentRepository::agentById(core->reader(), agentId);
+    } catch (const std::exception &) {
+        agent.reset();
+    }
+    if (!agent || !agent->value(QStringLiteral("archivedAt")).toString().isEmpty()) {
+        return {};
+    }
+    const QString name = agent->value(QStringLiteral("name")).toString();
+    // It may do here what it may do anywhere, except hand work on: in a
+    // swarm, who gives work to whom is the swarm's.
+    QStringList permissions = agent->value(QStringLiteral("policy")).toMap().value(QStringLiteral("permissions")).toStringList();
+    permissions.removeAll(QStringLiteral("tasks.delegate"));
+    Map document = StudioDocument::blank(name);
+    const StudioCommands::Result added = StudioCommands::apply(document, cmd(QStringLiteral("agent.add"), {
+        {QStringLiteral("name"), name},
+        {QStringLiteral("agentId"), agentId},
+        {QStringLiteral("permissions"), permissions},
+    }));
+    if (!added.ok) {
+        return {};
+    }
+    const QString id = createDraftFrom(added.document, QStringLiteral("agent"));
+    select(QStringLiteral("@") + StudioDocument::memberIds(m_document).value(0));
+    emit studioRequested(m_layoutMode, true);
+    return id;
+}
+
 QString StudioStore::createDraft(const QString &title, const QString &kind)
 {
     const QString name = title.trimmed().isEmpty() ? (kind == QStringLiteral("agent") ? QStringLiteral("New agent") : QStringLiteral("New swarm")) : title.trimmed();
@@ -363,6 +400,11 @@ QString StudioStore::createDraft(const QString &title, const QString &kind)
             document = added.document;
         }
     }
+    return createDraftFrom(document, kind);
+}
+
+QString StudioStore::createDraftFrom(const QVariantMap &document, const QString &kind)
+{
     closeDraft();
     const QString id = CoreValues::newId();
     const QString draftKind = kind == QStringLiteral("agent") ? kind : QStringLiteral("swarm");
@@ -1174,7 +1216,11 @@ QVariantMap StudioStore::agent(const QString &memberId) const
     out.insert(QStringLiteral("engine"), engine);
     out.insert(QStringLiteral("budgetMicros"), member.value(QStringLiteral("budgetMicros")));
     out.insert(QStringLiteral("maxAttempts"), member.value(QStringLiteral("maxAttempts")));
-    out.insert(QStringLiteral("personality"), StudioDocument::fieldText(m_document, memberId, QStringLiteral("personality")));
+    const Map asset = StudioDocument::memberPersonality(m_document, memberId);
+    out.insert(QStringLiteral("personality"), asset.value(QStringLiteral("text")).toString());
+    out.insert(QStringLiteral("instructions"), asset.value(QStringLiteral("instructions")).toString());
+    out.insert(QStringLiteral("extensions"), asset.value(QStringLiteral("extensions")).toMap());
+    out.insert(QStringLiteral("agentId"), member.value(QStringLiteral("agentId")));
     out.insert(QStringLiteral("reference"), QStringLiteral("@") + memberId);
     List incoming;
     List outgoing;

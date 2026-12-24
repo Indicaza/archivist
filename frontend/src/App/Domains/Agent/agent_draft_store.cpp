@@ -119,6 +119,11 @@ QVariantMap AgentDraftStore::compiled() const
     return isOpen() ? AgentBehavior::preview(m_definition) : Map();
 }
 
+QVariantMap AgentDraftStore::previewOf(const QVariantMap &definition) const
+{
+    return AgentBehavior::preview(definition);
+}
+
 QVariantList AgentDraftStore::extensions() const
 {
     return PersonalityExtensions::catalog();
@@ -165,14 +170,17 @@ QVariantMap AgentDraftStore::begin(const QVariantMap &definition, const QVariant
                                    const QString &chatId, bool builtIn, const QVariantMap &legacy)
 {
     if (dirty() && !(m_agentId == agentId && !agentId.isEmpty())) {
-        return reply(false, QStringLiteral("UNSAVED"),
-                     QStringLiteral("%1 has unsaved changes. Save or discard them first.").arg(m_definition.value(QStringLiteral("name")).toString()));
+        const QString message = QStringLiteral("%1 has unsaved changes. Save or discard them before opening another Agent.").arg(m_definition.value(QStringLiteral("name")).toString());
+        setError(message);
+        return reply(false, QStringLiteral("UNSAVED"), message);
     }
     m_draftId = CoreValues::newId();
+    m_starterId.clear();
     m_agentId = agentId;
     m_updatedAt = updatedAt;
     m_chatId = chatId;
     m_builtIn = builtIn;
+    m_archived = false;
     m_legacy = legacy;
     m_saved = saved;
     m_undo.clear();
@@ -215,14 +223,24 @@ QVariantMap AgentDraftStore::openAgent(const QString &agentId, const QString &ch
         return reply(false, QStringLiteral("NOT_FOUND"), QStringLiteral("That Agent doesn't exist any more."));
     }
     const Map definition = normalized(AgentPortable::definition(*agent));
-    return begin(definition, definition, agentId, agent->value(QStringLiteral("updatedAt")).toString(), chatId,
-                 agent->value(QStringLiteral("isBuiltIn")).toBool(), agent->value(QStringLiteral("legacy")).toMap());
+    Map out = begin(definition, definition, agentId, agent->value(QStringLiteral("updatedAt")).toString(), chatId,
+                    agent->value(QStringLiteral("isBuiltIn")).toBool(), agent->value(QStringLiteral("legacy")).toMap());
+    if (out.value(QStringLiteral("ok")).toBool() && !agent->value(QStringLiteral("archivedAt")).toString().isEmpty()) {
+        m_archived = true;
+        emit openChanged();
+    }
+    return out;
 }
 
 QVariantMap AgentDraftStore::openNew(const QString &starterId, const QString &chatId)
 {
     const Map definition = normalized(AgentStarters::definition(starterId));
-    return begin(definition, definition, {}, {}, chatId, false, {});
+    Map out = begin(definition, definition, {}, {}, chatId, false, {});
+    if (out.value(QStringLiteral("ok")).toBool()) {
+        m_starterId = starterId.isEmpty() ? QStringLiteral("blank") : starterId;
+        emit openChanged();
+    }
+    return out;
 }
 
 QVariantMap AgentDraftStore::openProposal(const QString &executionId, const QString &chatId)
@@ -295,6 +313,9 @@ QVariantMap AgentDraftStore::applyFrom(const QVariantList &commands, const QStri
 {
     if (!isOpen()) {
         return reply(false, QStringLiteral("NO_DRAFT"), QStringLiteral("No Agent is open in the editor."));
+    }
+    if (m_archived) {
+        return reply(false, QStringLiteral("ARCHIVED"), QStringLiteral("Restore this Agent to change it."));
     }
     const AgentCommands::Result result = AgentCommands::applyAll(m_definition, commands);
     if (!result.ok) {

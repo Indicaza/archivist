@@ -114,6 +114,9 @@ struct Target
 [[nodiscard]] QString targetLabel(const QVariantMap &document, const QString &reference);
 // The text fields that have variants: personality, role, summary.
 [[nodiscard]] QStringList variantFields();
+// The personality asset a built member uses: {name, role, summary, text,
+// instructions, extensions, version}; empty for a bound member.
+[[nodiscard]] QVariantMap memberPersonality(const QVariantMap &document, const QString &memberId);
 [[nodiscard]] QString fieldText(const QVariantMap &document, const QString &memberId, const QString &field);
 // [{name, value, active}] for "<member>.<field>"; active marks the one equal
 // to the field's current text.

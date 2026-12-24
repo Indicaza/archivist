@@ -50,7 +50,7 @@ Popup {
             var haystack = (
                 String(agent.name || "")
                 + " "
-                + String(agent.description || "")
+                + String(agent.role || "")
             ).toLowerCase()
 
             if (
@@ -300,7 +300,7 @@ Popup {
                             Text {
                                 width: parent.width
                                 text: String(
-                                    agentRow.modelData.description
+                                    agentRow.modelData.role
                                     || "Reusable Archivist Agent"
                                 )
                                 color: root.theme.mutedText

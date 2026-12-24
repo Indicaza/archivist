@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import Archivist.Services 1.0
 import "../../Icons"
+import "../../Agents"
 
 // What is selected, on one page: an agent (what it is called, what it is
 // for, its model, its personality and what it may do), a relationship, or
@@ -21,18 +22,32 @@ Item {
     readonly property bool hasRelationship: relationship.id !== undefined
     readonly property string agentId: hasAgent ? String(agent.id) : ""
     readonly property bool bound: hasAgent && agent.bound === true
+    readonly property string boundAgentId: bound ? String(agent.agentId || "") : ""
+    // The saved Agent's own permissions: a swarm can only narrow them.
+    readonly property var boundPermissions: bound && AgentDraftStore.agentId === boundAgentId
+        ? ((AgentDraftStore.definition.policy || ({})).permissions || []) : []
     readonly property int pad: theme.px(compact ? 12 : 14)
     // How tall the page wants to be, for a host that sizes itself to it.
     readonly property real pageHeight: scroll.contentHeight
     readonly property int many: Studio.selection.length
-    // Two columns when there is room, so nothing hides below the fold.
-    readonly property bool wide: width >= theme.px(620)
-    readonly property real gutter: theme.px(20)
-    readonly property real leftWidth: wide ? (width - pad * 2 - gutter) * 0.46 : width - pad * 2
-    readonly property real rightWidth: wide ? (width - pad * 2 - gutter) * 0.54 : width - pad * 2
     property string problem: ""
 
     signal talkRequested(string agentId)
+
+    // A built member edited through the shared Agent editor.
+    StudioMemberModel {
+        id: memberModel
+
+        agent: root.hasAgent && !root.bound ? root.agent : ({})
+    }
+
+    // A saved Agent is edited as itself, in the shared draft (the same one
+    // the Workbench editor shows), so its edits carry across both.
+    onBoundAgentIdChanged: {
+        if (boundAgentId.length > 0) {
+            AgentDraftStore.openAgent(boundAgentId, String(Studio.chatId || ""))
+        }
+    }
 
     function run(command) {
         var result = Studio.apply(command)
@@ -55,28 +70,6 @@ Item {
         return run({ op: "connection.set", connection: String(relationship.id), field: field, value: value })
     }
 
-    // Every model of every provider, as one list. A model the provider no
-    // longer lists is still shown while an agent uses it.
-    readonly property var modelOptions: {
-        void AISettings.modelRevision
-        var out = []
-        var providers = AISettings.providers
-        for (var p = 0; p < providers.length; p += 1) {
-            var provider = String(providers[p].id)
-            var models = AISettings.models(provider)
-            var listed = provider !== String(agent.provider || "") || String(agent.model || "").length === 0
-            for (var m = 0; m < models.length; m += 1) {
-                var modelId = String(models[m].modelId)
-                listed = listed || modelId === String(agent.model)
-                out.push({ id: provider + "/" + modelId, label: String(models[m].displayName || modelId), group: String(providers[p].label), provider: provider, model: modelId })
-            }
-            if (!listed) {
-                out.push({ id: provider + "/" + agent.model, label: agent.model + " (not listed)", group: String(providers[p].label), provider: provider, model: String(agent.model) })
-            }
-        }
-        return out
-    }
-
     readonly property var agentOptions: {
         void Studio.revision
         var out = []
@@ -85,36 +78,6 @@ Item {
             out.push({ id: String(node.id), label: String(node.name) })
         }
         return out
-    }
-
-    function providerLabel(id) {
-        for (var index = 0; index < AISettings.providers.length; index += 1) {
-            if (String(AISettings.providers[index].id) === id) {
-                return String(AISettings.providers[index].label)
-            }
-        }
-        return id
-    }
-
-    function setModel(id) {
-        for (var index = 0; index < modelOptions.length; index += 1) {
-            var option = modelOptions[index]
-            if (option.id !== id) {
-                continue
-            }
-            var commands = []
-            if (option.provider !== String(agent.provider || "")) {
-                commands.push({ op: "agent.set", id: agentId, field: "provider", value: option.provider })
-            }
-            if (option.model !== String(agent.model || "")) {
-                commands.push({ op: "agent.set", id: agentId, field: "model", value: option.model })
-            }
-            if (commands.length > 0) {
-                var result = Studio.applyAll(commands, "person", -1)
-                root.problem = result.ok === false ? String(result.message || "That model could not be used.") : ""
-            }
-            return
-        }
     }
 
     // A relationship as a sentence, from the selected agent's side.
@@ -398,152 +361,148 @@ Item {
 
                 Note {
                     visible: root.bound
-                    text: "This is one of your existing Agents. Change its model and personality in that Agent."
+                    text: AgentDraftStore.agentId === root.boundAgentId && AgentDraftStore.isOpen
+                        ? "A saved Agent. Changes here edit " + String(root.agent.name || "it") + " itself, wherever it is used, once you save them. The swarm only sets what it may do here."
+                        : AgentDraftStore.errorMessage
                 }
 
-                Flow {
+                AgentDefinitionEditor {
+                    id: definitionEditor
+
+                    theme: root.theme
                     width: page.width
-                    spacing: root.gutter
+                    visible: !root.bound || (AgentDraftStore.isOpen && AgentDraftStore.agentId === root.boundAgentId)
+                    model: root.bound ? AgentDraftStore : memberModel
+                    draftStore: root.bound
+                    agentId: root.bound ? root.boundAgentId : ""
+                    hueKey: root.agentId
+                    legacy: root.bound ? AgentDraftStore.legacy : ({})
+                    compiled: root.bound ? AgentDraftStore.compiled : AgentDraftStore.previewOf(memberModel.definition)
+                    // A built member's permissions and spending are the swarm's;
+                    // a saved Agent keeps its own, narrowed under "In this swarm".
+                    showPermissions: !root.bound
+                    showDelegation: false
+                    showMemory: root.bound
+                }
 
-                    // Who it is and what it runs on.
-                    Column {
-                        width: root.leftWidth
-                        spacing: root.theme.px(12)
+                Text {
+                    width: page.width
+                    visible: memberModel.problem.length > 0 && !root.bound
+                    wrapMode: Text.WordWrap
+                    text: memberModel.problem
+                    color: root.theme.danger
+                    font.family: root.theme.bodyFontFamily
+                    font.pixelSize: root.theme.typeMicro
+                }
 
-                        StudioField {
+                // Saving the saved Agent's edits, from here.
+                Row {
+                    visible: root.bound && AgentDraftStore.agentId === root.boundAgentId && (AgentDraftStore.dirty || AgentDraftStore.conflict.message !== undefined)
+                    spacing: root.theme.px(6)
+
+                    StudioButton {
+                        theme: root.theme
+                        tone: "accent"
+                        label: AgentDraftStore.saving ? "Saving…" : "Save to " + String(root.agent.name || "Agent")
+                        enabled: AgentDraftStore.dirty && AgentDraftStore.problem.length === 0 && !AgentDraftStore.saving
+                        onClicked: AgentDraftStore.save()
+                    }
+                    StudioButton {
+                        theme: root.theme
+                        label: "Revert"
+                        tip: "Back to what is saved"
+                        onClicked: AgentDraftStore.revert()
+                    }
+                    StudioButton {
+                        theme: root.theme
+                        visible: AgentDraftStore.conflict.message !== undefined
+                        label: "Use the newer one"
+                        onClicked: AgentDraftStore.reloadTheirs()
+                    }
+                }
+
+                // What it may do in this swarm: only ever less than the Agent itself.
+                Column {
+                    width: page.width
+                    spacing: root.theme.px(2)
+                    visible: root.bound
+
+                    Heading { text: "In this swarm"; bottomPadding: root.theme.px(2) }
+
+                    Repeater {
+                        model: root.bound && Studio.open ? Studio.permissionCatalog() : []
+
+                        delegate: StudioToggleRow {
+                            required property var modelData
+                            readonly property bool allowed: root.boundPermissions.indexOf(String(modelData.id)) >= 0
+
                             theme: root.theme
-                            width: parent.width
-                            label: "Name"
-                            value: String(root.agent.name || "")
-                            onCommitted: function(text) { root.set("name", text.trim()) }
-                        }
-                        StudioField {
-                            theme: root.theme
-                            width: parent.width
-                            label: "Role"
-                            readOnly: root.bound
-                            placeholder: "What it is for, in a line"
-                            value: String(root.agent.role || "")
-                            onFocused: Studio.focusField("@" + root.agentId + ".role")
-                            onCommitted: function(text) { root.set("role", text.trim()) }
-                        }
-                        StudioSelect {
-                            theme: root.theme
-                            width: parent.width
-                            visible: !root.bound
-                            label: "Model"
-                            options: root.modelOptions
-                            current: String(root.agent.provider || "") + "/" + String(root.agent.model || "")
-                            detail: root.providerLabel(String(root.agent.provider || ""))
-                            emptyText: "No models found. Add a provider in Settings."
-                            onAboutToOpen: {
-                                for (var index = 0; index < AISettings.providers.length; index += 1) {
-                                    AISettings.refreshModelsIfStale(String(AISettings.providers[index].id), 60)
-                                }
-                            }
-                            onChosen: function(id) { root.setModel(id) }
-                        }
-
-                        Column {
-                            width: parent.width
-                            spacing: root.theme.px(2)
-                            visible: links.count > 0
-
-                            Heading { text: "Works with"; bottomPadding: root.theme.px(4) }
-
-                            Repeater {
-                                id: links
-
-                                model: (root.agent.outgoing || []).concat(root.agent.incoming || [])
-
-                                delegate: Rectangle {
-                                    id: link
-
-                                    required property var modelData
-
-                                    width: root.leftWidth
-                                    height: root.theme.px(26)
-                                    radius: root.theme.radiusSmall
-                                    color: linkArea.containsMouse ? root.theme.hoverBg : "transparent"
-
-                                    Text {
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        x: root.theme.px(8)
-                                        width: parent.width - root.theme.px(16)
-                                        elide: Text.ElideRight
-                                        textFormat: Text.StyledText
-                                        text: root.relation(link.modelData)
-                                        color: root.theme.mutedText
-                                        font.family: root.theme.bodyFontFamily
-                                        font.pixelSize: root.theme.textCaptionSize
-                                    }
-
-                                    MouseArea {
-                                        id: linkArea
-
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: Studio.select("@" + String(link.modelData.id))
-                                    }
-                                }
+                            width: page.width
+                            visible: allowed
+                            title: String(modelData.title || modelData.id)
+                            summary: String(modelData.summary || "")
+                            checked: (root.agent.permissions || []).indexOf(String(modelData.id)) >= 0
+                            onToggled: function(checked) {
+                                root.set("permissions", root.toggled(root.agent.permissions, String(modelData.id), checked))
                             }
                         }
                     }
+                    StudioField {
+                        theme: root.theme
+                        width: page.width
+                        visible: (root.agent.permissions || []).indexOf("models.paid") >= 0
+                        label: "Spending limit per task here ($)"
+                        value: root.dollars(root.agent.budgetMicros)
+                        onCommitted: function(text) { root.set("budgetMicros", root.micros(text)) }
+                    }
+                }
 
-                    // How it behaves and what it may do.
-                    Column {
-                        width: root.rightWidth
-                        spacing: root.theme.px(12)
+                Column {
+                    width: page.width
+                    spacing: root.theme.px(2)
+                    visible: links.count > 0
 
-                        StudioField {
-                            theme: root.theme
-                            width: parent.width
-                            label: "Personality"
-                            multiline: true
-                            readOnly: root.bound
-                            minLines: 5
-                            maxLines: root.compact ? 9 : 14
-                            placeholder: "How it thinks, talks and decides"
-                            value: String(root.agent.personality || "")
-                            onFocused: Studio.focusField("@" + root.agentId + ".personality")
-                            onCommitted: function(text) { root.set("personality", text) }
-                        }
+                    Heading { text: "Works with"; bottomPadding: root.theme.px(4) }
 
-                        Column {
-                            width: parent.width
-                            spacing: root.theme.px(2)
+                    Repeater {
+                        id: links
 
-                            Heading { text: "Allowed to"; bottomPadding: root.theme.px(2) }
+                        model: (root.agent.outgoing || []).concat(root.agent.incoming || [])
 
-                            Repeater {
-                                model: Studio.open ? Studio.permissionCatalog() : []
+                        delegate: Rectangle {
+                            id: link
 
-                                delegate: StudioToggleRow {
-                                    required property var modelData
+                            required property var modelData
 
-                                    theme: root.theme
-                                    width: root.rightWidth
-                                    title: String(modelData.title || modelData.id)
-                                    summary: String(modelData.summary || "")
-                                    checked: (root.agent.permissions || []).indexOf(String(modelData.id)) >= 0
-                                    onToggled: function(checked) {
-                                        root.set("permissions", root.toggled(root.agent.permissions, String(modelData.id), checked))
-                                    }
-                                }
+                            width: page.width
+                            height: root.theme.px(26)
+                            radius: root.theme.radiusSmall
+                            color: linkArea.containsMouse ? root.theme.hoverBg : "transparent"
+
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                x: root.theme.px(8)
+                                width: parent.width - root.theme.px(16)
+                                elide: Text.ElideRight
+                                textFormat: Text.StyledText
+                                text: root.relation(link.modelData)
+                                color: root.theme.mutedText
+                                font.family: root.theme.bodyFontFamily
+                                font.pixelSize: root.theme.textCaptionSize
                             }
-                        }
 
-                        StudioField {
-                            theme: root.theme
-                            width: parent.width
-                            visible: (root.agent.permissions || []).indexOf("models.paid") >= 0
-                            label: "Spending limit per task ($)"
-                            value: root.dollars(root.agent.budgetMicros)
-                            onCommitted: function(text) { root.set("budgetMicros", root.micros(text)) }
+                            MouseArea {
+                                id: linkArea
+
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: Studio.select("@" + String(link.modelData.id))
+                            }
                         }
                     }
                 }
+
             }
 
             // ================= a relationship =================

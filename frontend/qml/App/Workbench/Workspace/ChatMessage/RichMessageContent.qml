@@ -310,7 +310,8 @@ Item {
         if (lowerTarget.indexOf(draftPrefix) === 0) {
             const executionId = target.slice(draftPrefix.length)
             if (/^[0-9a-fA-F-]{36}$/.test(executionId)) {
-                AgentStore.openDraft(executionId)
+                AgentDraftStore.openProposal(executionId, String(ChatStore.selectedChatId || ""))
+                AgentDraftStore.requestEditor()
             }
             return
         }

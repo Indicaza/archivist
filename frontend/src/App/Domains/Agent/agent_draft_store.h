@@ -34,7 +34,11 @@ class AgentDraftStore final : public QObject
     Q_PROPERTY(QString draftId READ draftId NOTIFY openChanged)
     Q_PROPERTY(QString agentId READ agentId NOTIFY openChanged)
     Q_PROPERTY(bool isNew READ isNew NOTIFY openChanged)
+    // The starter a new Agent began from ("" otherwise).
+    Q_PROPERTY(QString starterId READ starterId NOTIFY openChanged)
     Q_PROPERTY(bool builtIn READ builtIn NOTIFY openChanged)
+    // An archived Agent opens read-only, to restore or delete.
+    Q_PROPERTY(bool archived READ archived NOTIFY openChanged)
     Q_PROPERTY(QString chatId READ chatId NOTIFY openChanged)
     Q_PROPERTY(QVariantMap definition READ definition NOTIFY definitionChanged)
     Q_PROPERTY(int revision READ revision NOTIFY definitionChanged)
@@ -83,7 +87,9 @@ public:
     [[nodiscard]] QString draftId() const { return m_draftId; }
     [[nodiscard]] QString agentId() const { return m_agentId; }
     [[nodiscard]] bool isNew() const { return isOpen() && m_agentId.isEmpty(); }
+    [[nodiscard]] QString starterId() const { return m_starterId; }
     [[nodiscard]] bool builtIn() const { return m_builtIn; }
+    [[nodiscard]] bool archived() const { return m_archived; }
     [[nodiscard]] QString chatId() const { return m_chatId; }
     [[nodiscard]] QVariantMap definition() const { return m_definition; }
     [[nodiscard]] int revision() const { return m_revision; }
@@ -118,6 +124,9 @@ public:
     // Closes without saving; refused while dirty unless `discard`.
     Q_INVOKABLE QVariantMap close(bool discard = false);
     Q_INVOKABLE void setChat(const QString &chatId);
+    // Asks the Workbench to show its editor for the open draft (the Studio
+    // shows the same draft in its inspector instead).
+    Q_INVOKABLE void requestEditor() { if (isOpen()) emit editorRequested(); }
 
     // One command or a batch, all or nothing.
     Q_INVOKABLE QVariantMap apply(const QVariantMap &command);
@@ -133,6 +142,8 @@ public:
     // Back to what was saved (or the starter, for a new Agent).
     Q_INVOKABLE void revert();
 
+    // AgentBehavior::preview of any definition (a Studio member's).
+    Q_INVOKABLE QVariantMap previewOf(const QVariantMap &definition) const;
     // The draft as YAML (the canonical definition), and back.
     Q_INVOKABLE QString yaml() const;
     // {ok, message?, line?}
@@ -162,6 +173,7 @@ signals:
     void errorMessageChanged();
     void conflictChanged();
     void trialChanged();
+    void editorRequested();
     // A save went through: the Agent as stored.
     void agentSaved(const QVariantMap &agent, bool created);
 
@@ -189,7 +201,9 @@ private:
     QString m_agentId;
     QString m_chatId;
     QString m_updatedAt;
+    QString m_starterId;
     bool m_builtIn = false;
+    bool m_archived = false;
     QVariantMap m_definition;
     QVariantMap m_saved;
     QVariantMap m_legacy;

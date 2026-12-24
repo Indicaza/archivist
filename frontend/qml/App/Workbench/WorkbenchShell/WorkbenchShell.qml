@@ -8,7 +8,7 @@ import "MotionTuner"
 import "../Workspace"
 import "../Dock"
 import "../WorkbenchDock"
-import "../ChatDock/AgentEditor"
+import "../../Agents"
 import "../ArtifactDrawer"
 import "../CompactChat"
 import "../Home"
@@ -1439,19 +1439,10 @@ Rectangle {
         z: 50
     }
 
-    // Agents Archivist drafts in chat (agents_draft links) open here, over
-    // whichever view the conversation is in, for the person to review.
-    AgentEditor {
-        id: draftAgentEditor
-
+    // The Agent editor: one sheet for the one draft being edited, opened
+    // from the roster, a chat's agent picker or an agents_draft link. It
+    // leaves the conversation usable beside it.
+    AgentEditorSheet {
         theme: root.theme
-    }
-
-    Connections {
-        target: AgentStore
-
-        function onDraftOpened(draft) {
-            draftAgentEditor.openForDraft(draft)
-        }
     }
 }

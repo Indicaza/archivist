@@ -8,6 +8,7 @@
 #include "Core/Domains/Agents/personality_extensions.h"
 #include "Core/Domains/Models/model_prices.h"
 #include "Core/Domains/Orchestration/harness_spec.h"
+#include "Core/Support/core_values.h"
 #include "Core/Support/json_values.h"
 
 #include <QJsonDocument>
@@ -861,6 +862,40 @@ Result agentAdd(const Map &document, const Map &command)
         permissions.append(AgentPolicy::libraryRead);
     }
 
+    // A saved Agent joins as itself: its definition stays in that Agent,
+    // and the swarm only narrows what it may do here.
+    const QString bound = text(command, QStringLiteral("agentId")).trimmed();
+    if (!bound.isEmpty()) {
+        if (!CoreValues::isUuid(bound)) {
+            return refused(QStringLiteral("INVALID_COMMAND"), QStringLiteral("agentId must be a saved Agent's id."));
+        }
+        for (const QVariant &item : membersOf(document)) {
+            if (item.toMap().value(QStringLiteral("agentId")).toString() == bound) {
+                return refused(QStringLiteral("DUPLICATE"), QStringLiteral("%1 is already in this swarm.").arg(display));
+            }
+        }
+        Map member{
+            {QStringLiteral("id"), id},
+            {QStringLiteral("name"), display},
+            {QStringLiteral("agentId"), bound},
+            {QStringLiteral("permissions"), toList(permissions)},
+        };
+        if (!scopes.isEmpty()) {
+            member.insert(QStringLiteral("memory"), Map{{QStringLiteral("libraries"), toList(scopes)}});
+        }
+        Map next = withMembers(document, membersOf(document) + List{member});
+        Map harness = harnessOf(next);
+        if (taken.isEmpty() || command.value(QStringLiteral("coordinator")).toBool() || !taken.contains(harness.value(QStringLiteral("coordinator")).toString())) {
+            harness.insert(QStringLiteral("coordinator"), id);
+            next = withHarness(next, harness);
+        }
+        Map nodes = nodePositions(next);
+        const QPointF at = freePlace(document);
+        nodes.insert(id, Map{{QStringLiteral("x"), at.x()}, {QStringLiteral("y"), at.y()}});
+        next = withNodePositions(next, nodes);
+        return done(next, QStringLiteral("Added %1").arg(display), {QStringLiteral("@%1").arg(id)});
+    }
+
     Map member{
         {QStringLiteral("id"), id},
         {QStringLiteral("name"), display},
@@ -1037,7 +1072,7 @@ Result agentSet(const Map &document, const Map &command)
     const QString name = memberName(document, id);
     const QString bound = member.value(QStringLiteral("agentId")).toString();
     const auto boundRefusal = [&]() {
-        return refused(QStringLiteral("INVALID_COMMAND"), QStringLiteral("%1 is an existing Agent, so its personality and engine are set in that Agent. Change them there, or replace it with an agent built here.").arg(name));
+        return refused(QStringLiteral("INVALID_COMMAND"), QStringLiteral("%1 is a saved Agent, so its role, personality, instructions and model belong to that Agent: edit them in the inspector, which edits the saved Agent, and save it there. The swarm only sets what it may do here.").arg(name));
     };
     const auto commit = [&](const QString &summary, const QString &part) {
         members[index] = member;
@@ -2453,6 +2488,11 @@ QStringList variantFields()
     return {QStringLiteral("personality"), QStringLiteral("instructions"), QStringLiteral("role"), QStringLiteral("summary")};
 }
 
+QVariantMap memberPersonality(const QVariantMap &document, const QString &memberId)
+{
+    return document.value(kPersonalities).toMap().value(personalityIdOf(member(document, memberId))).toMap();
+}
+
 QString fieldText(const QVariantMap &document, const QString &memberId, const QString &field)
 {
     const Map personality = document.value(kPersonalities).toMap().value(personalityIdOf(member(document, memberId))).toMap();
@@ -2768,7 +2808,7 @@ QVariantList catalog()
         return Map{{QStringLiteral("op"), QString::fromLatin1(op)}, {QStringLiteral("summary"), QString::fromLatin1(summary)}, {QStringLiteral("fields"), QString::fromLatin1(fields)}};
     };
     return {
-        entry("agent.add", "Add an agent built here. Its behaviour is role (what it does, one line), personality (who it is) and instructions (how it works); leave any of them out to keep it neutral.", "name, id?, role?, personality?, instructions?, provider?, model?, permissions?, libraries?, coordinator?"),
+        entry("agent.add", "Add an agent built here. Its behaviour is role (what it does, one line), personality (who it is) and instructions (how it works); leave any of them out to keep it neutral. With agentId, a saved Agent joins as itself instead.", "name, id?, agentId?, role?, personality?, instructions?, provider?, model?, permissions?, libraries?, coordinator?"),
         entry("agent.remove", "Remove an agent and its relationships.", "id"),
         entry("agent.rename", "Change an agent's id everywhere it is used.", "id, newId"),
         entry("agent.set", "Change one thing about an agent.", "id, field (name, role, personality, instructions, summary, provider, model, maxOutputTokens, temperature, permissions, libraries, budgetMicros, maxAttempts, coordinator), value"),
