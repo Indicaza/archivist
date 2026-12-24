@@ -31,6 +31,11 @@ const QString kSketch = QStringLiteral("sketch");
 const QString kVariants = QStringLiteral("variants");
 const QString kPresentation = QStringLiteral("presentation");
 const QString kIdentities = QStringLiteral("identities");
+// {scope: [{name, text}]}: the files a scope's Library starts with in the
+// lab. Test data only; never part of the definition.
+const QString kFixtures = QStringLiteral("fixtures");
+const int kFixtureFiles = 20;
+const int kFixtureBytes = 200000;
 const QString kMembers = QStringLiteral("members");
 const QString kConnections = QStringLiteral("connections");
 
@@ -1472,7 +1477,73 @@ Result libraryRemove(const Map &document, const Map &command)
         }
     }
     harness.insert(kMembers, members);
-    return done(withHarness(document, harness), QStringLiteral("Removed the memory scope %1").arg(scope), {QStringLiteral("@swarm")});
+    Map next = withHarness(document, harness);
+    Map fixtures = next.value(kFixtures).toMap();
+    fixtures.remove(scope);
+    next.insert(kFixtures, fixtures);
+    return done(next, QStringLiteral("Removed the memory scope %1").arg(scope), {QStringLiteral("@swarm")});
+}
+
+QString fixtureName(const QString &name)
+{
+    static const QRegularExpression pattern(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9 ._-]{0,95}$"));
+    return pattern.match(name).hasMatch() && !name.contains(QStringLiteral("..")) ? name : QString();
+}
+
+Result fixtureSet(const Map &document, const Map &command)
+{
+    const QString scope = text(command, QStringLiteral("scope"));
+    if (!harnessOf(document).value(QStringLiteral("libraries")).toMap().contains(scope)) {
+        return refused(QStringLiteral("NOT_FOUND"), QStringLiteral("The swarm has no memory scope \"%1\".").arg(scope));
+    }
+    const QString name = fixtureName(text(command, QStringLiteral("name")).trimmed());
+    if (name.isEmpty()) {
+        return refused(QStringLiteral("INVALID_COMMAND"), QStringLiteral("A test file needs a plain file name, such as notes.md."));
+    }
+    const QString body = text(command, QStringLiteral("text"));
+    if (body.toUtf8().size() > kFixtureBytes) {
+        return refused(QStringLiteral("INVALID_COMMAND"), QStringLiteral("A test file can hold at most 200 KB."));
+    }
+    Map fixtures = document.value(kFixtures).toMap();
+    List files = fixtures.value(scope).toList();
+    bool replaced = false;
+    for (QVariant &item : files) {
+        if (item.toMap().value(QStringLiteral("name")).toString() == name) {
+            item = Map{{QStringLiteral("name"), name}, {QStringLiteral("text"), body}};
+            replaced = true;
+        }
+    }
+    if (!replaced) {
+        if (files.size() >= kFixtureFiles) {
+            return refused(QStringLiteral("INVALID_COMMAND"), QStringLiteral("A memory scope can hold at most %1 test files.").arg(kFixtureFiles));
+        }
+        files.append(Map{{QStringLiteral("name"), name}, {QStringLiteral("text"), body}});
+    }
+    fixtures.insert(scope, files);
+    Map next = document;
+    next.insert(kFixtures, fixtures);
+    return done(next, QStringLiteral("Set the test file %1 in %2").arg(name, scope), {QStringLiteral("@swarm")});
+}
+
+Result fixtureRemove(const Map &document, const Map &command)
+{
+    const QString scope = text(command, QStringLiteral("scope"));
+    const QString name = text(command, QStringLiteral("name"));
+    Map fixtures = document.value(kFixtures).toMap();
+    List files = fixtures.value(scope).toList();
+    const qsizetype before = files.size();
+    files.removeIf([&](const QVariant &item) { return item.toMap().value(QStringLiteral("name")).toString() == name; });
+    if (files.size() == before) {
+        return refused(QStringLiteral("NOT_FOUND"), QStringLiteral("%1 has no test file \"%2\".").arg(scope, name));
+    }
+    if (files.isEmpty()) {
+        fixtures.remove(scope);
+    } else {
+        fixtures.insert(scope, files);
+    }
+    Map next = document;
+    next.insert(kFixtures, fixtures);
+    return done(next, QStringLiteral("Removed the test file %1 from %2").arg(name, scope), {QStringLiteral("@swarm")});
 }
 
 struct VariantTarget
@@ -1804,7 +1875,7 @@ std::optional<QString> shapeProblem(const Map &document)
     if (const auto credential = credentialProblem(document)) {
         return credential;
     }
-    static const QStringList known{QStringLiteral("contract"), QStringLiteral("version"), kHarness, kPersonalities, kSketch, kVariants, kIdentities, kPresentation};
+    static const QStringList known{QStringLiteral("contract"), QStringLiteral("version"), kHarness, kPersonalities, kSketch, kVariants, kIdentities, kFixtures, kPresentation};
     for (auto key = document.constBegin(); key != document.constEnd(); ++key) {
         if (!known.contains(key.key())) {
             return QStringLiteral("\"%1\" isn't part of a Studio document (known: %2).").arg(key.key(), known.join(QStringLiteral(", ")));
@@ -1908,6 +1979,25 @@ std::optional<QString> shapeProblem(const Map &document)
             }
         }
     }
+    if (document.contains(kFixtures) && !isNull(document.value(kFixtures))) {
+        if (!isMap(document.value(kFixtures))) {
+            return QStringLiteral("fixtures must be a block of scope: files.");
+        }
+        const Map fixtures = document.value(kFixtures).toMap();
+        for (auto entry = fixtures.constBegin(); entry != fixtures.constEnd(); ++entry) {
+            if (!isList(entry.value()) || entry.value().toList().size() > kFixtureFiles) {
+                return QStringLiteral("fixtures.%1 must be a list of at most %2 files.").arg(entry.key()).arg(kFixtureFiles);
+            }
+            for (const QVariant &item : entry.value().toList()) {
+                const Map file = item.toMap();
+                if (!isMap(item) || fixtureName(file.value(QStringLiteral("name")).toString()).isEmpty()
+                    || file.value(QStringLiteral("text")).typeId() != QMetaType::QString
+                    || file.value(QStringLiteral("text")).toString().toUtf8().size() > kFixtureBytes) {
+                    return QStringLiteral("fixtures.%1 has a file without a plain name and text under 200 KB.").arg(entry.key());
+                }
+            }
+        }
+    }
     return std::nullopt;
 }
 
@@ -1916,7 +2006,7 @@ Map normalizedEnvelope(Map document)
 {
     document.insert(QStringLiteral("contract"), StudioDocument::contractName);
     document.insert(QStringLiteral("version"), StudioDocument::contractVersion);
-    for (const QString &key : {kPersonalities, kSketch, kVariants, kIdentities, kPresentation}) {
+    for (const QString &key : {kPersonalities, kSketch, kVariants, kIdentities, kFixtures, kPresentation}) {
         if (!isMap(document.value(key))) {
             document.insert(key, Map{});
         }
@@ -2010,7 +2100,7 @@ QString toYaml(const QVariantMap &document, bool withPresentation)
         QStringLiteral("maxAttempts"), QStringLiteral("from"), QStringLiteral("to"), QStringLiteral("kind"), QStringLiteral("capabilities"),
         QStringLiteral("share"), QStringLiteral("maxRounds"), QStringLiteral("note"), QStringLiteral("value"), QStringLiteral("text"),
         QStringLiteral("instructions"), QStringLiteral("extensions"),
-        kHarness, kMembers, kConnections, kPersonalities, kSketch, kVariants, kIdentities, kPresentation,
+        kHarness, kMembers, kConnections, kPersonalities, kSketch, kVariants, kIdentities, kFixtures, QStringLiteral("name"), kPresentation,
         QStringLiteral("x"), QStringLiteral("y"), QStringLiteral("zoom"),
     };
     Map out{
@@ -2029,6 +2119,9 @@ QString toYaml(const QVariantMap &document, bool withPresentation)
     }
     if (!document.value(kIdentities).toMap().isEmpty()) {
         out.insert(kIdentities, document.value(kIdentities));
+    }
+    if (!document.value(kFixtures).toMap().isEmpty()) {
+        out.insert(kFixtures, document.value(kFixtures));
     }
     if (withPresentation && !document.value(kPresentation).toMap().isEmpty()) {
         out.insert(kPresentation, document.value(kPresentation));
@@ -2654,6 +2747,8 @@ Result dispatch(const QVariantMap &input, const QVariantMap &command)
     if (op == QStringLiteral("harness.set")) return harnessSet(document, command);
     if (op == QStringLiteral("library.add")) return libraryAdd(document, command);
     if (op == QStringLiteral("library.remove")) return libraryRemove(document, command);
+    if (op == QStringLiteral("fixture.set")) return fixtureSet(document, command);
+    if (op == QStringLiteral("fixture.remove")) return fixtureRemove(document, command);
     if (op == QStringLiteral("variant.save")) return variantSave(document, command);
     if (op == QStringLiteral("variant.use")) return variantUse(document, command);
     if (op == QStringLiteral("variant.rename")) return variantRename(document, command);
@@ -2685,6 +2780,8 @@ QVariantList catalog()
         entry("harness.set", "Change the swarm itself.", "field (id, title, description, objective, objectiveTitle, acceptanceCriteria, budgetMicros, maxTasks), value"),
         entry("library.add", "Declare a memory scope agents can be given.", "scope, description?"),
         entry("library.remove", "Remove a memory scope from the swarm and its agents.", "scope"),
+        entry("fixture.set", "Add or replace a test file a memory scope starts with in test runs (never the person's Library).", "scope, name (a plain file name), text"),
+        entry("fixture.remove", "Remove a test file from a memory scope.", "scope, name"),
         entry("variant.save", "Save a named alternative of a text field.", "target (@agent.personality, .role or .summary), name, value?"),
         entry("variant.use", "Switch a field to a saved variant; unsaved text is kept as a variant.", "target, name"),
         entry("variant.rename", "Rename a variant.", "target, name, newName"),

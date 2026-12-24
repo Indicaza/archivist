@@ -64,5 +64,8 @@ struct Compiled
 
 // ChatMessageFtsTool.search: {tool, query, candidates, searchedAt, durationMs, warnings}.
 // Candidates: {id, source, content, estimatedTokens, score, reason, metadata}.
-[[nodiscard]] QVariantMap searchChatMessages(CoreDatabase &database, const QString &query, const QString &chatId, int limit);
+// `chatId` is the current chat. acrossAgentChats widens the search to every
+// chat of the Agent that answers in it, and never to another Agent's: recall
+// respects identity boundaries whatever a compiler's config says.
+[[nodiscard]] QVariantMap searchChatMessages(CoreDatabase &database, const QString &query, const QString &chatId, int limit, bool acrossAgentChats = false);
 }

@@ -3,6 +3,9 @@
 
 #include "studio_store.h"
 
+#include "Core/Domains/Agents/agent_portable.h"
+#include "Core/Domains/Agents/agent_repository.h"
+#include "Core/Domains/Agents/agent_versions.h"
 #include "Core/Domains/Observatory/live_events.h"
 #include "Core/Domains/Studio/studio_repository.h"
 #include "Core/Support/core_values.h"
@@ -25,6 +28,37 @@ Map reply(bool ok, const QString &code = {}, const QString &message = {})
     }
     if (!message.isEmpty()) {
         out.insert(QStringLiteral("message"), message);
+    }
+    return out;
+}
+
+// The definitions of the saved Agents a document's members are bound to,
+// read from this profile: the version a member is locked to, else the
+// current one. A missing or archived Agent is left out, so the lab refuses
+// the run (HARNESS_BINDING) before anything is sent.
+Map snapshotsFor(CoreDatabase &database, const Map &document)
+{
+    Map out;
+    for (const QVariant &item : document.value(QStringLiteral("harness")).toMap().value(QStringLiteral("members")).toList()) {
+        const Map member = item.toMap();
+        const QString agentId = member.value(QStringLiteral("agentId")).toString();
+        if (agentId.isEmpty() || out.contains(agentId)) {
+            continue;
+        }
+        const auto agent = AgentRepository::agentById(database, agentId);
+        if (!agent || !agent->value(QStringLiteral("archivedAt")).toString().isEmpty()) {
+            continue;
+        }
+        const QVariant locked = member.value(QStringLiteral("agentVersion"));
+        if (!locked.isValid() || locked.isNull()) {
+            out.insert(agentId, AgentPortable::definition(*agent));
+            continue;
+        }
+        for (const QVariant &version : AgentVersions::history(database, agentId)) {
+            if (version.toMap().value(QStringLiteral("version")).toInt() == locked.toInt()) {
+                out.insert(agentId, version.toMap().value(QStringLiteral("definition")));
+            }
+        }
     }
     return out;
 }
@@ -84,7 +118,15 @@ void StudioStore::revokeSpending()
 
 QVariantMap StudioStore::costProfile() const
 {
-    return StudioLabPlan::costProfile(m_document);
+    CoreRuntime *core = CoreRuntime::active();
+    Map snapshots;
+    if (core) {
+        try {
+            snapshots = snapshotsFor(core->reader(), m_document);
+        } catch (const std::exception &) {
+        }
+    }
+    return StudioLabPlan::costProfile(m_document, snapshots);
 }
 
 // --- Runs -------------------------------------------------------------------
@@ -130,7 +172,16 @@ QVariantMap StudioStore::startRun(const QString &kind, const QString &memberId, 
     if (!m_started) {
         return reply(false, QStringLiteral("LAB_UNAVAILABLE"), QStringLiteral("The Studio lab isn't running."));
     }
-    const Map profile = StudioLabPlan::costProfile(document);
+    // Bound members run their saved Agent; read it now, so the run tries
+    // exactly what was saved when it started.
+    Map snapshots;
+    if (CoreRuntime *core = CoreRuntime::active()) {
+        try {
+            snapshots = snapshotsFor(core->reader(), document);
+        } catch (const std::exception &) {
+        }
+    }
+    const Map profile = StudioLabPlan::costProfile(document, snapshots);
     const bool paid = profile.value(QStringLiteral("paid")).toBool();
     StudioLabPlan::Authorization authorization;
     if (paid) {
@@ -145,7 +196,7 @@ QVariantMap StudioStore::startRun(const QString &kind, const QString &memberId, 
         }
     }
     Map refusal;
-    const auto allowed = StudioLabPlan::authorized(document, authorization, &refusal);
+    const auto allowed = StudioLabPlan::authorized(document, authorization, &refusal, snapshots);
     if (!allowed) {
         Map out = reply(false, refusal.value(QStringLiteral("code")).toString(), refusal.value(QStringLiteral("message")).toString());
         out.insert(QStringLiteral("cost"), profile);
@@ -208,6 +259,8 @@ QVariantMap StudioStore::startRun(const QString &kind, const QString &memberId, 
     request.kind = kind;
     request.document = document;
     request.authorization = authorization;
+    request.snapshots = snapshots;
+    request.fixtures = document.value(QStringLiteral("fixtures")).toMap();
     request.timeoutSeconds = timeoutSeconds > 0 ? timeoutSeconds : 300;
     m_lab.start(request);
     Map out = reply(true);

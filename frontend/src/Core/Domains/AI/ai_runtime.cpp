@@ -535,6 +535,7 @@ struct InstructionFlags
     QString workspaceSnapshot; // compact JSON of the workspace as the turn began
     bool studioToolsAvailable = false;
     QString studioSnapshot; // the open Studio draft as the turn began ("" when none is open)
+    QString agentDraftSnapshot; // the Agent draft open beside this conversation ("" when none)
     bool referenceEnvelope = false; // Context Assembly v3 sends reference material as quoted user-role data
     QStringList missingPermissions; // "Title" (id) of each permission this turn's tools needed but the Agent lacks
 };
@@ -591,6 +592,11 @@ QString toolAwareInstructions(const QString &base, const InstructionFlags &input
         } else {
             lines << QStringLiteral("No Studio draft is open. studio_session create starts one and opens the Studio.");
         }
+    }
+
+    if (!input.agentDraftSnapshot.isEmpty()) {
+        lines << QStringLiteral("The person has an Agent open in the editor beside this conversation. When they ask to change it (its role, personality, instructions, tuning or model), use agents_edit with the draft's id and revision below; they see the change in the editor and save it themselves. You can't change what it may do or spend: permissions, approvals and budgets are theirs to set in Tools and permissions. Say a change was made only when the tool result says so.")
+              << QStringLiteral("<agent-draft>\n%1\n</agent-draft>").arg(input.agentDraftSnapshot);
     }
 
     if (input.initialRetrievalAvailable) {
@@ -968,10 +974,14 @@ private:
     bool m_mutationProposalRequested = false;
     // The Agent's permissions (its policy, as the agent editor shows it).
     QStringList m_granted;
+    // Ambient Library evidence (retrieval, Wiki, query embeddings) needs the
+    // same permission as reading the Library with a tool.
+    [[nodiscard]] bool mayReadLibrary() const { return m_granted.contains(AgentPolicy::libraryRead); }
     bool m_workspaceRequested = false;   // the message asked for a workspace change
     bool m_workspaceToolsOffered = false; // the tools are there either way
     bool m_studioToolsOffered = false;    // a draft is open, or the message asks for a team
     QString m_studioSnapshot;
+    QString m_agentDraftSnapshot;
     WorkspaceIntent m_workspaceIntent;
     QVariantMap m_workspaceDescribed;
     QElapsedTimer m_prepareTimer;
@@ -1078,7 +1088,7 @@ void ChatRunJob::embedQueryThenPrepare()
     const Retrieval::HybridPolicy policy = Retrieval::HybridPolicy::fromConfig(config);
     const QString userContent = m_userMessage.value(QStringLiteral("content")).toString();
 
-    if (!policy.semanticEnabled || userContent.trimmed().isEmpty() || !Retrieval::semanticAvailable(db(), m_libraryId)) {
+    if (!policy.semanticEnabled || !mayReadLibrary() || userContent.trimmed().isEmpty() || !Retrieval::semanticAvailable(db(), m_libraryId)) {
         prepare();
         return;
     }
@@ -1304,7 +1314,10 @@ ChatRunJob::PreparedContext ChatRunJob::prepareCompiled(
     }
 
     LiveEvents::Step retrievalStep(QStringLiteral("ai"), QStringLiteral("retrieval"), {{QStringLiteral("skipped"), skipRetrieval}});
-    const ChatEvidence::RetrievalEvidence retrieval = skipRetrieval
+    // Automatic Library evidence obeys the same permission as the Library
+    // tools: without library.read nothing is searched, embedded or injected.
+    // Files the person attached are their explicit choice and still go in.
+    const ChatEvidence::RetrievalEvidence retrieval = skipRetrieval || !mayReadLibrary()
         ? ChatEvidence::RetrievalEvidence()
         : ChatEvidence::libraryRetrieval(db(), m_chatId, m_libraryId, m_userMessage, attachedFileIds);
     QSet<QString> retrievedFileIds;
@@ -1573,7 +1586,7 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
     // Hybrid search only when the query was embedded; otherwise exactly the
     // keyword search v3 has always used.
     const Retrieval::HybridPolicy hybridPolicy = Retrieval::HybridPolicy::fromConfig(config);
-    ContextSources::Retrieval library = skipRetrieval ? ContextSources::Retrieval()
+    ContextSources::Retrieval library = skipRetrieval || !mayReadLibrary() ? ContextSources::Retrieval()
         : !m_queryVector.isEmpty()
         ? ContextSources::hybridLibraryEvidence(db(), m_libraryId, userContent, m_queryVector, hybridPolicy, 16)
         : ContextSources::libraryEvidence(db(), m_libraryId, userContent, 16);
@@ -1587,12 +1600,14 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
         : ContextSources::conversationRecall(
               db(),
               userContent,
-              config.value(QStringLiteral("recallScope")).toString() == QStringLiteral("all-chats") ? QString() : m_chatId,
-              recallLimit
+              m_chatId,
+              recallLimit,
+              // "all-chats" reaches this Agent's own chats, never another's.
+              config.value(QStringLiteral("recallScope")).toString() == QStringLiteral("all-chats")
           );
     // Living Wiki interpretations, ranked below original evidence by policy.
     const int wikiLimit = config.value(QStringLiteral("maxWikiItems")).toInt() * 2;
-    const ContextSources::Retrieval wiki = skipRetrieval || m_libraryId.isEmpty() || config.value(QStringLiteral("wikiTokens")).toInt() <= 0
+    const ContextSources::Retrieval wiki = skipRetrieval || !mayReadLibrary() || m_libraryId.isEmpty() || config.value(QStringLiteral("wikiTokens")).toInt() <= 0
             || config.value(QStringLiteral("wikiRetrieval")).toString() == QStringLiteral("off")
         ? ContextSources::Retrieval()
         : ContextSources::wikiKnowledge(db(), m_libraryId, userContent, m_queryVector, hybridPolicy, std::max(1, wikiLimit));
@@ -1904,7 +1919,9 @@ ChatRunJob::ToolPlan ChatRunJob::planTools(int initialRetrievalSourceCount, cons
     // Drafting an Agent: the tool proposes, the person creates it in the
     // editor. It saves nothing, so any Agent may offer it. A team is the
     // Studio's job, so the two are never offered for the same message.
-    if (!m_studioToolsOffered && agentDraftPattern().match(userContent).hasMatch()) {
+    const AITools::AgentDraftHooks drafts = AITools::agentDraftHooks();
+    m_agentDraftSnapshot = !m_studioToolsOffered && drafts.snapshot ? drafts.snapshot(m_chatId) : QString();
+    if (!m_studioToolsOffered && (!m_agentDraftSnapshot.isEmpty() || agentDraftPattern().match(userContent).hasMatch())) {
         AITools::Availability draftsOnly;
         draftsOnly.discovery = false;
         draftsOnly.fullFileRead = false;
@@ -1962,6 +1979,7 @@ ChatRunJob::ToolPlan ChatRunJob::planTools(int initialRetrievalSourceCount, cons
     }
     flags.studioToolsAvailable = m_studioToolsOffered && m_granted.contains(AgentPolicy::studioEdit);
     flags.studioSnapshot = m_studioSnapshot;
+    flags.agentDraftSnapshot = m_agentDraftSnapshot;
     flags.referenceEnvelope = referenceEnvelope;
     for (const QString &id : std::as_const(missing)) {
         flags.missingPermissions.append(QStringLiteral("\"%1\" (%2)").arg(AgentPolicy::permissionTitle(id), id));

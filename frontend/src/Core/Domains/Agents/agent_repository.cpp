@@ -341,9 +341,9 @@ QString extensionsJson(const QVariantMap &personality)
 
 // The insert half of createAgent, shared with duplicateAgent. A new Agent
 // starts neutral: no role, personality or instructions unless given.
-QVariantMap insertAgent(CoreDatabase &database, const QVariantMap &input)
+QVariantMap insertAgent(CoreDatabase &database, const QVariantMap &input, const QString &id = {})
 {
-    const QString agentId = newId();
+    const QString agentId = id.isEmpty() ? newId() : id;
     const QVariantMap context = input.contains(QStringLiteral("context"))
         ? input.value(QStringLiteral("context")).toMap()
         : AgentDefaults::context();
@@ -534,6 +534,22 @@ QVariantMap duplicateAgent(CoreDatabase &database, const QString &agentId, const
     }
 
     return insertAgent(database, copy);
+}
+
+QVariantMap insertSnapshot(CoreDatabase &database, const QString &agentId, const QVariantMap &definition, const QString &modelCachePath)
+{
+    requireAgentId(agentId);
+    if (agentById(database, agentId)) {
+        throw CoreError(QStringLiteral("This profile already has that Agent."), {{QStringLiteral("code"), QStringLiteral("DUPLICATE")}});
+    }
+    const QVariantMap normalized = normalizedInput(AgentPortable::definition(definition));
+    validateContext(normalized);
+    // The model was checked where the Agent was saved; a test profile
+    // has no model catalog of its own yet.
+    Q_UNUSED(modelCachePath);
+    // The snapshot keeps the original's identity, so a test's record
+    // names the individual it tried.
+    return insertAgent(database, normalized, agentId);
 }
 
 int upgradeLegacyDefinitions(CoreDatabase &database)

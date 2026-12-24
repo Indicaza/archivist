@@ -40,6 +40,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Agents/agent_behavior.h
     src/Core/Domains/Agents/agent_commands.cpp
     src/Core/Domains/Agents/agent_commands.h
+    src/Core/Domains/Agents/agent_draft_gateway.cpp
+    src/Core/Domains/Agents/agent_draft_gateway.h
     src/Core/Domains/Agents/agent_defaults.h
     src/Core/Domains/Agents/agent_legacy.cpp
     src/Core/Domains/Agents/agent_legacy.h
@@ -51,6 +53,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Agents/agent_repository.h
     src/Core/Domains/Agents/agent_schemas.cpp
     src/Core/Domains/Agents/agent_schemas.h
+    src/Core/Domains/Agents/agent_starters.cpp
+    src/Core/Domains/Agents/agent_starters.h
     src/Core/Domains/Agents/context_compiler_catalog.cpp
     src/Core/Domains/Agents/agent_versions.cpp
     src/Core/Domains/Agents/agent_versions.h
@@ -481,6 +485,8 @@ qt_add_executable(archivist-qt
     src/main.cpp
     src/App/Services/web_engine_bootstrap.cpp
     src/App/Services/web_engine_bootstrap.h
+    src/App/Domains/Agent/agent_draft_store.cpp
+    src/App/Domains/Agent/agent_draft_store.h
     src/App/Domains/Agent/agent_store.cpp
     src/App/Domains/Agent/agent_store.h
     src/App/Domains/Studio/studio_store.cpp

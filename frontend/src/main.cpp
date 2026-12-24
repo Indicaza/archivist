@@ -23,7 +23,9 @@
 #include <qqml.h>
 
 #include "App/Domains/Account/account_store.h"
+#include "App/Domains/Agent/agent_draft_store.h"
 #include "App/Domains/Agent/agent_store.h"
+#include "Core/Domains/Agents/agent_draft_gateway.h"
 #include "App/Domains/Studio/studio_store.h"
 #include "Core/Domains/Studio/studio_gateway.h"
 #include "App/Domains/Chat/chat_draft_store.h"
@@ -334,6 +336,25 @@ int main(int argc, char *argv[])
     }
 
     AgentStore agentStore;
+    // The Agent being edited, wherever it is edited: the Workbench editor,
+    // the Studio inspector or the conversation beside it.
+    AgentDraftStore agentDraftStore;
+    if (coreRuntime.ready()) {
+        agentDraftStore.start(coreRuntime.databasePath(), AppProfile::dataLocation());
+    }
+    QObject::connect(&agentDraftStore, &AgentDraftStore::agentSaved, &agentStore, [&agentStore] { agentStore.refresh(); });
+    AgentDrafts::Gateway::install([&agentDraftStore](const QVariantMap &request) {
+        if (QThread::currentThread() == agentDraftStore.thread()) {
+            return agentDraftStore.handleRequest(request);
+        }
+        QVariantMap reply;
+        QMetaObject::invokeMethod(&agentDraftStore, [&] { reply = agentDraftStore.handleRequest(request); }, Qt::BlockingQueuedConnection);
+        return reply;
+    });
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &agentDraftStore, [&agentDraftStore] {
+        AgentDrafts::Gateway::install({});
+        agentDraftStore.shutdown();
+    });
     // The Agent and Swarm Studio: one draft that the canvas, the YAML, the
     // inspectors and Archivist's tools all edit, and the lab that tries it.
     StudioStore studioStore;
@@ -481,6 +502,7 @@ int main(int argc, char *argv[])
     registerQmlService(&wiki);
     registerQmlService(&accountStore);
     registerQmlService(&agentStore);
+    registerQmlService(&agentDraftStore);
     registerQmlService(&studioStore);
     registerQmlService(&collectionStore);
     registerQmlService(&libraryStore);

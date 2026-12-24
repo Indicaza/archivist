@@ -83,7 +83,8 @@ struct Retrieval
     int limit
 );
 
-// Older Chat messages that share distinctive terms with the query. `chatId`
-// empty searches every Chat.
-[[nodiscard]] Retrieval conversationRecall(CoreDatabase &database, const QString &query, const QString &chatId, int limit);
+// Older Chat messages that share distinctive terms with the query, from the
+// current chat or, with acrossAgentChats, every chat of the Agent answering
+// in it (ContextCompilers::searchChatMessages).
+[[nodiscard]] Retrieval conversationRecall(CoreDatabase &database, const QString &query, const QString &chatId, int limit, bool acrossAgentChats = false);
 }

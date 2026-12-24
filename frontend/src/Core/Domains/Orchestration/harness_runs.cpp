@@ -133,12 +133,6 @@ QVariantMap materialize(
                                                                                   : spec.value(QStringLiteral("title")).toString();
     QVariantMap input = PersonalityAssets::agentFields(personality);
     input.insert(QStringLiteral("name"), clip(QStringLiteral("%1 \u00b7 %2").arg(title, member.value(QStringLiteral("name")).toString()), 120));
-    input.insert(
-        QStringLiteral("description"),
-        QStringLiteral("Member \"%1\" of harness \"%2\", built from personality %3 v%4.")
-            .arg(memberId, spec.value(QStringLiteral("id")).toString(), personality.value(QStringLiteral("id")).toString())
-            .arg(personality.value(QStringLiteral("version")).toInt())
-    );
     input.insert(QStringLiteral("generation"), generation);
     input.insert(
         QStringLiteral("policy"),

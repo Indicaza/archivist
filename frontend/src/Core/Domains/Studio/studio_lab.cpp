@@ -1,6 +1,7 @@
 #include "studio_lab.h"
 
 #include "studio_document.h"
+#include "Core/Domains/Agents/agent_repository.h"
 #include "Core/Database/core_database.h"
 #include "Core/Domains/AI/ai_provider.h"
 #include "Core/Domains/Libraries/library_files.h"
@@ -18,6 +19,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QHash>
 #include <QNetworkAccessManager>
 #include <QTimer>
@@ -44,6 +46,20 @@ Map withHarness(Map document, const Map &harness)
 {
     document.insert(kHarness, harness);
     return document;
+}
+
+// The snapshot in the lab is the version the member runs, so a pinned
+// version id from the main profile means nothing here.
+Map labSpec(Map spec)
+{
+    List members;
+    for (const QVariant &item : spec.value(kMembers).toList()) {
+        Map member = item.toMap();
+        member.remove(QStringLiteral("agentVersion"));
+        members.append(member);
+    }
+    spec.insert(kMembers, members);
+    return spec;
 }
 
 qint64 durationMs(const QVariant &from, const QVariant &to)
@@ -115,6 +131,33 @@ QVariantMap talkObjective(const QString &memberName, const QVariantList &history
     };
 }
 
+QVariantMap trialDocument(const QVariantMap &definition, const QString &agentId)
+{
+    const QString name = definition.value(QStringLiteral("name")).toString().trimmed();
+    Map document = StudioDocument::blank(name.isEmpty() ? QStringLiteral("Agent trial") : name);
+    const Map policy = definition.value(QStringLiteral("policy")).toMap();
+    List permissions = policy.value(QStringLiteral("permissions")).toList();
+    permissions.removeAll(QVariant(QStringLiteral("tasks.delegate")));
+    Map member{
+        {QStringLiteral("id"), QStringLiteral("agent")},
+        {QStringLiteral("name"), name.isEmpty() ? QStringLiteral("Agent") : name.left(200)},
+        {QStringLiteral("agentId"), agentId},
+        {QStringLiteral("permissions"), permissions},
+    };
+    const qint64 budget = policy.value(QStringLiteral("taskBudgetMicros")).toLongLong();
+    if (budget > 0) {
+        member.insert(kBudget, budget);
+    }
+    Map harness = harnessOf(document);
+    harness.insert(kMembers, List{member});
+    harness.insert(QStringLiteral("coordinator"), QStringLiteral("agent"));
+    harness.insert(QStringLiteral("connections"), List{});
+    Map limits = harness.value(kLimits).toMap();
+    limits.insert(QStringLiteral("maxTasks"), 1);
+    harness.insert(kLimits, limits);
+    return withHarness(document, harness);
+}
+
 QVariantMap testObjective(const QString &objective)
 {
     QString title = objective.simplified().left(80);
@@ -159,7 +202,19 @@ QVariantMap withObjective(const QVariantMap &document, const QVariantMap &object
     return withHarness(document, harness);
 }
 
-QVariantMap costProfile(const QVariantMap &document)
+QStringList boundAgents(const QVariantMap &document)
+{
+    QStringList ids;
+    for (const QVariant &item : harnessOf(document).value(kMembers).toList()) {
+        const QString id = item.toMap().value(QStringLiteral("agentId")).toString();
+        if (!id.isEmpty() && !ids.contains(id)) {
+            ids.append(id);
+        }
+    }
+    return ids;
+}
+
+QVariantMap costProfile(const QVariantMap &document, const QVariantMap &snapshots)
 {
     const Map harness = harnessOf(document);
     QStringList providers;
@@ -167,7 +222,10 @@ QVariantMap costProfile(const QVariantMap &document)
     bool paid = false;
     for (const QVariant &item : harness.value(kMembers).toList()) {
         const Map member = item.toMap();
-        const Map engine = member.value(QStringLiteral("engine")).toMap();
+        const QString bound = member.value(QStringLiteral("agentId")).toString();
+        const Map engine = bound.isEmpty()
+            ? member.value(QStringLiteral("engine")).toMap()
+            : snapshots.value(bound).toMap().value(QStringLiteral("generation")).toMap();
         const QString provider = engine.value(QStringLiteral("provider")).toString();
         if (provider.isEmpty()) {
             continue;
@@ -186,7 +244,7 @@ QVariantMap costProfile(const QVariantMap &document)
     };
 }
 
-std::optional<QVariantMap> authorized(const QVariantMap &document, const Authorization &authorization, QVariantMap *refusal)
+std::optional<QVariantMap> authorized(const QVariantMap &document, const Authorization &authorization, QVariantMap *refusal, const QVariantMap &snapshots)
 {
     const auto refuse = [&](const QString &code, const QString &message) {
         if (refusal) {
@@ -194,7 +252,12 @@ std::optional<QVariantMap> authorized(const QVariantMap &document, const Authori
         }
         return std::nullopt;
     };
-    const Map profile = costProfile(document);
+    for (const QString &agentId : boundAgents(document)) {
+        if (!snapshots.contains(agentId)) {
+            return refuse(QStringLiteral("HARNESS_BINDING"), QStringLiteral("A member is bound to a saved Agent that couldn't be found. Nothing was sent."));
+        }
+    }
+    const Map profile = costProfile(document, snapshots);
     Map out = document;
     if (profile.value(QStringLiteral("paid")).toBool()) {
         if (!authorization.paid || authorization.maxSpendMicros <= 0) {
@@ -340,7 +403,7 @@ public:
     {
         m_clock.start();
         Map refusal;
-        const auto document = StudioLabPlan::authorized(m_request.document, m_request.authorization, &refusal);
+        const auto document = StudioLabPlan::authorized(m_request.document, m_request.authorization, &refusal, m_request.snapshots);
         if (!document) {
             end(QStringLiteral("refused"), {}, refusal.value(QStringLiteral("code")).toString(), refusal.value(QStringLiteral("message")).toString());
             return;
@@ -356,7 +419,6 @@ public:
         try {
             const QDir folder(m_profile);
             folder.mkpath(QStringLiteral("personalities"));
-            folder.mkpath(QStringLiteral("library"));
             const QHash<QString, QString> files = StudioDocument::personalityFiles(*document);
             for (auto file = files.constBegin(); file != files.constEnd(); ++file) {
                 QFile out(folder.filePath(QStringLiteral("personalities/%1.md").arg(file.key())));
@@ -367,8 +429,15 @@ public:
             const QString databasePath = folder.filePath(QStringLiteral("archivist.db"));
             const QString cachePath = ModelCatalogCache::cachePathForDatabase(databasePath);
             QStringList providers;
+            List engines;
             for (const QVariant &item : spec.value(kMembers).toList()) {
-                const Map engine = item.toMap().value(QStringLiteral("engine")).toMap();
+                engines.append(item.toMap().value(QStringLiteral("engine")));
+            }
+            for (const QVariant &snapshot : m_request.snapshots) {
+                engines.append(snapshot.toMap().value(QStringLiteral("generation")));
+            }
+            for (const QVariant &item : engines) {
+                const Map engine = item.toMap();
                 const QString provider = engine.value(QStringLiteral("provider")).toString();
                 if (provider.isEmpty()) {
                     continue;
@@ -384,17 +453,39 @@ public:
             m_database = std::make_unique<CoreDatabase>();
             m_database->open(databasePath);
             m_database->runMigrations();
-            const QString libraryId = LibraryRepository::createLibrary(*m_database, {{QStringLiteral("rootPath"), folder.filePath(QStringLiteral("library"))}})
-                                          .value(QStringLiteral("library")).toMap().value(QStringLiteral("id")).toString();
-            LibraryFiles::scan(*m_database, libraryId);
+            m_database->transaction([&] {
+                for (auto snapshot = m_request.snapshots.constBegin(); snapshot != m_request.snapshots.constEnd(); ++snapshot) {
+                    AgentRepository::insertSnapshot(*m_database, snapshot.key(), snapshot.value().toMap(), cachePath);
+                }
+                return 0;
+            });
             HarnessRuns::LaunchOptions options;
             options.personalityDirectory = folder.filePath(QStringLiteral("personalities"));
             options.modelCachePath = cachePath;
+            // One Library per scope, so a scope's members find only that
+            // scope's fixtures, never another's.
             const Map scopes = spec.value(QStringLiteral("libraries")).toMap();
-            for (auto scope = scopes.constBegin(); scope != scopes.constEnd(); ++scope) {
+            int index = 0;
+            for (auto scope = scopes.constBegin(); scope != scopes.constEnd(); ++scope, ++index) {
+                const QString root = folder.filePath(QStringLiteral("libraries/%1").arg(index));
+                folder.mkpath(QStringLiteral("libraries/%1").arg(index));
+                for (const QVariant &item : m_request.fixtures.value(scope.key()).toList()) {
+                    const Map fixture = item.toMap();
+                    const QString name = QFileInfo(fixture.value(QStringLiteral("name")).toString()).fileName();
+                    if (name.isEmpty() || name.startsWith(QLatin1Char('.'))) {
+                        continue;
+                    }
+                    QFile out(QDir(root).filePath(name));
+                    if (!out.open(QIODevice::WriteOnly) || out.write(fixture.value(QStringLiteral("text")).toString().toUtf8()) < 0) {
+                        throw CoreError(QStringLiteral("Couldn't write the lab's Library files."), {{QStringLiteral("code"), QStringLiteral("LAB_UNAVAILABLE")}});
+                    }
+                }
+                const QString libraryId = LibraryRepository::createLibrary(*m_database, {{QStringLiteral("rootPath"), root}})
+                                              .value(QStringLiteral("library")).toMap().value(QStringLiteral("id")).toString();
+                LibraryFiles::scan(*m_database, libraryId);
                 options.bindings.insert(scope.key(), libraryId);
             }
-            const Map launched = HarnessRuns::launch(*m_database, spec, options);
+            const Map launched = HarnessRuns::launch(*m_database, labSpec(spec), options);
             m_harnessRunId = launched.value(QStringLiteral("run")).toMap().value(QStringLiteral("id")).toString();
             m_rootId = launched.value(QStringLiteral("rootTask")).toMap().value(QStringLiteral("id")).toString();
 

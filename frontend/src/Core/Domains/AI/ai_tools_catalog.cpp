@@ -50,6 +50,12 @@ StudioHooks &installedStudioHooks()
     static StudioHooks hooks;
     return hooks;
 }
+
+AgentDraftHooks &installedAgentDraftHooks()
+{
+    static AgentDraftHooks hooks;
+    return hooks;
+}
 }
 
 // Set once at startup, before the AI runtime starts (like the families).
@@ -61,6 +67,16 @@ void setStudioHooks(StudioHooks hooks)
 StudioHooks studioHooks()
 {
     return installedStudioHooks();
+}
+
+void setAgentDraftHooks(AgentDraftHooks hooks)
+{
+    installedAgentDraftHooks() = std::move(hooks);
+}
+
+AgentDraftHooks agentDraftHooks()
+{
+    return installedAgentDraftHooks();
 }
 
 void registerToolFamily(ToolFamily family)
