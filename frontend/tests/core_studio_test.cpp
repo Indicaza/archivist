@@ -10,6 +10,8 @@
 #include <QRandomGenerator>
 #include <QtTest>
 
+#include <functional>
+
 // The Studio draft (Studio/STUDIO.md): the YAML it is written in, the
 // commands that edit it and the validation that says whether it can run.
 // Everything here is the same code the graph, the YAML editor, the
@@ -79,6 +81,71 @@ class CoreStudioTest : public QObject
 
 private slots:
     // ---- YAML ------------------------------------------------------------
+
+    // Audit finding 1: every member has its own identity, whatever the
+    // document says. A new member under an old handle, a member unbound from
+    // a saved Agent and a pasted YAML that copies identities all get fresh
+    // ones, so none of them can open someone else's private conversation.
+    void membersNeverShareOrInheritAnIdentity()
+    {
+        const auto identity = [](const Map &document, const QString &id) { return StudioCommands::identityOf(document, id); };
+        const auto withMember = [](Map document, const QString &id, const std::function<void(Map &)> &change) {
+            Map harness = document.value(QStringLiteral("harness")).toMap();
+            List members = harness.value(QStringLiteral("members")).toList();
+            for (QVariant &item : members) {
+                Map member = item.toMap();
+                if (member.value(QStringLiteral("id")).toString() == id) {
+                    change(member);
+                    item = member;
+                }
+            }
+            harness.insert(QStringLiteral("members"), members);
+            document.insert(QStringLiteral("harness"), harness);
+            return document;
+        };
+        const Map document = department();
+        const QString reviewer = identity(document, QStringLiteral("reviewer"));
+        const QString developer = identity(document, QStringLiteral("developer"));
+        QVERIFY(reviewer.startsWith(QStringLiteral("member:")));
+        QVERIFY(reviewer != developer);
+
+        // Removed, then someone new under the same handle.
+        Map replaced = must(document, command(QStringLiteral("agent.remove"), {{QStringLiteral("id"), QStringLiteral("reviewer")}}));
+        replaced = must(replaced, command(QStringLiteral("agent.add"), {{QStringLiteral("name"), QStringLiteral("Reviewer")}}));
+        QVERIFY(StudioDocument::memberIds(replaced).contains(QStringLiteral("reviewer")));
+        QVERIFY(identity(replaced, QStringLiteral("reviewer")) != reviewer);
+        // An edit keeps it.
+        const Map edited = must(document, command(QStringLiteral("agent.set"), {{QStringLiteral("id"), QStringLiteral("reviewer")}, {QStringLiteral("field"), QStringLiteral("role")}, {QStringLiteral("value"), QStringLiteral("Checks")}}));
+        QCOMPARE(identity(edited, QStringLiteral("reviewer")), reviewer);
+
+        // A pasted document that gives the reviewer the developer's identity,
+        // or a saved Agent's, doesn't get it.
+        const QString agentId = QStringLiteral("0f428e2e-c741-4142-b3c0-ee1ab7172cb8");
+        Map forged = document;
+        Map identities = forged.value(QStringLiteral("identities")).toMap();
+        identities.insert(QStringLiteral("reviewer"), developer);
+        identities.insert(QStringLiteral("architect"), agentId);
+        forged.insert(QStringLiteral("identities"), identities);
+        const Map pasted = must(document, command(QStringLiteral("document.replace"), {{QStringLiteral("document"), forged}}));
+        QCOMPARE(identity(pasted, QStringLiteral("developer")), developer);
+        QVERIFY(identity(pasted, QStringLiteral("reviewer")) != developer);
+        QVERIFY(identity(pasted, QStringLiteral("architect")) != agentId);
+        QVERIFY(identity(pasted, QStringLiteral("architect")).startsWith(QStringLiteral("member:")));
+
+        // Bound, a member is the saved Agent; unbound again, it is someone
+        // new and never keeps the Agent's identity.
+        const Map bound = must(document, command(QStringLiteral("document.replace"), {{QStringLiteral("document"),
+            withMember(document, QStringLiteral("reviewer"), [&](Map &member) { member.insert(QStringLiteral("agentId"), agentId); })}}));
+        QCOMPARE(identity(bound, QStringLiteral("reviewer")), agentId);
+        const Map unbound = must(bound, command(QStringLiteral("document.replace"), {{QStringLiteral("document"),
+            withMember(bound, QStringLiteral("reviewer"), [](Map &member) { member.remove(QStringLiteral("agentId")); })}}));
+        QVERIFY(identity(unbound, QStringLiteral("reviewer")) != agentId);
+        QVERIFY(identity(unbound, QStringLiteral("reviewer")).startsWith(QStringLiteral("member:")));
+
+        // One saved Agent can't be two members.
+        Map twice = withMember(bound, QStringLiteral("developer"), [&](Map &member) { member.insert(QStringLiteral("agentId"), agentId); });
+        QCOMPARE(refusal(bound, command(QStringLiteral("document.replace"), {{QStringLiteral("document"), twice}})), QStringLiteral("INVALID_COMMAND"));
+    }
 
     void yamlReadsWhatPeopleWrite()
     {

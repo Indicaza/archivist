@@ -9,6 +9,9 @@
 #include "Core/Domains/Models/model_prices.h"
 #include "Core/Domains/Orchestration/harness_spec.h"
 #include "Core/Support/core_values.h"
+
+#include <QHash>
+#include <QSet>
 #include "Core/Support/json_values.h"
 
 #include <QJsonDocument>
@@ -32,6 +35,7 @@ const QString kSketch = QStringLiteral("sketch");
 const QString kVariants = QStringLiteral("variants");
 const QString kPresentation = QStringLiteral("presentation");
 const QString kIdentities = QStringLiteral("identities");
+constexpr const char *kMemberIdentityPrefix = "member:";
 // {scope: [{name, text}]}: the files a scope's Library starts with in the
 // lab. Test data only; never part of the definition.
 const QString kFixtures = QStringLiteral("fixtures");
@@ -2003,6 +2007,23 @@ std::optional<QString> shapeProblem(const Map &document)
     if (document.contains(kPresentation) && !isNull(document.value(kPresentation)) && !isMap(document.value(kPresentation))) {
         return QStringLiteral("presentation must be a block.");
     }
+    // A swarm holds each saved Agent once: two members bound to one Agent
+    // would share its identity and its conversations.
+    {
+        QHash<QString, QString> boundBy;
+        for (const QVariant &item : membersOf(document)) {
+            const Map member = item.toMap();
+            const QString agentId = member.value(QStringLiteral("agentId")).toString();
+            if (agentId.isEmpty()) {
+                continue;
+            }
+            const QString id = member.value(QStringLiteral("id")).toString();
+            if (boundBy.contains(agentId)) {
+                return QStringLiteral("%1 and %2 are the same saved Agent. A swarm holds each Agent once.").arg(boundBy.value(agentId), id);
+            }
+            boundBy.insert(agentId, id);
+        }
+    }
     if (document.contains(kIdentities) && !isNull(document.value(kIdentities))) {
         if (!isMap(document.value(kIdentities))) {
             return QStringLiteral("identities must be a block of agent: identity.");
@@ -2732,6 +2753,11 @@ Result apply(const QVariantMap &input, const QVariantMap &command)
         if (const auto credential = credentialProblem(result.document)) {
             return refused(QStringLiteral("CREDENTIAL_REFUSED"), *credential);
         }
+        // Whatever made it (a command, a pasted YAML), the result must be
+        // a document the Studio could have loaded.
+        if (const auto problem = shapeProblem(result.document)) {
+            return refused(QStringLiteral("INVALID_VALUE"), *problem);
+        }
         result.document = withIdentities(result.document);
     }
     return result;
@@ -2742,17 +2768,32 @@ QVariantMap withIdentities(const QVariantMap &input)
     Map document = input;
     const Map stored = document.value(kIdentities).toMap();
     Map identities;
+    // A saved Agent is its own identity. A member built here gets its own,
+    // "member:<uuid>", so it can never take over a saved Agent's identity
+    // (after it is unbound, say) or another member's (an edited YAML).
+    QSet<QString> taken;
+    for (const QVariant &item : membersOf(document)) {
+        const QString agentId = item.toMap().value(QStringLiteral("agentId")).toString();
+        if (!agentId.isEmpty()) {
+            taken.insert(agentId);
+        }
+    }
     for (const QVariant &item : membersOf(document)) {
         const Map member = item.toMap();
         const QString id = member.value(QStringLiteral("id")).toString();
         const QString agentId = member.value(QStringLiteral("agentId")).toString();
         if (!agentId.isEmpty()) {
-            // A saved Agent is its own identity.
             identities.insert(id, agentId);
-        } else if (stored.contains(id)) {
-            identities.insert(id, stored.value(id));
+            continue;
+        }
+        const QString kept = stored.value(id).toString();
+        if (kept.startsWith(QLatin1String(kMemberIdentityPrefix)) && !taken.contains(kept)) {
+            identities.insert(id, kept);
+            taken.insert(kept);
         } else {
-            identities.insert(id, QUuid::createUuid().toString(QUuid::WithoutBraces));
+            const QString fresh = QLatin1String(kMemberIdentityPrefix) + QUuid::createUuid().toString(QUuid::WithoutBraces);
+            identities.insert(id, fresh);
+            taken.insert(fresh);
         }
     }
     if (identities == stored && document.contains(kIdentities)) {

@@ -349,6 +349,55 @@ private slots:
         }
     }
 
+    // Audit finding 2: recall across conversations follows who a message
+    // belongs to when it was written, not which Agent a chat is assigned to
+    // now. Reassigning a chat or deleting an Agent doesn't hand its private
+    // history to another Agent; the chat itself stays shared context.
+    void reassigningOrDeletingAnAgentKeepsItsHistoryPrivate()
+    {
+        const auto say = [this](const QString &chat, const QString &text) {
+            ChatRepository::createMessage(m_database, chat, {{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), text}, {QStringLiteral("status"), QStringLiteral("complete")}});
+        };
+        const auto chatsFound = [this](const QString &from, bool across) {
+            QStringList chats;
+            for (const QVariant &candidate : ContextCompilers::searchChatMessages(m_database, QStringLiteral("beacon"), from, 10, across).value(QStringLiteral("candidates")).toList()) {
+                chats.append(candidate.toMap().value(QStringLiteral("metadata")).toMap().value(QStringLiteral("chatId")).toString());
+            }
+            return chats;
+        };
+        const auto newChat = [this](const QString &agentId) {
+            QVariantMap input{{QStringLiteral("libraryId"), m_libraryId}};
+            if (!agentId.isEmpty()) {
+                input.insert(QStringLiteral("agentId"), agentId);
+            }
+            return ChatRepository::createChat(m_database, input).value(QStringLiteral("id")).toString();
+        };
+
+        const QString companion = AgentRepository::createAgent(m_database, {{QStringLiteral("name"), QStringLiteral("Companion")}}).value(QStringLiteral("id")).toString();
+        const QString departed = AgentRepository::createAgent(m_database, {{QStringLiteral("name"), QStringLiteral("Departed")}}).value(QStringLiteral("id")).toString();
+        const QString companionChat = newChat(companion);
+        const QString departedChat = newChat(departed);
+        say(companionChat, QStringLiteral("The beacon code is 4417."));
+        say(departedChat, QStringLiteral("My beacon diary, private."));
+
+        // The companion's chat is reassigned to the built-in Agent, and the
+        // departed Agent is deleted (its chat goes to the built-in Agent too).
+        ChatRepository::updateChat(m_database, companionChat, {{QStringLiteral("agentId"), AgentDefaults::defaultAgentId}});
+        QCOMPARE(AgentRepository::deleteAgent(m_database, departed), 1);
+        QCOMPARE(ChatRepository::chatById(m_database, departedChat)->value(QStringLiteral("agentId")).toString(), AgentDefaults::defaultAgentId);
+
+        // The built-in Agent's own chats recall neither.
+        const QString defaultChat = newChat({});
+        say(defaultChat, QStringLiteral("Where is the beacon?"));
+        QCOMPARE(chatsFound(defaultChat, true), QStringList{defaultChat});
+        // Inside a chat, what was said there is shared context.
+        QVERIFY(chatsFound(companionChat, false).contains(companionChat));
+        // The companion still recalls what it was told, in a new chat.
+        const QString later = newChat(companion);
+        QVERIFY(chatsFound(later, true).contains(companionChat));
+        QVERIFY(!chatsFound(later, true).contains(departedChat));
+    }
+
     void searchesChatMessagesAndAddsEvidence()
     {
         message(QStringLiteral("user"), QStringLiteral("The lighthouse keeper paints the stairs blue."));

@@ -1084,10 +1084,15 @@ QVariantMap searchChatMessages(CoreDatabase &database, const QString &query, con
         result.insert(QStringLiteral("warnings"), QVariantList{QStringLiteral("Conversation recall needs a current chat to scope it.")});
         return result;
     }
+    // The current chat is shared context: everything said in it, whoever
+    // answered. Beyond it, recall reaches only messages that belong to the
+    // Agent answering now (messages.agent_id, recorded when they were
+    // written), never by which Agent a chat is assigned to today: a
+    // reassigned chat or a deleted Agent's history stays with its owner.
     const QString chatFilter = acrossAgentChats
-        // A chat with no agent_id is answered by the built-in Agent.
-        ? QStringLiteral("AND message_search.chat_id IN (SELECT id FROM chats WHERE COALESCE(agent_id, '%1') = "
-                         "(SELECT COALESCE(agent_id, '%1') FROM chats WHERE id = ?2))").arg(AgentDefaults::defaultAgentId)
+        ? QStringLiteral("AND (message_search.chat_id = ?2 OR message_search.message_id IN ("
+                         "SELECT id FROM messages WHERE agent_id = (SELECT COALESCE(agent_id, '%1') FROM chats WHERE id = ?2)))")
+              .arg(AgentDefaults::defaultAgentId)
         : QStringLiteral("AND message_search.chat_id = ?2");
     auto statement = database.prepare(QStringLiteral(
         "SELECT message_search.message_id AS messageId, message_search.chat_id AS chatId, chats.title AS chatTitle, "
