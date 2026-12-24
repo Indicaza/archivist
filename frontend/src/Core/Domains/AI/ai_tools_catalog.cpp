@@ -43,6 +43,26 @@ QList<Definition> &catalog()
 }
 }
 
+namespace
+{
+StudioHooks &installedStudioHooks()
+{
+    static StudioHooks hooks;
+    return hooks;
+}
+}
+
+// Set once at startup, before the AI runtime starts (like the families).
+void setStudioHooks(StudioHooks hooks)
+{
+    installedStudioHooks() = std::move(hooks);
+}
+
+StudioHooks studioHooks()
+{
+    return installedStudioHooks();
+}
+
 void registerToolFamily(ToolFamily family)
 {
     if (!family || registeredFamilies().contains(family)) {
@@ -85,6 +105,8 @@ QVariantList providerTools(const Availability &availability)
             include = availability.tasks;
         } else if (tool.executionMode == agentsMode) {
             include = availability.agentDrafts;
+        } else if (tool.executionMode == studioMode) {
+            include = availability.studio;
         } else if (tool.permission == safeLocalMutationPermission && tool.executionMode == proposalMode) {
             include = availability.mutationProposals;
         } else if (tool.permission == readOnlyPermission) {
@@ -124,6 +146,10 @@ std::optional<QString> requiredPermission(const Definition &tool)
     }
     if (tool.executionMode == tasksMode && (reads || changes)) {
         return AgentPolicy::tasksDelegate;
+    }
+    // execute() also wants the Studio's own conversation (Context::studio).
+    if (tool.executionMode == studioMode && (reads || changes)) {
+        return AgentPolicy::studioEdit;
     }
     // Archivist's own lessons, and a draft the person reviews before
     // anything is saved.

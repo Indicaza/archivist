@@ -355,6 +355,17 @@ private slots:
             QVERIFY(!entry.toMap().value(QStringLiteral("title")).toString().isEmpty());
             QVERIFY(!entry.toMap().value(QStringLiteral("summary")).toString().isEmpty());
         }
+
+        // The agent editor starts a new Agent from onByDefault, so it must
+        // name the same permissions an Agent that never set a policy has.
+        QVariantList usual;
+        for (const QVariant &entry : catalog) {
+            if (entry.toMap().value(QStringLiteral("onByDefault")).toBool()) {
+                usual.append(entry.toMap().value(QStringLiteral("id")));
+            }
+        }
+        QCOMPARE(usual, AgentPolicy::defaults().value(QStringLiteral("permissions")).toList());
+        QVERIFY(usual.contains(QVariant(AgentPolicy::studioEdit)));
     }
 
     // --- Contracts and lifecycle ----------------------------------------

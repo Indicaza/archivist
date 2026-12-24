@@ -22,6 +22,9 @@ const QList<Permission> &permissions()
         {AgentPolicy::libraryRead, QStringLiteral("Read the Library"), QStringLiteral("Read files in the task's Library.")},
         {AgentPolicy::libraryProposeEdits, QStringLiteral("Propose edits"), QStringLiteral("Propose file edits for a person to approve.")},
         {AgentPolicy::workspaceArrange, QStringLiteral("Arrange the workspace"), QStringLiteral("Arrange panels and layouts.")},
+        {AgentPolicy::studioEdit,
+         QStringLiteral("Edit Studio drafts"),
+         QStringLiteral("Create and change agents and swarms in the Studio's open draft.")},
         {AgentPolicy::tasksDelegate,
          QStringLiteral("Assign tasks"),
          QStringLiteral("Assign tasks to other Agents, from a conversation or from its own task.")},
@@ -127,12 +130,14 @@ QStringList permissionIds()
 
 QVariantList permissionCatalog()
 {
+    const QStringList usual = defaults().value(QStringLiteral("permissions")).toStringList();
     QVariantList catalog;
     for (const Permission &permission : permissions()) {
         catalog.append(QVariantMap{
             {QStringLiteral("id"), permission.id},
             {QStringLiteral("title"), permission.title},
             {QStringLiteral("summary"), permission.summary},
+            {QStringLiteral("onByDefault"), usual.contains(permission.id)},
         });
     }
     return catalog;
@@ -151,7 +156,7 @@ QString permissionTitle(const QString &id)
 QVariantMap defaults()
 {
     return {
-        {QStringLiteral("permissions"), toList({libraryRead, libraryProposeEdits, workspaceArrange, modelsPaid})},
+        {QStringLiteral("permissions"), toList({libraryRead, libraryProposeEdits, workspaceArrange, studioEdit, modelsPaid})},
         {QStringLiteral("approvalRequired"), QVariantList{}},
         {QStringLiteral("taskBudgetMicros"), QVariant::fromValue(nullptr)},
         {QStringLiteral("maxAttempts"), 2},

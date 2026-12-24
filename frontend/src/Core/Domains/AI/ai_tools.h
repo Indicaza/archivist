@@ -67,6 +67,10 @@ struct Context
     // The message states a lasting preference ("always", "from now on",
     // "I like my ..."), so a workspace preference may be stored.
     bool workspaceLastingPreference = false;
+    // This turn was offered the Studio's tools: it is the Studio's own
+    // conversation, or its message asked for a team of agents. Only then may
+    // they change a draft; no other conversation gets that by calling them.
+    bool studio = false;
     // Reaches the workspace (see Workspace::Gateway). Empty: the installed
     // gateway handler.
     std::function<QVariantMap(const QVariantMap &request)> workspace;
@@ -76,6 +80,22 @@ struct Context
     QStringList grantedPermissions;
 };
 
+// What the runtime asks a domain whose tools are offered by the state of
+// the live app instead of a setting (the Studio). The domain installs these
+// when it registers its tools, so AI never includes it.
+struct StudioHooks
+{
+    // The Studio can be reached (its store installed the gateway).
+    std::function<bool()> available;
+    // The message asks for a team of agents or the Studio by name.
+    std::function<bool(const QString &message)> askedFor;
+    // The open draft as text for the prompt, for the conversation that is in
+    // the Studio; "" for any other, or when none is open.
+    std::function<QString(const QString &chatId)> snapshot;
+};
+void setStudioHooks(StudioHooks hooks);
+[[nodiscard]] StudioHooks studioHooks();
+
 // Every tool is gated by one of the Agent permissions a person can see and
 // change (Agents/agent_policy.h), never by a level only the code knows:
 //
@@ -83,6 +103,7 @@ struct Context
 //   edit proposals             library.propose_edits
 //   workspace_*                workspace.arrange
 //   tasks_*                    tasks.delegate
+//   studio_*                   studio.edit, and only with Context::studio
 //   help_*, agents_draft       none: they read Archivist itself or save nothing
 //
 // Returns the permission id, or an empty string for none. std::nullopt: the
@@ -111,6 +132,9 @@ struct Availability
     // agents_draft: propose an Agent definition for the person to review
     // (registered by Orchestration; empty until it registers).
     bool agentDrafts = false;
+    // studio_*: build and edit the open Studio draft (registered by Studio;
+    // empty until it registers).
+    bool studio = false;
 };
 
 // listModelAvailableAITools: [{name, description, parameters}], sorted by id.

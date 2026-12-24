@@ -1012,6 +1012,8 @@ Module {
         Property { name: "presets"; type: "QVariantList"; isReadonly: true }
         Property { name: "savedLayouts"; type: "QVariantList"; isReadonly: true; notify: "layoutsChanged" }
         Property { name: "currentLayoutId"; type: "QString"; isReadonly: true; notify: "layoutsChanged" }
+        Property { name: "templates"; type: "QVariantList"; isReadonly: true; notify: "templatesChanged" }
+        Property { name: "templateProblems"; type: "QVariantList"; isReadonly: true; notify: "templatesChanged" }
         Property { name: "currentLayoutName"; type: "QString"; isReadonly: true; notify: "layoutsChanged" }
         Property { name: "canUndoLayout"; type: "bool"; isReadonly: true; notify: "historyChanged" }
         Property { name: "canUndo"; type: "bool"; isReadonly: true; notify: "historyChanged" }
@@ -1075,6 +1077,9 @@ Module {
         }
         Signal {
             name: "layoutsChanged"
+        }
+        Signal {
+            name: "templatesChanged"
         }
         Signal {
             name: "layoutApplied"
@@ -1487,6 +1492,15 @@ Module {
             Parameter { name: "locked"; type: "bool" }
         }
         Method {
+            name: "setArrangementLocked"
+            type: "bool"
+            Parameter { name: "locked"; type: "bool" }
+        }
+        Method {
+            name: "isArrangementLocked"
+            type: "bool"
+        }
+        Method {
             name: "setAnchorSwitchable"
             type: "bool"
             Parameter { name: "anchorId"; type: "QString" }
@@ -1646,6 +1660,11 @@ Module {
             Parameter { name: "viewId"; type: "QString" }
         }
         Method {
+            name: "stepAside"
+            type: "bool"
+            Parameter { name: "keep"; type: "QStringList" }
+        }
+        Method {
             name: "minimizeAnchor"
             type: "QVariantMap"
             Parameter { name: "anchorId"; type: "QString" }
@@ -1740,6 +1759,73 @@ Module {
             name: "layoutPreview"
             type: "QVariantList"
             Parameter { name: "layoutId"; type: "QString" }
+        }
+        Method {
+            name: "applyTemplate"
+            type: "QVariantMap"
+            Parameter { name: "templateId"; type: "QString" }
+            Parameter { name: "chatId"; type: "QString" }
+        }
+        Method {
+            name: "applyTemplate"
+            type: "QVariantMap"
+            isCloned: true
+            Parameter { name: "templateId"; type: "QString" }
+        }
+        Method {
+            name: "saveTemplate"
+            type: "QVariantMap"
+            Parameter { name: "name"; type: "QString" }
+            Parameter { name: "description"; type: "QString" }
+            Parameter { name: "origin"; type: "QString" }
+        }
+        Method {
+            name: "saveTemplate"
+            type: "QVariantMap"
+            isCloned: true
+            Parameter { name: "name"; type: "QString" }
+            Parameter { name: "description"; type: "QString" }
+        }
+        Method {
+            name: "saveTemplate"
+            type: "QVariantMap"
+            isCloned: true
+            Parameter { name: "name"; type: "QString" }
+        }
+        Method {
+            name: "defineTemplate"
+            type: "QVariantMap"
+            Parameter { name: "recipe"; type: "QVariantMap" }
+            Parameter { name: "origin"; type: "QString" }
+        }
+        Method {
+            name: "defineTemplate"
+            type: "QVariantMap"
+            isCloned: true
+            Parameter { name: "recipe"; type: "QVariantMap" }
+        }
+        Method {
+            name: "templateText"
+            type: "QString"
+            Parameter { name: "templateId"; type: "QString" }
+        }
+        Method {
+            name: "setTemplateText"
+            type: "QVariantMap"
+            Parameter { name: "templateId"; type: "QString" }
+            Parameter { name: "text"; type: "QString" }
+        }
+        Method {
+            name: "deleteTemplate"
+            type: "bool"
+            Parameter { name: "templateId"; type: "QString" }
+        }
+        Method {
+            name: "templatesFolder"
+            type: "QString"
+        }
+        Method {
+            name: "loadTemplates"
         }
         Method {
             name: "undo"
@@ -2875,6 +2961,397 @@ Module {
             type: "QVariantList"
             isCloned: true
             Parameter { name: "kind"; type: "QString" }
+        }
+    }
+
+    Component {
+        name: "StudioStore"
+        prototype: "QObject"
+        exports: ["Archivist.Services/Studio 1.0"]
+        exportMetaObjectRevisions: [256]
+        isSingleton: true
+        isCreatable: false
+        Property { name: "open"; type: "bool"; isReadonly: true; notify: "draftChanged" }
+        Property { name: "kind"; type: "QString"; isReadonly: true; notify: "draftChanged" }
+        Property { name: "draftId"; type: "QString"; isReadonly: true; notify: "draftChanged" }
+        Property { name: "title"; type: "QString"; isReadonly: true; notify: "documentChanged" }
+        Property { name: "description"; type: "QString"; isReadonly: true; notify: "documentChanged" }
+        Property { name: "harness"; type: "QVariantMap"; isReadonly: true; notify: "documentChanged" }
+        Property { name: "revision"; type: "int"; isReadonly: true; notify: "documentChanged" }
+        Property { name: "dirty"; type: "bool"; isReadonly: true; notify: "savedChanged" }
+        Property { name: "savedVersion"; type: "int"; isReadonly: true; notify: "savedChanged" }
+        Property { name: "versions"; type: "QVariantList"; isReadonly: true; notify: "versionsChanged" }
+        Property { name: "drafts"; type: "QVariantList"; isReadonly: true; notify: "draftsChanged" }
+        Property { name: "nodes"; type: "StudioListModel"; isPointer: true; isReadonly: true }
+        Property { name: "edges"; type: "StudioListModel"; isPointer: true; isReadonly: true }
+        Property { name: "agentCount"; type: "int"; isReadonly: true; notify: "documentChanged" }
+        Property { name: "issues"; type: "QVariantList"; isReadonly: true; notify: "documentChanged" }
+        Property { name: "executable"; type: "bool"; isReadonly: true; notify: "documentChanged" }
+        Property { name: "camera"; type: "QVariantMap"; isReadonly: true; notify: "viewChanged" }
+        Property { name: "snap"; type: "bool"; isReadonly: true; notify: "viewChanged" }
+        Property { name: "bounds"; type: "QVariantMap"; isReadonly: true; notify: "documentChanged" }
+        Property { name: "yaml"; type: "QString"; isReadonly: true; notify: "documentChanged" }
+        Property { name: "yamlError"; type: "QVariantMap"; isReadonly: true; notify: "yamlErrorChanged" }
+        Property { name: "selection"; type: "QStringList"; isReadonly: true; notify: "selectionChanged" }
+        Property { name: "primary"; type: "QString"; isReadonly: true; notify: "selectionChanged" }
+        Property { name: "selectedAgent"; type: "QVariantMap"; isReadonly: true; notify: "selectedChanged" }
+        Property { name: "selectedRelationship"; type: "QVariantMap"; isReadonly: true; notify: "selectedChanged" }
+        Property { name: "contextRefs"; type: "QVariantList"; isReadonly: true; notify: "contextRefsChanged" }
+        Property { name: "canUndo"; type: "bool"; isReadonly: true; notify: "historyChanged" }
+        Property { name: "canRedo"; type: "bool"; isReadonly: true; notify: "historyChanged" }
+        Property { name: "undoText"; type: "QString"; isReadonly: true; notify: "historyChanged" }
+        Property { name: "redoText"; type: "QString"; isReadonly: true; notify: "historyChanged" }
+        Property { name: "lastChange"; type: "QVariantMap"; isReadonly: true; notify: "lastChangeChanged" }
+        Property { name: "tool"; type: "QString"; notify: "toolChanged" }
+        Property { name: "layoutMode"; type: "QString"; notify: "layoutModeChanged" }
+        Property { name: "chatId"; type: "QString"; notify: "chatIdChanged" }
+        Property { name: "talkTarget"; type: "QString"; isReadonly: true; notify: "talkChanged" }
+        Property { name: "talkAgent"; type: "QVariantMap"; isReadonly: true; notify: "talkChanged" }
+        Property { name: "talkMessages"; type: "QVariantList"; isReadonly: true; notify: "talkMessagesChanged" }
+        Property { name: "talkBusy"; type: "bool"; isReadonly: true; notify: "talkMessagesChanged" }
+        Property { name: "runs"; type: "QVariantList"; isReadonly: true; notify: "runsChanged" }
+        Property { name: "activeRunCount"; type: "int"; isReadonly: true; notify: "runsChanged" }
+        Property { name: "activity"; type: "QVariantMap"; isReadonly: true; notify: "activityChanged" }
+        Property { name: "traffic"; type: "QVariantMap"; isReadonly: true; notify: "activityChanged" }
+        Property { name: "spending"; type: "QVariantMap"; isReadonly: true; notify: "spendingChanged" }
+        Property { name: "errorMessage"; type: "QString"; isReadonly: true; notify: "errorMessageChanged" }
+        Signal {
+            name: "draftChanged"
+        }
+        Signal {
+            name: "documentChanged"
+        }
+        Signal {
+            name: "savedChanged"
+        }
+        Signal {
+            name: "versionsChanged"
+        }
+        Signal {
+            name: "draftsChanged"
+        }
+        Signal {
+            name: "viewChanged"
+        }
+        Signal {
+            name: "yamlErrorChanged"
+        }
+        Signal {
+            name: "selectionChanged"
+        }
+        Signal {
+            name: "selectedChanged"
+        }
+        Signal {
+            name: "contextRefsChanged"
+        }
+        Signal {
+            name: "historyChanged"
+        }
+        Signal {
+            name: "lastChangeChanged"
+        }
+        Signal {
+            name: "toolChanged"
+        }
+        Signal {
+            name: "layoutModeChanged"
+        }
+        Signal {
+            name: "chatIdChanged"
+        }
+        Signal {
+            name: "talkChanged"
+        }
+        Signal {
+            name: "talkMessagesChanged"
+        }
+        Signal {
+            name: "runsChanged"
+        }
+        Signal {
+            name: "activityChanged"
+        }
+        Signal {
+            name: "spendingChanged"
+        }
+        Signal {
+            name: "errorMessageChanged"
+        }
+        Signal {
+            name: "studioRequested"
+            Parameter { name: "mode"; type: "QString" }
+            Parameter { name: "fresh"; type: "bool" }
+        }
+        Signal {
+            name: "leaveRequested"
+        }
+        Signal {
+            name: "runFinished"
+            Parameter { name: "runId"; type: "QString" }
+            Parameter { name: "status"; type: "QString" }
+        }
+        Signal {
+            name: "touched"
+            Parameter { name: "references"; type: "QStringList" }
+            Parameter { name: "origin"; type: "QString" }
+        }
+        Method {
+            name: "refreshDrafts"
+        }
+        Method {
+            name: "createDraft"
+            type: "QString"
+            Parameter { name: "title"; type: "QString" }
+            Parameter { name: "kind"; type: "QString" }
+        }
+        Method {
+            name: "createDraft"
+            type: "QString"
+            isCloned: true
+            Parameter { name: "title"; type: "QString" }
+        }
+        Method {
+            name: "openDraft"
+            type: "bool"
+            Parameter { name: "draftId"; type: "QString" }
+        }
+        Method {
+            name: "closeDraft"
+        }
+        Method {
+            name: "archiveDraft"
+            Parameter { name: "draftId"; type: "QString" }
+        }
+        Method {
+            name: "recentDraftId"
+            type: "QString"
+        }
+        Method {
+            name: "enter"
+            Parameter { name: "kind"; type: "QString" }
+        }
+        Method {
+            name: "leave"
+        }
+        Method {
+            name: "apply"
+            type: "QVariantMap"
+            Parameter { name: "command"; type: "QVariantMap" }
+        }
+        Method {
+            name: "applyAll"
+            type: "QVariantMap"
+            Parameter { name: "commands"; type: "QVariantList" }
+            Parameter { name: "origin"; type: "QString" }
+            Parameter { name: "expectedRevision"; type: "int" }
+        }
+        Method {
+            name: "applyAll"
+            type: "QVariantMap"
+            isCloned: true
+            Parameter { name: "commands"; type: "QVariantList" }
+            Parameter { name: "origin"; type: "QString" }
+        }
+        Method {
+            name: "applyAll"
+            type: "QVariantMap"
+            isCloned: true
+            Parameter { name: "commands"; type: "QVariantList" }
+        }
+        Method {
+            name: "applyYaml"
+            type: "QVariantMap"
+            Parameter { name: "text"; type: "QString" }
+        }
+        Method {
+            name: "undo"
+        }
+        Method {
+            name: "redo"
+        }
+        Method {
+            name: "saveVersion"
+            type: "QVariantMap"
+            Parameter { name: "label"; type: "QString" }
+        }
+        Method {
+            name: "saveVersion"
+            type: "QVariantMap"
+            isCloned: true
+        }
+        Method {
+            name: "restoreVersion"
+            type: "QVariantMap"
+            Parameter { name: "version"; type: "int" }
+        }
+        Method {
+            name: "changesSince"
+            type: "QVariantList"
+            Parameter { name: "version"; type: "int" }
+        }
+        Method {
+            name: "changesSince"
+            type: "QVariantList"
+            isCloned: true
+        }
+        Method {
+            name: "exportTo"
+            type: "QVariantMap"
+            Parameter { name: "fileUrl"; type: "QString" }
+            Parameter { name: "format"; type: "QString" }
+        }
+        Method {
+            name: "exportTo"
+            type: "QVariantMap"
+            isCloned: true
+            Parameter { name: "fileUrl"; type: "QString" }
+        }
+        Method {
+            name: "importFrom"
+            type: "QVariantMap"
+            Parameter { name: "fileUrl"; type: "QString" }
+        }
+        Method {
+            name: "suggestedExportFile"
+            type: "QVariantMap"
+            Parameter { name: "format"; type: "QString" }
+        }
+        Method {
+            name: "suggestedExportFile"
+            type: "QVariantMap"
+            isCloned: true
+        }
+        Method {
+            name: "select"
+            Parameter { name: "reference"; type: "QString" }
+            Parameter { name: "additive"; type: "bool" }
+        }
+        Method {
+            name: "select"
+            isCloned: true
+            Parameter { name: "reference"; type: "QString" }
+        }
+        Method {
+            name: "selectMany"
+            Parameter { name: "references"; type: "QStringList" }
+            Parameter { name: "additive"; type: "bool" }
+        }
+        Method {
+            name: "selectMany"
+            isCloned: true
+            Parameter { name: "references"; type: "QStringList" }
+        }
+        Method {
+            name: "clearSelection"
+        }
+        Method {
+            name: "isSelected"
+            type: "bool"
+            Parameter { name: "reference"; type: "QString" }
+        }
+        Method {
+            name: "focusField"
+            Parameter { name: "reference"; type: "QString" }
+        }
+        Method {
+            name: "removeContextRef"
+            Parameter { name: "reference"; type: "QString" }
+        }
+        Method {
+            name: "labelFor"
+            type: "QString"
+            Parameter { name: "reference"; type: "QString" }
+        }
+        Method {
+            name: "agent"
+            type: "QVariantMap"
+            Parameter { name: "memberId"; type: "QString" }
+        }
+        Method {
+            name: "fieldText"
+            type: "QString"
+            Parameter { name: "memberId"; type: "QString" }
+            Parameter { name: "field"; type: "QString" }
+        }
+        Method {
+            name: "variants"
+            type: "QVariantList"
+            Parameter { name: "memberId"; type: "QString" }
+            Parameter { name: "field"; type: "QString" }
+        }
+        Method {
+            name: "compareTexts"
+            type: "QVariantList"
+            Parameter { name: "before"; type: "QString" }
+            Parameter { name: "after"; type: "QString" }
+        }
+        Method {
+            name: "permissionCatalog"
+            type: "QVariantList"
+        }
+        Method {
+            name: "libraryScopes"
+            type: "QVariantList"
+        }
+        Method {
+            name: "commandCatalog"
+            type: "QVariantList"
+        }
+        Method {
+            name: "issuesFor"
+            type: "QVariantList"
+            Parameter { name: "reference"; type: "QString" }
+        }
+        Method {
+            name: "talkTo"
+            Parameter { name: "memberId"; type: "QString" }
+        }
+        Method {
+            name: "sendToAgent"
+            type: "QVariantMap"
+            Parameter { name: "text"; type: "QString" }
+        }
+        Method {
+            name: "newAgentConversation"
+        }
+        Method {
+            name: "stopAgentReply"
+        }
+        Method {
+            name: "startTest"
+            type: "QVariantMap"
+            Parameter { name: "objective"; type: "QString" }
+            Parameter { name: "options"; type: "QVariantMap" }
+        }
+        Method {
+            name: "startTest"
+            type: "QVariantMap"
+            isCloned: true
+            Parameter { name: "objective"; type: "QString" }
+        }
+        Method {
+            name: "cancelRun"
+            Parameter { name: "runId"; type: "QString" }
+        }
+        Method {
+            name: "run"
+            type: "QVariantMap"
+            Parameter { name: "runId"; type: "QString" }
+        }
+        Method {
+            name: "costProfile"
+            type: "QVariantMap"
+        }
+        Method {
+            name: "authorizeSpending"
+            Parameter { name: "dollars"; type: "double" }
+        }
+        Method {
+            name: "revokeSpending"
+        }
+        Method {
+            name: "clearError"
         }
     }
 

@@ -83,6 +83,17 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Orchestration/agent_playground.h
     src/Core/Domains/Orchestration/task_tools.cpp
     src/Core/Domains/Orchestration/task_tools.h
+    src/Core/Domains/Studio/studio_document.cpp
+    src/Core/Domains/Studio/studio_document.h
+    src/Core/Domains/Studio/studio_gateway.cpp
+    src/Core/Domains/Studio/studio_gateway.h
+    src/Core/Domains/Studio/studio_lab.cpp
+    src/Core/Domains/Studio/studio_lab.h
+    src/Core/Domains/Studio/studio_repository.cpp
+    src/Core/Domains/Studio/studio_tools.cpp
+    src/Core/Domains/Studio/studio_repository.h
+    src/Core/Domains/Studio/studio_yaml.cpp
+    src/Core/Domains/Studio/studio_yaml.h
     src/Core/Domains/Context/budget_ledger.cpp
     src/Core/Domains/Context/budget_ledger.h
     src/Core/Domains/Context/context_assembler.cpp
@@ -464,6 +475,10 @@ qt_add_executable(archivist-qt
     src/App/Services/web_engine_bootstrap.h
     src/App/Domains/Agent/agent_store.cpp
     src/App/Domains/Agent/agent_store.h
+    src/App/Domains/Studio/studio_store.cpp
+    src/App/Domains/Studio/studio_store.h
+    src/App/Domains/Studio/studio_store_agent.cpp
+    src/App/Domains/Studio/studio_store_lab.cpp
     src/App/Domains/Chat/chat_message_model.cpp
     src/App/Domains/Chat/chat_message_model.h
     src/App/Domains/Chat/message_block_parser.cpp
@@ -511,6 +526,7 @@ qt_add_executable(archivist-qt
     src/App/Domains/Workspace/workspace_store.cpp
     src/App/Domains/Workspace/workspace_store.h
     src/App/Domains/Workspace/workspace_store_agent.cpp
+    src/App/Domains/Workspace/workspace_store_templates.cpp
     src/App/Domains/Workspace/workspace_store_composer.cpp
     src/App/Domains/Workspace/workspace_store_magnets.cpp
     src/App/Domains/Workspace/workspace_store_wells.cpp
@@ -646,6 +662,26 @@ qt_add_qml_module(archivist-qt
         qml/App/Workbench/ChatDock/AgentEditor/AgentVersionsSection.qml
         qml/App/Workbench/IdeHost/IdeHost.qml
         qml/App/Workbench/Observatory/ObservatoryView.qml
+        qml/App/Graph/SpatialTokens.qml
+        qml/App/Graph/GraphGrid.qml
+        qml/App/Graph/GraphViewport.qml
+        qml/App/Graph/GraphNode.qml
+        qml/App/Graph/GraphEdge.qml
+        qml/App/Graph/GraphPort.qml
+        qml/App/Graph/GraphToolPalette.qml
+        qml/App/Workbench/Studio/AgentCard.qml
+        qml/App/Workbench/Studio/StudioGraphView.qml
+        qml/App/Workbench/Studio/StudioButton.qml
+        qml/App/Workbench/Studio/StudioField.qml
+        qml/App/Workbench/Studio/StudioToggleRow.qml
+        qml/App/Workbench/Studio/StudioSegmented.qml
+        qml/App/Workbench/Studio/StudioSelect.qml
+        qml/App/Workbench/Studio/StudioInspector.qml
+        qml/App/Workbench/Studio/StudioYamlView.qml
+        qml/App/Workbench/Studio/StudioRunsView.qml
+        qml/App/Workbench/Studio/StudioStart.qml
+        qml/App/Workbench/Studio/StudioTalk.qml
+        qml/App/Workbench/Studio/StudioContextChips.qml
         qml/App/Workbench/Dock/DockWorkspace.qml
         qml/App/Workbench/Dock/DockAnchor.qml
         qml/App/Workbench/Dock/DockTab.qml
@@ -683,6 +719,7 @@ qt_add_qml_module(archivist-qt
         qml/App/Workbench/ArtifactDrawer/ArtifactDrawer.qml
         qml/App/Workbench/ArtifactDrawer/ContextInspector/ContextInspector.qml
     RESOURCES
+        qml/App/Graph/shaders/grid.frag.qsb
         qml/App/Workbench/Dock/shaders/genie.vert.qsb
         qml/App/Workbench/Dock/shaders/genie.frag.qsb
         qml/App/Workbench/Dock/shaders/genie_shadow.frag.qsb
@@ -965,6 +1002,35 @@ if(ARCHIVIST_BUILD_TESTS)
     set_target_properties(core-agent-harness-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-agent-harness-test COMMAND core-agent-harness-test)
 
+    # The Studio draft: YAML, commands, validation, variants (Studio/STUDIO.md).
+    qt_add_executable(core-studio-test tests/core_studio_test.cpp)
+    target_link_libraries(core-studio-test PRIVATE archivist-core Qt6::Test)
+    target_compile_definitions(core-studio-test PRIVATE ARCHIVIST_TEST_REPOSITORY_ROOT="${ARCHIVIST_REPOSITORY_ROOT}")
+    set_target_properties(core-studio-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-studio-test COMMAND core-studio-test)
+
+    # Studio drafts, versions and the disposable lab that runs them.
+    qt_add_executable(core-studio-lab-test tests/core_studio_lab_test.cpp)
+    target_link_libraries(core-studio-lab-test PRIVATE archivist-core Qt6::Test Qt6::Network)
+    set_target_properties(core-studio-lab-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-studio-lab-test COMMAND core-studio-lab-test)
+
+    # The Studio store over the real core and lab with a scripted model:
+    # one draft for every surface, stale edits, privacy, spending, runs.
+    qt_add_executable(studio-store-test
+        tests/studio_store_test.cpp
+        tests/support/scripted_agents.h
+        src/App/Domains/Studio/studio_store.cpp
+        src/App/Domains/Studio/studio_store.h
+        src/App/Domains/Studio/studio_store_agent.cpp
+        src/App/Domains/Studio/studio_store_lab.cpp
+    )
+    target_include_directories(studio-store-test PRIVATE src)
+    target_link_libraries(studio-store-test PRIVATE archivist-core Qt6::Network Qt6::Test)
+    set_target_properties(studio-store-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME studio-store-test COMMAND studio-store-test)
+    set_tests_properties(studio-store-test PROPERTIES TIMEOUT 180)
+
     qt_add_executable(core-agent-security-test tests/core_agent_security_test.cpp)
     target_link_libraries(core-agent-security-test PRIVATE archivist-core Qt6::Test)
     target_compile_definitions(core-agent-security-test PRIVATE ARCHIVIST_TEST_REPOSITORY_ROOT="${ARCHIVIST_REPOSITORY_ROOT}")
@@ -1235,6 +1301,7 @@ if(ARCHIVIST_BUILD_TESTS)
         src/App/Domains/Workspace/workspace_store.cpp
         src/App/Domains/Workspace/workspace_store.h
         src/App/Domains/Workspace/workspace_store_agent.cpp
+        src/App/Domains/Workspace/workspace_store_templates.cpp
         src/App/Domains/Workspace/workspace_store_composer.cpp
         src/App/Domains/Workspace/workspace_store_magnets.cpp
         src/App/Domains/Workspace/workspace_store_wells.cpp

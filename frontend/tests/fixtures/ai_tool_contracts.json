@@ -289,6 +289,7 @@
                 "workspace_preference",
                 "workspace_restore",
                 "workspace_show",
+                "workspace_template",
                 "workspace_view"
             ]
         },
@@ -312,6 +313,7 @@
                 "workspace_preference",
                 "workspace_restore",
                 "workspace_show",
+                "workspace_template",
                 "workspace_view"
             ]
         },
@@ -333,6 +335,7 @@
                 "workspace_preference",
                 "workspace_restore",
                 "workspace_show",
+                "workspace_template",
                 "workspace_view"
             ]
         },
@@ -357,6 +360,7 @@
                 "workspace_preference",
                 "workspace_restore",
                 "workspace_show",
+                "workspace_template",
                 "workspace_view"
             ]
         },
@@ -376,6 +380,7 @@
                 "workspace_preference",
                 "workspace_restore",
                 "workspace_show",
+                "workspace_template",
                 "workspace_view"
             ]
         },
@@ -399,6 +404,7 @@
                 "workspace_preference",
                 "workspace_restore",
                 "workspace_show",
+                "workspace_template",
                 "workspace_view"
             ]
         },
@@ -420,6 +426,7 @@
                 "workspace_preference",
                 "workspace_restore",
                 "workspace_show",
+                "workspace_template",
                 "workspace_view"
             ]
         },
@@ -444,6 +451,7 @@
                 "workspace_preference",
                 "workspace_restore",
                 "workspace_show",
+                "workspace_template",
                 "workspace_view"
             ]
         },
@@ -467,6 +475,7 @@
                 "workspace_preference",
                 "workspace_restore",
                 "workspace_show",
+                "workspace_template",
                 "workspace_view"
             ]
         },
@@ -495,6 +504,7 @@
                 "workspace_preference",
                 "workspace_restore",
                 "workspace_show",
+                "workspace_template",
                 "workspace_view"
             ]
         },
@@ -521,6 +531,7 @@
                 "workspace_preference",
                 "workspace_restore",
                 "workspace_show",
+                "workspace_template",
                 "workspace_view"
             ]
         },
@@ -550,6 +561,7 @@
                 "workspace_preference",
                 "workspace_restore",
                 "workspace_show",
+                "workspace_template",
                 "workspace_view"
             ]
         },
@@ -574,6 +586,7 @@
                 "workspace_preference",
                 "workspace_restore",
                 "workspace_show",
+                "workspace_template",
                 "workspace_view"
             ]
         },
@@ -602,6 +615,7 @@
                 "workspace_preference",
                 "workspace_restore",
                 "workspace_show",
+                "workspace_template",
                 "workspace_view"
             ]
         },
@@ -628,6 +642,7 @@
                 "workspace_preference",
                 "workspace_restore",
                 "workspace_show",
+                "workspace_template",
                 "workspace_view"
             ]
         },
@@ -657,6 +672,7 @@
                 "workspace_preference",
                 "workspace_restore",
                 "workspace_show",
+                "workspace_template",
                 "workspace_view"
             ]
         }
@@ -2237,6 +2253,81 @@
                 ]
             }
         },
+        "workspace_template": {
+            "notAnObject": {
+                "error": {
+                    "code": "invalid_input",
+                    "details": {
+                        "issues": [
+                            {
+                                "code": "custom",
+                                "message": "Expected object.",
+                                "path": [
+                                ]
+                            }
+                        ]
+                    },
+                    "message": "AI tool \"workspace_template\" received invalid input.",
+                    "thrown": true
+                },
+                "events": [
+                    {
+                        "payload": {
+                            "executionMode": "workspace",
+                            "permission": "safe-local-mutation",
+                            "toolId": "workspace_template",
+                            "toolName": "Workspace Templates"
+                        },
+                        "type": "tool.requested"
+                    },
+                    {
+                        "payload": {
+                            "errorCode": "invalid_input",
+                            "message": "AI tool \"workspace_template\" received invalid input.",
+                            "toolId": "workspace_template"
+                        },
+                        "type": "tool.failed"
+                    }
+                ]
+            },
+            "unknownKey": {
+                "error": {
+                    "code": "invalid_input",
+                    "details": {
+                        "issues": [
+                            {
+                                "code": "custom",
+                                "message": "Unrecognized key.",
+                                "path": [
+                                    "__unexpected"
+                                ]
+                            }
+                        ]
+                    },
+                    "message": "AI tool \"workspace_template\" received invalid input.",
+                    "thrown": true
+                },
+                "events": [
+                    {
+                        "payload": {
+                            "executionMode": "workspace",
+                            "permission": "safe-local-mutation",
+                            "toolId": "workspace_template",
+                            "toolName": "Workspace Templates"
+                        },
+                        "type": "tool.requested"
+                    },
+                    {
+                        "payload": {
+                            "errorCode": "invalid_input",
+                            "message": "AI tool \"workspace_template\" received invalid input.",
+                            "toolId": "workspace_template"
+                        },
+                        "type": "tool.failed"
+                    }
+                ]
+            }
+        },
         "workspace_view": {
             "notAnObject": {
                 "error": {
@@ -2415,6 +2506,11 @@
             "workspace": true
         },
         "workspace_show": {
+            "agentPermission": "workspace.arrange",
+            "mutationProposal": false,
+            "workspace": true
+        },
+        "workspace_template": {
             "agentPermission": "workspace.arrange",
             "mutationProposal": false,
             "workspace": true
@@ -3247,7 +3343,7 @@
                 "status": "completed"
             }
         },
-        "storedExecutionCount": 62,
+        "storedExecutionCount": 65,
         "workspace_arrange": {
             "events": [
                 {
@@ -3777,6 +3873,75 @@
                 "status": "completed"
             }
         },
+        "workspace_template": {
+            "events": [
+                {
+                    "payload": {
+                        "executionMode": "workspace",
+                        "permission": "safe-local-mutation",
+                        "toolName": "Workspace Templates"
+                    },
+                    "type": "tool.requested"
+                },
+                {
+                    "payload": {
+                        "executionMode": "workspace",
+                        "input": {
+                            "action": "list",
+                            "name": ""
+                        },
+                        "permission": "safe-local-mutation",
+                        "toolName": "Workspace Templates"
+                    },
+                    "type": "tool.started"
+                },
+                {
+                    "payload": {
+                        "output": {
+                            "notes": [
+                                "note"
+                            ],
+                            "status": "applied"
+                        },
+                        "toolName": "Workspace Templates"
+                    },
+                    "type": "tool.completed"
+                }
+            ],
+            "execution": {
+                "errorCode": null,
+                "errorMessage": null,
+                "input": {
+                    "action": "list",
+                    "description": "",
+                    "name": "",
+                    "recipe": ""
+                },
+                "output": {
+                    "areas": [
+                        {
+                        },
+                        {
+                        }
+                    ],
+                    "notes": [
+                        "note"
+                    ],
+                    "request": {
+                        "action": "template",
+                        "asked": false,
+                        "description": "",
+                        "explicit": false,
+                        "name": "",
+                        "op": "list"
+                    },
+                    "status": "applied",
+                    "unresolved": null
+                },
+                "permission": "safe-local-mutation",
+                "status": "completed"
+            }
+        },
         "workspace_view": {
             "events": [
                 {
@@ -4187,7 +4352,7 @@
             }
         },
         {
-            "description": "Set the workspace to the state the person asked for, in one call. You only choose; Archivist finds the files, builds and sizes the panels, reuses what is open and applies it as one change the person can undo or redo. Never build layouts from moves or splits. mode patch (the usual case): the current panels stay where they are; a slot named like an existing panel gets its items there, a new name adds one panel at its position (left, right, top or bottom), and panels you don't name are left alone. Use it for \"put the PDF beside the chat\" or \"add my notes on the right\": arrangement auto, rows and columns 0. mode replace: a whole new arrangement from a recipe, only when the person asks for one (\"4 panes\", \"three columns\", \"chat dominant\", a template). Recipes: grid (rows x columns; \"4 panes, chat bottom-left\" is grid, rows 2, columns 2, chat at bottom-left; empty places become panels showing what was open), columns (left, center, right), rows (top, middle, bottom), split (one large panel at position primary, the rest stacked on one side: \"chat dominant, three images stacked on the right\"), stack (everything as tabs in one panel). Weights are relative (1 normal, 2 about twice); panels that don't fit become tabs. Files can be named by file name, path or an open tab's title; nothing closes. Templates fill their panels by name: focus_references (One large panel for the work, reference material at the side: Focus, References); chat_code (The code beside a conversation: Code, Chat); code_diff (A file next to the changes under review: Code, Changes); research_desk (Sources on the left, notes and references stacked on the right: Sources, Notes, Reference); agent_overview (Agent conversations across the top, their terminal and changes below: Agents, Terminal, Changes). save_as also saves it as a named layout (\"\" keeps it temporary). focus: a panel name to bring forward, only when asked.",
+            "description": "Set the workspace to the state the person asked for, in one call. You only choose; Archivist finds the files, builds and sizes the panels, reuses what is open and applies it as one change the person can undo or redo. Never build layouts from moves or splits. mode patch (the usual case): the current panels stay where they are; a slot named like an existing panel gets its items there, a new name adds one panel at its position (left, right, top or bottom), and panels you don't name are left alone. Use it for \"put the PDF beside the chat\" or \"add my notes on the right\": arrangement auto, rows and columns 0. mode replace: a whole new arrangement from a recipe, only when the person asks for one (\"4 panes\", \"three columns\", \"chat dominant\", a template). Recipes: grid (rows x columns; \"4 panes, chat bottom-left\" is grid, rows 2, columns 2, chat at bottom-left; empty places become panels showing what was open), columns (left, center, right), rows (top, middle, bottom), split (one large panel at position primary, the rest stacked on one side: \"chat dominant, three images stacked on the right\"), stack (everything as tabs in one panel). Weights are relative (1 normal, 2 about twice); panels that don't fit become tabs. Files can be named by file name, path or an open tab's title; nothing closes. Templates fill their panels by name: focus_references (One large panel for the work, reference material at the side: Focus, References); chat_code (The code beside a conversation: Code, Chat); code_diff (A file next to the changes under review: Code, Changes); research_desk (Sources on the left, notes and references stacked on the right: Sources, Notes, Reference); agent_overview (Agent conversations across the top, their terminal and changes below: Agents, Terminal, Changes); studio_workbench (Design an agent or a swarm: the conversation on the left, the canvas on the right, and below it one panel with the selection, the YAML and the tests as tabs: Chat, Swarm, Details); studio_immersive (The conversation beside a large graph; the inspector opens over the graph for what is selected: Chat, Swarm). save_as also saves it as a named layout (\"\" keeps it temporary). focus: a panel name to bring forward, only when asked.",
             "name": "workspace_compose",
             "parameters": {
                 "additionalProperties": false,
@@ -4246,7 +4411,11 @@
                                             "chat",
                                             "agents",
                                             "terminal",
-                                            "diff"
+                                            "diff",
+                                            "studio-graph",
+                                            "studio-yaml",
+                                            "studio-inspector",
+                                            "studio-runs"
                                         ],
                                         "type": "string"
                                     },
@@ -4326,7 +4495,9 @@
                             "chat_code",
                             "code_diff",
                             "research_desk",
-                            "agent_overview"
+                            "agent_overview",
+                            "studio_workbench",
+                            "studio_immersive"
                         ],
                         "type": "string"
                     }
@@ -4531,6 +4702,47 @@
             }
         },
         {
+            "description": "Workspace templates: named recipes that say what each panel is for (its slots) and how the panels are laid out, without naming any particular file, conversation, agent or swarm. Applying one binds its slots to what is open now, so the same template works for any draft. list shows the built-in, saved and assistant-made ones. apply arranges the workspace by one (undoable, and the person can put the workspace back); the Agent and Swarm Studio's are studio_workbench and studio_immersive. save stores the current arrangement as a template under name (the person's panels become its slots). define creates one from recipe, a JSON object {slots: [{name, holds: [chat|file|terminal|diff|studio-graph|studio-yaml|studio-inspector|studio-runs|observatory]}], tree: {row|column: [{slot, weight} or a nested row/column]}}. delete removes a saved one, only when the person asks. Templates are files the person can edit; a template never changes saved layouts or preferences.",
+            "name": "workspace_template",
+            "parameters": {
+                "additionalProperties": false,
+                "properties": {
+                    "action": {
+                        "enum": [
+                            "list",
+                            "apply",
+                            "save",
+                            "define",
+                            "delete"
+                        ],
+                        "type": "string"
+                    },
+                    "description": {
+                        "description": "save and define: one line on what it is for; else \"\".",
+                        "maxLength": 300,
+                        "type": "string"
+                    },
+                    "name": {
+                        "description": "The template's name or id; \"\" for list.",
+                        "maxLength": 80,
+                        "type": "string"
+                    },
+                    "recipe": {
+                        "description": "define only: the recipe as JSON; else \"\".",
+                        "maxLength": 8000,
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "action",
+                    "name",
+                    "description",
+                    "recipe"
+                ],
+                "type": "object"
+            }
+        },
+        {
             "description": "Describe the person's workspace: each area (panel) with its name, position, size, what it shows and its locks, where the conversation is, whether a temporary arrangement can be undone, and the person's workspace preferences. Usually not needed: a summary is in your instructions when the person asks for a change.",
             "name": "workspace_view",
             "parameters": {
@@ -4565,6 +4777,7 @@
         "workspace_preference",
         "workspace_restore",
         "workspace_show",
+        "workspace_template",
         "workspace_view"
     ],
     "unknownTool": {

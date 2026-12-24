@@ -39,6 +39,10 @@ inline const QString tasksMode = QStringLiteral("tasks");
 // Drafting an Agent from a description (Orchestration/agent_draft_tool):
 // offered when a message asks to create or design an Agent. Saves nothing.
 inline const QString agentsMode = QStringLiteral("agents");
+// Building and editing the open Agent and Swarm Studio draft
+// (Studio/studio_tools): offered while a draft is open, or when a message
+// asks for a team of agents.
+inline const QString studioMode = QStringLiteral("studio");
 
 struct Definition
 {

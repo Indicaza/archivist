@@ -10,6 +10,7 @@
 #include <QStringList>
 #include <QVariantList>
 #include <QVariantMap>
+#include <optional>
 
 // Describing a whole workspace at once.
 //
@@ -70,6 +71,9 @@ struct Spec
     // The main window's panel area in pixels (after the sidebar and the
     // bottom panel). Invalid: a typical 1440 x 900.
     QSizeF viewport;
+    // The template is a person's own arrangement: its panels come back at
+    // the sizes they were left at, down to what a divider allows.
+    bool ownSizes = false;
 };
 
 // The smallest panel that is still usable, in pixels.
@@ -92,4 +96,11 @@ struct Plan
 // Checks the spec and builds the request against the current model (for
 // reusing panels). Nothing changes here.
 [[nodiscard]] Plan plan(const Spec &spec, const WorkspaceModel &model);
+
+// The current arrangement of the main window as a template recipe: one slot
+// per panel, named for what it holds, with the tree's proportions. Panels
+// keep what kind of thing they held (the chat, a Studio surface, a
+// terminal), not which one. nullopt with `error` when it can't be a
+// template (more than kMaximumSlots panels).
+[[nodiscard]] std::optional<QJsonObject> captureTemplate(const WorkspaceModel &model, const QString &id, const QString &name, const QString &description, QString *error = nullptr);
 } // namespace Workspace::Compose

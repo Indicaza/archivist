@@ -27,6 +27,7 @@ namespace AgentPolicy
 inline const QString libraryRead = QStringLiteral("library.read");
 inline const QString libraryProposeEdits = QStringLiteral("library.propose_edits");
 inline const QString workspaceArrange = QStringLiteral("workspace.arrange");
+inline const QString studioEdit = QStringLiteral("studio.edit");
 inline const QString tasksDelegate = QStringLiteral("tasks.delegate");
 // Requests to a provider that bills (anything but provider "local").
 inline const QString modelsPaid = QStringLiteral("models.paid");
@@ -36,13 +37,15 @@ inline constexpr int maximumDelegationDepth = 4;
 inline constexpr int maximumDelegatedTasks = 16;
 
 [[nodiscard]] QStringList permissionIds();
-// {id, title, summary} for each permission, for editors and the AI.
+// {id, title, summary, onByDefault} for each permission, for editors and the
+// AI. onByDefault: a new Agent has it (see defaults()).
 [[nodiscard]] QVariantList permissionCatalog();
 // The title a person sees in the agent editor, or the id when unknown.
 [[nodiscard]] QString permissionTitle(const QString &id);
 
 // The policy an Agent has when it never set one: what a chat reply can do
-// today (read, propose edits, arrange, paid models) and no delegation.
+// today (read, propose edits, arrange, edit Studio drafts, paid models) and
+// no delegation.
 [[nodiscard]] QVariantMap defaults();
 
 // Validates a policy. `partial` accepts any subset of keys. Unknown keys are

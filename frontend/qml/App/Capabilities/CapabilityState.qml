@@ -30,6 +30,8 @@ Item {
             return Tutorials.flag("settings-open")
         case "settings-ai-providers":
             return Tutorials.flag("settings-ai-providers")
+        case "studio-open":
+            return Docking.viewIdsOfType("archivist.studio.graph").length > 0
         case "ai-connected":
             return AISettings.connectionState === "connected" || AISettings.health("local").status === "connected"
         }

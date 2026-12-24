@@ -110,6 +110,7 @@ The old Express server is gone; [legacy-backend.md](legacy-backend.md) says wher
 | Startup and connections between services | [main.cpp](../frontend/src/main.cpp) |
 | Panels, docking, and chat presentation | [Workbench](../frontend/qml/App/Workbench) and the [workspace model](../frontend/src/Core/Domains/Workspace/README.md) |
 | UI state and actions | [App stores](../frontend/src/App/Domains) |
+| Designing agents and swarms (canvas, YAML, inspector, tests) | [Agent and Swarm Studio](../frontend/src/Core/Domains/Studio/STUDIO.md) |
 | AI requests and evidence selection | [Context assembly](../frontend/src/Core/Domains/Context/CONTEXT_ASSEMBLY.md), [retrieval](../frontend/src/Core/Domains/Retrieval/RETRIEVAL.md), and [AI tools](../frontend/src/Core/Domains/AI/AI_TOOLS.md) |
 | Wiki claims and background maintenance | [Knowledge](../frontend/src/Core/Domains/Knowledge/KNOWLEDGE.md) and [Librarians](../frontend/src/Core/Domains/Knowledge/LIBRARIAN.md) |
 | Sign-in, accounts and local profiles | [Identity](../frontend/src/Core/Domains/Identity/IDENTITY.md) |

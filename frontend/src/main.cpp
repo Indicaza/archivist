@@ -24,6 +24,8 @@
 
 #include "App/Domains/Account/account_store.h"
 #include "App/Domains/Agent/agent_store.h"
+#include "App/Domains/Studio/studio_store.h"
+#include "Core/Domains/Studio/studio_gateway.h"
 #include "App/Domains/Chat/chat_draft_store.h"
 #include "App/Domains/Chat/chat_store.h"
 #include "App/Domains/Chat/chat_text_item.h"
@@ -60,6 +62,7 @@
 #include "Core/Domains/AI/ai_settings.h"
 #include "Core/Domains/Knowledge/knowledge_service.h"
 #include "Core/Domains/Orchestration/agent_draft_tool.h"
+#include "Core/Domains/Studio/studio_tools.h"
 #include "Core/Domains/Orchestration/task_service.h"
 #include "Core/Domains/Orchestration/task_tools.h"
 #include "Core/Domains/Retrieval/semantic_index_service.h"
@@ -250,6 +253,7 @@ int main(int argc, char *argv[])
     // Tool families from domains AI doesn't include, before it starts.
     TaskTools::registerTaskTools();
     AgentDraftTool::registerAgentDraftTool();
+    StudioTools::registerStudioTools();
     AIRuntime aiRuntime;
 
     {
@@ -330,6 +334,25 @@ int main(int argc, char *argv[])
     }
 
     AgentStore agentStore;
+    // The Agent and Swarm Studio: one draft that the canvas, the YAML, the
+    // inspectors and Archivist's tools all edit, and the lab that tries it.
+    StudioStore studioStore;
+    if (coreRuntime.ready()) {
+        studioStore.start(coreRuntime.databasePath(), AppProfile::dataLocation());
+    }
+    // Conversational tools run on the AI thread; the draft lives here.
+    Studio::Gateway::install([&studioStore](const QVariantMap &request) {
+        if (QThread::currentThread() == studioStore.thread()) {
+            return studioStore.handleRequest(request);
+        }
+        QVariantMap reply;
+        QMetaObject::invokeMethod(&studioStore, [&] { reply = studioStore.handleRequest(request); }, Qt::BlockingQueuedConnection);
+        return reply;
+    });
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &studioStore, [&studioStore] {
+        Studio::Gateway::install({});
+        studioStore.shutdown();
+    });
     CollectionStore collectionStore;
     LibraryStore libraryStore;
     MarkdownDocumentBridge markdownDocumentBridge;
@@ -458,6 +481,7 @@ int main(int argc, char *argv[])
     registerQmlService(&wiki);
     registerQmlService(&accountStore);
     registerQmlService(&agentStore);
+    registerQmlService(&studioStore);
     registerQmlService(&collectionStore);
     registerQmlService(&libraryStore);
     registerQmlService(&markdownDocumentBridge);

@@ -434,6 +434,7 @@ private slots:
         QCOMPARE(*AITools::requiredAgentPermission(QStringLiteral("patch_file")), AgentPolicy::libraryProposeEdits);
         QCOMPARE(*AITools::requiredAgentPermission(QStringLiteral("workspace_view")), AgentPolicy::workspaceArrange);
         QCOMPARE(*AITools::requiredAgentPermission(QStringLiteral("help_lessons")), QString());
+        QVERIFY(visible.contains(AgentPolicy::studioEdit));
 
         // Read-only agent: reads run, an edit proposal is refused by name.
         AITools::Context context = toolContext(runId);
@@ -717,7 +718,7 @@ private slots:
         AITools::Availability plain;
         AITools::Availability workspace;
         workspace.workspace = true;
-        QCOMPARE(AITools::providerTools(workspace).size() - AITools::providerTools(plain).size(), 7);
+        QCOMPARE(AITools::providerTools(workspace).size() - AITools::providerTools(plain).size(), 8);
         for (const QVariant &definition : AITools::providerTools(plain)) {
             QVERIFY(!AITools::isWorkspaceTool(definition.toMap().value(QStringLiteral("name")).toString()));
         }

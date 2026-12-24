@@ -39,8 +39,16 @@ Rectangle {
     readonly property var composerState: Docking.composer
     readonly property string chatMode: {
         root.composerState
+        if (root.inStudio) {
+            return root.studioChatMode
+        }
         return Docking.composerMode(String(ChatStore.selectedChatId || ""))
     }
+    // The Studio always opens with the chat folded into the chat panel. The
+    // choice made there is the Studio's own: the workspace keeps its mode.
+    readonly property bool inStudio: workspaceLoader.item !== null && workspaceLoader.item.inStudio === true
+    property string studioChatMode: "compact"
+    onInStudioChanged: studioChatMode = "compact"
     readonly property bool compactChat: chatMode !== "workbench"
     readonly property var compactPlacement: {
         root.composerState
@@ -140,7 +148,9 @@ Rectangle {
     readonly property var chatFrame: workspaceLoader.item && workspaceLoader.item.chatFrame
         ? workspaceLoader.item.chatFrame
         : null
-    readonly property bool compactOnChat: chatFrame !== null && chatFrame.width >= 360
+    // In the Studio it stays in the Chat panel however narrow that gets: the
+    // rest of the workspace is the canvas and its details.
+    readonly property bool compactOnChat: chatFrame !== null && (inStudio || chatFrame.width >= 360)
     // Docked in a chat anchor: under that anchor's messages, sized to it.
     readonly property var dockedFrame: workspaceLoader.item && workspaceLoader.item.composerAnchorFrame
         ? workspaceLoader.item.composerAnchorFrame
@@ -154,12 +164,12 @@ Rectangle {
         ? dockedFrame.y + dockedFrame.height
         : height - theme.statusBarHeight
     readonly property real compactGap: compactDocked ? 12 : 18
-    readonly property real compactSideMargin: compactDocked ? 14 : 28
+    readonly property real compactSideMargin: compactDocked || inStudio ? 14 : 28
     readonly property real compactWidth: Math.max(
-        280,
+        inStudio ? 220 : 280,
         Math.min(theme.homeComposerWidth, compactAreaWidth - 2 * compactSideMargin)
     )
-    readonly property real compactX: compactAreaX + Math.max(compactDocked ? 10 : 16, (compactAreaWidth - compactWidth) / 2)
+    readonly property real compactX: compactAreaX + Math.max(compactDocked || inStudio ? 10 : 16, (compactAreaWidth - compactWidth) / 2)
     readonly property real compactHeight: compactComposer.implicitHeight
     // What the conversation keeps clear under its last message.
     readonly property real compactOverlay: compactHeight + compactGap + 14
@@ -189,7 +199,10 @@ Rectangle {
             return
         }
         var chatId = String(ChatStore.selectedChatId || "")
-        var changed = modeRemembered
+        if (inStudio) {
+            studioChatMode = next
+        }
+        var changed = inStudio ? true : modeRemembered
             ? Docking.setConversationComposerMode(chatId, next)
             : Docking.setComposerMode(next)
         if (!changed) {
@@ -1252,7 +1265,10 @@ Rectangle {
         // Settles into place as it appears.
         scale: root.lerp(0.985, 1, root.phase(root.compactEase, 0.55, 1))
         transformOrigin: Item.Bottom
+        // A private Studio conversation has its own composer in the Chat
+        // panel; this one steps aside so a message can't go to the wrong place.
         visible: !root.workspaceHidden && root.compactEase > 0
+            && !(Studio.talkTarget.length > 0 && root.inStudio)
         enabled: root.compactChat
         // Below the side panel (15): the sidebar covers the bubble and its
         // shadow as it moves, never the other way round.
@@ -1389,7 +1405,8 @@ Rectangle {
         y: Math.max(18, (parent.height - statusBar.height - height) / 2)
         theme: root.theme
         // Part of the workspace: it steps aside with it for Home.
-        visible: root.homeReveal < 1
+        // The Studio has its own details, and the handle would cover them.
+        visible: root.homeReveal < 1 && !root.inStudio
         opacity: 1 - root.homeReveal
         z: 60
     }

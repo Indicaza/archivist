@@ -633,6 +633,45 @@ private slots:
         QVERIFY(refused);
     }
 
+    // Version 29: agents saved before "Edit Studio drafts" existed get it when
+    // they still have every earlier default; restricted ones don't.
+    void savedAgentsGetTheStudioPermissionUnlessRestricted()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString v28 = directory.filePath(QStringLiteral("migrations-v28"));
+        QVERIFY(QDir().mkpath(v28));
+        QVERIFY(copyMigrationsUpTo(28, v28));
+        CoreDatabase database;
+        database.open(directory.filePath(QStringLiteral("archivist.db")));
+        QCOMPARE(database.runMigrations(v28), 28);
+
+        const auto save = [&](const QString &id, const QString &policy) {
+            database.prepare(QStringLiteral("INSERT INTO agents (id, name, policy_config) VALUES (?, ?, ?)"))
+                .bind(1, id).bind(2, id).bind(3, policy).run();
+        };
+        save(QStringLiteral("untouched"), QStringLiteral("{}"));
+        save(QStringLiteral("defaults"), QStringLiteral(R"({"maxAttempts":3,"permissions":["library.read","library.propose_edits","workspace.arrange","models.paid"]})"));
+        save(QStringLiteral("more"), QStringLiteral(R"({"permissions":["library.read","library.propose_edits","workspace.arrange","tasks.delegate","models.paid"]})"));
+        save(QStringLiteral("restricted"), QStringLiteral(R"({"permissions":["library.read","models.paid"]})"));
+        save(QStringLiteral("none"), QStringLiteral(R"({"permissions":[]})"));
+
+        QVERIFY(database.runMigrations() >= 1);
+        const auto stored = [&](const QString &id) {
+            return QJsonDocument::fromJson(database.prepare(QStringLiteral("SELECT policy_config FROM agents WHERE id = ?")).bind(1, id).scalar().toString().toUtf8()).object();
+        };
+        const auto has = [&](const QString &id) {
+            return stored(id).value(QStringLiteral("permissions")).toArray().contains(QStringLiteral("studio.edit"));
+        };
+        QVERIFY(stored(QStringLiteral("untouched")).isEmpty());
+        QVERIFY(has(QStringLiteral("defaults")));
+        QCOMPARE(stored(QStringLiteral("defaults")).value(QStringLiteral("maxAttempts")).toInt(), 3);
+        QVERIFY(has(QStringLiteral("more")));
+        QCOMPARE(stored(QStringLiteral("more")).value(QStringLiteral("permissions")).toArray().size(), 6);
+        QVERIFY(!has(QStringLiteral("restricted")));
+        QVERIFY(!has(QStringLiteral("none")));
+    }
+
     void bindsReadsAndRollsBack()
     {
         QTemporaryDir directory;

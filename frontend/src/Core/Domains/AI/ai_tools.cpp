@@ -199,6 +199,18 @@ QVariantMap execute(Context context, const QString &toolId, const QVariant &inpu
         throw error;
     }
 
+    // The permission says the Agent may work in the Studio; this says which
+    // conversation is the Studio's. Another chat never reaches the draft.
+    if (tool.executionMode == AITools::studioMode && !context.studio) {
+        const ToolError error(
+            QStringLiteral("permission_denied"),
+            QStringLiteral("AI tool \"%1\" only works in the Studio's own conversation. Open the Studio and ask there.").arg(tool.id),
+            {{QStringLiteral("requiredConversation"), QStringLiteral("studio")}}
+        );
+        finishFailed(context, tool, error, elapsedMs(timer));
+        throw error;
+    }
+
     const QVariantMap inputSummary = safeSummary(tool.summarizeInput, parsed);
     database
         .prepare(QStringLiteral(

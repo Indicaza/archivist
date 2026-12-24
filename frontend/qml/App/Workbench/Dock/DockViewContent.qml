@@ -5,6 +5,7 @@ import "../../Files/FileIdentity.js" as FileIdentity
 import "../../Files/FilePreview"
 import "../IdeHost"
 import "../Observatory"
+import "../Studio"
 
 // The content of one view, positioned over its Anchor's content area. It is
 // keyed by view, so moving the view between Anchors in this window moves
@@ -144,6 +145,14 @@ Item {
                 return chatComponent
             case "archivist.observatory":
                 return observatoryComponent
+            case "archivist.studio.graph":
+                return studioGraphComponent
+            case "archivist.studio.yaml":
+                return studioYamlComponent
+            case "archivist.studio.inspector":
+                return studioInspectorComponent
+            case "archivist.studio.runs":
+                return studioRunsComponent
             default:
                 return placeholderComponent
             }
@@ -227,6 +236,52 @@ Item {
 
         ObservatoryView {
             theme: root.theme
+        }
+    }
+
+    // The Studio's four surfaces all show the one open draft (Studio).
+    Component {
+        id: studioGraphComponent
+
+        StudioGraphView {
+            theme: root.theme
+            onInspectRequested: root.workspace.openStudioView("inspector")
+            onTestRequested: function(target) { root.workspace.testInStudio(target) }
+            onTalkRequested: function(agentId) { Studio.talkTo(agentId) }
+            onObservatoryRequested: root.workspace.openObservatory("")
+            onLeaveRequested: root.workspace.leaveStudio()
+            onLayoutRequested: function(mode) { root.workspace.enterStudio(mode) }
+            onSaveLayoutRequested: root.workspace.saveStudioLayout()
+            onRestoreLayoutRequested: root.workspace.restoreStudioLayout()
+            onLockLayoutRequested: function(locked) { root.workspace.setStudioLayoutLocked(locked) }
+        }
+    }
+
+    Component {
+        id: studioYamlComponent
+
+        StudioYamlView {
+            theme: root.theme
+        }
+    }
+
+    Component {
+        id: studioInspectorComponent
+
+        StudioInspector {
+            theme: root.theme
+            onTalkRequested: function(agentId) { Studio.talkTo(agentId) }
+        }
+    }
+
+    Component {
+        id: studioRunsComponent
+
+        StudioRunsView {
+            theme: root.theme
+            onObservatoryRequested: root.workspace.openObservatory("")
+            Component.onCompleted: root.workspace.registerStudioRuns(this)
+            Component.onDestruction: root.workspace.unregisterStudioRuns(this)
         }
     }
 

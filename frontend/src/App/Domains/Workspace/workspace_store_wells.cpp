@@ -79,6 +79,27 @@ QVariantMap WorkspaceStore::minimizeView(const QString &viewId)
     return {{QStringLiteral("ok"), true}, {QStringLiteral("entryId"), result.createdId}};
 }
 
+bool WorkspaceStore::stepAside(const QStringList &keep)
+{
+    if (m_drag.kind != DragSource::Kind::None) {
+        cancelDrag();
+    }
+    WorkspaceModel next = m_model;
+    for (const QString &anchorId : m_model.anchorIds(m_model.primarySurfaceId())) {
+        for (const QString &viewId : m_model.anchor(anchorId)->views) {
+            if (keep.contains(viewId)) {
+                continue;
+            }
+            if (const OpResult result = Wells::minimize(next, viewId); !result.ok) {
+                return check(result);
+            }
+        }
+    }
+    m_model = next;
+    publish();
+    return true;
+}
+
 QVariantMap WorkspaceStore::minimizeAnchor(const QString &anchorId)
 {
     if (!m_model.anchor(anchorId)) {

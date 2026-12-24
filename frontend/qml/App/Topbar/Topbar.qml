@@ -92,6 +92,172 @@ Rectangle {
         }
     }
 
+    // The Studio: where agents and swarms are designed. Entering arranges
+    // the workspace for it; leaving puts the previous arrangement back.
+    readonly property bool inStudio: {
+        void Docking.revision
+        return Docking.viewIdsOfType("archivist.studio.graph").length > 0
+    }
+
+    Button {
+        id: studioButton
+
+        anchors.verticalCenter: layoutButton.verticalCenter
+        anchors.left: layoutButton.right
+        anchors.leftMargin: 8
+        height: 28
+        leftPadding: 10
+        rightPadding: 10
+        hoverEnabled: true
+        focusPolicy: Qt.NoFocus
+        z: 2
+        ToolTip.visible: hovered && !studioMenu.opened
+        ToolTip.delay: 500
+        ToolTip.text: "Studio (Ctrl+Alt+A)"
+        onClicked: studioMenu.opened ? studioMenu.close() : studioMenu.open()
+
+        TutorialTarget { targetId: "topbar.studio" }
+
+        contentItem: Row {
+            spacing: 7
+
+            AppIcon {
+                anchors.verticalCenter: parent.verticalCenter
+                name: "graph"
+                tone: root.inStudio || studioButton.hovered || studioMenu.opened ? "accent" : "muted"
+                iconSize: 13
+            }
+
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: "Studio"
+                color: root.inStudio || studioButton.hovered || studioMenu.opened ? root.theme.appText : root.theme.mutedText
+                font.family: root.theme.bodyFontFamily
+                font.pixelSize: root.theme.textCaptionSize
+                font.weight: root.theme.textWeightEmphasis
+            }
+        }
+
+        background: Rectangle {
+            radius: height / 2
+            color: studioButton.down || studioMenu.opened ? root.theme.activeBg : studioButton.hovered ? root.theme.hoverBg : "transparent"
+            border.width: 1
+            border.color: studioMenu.opened || root.inStudio ? root.theme.accent : root.theme.quietBorder
+
+            Behavior on color { ColorAnimation { duration: root.theme.motionFast } }
+            Behavior on border.color { ColorAnimation { duration: root.theme.motionFast } }
+        }
+
+        Popup {
+            id: studioMenu
+
+            parent: Overlay.overlay
+            // Under its button, and never past the window's edges. The top
+            // bar spans the window, so the button's x is the overlay's x.
+            x: Math.round(Math.max(8, Math.min(root.width - width - 8, studioButton.x + studioButton.width / 2 - width / 2)))
+            y: root.height + 6
+            width: 320
+            padding: 6
+            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+            background: Rectangle {
+                radius: 12
+                color: root.theme.controlSurfaceBg
+                border.width: 1
+                border.color: root.theme.panelBorder
+            }
+
+            contentItem: Column {
+                spacing: 2
+
+                Repeater {
+                    model: {
+                        var rows = [
+                            { id: "swarm", icon: "graph", title: "Swarm Studio", detail: "A team of agents that share the work" },
+                            { id: "agent", icon: "variants", title: "Agent Studio", detail: "One agent: its model and personality" },
+                        ]
+                        if (root.inStudio) {
+                            rows.push({ id: "leave", icon: "workbench", title: "Leave the Studio", detail: "Put your workspace back as it was" })
+                        }
+                        return rows
+                    }
+
+                    delegate: Rectangle {
+                        id: studioRow
+
+                        required property var modelData
+
+                        readonly property bool current: root.inStudio && Studio.open && Studio.kind === modelData.id
+
+                        width: studioMenu.availableWidth
+                        height: 46
+                        radius: root.theme.radiusMedium
+                        color: studioRowHover.hovered ? root.theme.hoverBg : "transparent"
+
+                        AppIcon {
+                            id: studioRowIcon
+
+                            anchors.left: parent.left
+                            anchors.leftMargin: 10
+                            anchors.verticalCenter: parent.verticalCenter
+                            name: studioRow.modelData.icon
+                            tone: studioRow.current || studioRowHover.hovered ? "accent" : "muted"
+                            iconSize: 14
+                        }
+
+                        Column {
+                            anchors.left: studioRowIcon.right
+                            anchors.leftMargin: 10
+                            anchors.right: parent.right
+                            anchors.rightMargin: 8
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 1
+
+                            Text {
+                                width: parent.width
+                                text: studioRow.modelData.title
+                                color: root.theme.appText
+                                elide: Text.ElideRight
+                                font.family: root.theme.bodyFontFamily
+                                font.pixelSize: root.theme.textCaptionSize
+                                font.weight: root.theme.textWeightEmphasis
+                            }
+
+                            Text {
+                                width: parent.width
+                                text: studioRow.modelData.detail
+                                color: root.theme.mutedText
+                                elide: Text.ElideRight
+                                font.family: root.theme.bodyFontFamily
+                                font.pixelSize: root.theme.typeCaption
+                            }
+                        }
+
+                        HoverHandler { id: studioRowHover }
+
+                        TapHandler {
+                            onTapped: {
+                                studioMenu.close()
+                                if (studioRow.modelData.id === "leave") {
+                                    Studio.leave()
+                                } else {
+                                    Studio.enter(studioRow.modelData.id)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Shortcut {
+        // Enters the Swarm Studio, or leaves the Studio when it is showing.
+        sequence: "Ctrl+Alt+A"
+        context: Qt.ApplicationShortcut
+        onActivated: root.inStudio ? Studio.leave() : Studio.enter("swarm")
+    }
+
     // Settings, from the gear or the platform's settings shortcut. Other
     // surfaces (Home, the Agent editor) open a section with openSettings().
     function openSettings(section) {

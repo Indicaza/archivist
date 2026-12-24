@@ -214,6 +214,10 @@ QString WorkspaceStore::verifyComposition(const WorkspaceModel &model, const QVa
 {
     const QString surfaceId = primarySurfaceId();
     const LayoutGeometry geometry = model.computeGeometry(surfaceId, surfaceSize(surfaceId), m_metrics);
+    // A person's own template may be as tight as they made it (Spec::ownSizes).
+    const bool ownSizes = m_templateOrigins.value(intent.value(QStringLiteral("composition")).toMap().value(QStringLiteral("template")).toString()) == QStringLiteral("user");
+    const double leastWidth = ownSizes ? m_metrics.minimumAnchorWidth : Compose::kMinimumPanelWidth;
+    const double leastHeight = ownSizes ? m_metrics.minimumAnchorHeight : Compose::kMinimumPanelHeight;
     for (const QVariant &value : intent.value(QStringLiteral("slots")).toList()) {
         const QVariantMap slot = value.toMap();
         const QString anchorId = slot.value(QStringLiteral("anchorId")).toString();
@@ -223,7 +227,7 @@ QString WorkspaceStore::verifyComposition(const WorkspaceModel &model, const QVa
         }
         const QRectF rect = geometry.anchors.value(anchorId);
         // A little slack for splitters and rounding.
-        if (rect.width() + 12 < Compose::kMinimumPanelWidth || rect.height() + 12 < Compose::kMinimumPanelHeight) {
+        if (rect.width() + 12 < leastWidth || rect.height() + 12 < leastHeight) {
             return QStringLiteral("“%1” would only get %2 x %3 pixels.").arg(model.anchorDisplayName(anchorId)).arg(qRound(rect.width())).arg(qRound(rect.height()));
         }
         for (const QVariant &itemValue : slot.value(QStringLiteral("items")).toList()) {
@@ -431,6 +435,36 @@ QVariantMap WorkspaceStore::agentIntent(const QVariantMap &request, QVariantMap 
             continue;
         }
 
+        if (kind == QStringLiteral("studio")) {
+            // A Studio surface. It shows whichever draft is open, so the
+            // item names the surface, never an agent or a swarm.
+            static const QHash<QString, QPair<QString, QString>> surfaces{
+                {QStringLiteral("graph"), {ViewTypes::StudioGraph, QStringLiteral("Canvas")}},
+                {QStringLiteral("yaml"), {ViewTypes::StudioYaml, QStringLiteral("YAML")}},
+                {QStringLiteral("inspector"), {ViewTypes::StudioInspector, QStringLiteral("Selection")}},
+                {QStringLiteral("runs"), {ViewTypes::StudioRuns, QStringLiteral("Test")}},
+            };
+            const QString wanted = reference.toLower();
+            if (!surfaces.contains(wanted)) {
+                *failed = failure(QStringLiteral("NOT_FOUND"), QStringLiteral("The Studio has a graph, yaml, inspector and runs; not “%1”.").arg(reference));
+                return {};
+            }
+            const QStringList open = viewIdsOfType(surfaces.value(wanted).first);
+            if (!open.isEmpty()) {
+                items.append(QVariantMap{{QStringLiteral("viewId"), open.first()}});
+            } else {
+                ResourceRef resource;
+                resource.kind = QStringLiteral("studio");
+                resource.id = QStringLiteral("studio-") + wanted;
+                items.append(QVariantMap{
+                    {QStringLiteral("typeId"), surfaces.value(wanted).first},
+                    {QStringLiteral("resource"), resourceToMap(resource)},
+                    {QStringLiteral("title"), surfaces.value(wanted).second},
+                });
+            }
+            continue;
+        }
+
         if (kind == QStringLiteral("diff")) {
             const QStringList diffs = viewIdsOfType(ViewTypes::Diff);
             if (diffs.isEmpty()) {
@@ -486,6 +520,7 @@ QVariantMap WorkspaceStore::composeIntent(const QVariantMap &request, QVariantMa
     spec.strategy = request.value(QStringLiteral("strategy")).toString();
     spec.focus = request.value(QStringLiteral("focus")).toString();
     spec.viewport = surfaceSize(primarySurfaceId());
+    spec.ownSizes = m_templateOrigins.value(spec.templateId) == QStringLiteral("user");
     spec.rows = request.value(QStringLiteral("rows")).toInt();
     spec.columns = request.value(QStringLiteral("columns")).toInt();
 
@@ -496,8 +531,43 @@ QVariantMap WorkspaceStore::composeIntent(const QVariantMap &request, QVariantMa
         resources.append(QVariantMap{{QStringLiteral("status"), QStringLiteral("not_found")}, {QStringLiteral("detail"), problem}});
     }
 
+    // A template's slots say what they hold ("the chat", "the Studio
+    // graph"). Slots the caller didn't fill get that, bound here to this
+    // conversation and the open draft.
+    QVariantList requested = request.value(QStringLiteral("slots")).toList();
+    if (!spec.templateId.isEmpty()) {
+        QSet<QString> named;
+        for (const QVariant &value : std::as_const(requested)) {
+            named.insert(value.toMap().value(QStringLiteral("name")).toString().simplified().toLower());
+        }
+        for (const Compose::Template &recipe : Compose::templates()) {
+            if (recipe.id != spec.templateId) {
+                continue;
+            }
+            for (const QJsonValue &value : recipe.recipe.value(QStringLiteral("slots")).toArray()) {
+                const QJsonObject slot = value.toObject();
+                QVariantList defaults;
+                for (const QJsonValue &item : slot.value(QStringLiteral("items")).toArray()) {
+                    // Without a conversation there is no "the chat" to place.
+                    if (item.toObject().value(QStringLiteral("kind")).toString() == QStringLiteral("chat") && chatId.isEmpty()) {
+                        continue;
+                    }
+                    defaults.append(item.toObject().toVariantMap());
+                }
+                if (defaults.isEmpty() || named.contains(slot.value(QStringLiteral("name")).toString().simplified().toLower())) {
+                    continue;
+                }
+                requested.append(QVariantMap{
+                    {QStringLiteral("name"), slot.value(QStringLiteral("name")).toString()},
+                    {QStringLiteral("holds"), slot.value(QStringLiteral("holds")).toVariant()},
+                    {QStringLiteral("items"), defaults},
+                });
+            }
+        }
+    }
+
     QVariantList composition;
-    for (const QVariant &value : request.value(QStringLiteral("slots")).toList()) {
+    for (const QVariant &value : std::as_const(requested)) {
         const QVariantMap given = value.toMap();
         Compose::Slot slot;
         slot.name = given.value(QStringLiteral("name")).toString();
@@ -817,6 +887,13 @@ QVariantMap WorkspaceStore::runAgentRequest(const QVariantMap &request, bool for
             return failure(QStringLiteral("NOT_ALLOWED"), QStringLiteral("Not changing saved layouts now: %1.").arg(holdBack));
         }
         return layoutForAgent(request);
+    }
+
+    if (action == QStringLiteral("template")) {
+        if (request.value(QStringLiteral("op")).toString() != QStringLiteral("list") && !holdBack.isEmpty()) {
+            return failure(QStringLiteral("NOT_ALLOWED"), QStringLiteral("Not changing templates now: %1.").arg(holdBack));
+        }
+        return templateForAgent(request);
     }
 
     if (action == QStringLiteral("preference")) {

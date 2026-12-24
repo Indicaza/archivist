@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Archivist.Services 1.0
+import "../Studio"
 import "../../Files/FileIdentity.js" as FileIdentity
 import "../Workspace/ChatSurface"
 
@@ -34,7 +35,15 @@ Item {
     // in a floating window has no frame here.
     readonly property var chatFrame: {
         if (!chatSurface.visible || !chatSurface.placed || chatSurface.surfaceArea !== area) {
-            return null
+            // In the Studio with no conversation yet, the composer still
+            // belongs to the Chat panel, not over the canvas.
+            var empty = root.inStudio ? root.studioChatPanel() : null
+            return empty === null ? null : {
+                x: area.x + empty.x + 1,
+                y: area.y + empty.y + root.theme.editorTabHeight,
+                width: Math.max(0, empty.width - 2),
+                height: Math.max(0, empty.height - root.theme.editorTabHeight - 1)
+            }
         }
         return {
             x: area.x + chatSurface.x,
@@ -277,6 +286,9 @@ Item {
         if (typeId === "archivist.observatory") {
             return "history"
         }
+        if (typeId.indexOf("archivist.studio.") === 0) {
+            return ({ graph: "graph", yaml: "code", inspector: "sliders", runs: "play" })[typeId.slice(17)] || "graph"
+        }
         var details = ((info || {}).resource || {}).details || ({})
         var identity = FileIdentity.resolve({
             fileName: String(details.name || details.path || info.title || ""),
@@ -506,7 +518,9 @@ Item {
     // the chat panel at it (as before docking), or open one.
     function followSelectedChat() {
         var chatId = String(ChatStore.selectedChatId || "")
-        if (chatId.length === 0) {
+        // The Studio's new chat gets its own panel; it never takes over the
+        // one showing the chat you were in.
+        if (chatId.length === 0 || studioChatPending) {
             return
         }
         var existing = Docking.viewsForResource("chat", chatId)
@@ -666,6 +680,385 @@ Item {
             "Observatory",
             { anchorId: String(anchorId || ""), reveal: true }
         )
+    }
+
+    // ---- studio ----------------------------------------------------------
+
+    // The Agent and Swarm Studio is a workspace template, not a mode: going
+    // in arranges the panels around the open draft as a temporary
+    // arrangement, and leaving puts back exactly what was there. Locks,
+    // preferences and undo apply as they do to any arrangement.
+    property var studioRunsView: null
+    property string studioPendingCompare: ""
+
+    function registerStudioRuns(view) {
+        studioRunsView = view
+        if (studioPendingCompare.length > 0) {
+            view.compare(studioPendingCompare)
+            studioPendingCompare = ""
+        }
+    }
+
+    function unregisterStudioRuns(view) {
+        if (studioRunsView === view) {
+            studioRunsView = null
+        }
+    }
+
+    readonly property bool inStudio: {
+        void Docking.revision
+        return Docking.viewIdsOfType("archivist.studio.graph").length > 0
+    }
+
+    // The panel the Studio templates name "Chat", when it is on this surface.
+    function studioChatPanel() {
+        void Docking.revision
+        for (var anchorId in root.anchorItems) {
+            var item = root.anchorItems[anchorId]
+            if (item && item.parent === area && Docking.anchorDisplayName(anchorId) === "Chat") {
+                return item
+            }
+        }
+        return null
+    }
+
+    // `fresh` when the person comes in from outside: the Studio then opens
+    // with a new chat instead of whatever was used last. A change of layout,
+    // or a conversation that asked for the Studio, keeps its chat.
+    function enterStudio(mode, fresh) {
+        var layout = mode === "immersive" ? "immersive" : "workbench"
+        Studio.layoutMode = layout
+        // The Studio lives in the workspace: leave Home for it.
+        Shell.returnToWorkspace()
+        studioFound = false
+        if (fresh === true) {
+            // Coming back to a Studio that stayed open behind Home counts
+            // as coming in. A chat nobody wrote in yet is new enough.
+            if (!root.inStudio) {
+                studioReturnChatId = String(ChatStore.selectedChatId || "")
+                startStudioChat()
+                return
+            }
+            if (ChatStore.messages.length > 0 || ChatStore.loadingMessages) {
+                startStudioChat()
+                return
+            }
+        }
+        arrangeStudio(String(ChatStore.selectedChatId || ""))
+    }
+
+    // The chat in the Studio's Chat panel is the one whose assistant may
+    // edit the draft. Only the main window says so.
+    Binding {
+        target: Studio
+        property: "chatId"
+        when: root.surfaceId === Docking.primarySurfaceId
+        value: root.inStudio && !root.studioChatPending ? String(ChatStore.selectedChatId || "") : ""
+    }
+
+    // The Studio was already there when this project's workspace came back
+    // (the app was closed in it): it opens with a new chat too, once the
+    // chats are loaded and no longer change the selection by themselves.
+    property bool studioFound: false
+
+    function refreshFoundStudio() {
+        if (!studioFound || chatStoreBusy || ChatStore.loadingMessages) {
+            return
+        }
+        studioFound = false
+        if (!root.inStudio) {
+            return
+        }
+        // Carry on with the draft that was open.
+        if (!Studio.open && Studio.drafts.length > 0) {
+            Studio.openDraft(String(Studio.drafts[0].id))
+        }
+        if (String(ChatStore.selectedChatId || "").length > 0 && ChatStore.messages.length === 0) {
+            arrangeStudio(String(ChatStore.selectedChatId))
+        } else {
+            startStudioChat()
+        }
+    }
+
+    property bool studioArranging: false
+    property bool studioChatPending: false
+    // The chat store was busy (a reply streaming, a file being attached, an
+    // agent being changed), so the new chat waits for it to finish.
+    property bool studioChatOwed: false
+    readonly property bool chatStoreBusy: ChatStore.responding || ChatStore.mutating || ChatStore.mutatingAttachment
+        || ChatStore.mutatingEditProposal || ChatStore.assigningAgent || ChatStore.loadingChats
+    onChatStoreBusyChanged: Qt.callLater(root.settleStudioChat)
+
+    function settleStudioChat() {
+        if (chatStoreBusy) {
+            return
+        }
+        if (studioChatOwed) {
+            studioChatOwed = false
+            if (root.inStudio) {
+                startStudioChat()
+                return
+            }
+        }
+        refreshFoundStudio()
+    }
+    property string studioChatId: ""
+    property string studioReturnChatId: ""
+    // The last Studio chat, if it was left without a message: used again
+    // rather than leaving a trail of empty ones.
+    property var studioUnusedChat: null
+
+    function arrangeStudio(chatId) {
+        var arrived = !root.inStudio
+        // The Studio's own header says where you are and how to leave, so
+        // the "arranged the workspace" notice would only cover the work.
+        studioArranging = true
+        Docking.setArrangementLocked(false)
+        var arranged = false
+        if (hasStudioLayout(Studio.layoutMode)) {
+            arranged = Docking.applyTemplate(studioLayoutId(Studio.layoutMode), chatId).ok === true && root.inStudio
+        }
+        if (!arranged) {
+            arranged = Docking.applyTemplate("studio_" + Studio.layoutMode, chatId).ok === true
+        }
+        if (arranged) {
+            // What was open steps aside to the shelf, out of the Studio's
+            // panels. Leaving puts all of it back.
+            if (arrived) {
+                var keep = chatId.length > 0 ? Docking.viewsForResource("chat", chatId) : []
+                var parts = ["graph", "inspector", "yaml", "runs"]
+                for (var index = 0; index < parts.length; index += 1) {
+                    keep = keep.concat(Docking.viewIdsOfType("archivist.studio." + parts[index]))
+                }
+                Docking.stepAside(keep)
+            } else if (chatId.length > 0) {
+                // The chat used here before this one isn't kept around.
+                var talks = Docking.viewIdsOfType("archivist.chat")
+                for (var talk = 0; talk < talks.length; talk += 1) {
+                    var shown = Docking.view(talks[talk])
+                    if (shown.minimized !== true && String(shown.resource ? shown.resource.id : "") !== chatId) {
+                        Docking.closeView(talks[talk])
+                    }
+                }
+            }
+            showFirstStudioTab()
+            // Nothing here closes or moves by accident; the layout menu
+            // unlocks it.
+            Docking.setArrangementLocked(true)
+        }
+        studioArranging = false
+    }
+
+    // The panel under the canvas starts on its first tab.
+    function showFirstStudioTab() {
+        var details = Docking.viewIdsOfType("archivist.studio.inspector")
+        if (details.length > 0) {
+            var beside = Docking.anchor(Docking.view(details[0]).anchorId).views || []
+            if (beside.length > 0 && String(Docking.view(beside[0]).typeId).indexOf("archivist.studio.") === 0) {
+                Docking.activateView(beside[0])
+            }
+        }
+    }
+
+    // The person's own arrangement of a Studio layout, kept as an ordinary
+    // workspace template and used instead of the built-in one.
+    readonly property var studioLayoutNames: ({ workbench: "My Studio layout", immersive: "My Studio large canvas" })
+
+    function studioLayoutId(mode) {
+        return mode === "immersive" ? "my_studio_large_canvas" : "my_studio_layout"
+    }
+
+    function hasStudioLayout(mode) {
+        var saved = Docking.templates
+        for (var index = 0; index < saved.length; index += 1) {
+            if (saved[index].id === studioLayoutId(mode)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    function saveStudioLayout() {
+        var result = Docking.saveTemplate(studioLayoutNames[Studio.layoutMode], "How you arranged the Studio. It opens this way.", "user")
+        if (result.ok !== true) {
+            toast.show(String(result.error || "The layout couldn't be saved."))
+            return
+        }
+        Docking.setArrangementLocked(true)
+        toast.show("Saved and locked. The Studio opens this way from now on.")
+    }
+
+    // The dividers move while the layout is locked, and the Studio opens
+    // with the sizes they were left at. Restore goes back to the original.
+    Connections {
+        target: area
+
+        function onResizingSplitChanged() {
+            if (!area.resizingSplit && root.inStudio && Docking.isArrangementLocked()) {
+                Docking.saveTemplate(root.studioLayoutNames[Studio.layoutMode], "How you arranged the Studio. It opens this way.", "user")
+            }
+        }
+    }
+
+    function restoreStudioLayout() {
+        Docking.deleteTemplate(studioLayoutId(Studio.layoutMode))
+        arrangeStudio(String(ChatStore.selectedChatId || ""))
+        toast.show("The original Studio layout is back.")
+    }
+
+    function setStudioLayoutLocked(locked) {
+        Docking.setArrangementLocked(locked)
+        toast.show(locked ? "Layout locked." : "Layout unlocked. Move things around, then save it as your layout.")
+    }
+
+    function startStudioChat() {
+        studioChatOwed = false
+        if (chatStoreBusy) {
+            // Open now, chat after.
+            studioChatOwed = true
+            arrangeStudio("")
+            return
+        }
+        var spare = studioUnusedChat
+        studioUnusedChat = null
+        if (spare !== null) {
+            var chats = ChatStore.chats
+            for (var index = 0; index < chats.length; index += 1) {
+                if (String(chats[index].id) === spare.id && String(chats[index].updatedAt) === spare.updatedAt) {
+                    studioChatPending = true
+                    ChatStore.selectChat(spare.id)
+                    studioChatPending = false
+                    studioChatId = spare.id
+                    arrangeStudio(spare.id)
+                    return
+                }
+            }
+        }
+        studioChatPending = true
+        ChatStore.createChat(String(LibraryStore.selectedLibraryId || ""), String(CollectionStore.scope.defaultAgentId || ""))
+        if (!ChatStore.mutating) {
+            // Refused outright: the Studio opens without one.
+            studioChatPending = false
+            arrangeStudio("")
+        }
+    }
+
+    // Back outside: the chat that was in use before is in use again.
+    function returnFromStudioChat() {
+        if (root.inStudio) {
+            return
+        }
+        studioChatOwed = false
+        var back = studioReturnChatId
+        studioReturnChatId = ""
+        if (studioChatId.length === 0 || String(ChatStore.selectedChatId) !== studioChatId) {
+            return
+        }
+        if (ChatStore.messages.length === 0) {
+            studioUnusedChat = { id: studioChatId, updatedAt: String(ChatStore.selectedChat.updatedAt) }
+        }
+        if (back.length > 0 && !ChatStore.responding) {
+            ChatStore.selectChat(back)
+        }
+    }
+
+    onInStudioChanged: {
+        if (!inStudio) {
+            Qt.callLater(returnFromStudioChat)
+        }
+    }
+
+    Connections {
+        target: ChatStore
+        enabled: root.surfaceId === Docking.primarySurfaceId
+
+        function onChatCreated(chat) {
+            if (root.studioChatPending) {
+                root.studioChatPending = false
+                root.studioChatId = String(chat.id)
+                root.arrangeStudio(root.studioChatId)
+            }
+        }
+
+        // It could not be created: the Studio opens without one.
+        function onMutatingChanged() {
+            if (root.studioChatPending && !ChatStore.mutating) {
+                Qt.callLater(function() {
+                    if (root.studioChatPending && !ChatStore.mutating) {
+                        root.studioChatPending = false
+                        root.arrangeStudio("")
+                    }
+                })
+            }
+        }
+
+        function onLoadingMessagesChanged() { Qt.callLater(root.settleStudioChat) }
+    }
+
+    // The conversation asked for the Studio (a new team, a saved draft, or
+    // a change of layout). Only the main window answers.
+    Connections {
+        target: Studio
+        enabled: root.surfaceId === Docking.primarySurfaceId
+
+        function onStudioRequested(mode, fresh) {
+            root.enterStudio(mode, fresh)
+        }
+
+        function onLeaveRequested() {
+            if (root.inStudio) {
+                root.leaveStudio()
+            }
+        }
+    }
+
+    function leaveStudio() {
+        Studio.talkTo("")
+        Docking.setArrangementLocked(false)
+        Docking.putBackArrangement()
+        if (!root.inStudio) {
+            return
+        }
+        // Kept as this project's own layout, so what was put back is the
+        // Studio again: close its panels, and the chat has the window.
+        var parts = ["graph", "inspector", "yaml", "runs"]
+        var emptied = []
+        Docking.setArrangementLocked(false)
+        for (var index = 0; index < parts.length; index += 1) {
+            var left = Docking.viewIdsOfType("archivist.studio." + parts[index])
+            for (var view = 0; view < left.length; view += 1) {
+                var panel = String(Docking.view(left[view]).anchorId || "")
+                Docking.closeView(left[view])
+                if (emptied.indexOf(panel) < 0) {
+                    emptied.push(panel)
+                }
+            }
+        }
+        for (var gone = 0; gone < emptied.length; gone += 1) {
+            if ((Docking.anchor(emptied[gone]).views || []).length === 0) {
+                Docking.closeAnchor(emptied[gone])
+            }
+        }
+        Qt.callLater(root.openChat, "")
+    }
+
+    function openStudioView(part) {
+        var titles = { graph: "Canvas", yaml: "YAML", inspector: "Selection", runs: "Test" }
+        Docking.openView(
+            "archivist.studio." + part,
+            { kind: "studio", id: "studio-" + part },
+            titles[part] || "Studio",
+            { anchorId: "", reveal: true }
+        )
+    }
+
+    function testInStudio(target) {
+        if (studioRunsView !== null) {
+            studioRunsView.compare(target)
+        } else {
+            studioPendingCompare = target
+        }
+        openStudioView("runs")
     }
 
     // ---- terminals -------------------------------------------------------
@@ -2079,6 +2472,8 @@ Item {
             var chats = Docking.viewIdsOfType("archivist.chat")
             root.preferredChatViewId = chats.length > 0 ? chats[0] : ""
             Qt.callLater(root.surfaceRecoveredDocuments, collectionId)
+            root.studioFound = root.inStudio
+            Qt.callLater(root.refreshFoundStudio)
         }
 
         function onRevisionChanged() {
@@ -2098,6 +2493,9 @@ Item {
         // An agent rearranged things for the person: say what, and offer
         // the way back.
         function onAgentArranged(summary) {
+            if (root.studioArranging) {
+                return
+            }
             toast.show(summary.length > 0 ? summary : "Rearranged the workspace", "Undo", function() {
                 if (Docking.undoAgentChange()) {
                     toast.show("Put back")
@@ -2267,7 +2665,9 @@ Item {
         theme: root.theme
         // A demonstration's practice arrangement is put back by the lesson
         // itself; the line returns for anything left afterwards.
-        open: arrangement.since !== undefined && !agentSuggestionBar.open && Tutorials.mode !== "demonstrate"
+        // The Studio has its own way out, and keeping it as the project's
+        // everyday layout is never what someone building a team means.
+        open: arrangement.since !== undefined && !root.inStudio && !agentSuggestionBar.open && Tutorials.mode !== "demonstrate"
         iconName: "workspace"
         text: "Arranged for this task" + (arrangement.summary ? ": " + String(arrangement.summary) : "")
         shortText: "Arranged for this task"
@@ -2486,6 +2886,42 @@ Item {
             }
         }
 
+            // The Studio's recipient bar and, while one is open, the private
+            // conversation with a drafted agent, over the same chat view.
+            StudioContextChips {
+                id: studioChips
+
+                // With no conversation yet, the bar and a private agent
+                // conversation still belong to the Studio's Chat panel.
+                readonly property Item emptyPanel: !chatSurface.visible && root.inStudio ? root.studioChatPanel() : null
+                readonly property bool overChat: chatSurface.visible
+                readonly property real frameX: overChat ? chatSurface.frameX : emptyPanel ? emptyPanel.x + 1 : 0
+                readonly property real frameY: overChat ? chatSurface.frameY : emptyPanel ? emptyPanel.y + root.theme.editorTabHeight : 0
+                readonly property real frameWidth: overChat ? chatSurface.width : emptyPanel ? Math.max(0, emptyPanel.width - 2) : 0
+                readonly property real frameHeight: overChat ? chatSurface.frameHeight : emptyPanel ? Math.max(0, emptyPanel.height - root.theme.editorTabHeight - 1) : 0
+
+                parent: overChat ? chatSurface.parent : area
+                z: 3
+                x: frameX
+                y: frameY
+                width: frameWidth
+                theme: root.theme
+                visible: Studio.open && root.inStudio && (overChat || emptyPanel !== null)
+                opacity: overChat ? chatSurface.opacity : 1
+            }
+
+            StudioTalk {
+                parent: studioChips.parent
+                z: 2
+                x: studioChips.frameX
+                y: studioChips.frameY + studioChips.height
+                width: studioChips.frameWidth
+                height: Math.max(0, studioChips.frameHeight - studioChips.height)
+                theme: root.theme
+                visible: studioChips.visible && Studio.talkTarget.length > 0
+                opacity: studioChips.opacity
+            }
+
             // The live conversation, placed over its chat view.
             ChatSurface {
                 id: chatSurface
@@ -2506,10 +2942,16 @@ Item {
                     var item = placed && !row.isHidden ? root.anchorItems[String(row.anchorId || "")] : null
                     return item && item.parent === surfaceArea ? item : null
                 }
-                x: panel ? panel.x + 1 : placed ? row.rectX + 1 : 0
-                y: panel ? panel.y + root.theme.editorTabHeight : placed ? row.rectY + root.theme.editorTabHeight : 0
+                // In the Studio a bar above the conversation says who it is
+                // with and what rides along; the conversation sits under it.
+                readonly property real studioBar: studioChips.visible ? studioChips.height : 0
+                readonly property real frameX: panel ? panel.x + 1 : placed ? row.rectX + 1 : 0
+                readonly property real frameY: panel ? panel.y + root.theme.editorTabHeight : placed ? row.rectY + root.theme.editorTabHeight : 0
+                readonly property real frameHeight: Math.max(0, (panel ? panel.height : placed ? row.rectHeight : root.theme.editorTabHeight + 1) - root.theme.editorTabHeight - 1)
+                x: frameX
+                y: frameY + studioBar
                 width: Math.max(0, (panel ? panel.width : placed ? row.rectWidth : 2) - 2)
-                height: Math.max(0, (panel ? panel.height : placed ? row.rectHeight : root.theme.editorTabHeight + 1) - root.theme.editorTabHeight - 1)
+                height: Math.max(0, frameHeight - studioBar)
                 visible: surfaceArea !== null && width > 1 && height > 1
                 // A Genie trip is drawing it: not shown until it lands.
                 opacity: placed && (root.genieHidden["v:" + String(row.viewId)] === true || root.genieHidden["a:" + String(row.anchorId)] === true) ? 0 : 1
