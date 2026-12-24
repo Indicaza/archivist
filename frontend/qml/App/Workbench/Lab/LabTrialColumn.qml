@@ -16,7 +16,21 @@ Column {
     property color seriesColor: theme.mutedText
 
     readonly property var metrics: trial.metrics || ({})
-    readonly property var findings: trial.findings || []
+    // Failed checks first; a detail repeated by the same evaluator is shown once.
+    readonly property var findings: {
+        var list = (trial.findings || []).slice()
+        list.sort(function(a, b) { return (a.passed === false ? 0 : 1) - (b.passed === false ? 0 : 1) })
+        var seen = {}
+        return list.map(function(f) {
+            var key = String(f.evaluator) + "|" + String(f.detail || "")
+            var copy = Object.assign({}, f)
+            if (seen[key]) {
+                copy.detail = ""
+            }
+            seen[key] = true
+            return copy
+        })
+    }
     readonly property var ledger: (((trial.manifest || {}).assembly || {}).ledger || {}).lines || []
     readonly property real ledgerTotal: ledger.reduce(function(sum, line) { return sum + Number(line.tokens || 0) }, 0)
     readonly property var sources: (trial.received || {}).sources || []
@@ -127,8 +141,9 @@ Column {
                     width: root.width - root.theme.px(13)
                     wrapMode: Text.WordWrap
                     textFormat: Text.PlainText
-                    text: String(finding.modelData.evaluator) + (finding.modelData.value !== undefined && finding.modelData.value !== null ? " " + Fmt.number(finding.modelData.value, Fmt.metricInfo(root.catalog, finding.modelData.metric).unit) : "")
-                          + (finding.modelData.detail ? ": " + finding.modelData.detail : "")
+                    text: Fmt.metricInfo(root.catalog, finding.modelData.metric).label
+                          + (finding.modelData.value !== undefined && finding.modelData.value !== null ? " " + Fmt.number(finding.modelData.value, Fmt.metricInfo(root.catalog, finding.modelData.metric).unit) : "")
+                          + (finding.modelData.detail ? " · " + finding.modelData.detail : "")
                     color: finding.modelData.passed === false ? root.theme.appText : root.theme.mutedText
                     font.family: root.theme.bodyFontFamily
                     font.pixelSize: root.theme.typeMicro

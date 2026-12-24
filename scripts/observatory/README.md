@@ -21,6 +21,12 @@ its own. The same page also runs in a browser from `dashboard/server.mjs`.
 Analysis code under `dashboard/public/*.mjs` is shared by the page and the
 CLI, so both read a run the same way.
 
+**Intelligence Lab.** Experiments on Archivist's intelligence (context
+compilers, retrieval, prompts, models, Hats) keep their records beside these,
+in `<Observatory folder>/lab/`, and run with `npm run observatory -- lab …`
+(the same as `npm run lab -- …`). See the
+[Lab guide](../../frontend/src/Core/Domains/Lab/LAB.md).
+
 ## When to use Observatory
 
 - **A build feels slower:** `npm run observatory:build` a few times before and

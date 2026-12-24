@@ -228,7 +228,7 @@ Item {
                         value: Number(root.usage.spentMicros || 0)
                         maximum: Number((root.run.authorization || {}).maxSpendUsd || 0) * 1000000
                         format: "money"
-                        detail: Number((root.run.authorization || {}).maxSpendUsd || 0) > 0 ? "" : "paid requests not allowed · scripted would cost " + Fmt.money(root.usage.estimatedCostMicros)
+                        detail: Number((root.run.authorization || {}).maxSpendUsd || 0) > 0 ? "" : "paid requests off"
                     }
                 }
 
@@ -488,22 +488,25 @@ Item {
                                 font.pixelSize: root.theme.typeMicro
                             }
 
-                            Flow {
-                                width: parent.width
-                                spacing: root.theme.px(4)
+                            // What else moved, in words: better first.
+                            Repeater {
+                                model: [
+                                    { word: "Better", color: root.theme.success, ids: (verdictCard.modelData.improved || []).concat(verdictCard.modelData.efficiencyImproved || []) },
+                                    { word: "Worse", color: root.theme.warning, ids: (verdictCard.modelData.regressed || []).concat(verdictCard.modelData.efficiencyRegressed || []) }
+                                ].filter(function(line) { return line.ids.filter(function(m) { return m !== root.primary }).length > 0 })
 
-                                Repeater {
-                                    model: (verdictCard.modelData.efficiencyImproved || []).map(function(m) { return { id: m, good: true } })
-                                        .concat((verdictCard.modelData.efficiencyRegressed || []).map(function(m) { return { id: m, good: false } }))
-                                        .concat((verdictCard.modelData.regressed || []).filter(function(m) { return m !== root.primary }).map(function(m) { return { id: m, good: false } }))
+                                delegate: Text {
+                                    required property var modelData
 
-                                    delegate: LabTag {
-                                        required property var modelData
-
-                                        theme: root.theme
-                                        text: (modelData.good ? "↑ " : "↓ ") + Fmt.metricInfo(root.catalog, modelData.id).label
-                                        tint: modelData.good ? root.theme.success : root.theme.warning
-                                    }
+                                    width: verdictColumn.width
+                                    wrapMode: Text.WordWrap
+                                    textFormat: Text.StyledText
+                                    text: "<font color='" + modelData.color + "'>" + modelData.word + "</font>  "
+                                          + modelData.ids.filter(function(m) { return m !== root.primary }).map(function(m) { return Fmt.metricInfo(root.catalog, m).label.toLowerCase() }).join(", ")
+                                    color: root.theme.mutedText
+                                    lineHeight: root.theme.textLineHeightCompact
+                                    font.family: root.theme.bodyFontFamily
+                                    font.pixelSize: root.theme.typeMicro
                                 }
                             }
 
@@ -515,14 +518,14 @@ Item {
 
                                     width: verdictColumn.width
                                     wrapMode: Text.WordWrap
-                                    text: "Failed gate: " + String(modelData.label) + (modelData.reason ? " (" + modelData.reason + ")" : "")
+                                    text: modelData.reason ? String(modelData.reason) : "Failed gate: " + String(modelData.label)
                                     color: root.theme.danger
                                     font.family: root.theme.bodyFontFamily
                                     font.pixelSize: root.theme.typeMicro
                                 }
                             }
                             Repeater {
-                                model: (verdictCard.modelData.reasons || []).slice(0, 2)
+                                model: (verdictCard.modelData.gates || []).some(function(g) { return g.passed === false }) ? [] : (verdictCard.modelData.reasons || []).slice(0, 2)
 
                                 delegate: Text {
                                     required property var modelData

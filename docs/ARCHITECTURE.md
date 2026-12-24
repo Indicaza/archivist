@@ -182,6 +182,7 @@ Why both wait, and how to break them when the time comes, is in [Known gaps and 
 | What an Agent is: definition format 2, identity and versions, the editor's draft and commands, the behaviour compiler, personality extensions (HEXACO), migration from format 1 | [Agents](../frontend/src/Core/Domains/Agents/AGENTS.md) |
 | Agent policies and versions, delegated tasks, budgets, and the agent/swarm plan | [Orchestration](../frontend/src/Core/Domains/Orchestration/ORCHESTRATION.md) |
 | Designing agents and swarms: the draft document, YAML, commands, tests | [Studio](../frontend/src/Core/Domains/Studio/STUDIO.md) |
+| Experiments on context, prompts and models: datasets, limits, evaluators, verdicts | [Intelligence Lab](../frontend/src/Core/Domains/Lab/LAB.md) |
 | Database and migrations | [Migrations README](../frontend/src/Core/Database/Migrations/README.md) |
 | Build timing, UI Lab and the dashboard | [Observatory](../scripts/observatory/README.md) |
 | Platforms and CI | [platforms.md](platforms.md) |

@@ -194,5 +194,5 @@ function scoreColor(theme, value) {
     }
     var tint = v >= 0.5 ? theme.success : theme.danger
     var strength = Math.abs(v - 0.5) * 2
-    return Qt.rgba(tint.r, tint.g, tint.b, 0.12 + 0.38 * strength)
+    return Qt.rgba(tint.r, tint.g, tint.b, 0.10 + 0.30 * strength)
 }

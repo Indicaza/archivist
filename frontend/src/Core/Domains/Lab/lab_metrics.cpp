@@ -204,19 +204,25 @@ QVariantMap checkGate(const QVariantMap &gate, const QVariantMap &observed, cons
     result.insert(QStringLiteral("observed"), candidate);
     bool passed = true;
     QString reason;
+    // Shares read as points, everything else as itself.
+    const bool ratio = info && info->unit == QStringLiteral("ratio");
+    const QString name = info ? info->label : id;
+    const auto show = [ratio](double number) {
+        return ratio ? QStringLiteral("%1 points").arg(QString::number(number * 100, 'g', 3)) : QString::number(number, 'g', 4);
+    };
     if (op == QStringLiteral("max")) {
         passed = candidate <= value + 1e-12;
-        reason = passed ? QString() : QStringLiteral("%1 is %2, above %3.").arg(id).arg(candidate).arg(value);
+        reason = passed ? QString() : QStringLiteral("%1 is %2, above %3.").arg(name, QString::number(candidate, 'g', 4), QString::number(value, 'g', 4));
     } else if (op == QStringLiteral("min")) {
         passed = candidate >= value - 1e-12;
-        reason = passed ? QString() : QStringLiteral("%1 is %2, below %3.").arg(id).arg(candidate).arg(value);
+        reason = passed ? QString() : QStringLiteral("%1 is %2, below %3.").arg(name, QString::number(candidate, 'g', 4), QString::number(value, 'g', 4));
     } else {
         const double base = baseline.value(QStringLiteral("mean")).toDouble();
         const bool higher = !info || info->higherIsBetter;
         const double regression = higher ? base - candidate : candidate - base;
         result.insert(QStringLiteral("baseline"), base);
         passed = baseline.value(QStringLiteral("n")).toInt() == 0 || regression <= value + 1e-12;
-        reason = passed ? QString() : QStringLiteral("%1 regressed by %2 (allowed %3).").arg(id).arg(round6(regression)).arg(value);
+        reason = passed ? QString() : QStringLiteral("%1 fell %2 (allowed %3).").arg(name, show(round6(regression)), show(value));
     }
     result.insert(QStringLiteral("passed"), passed);
     result.insert(QStringLiteral("reason"), reason);
