@@ -446,6 +446,37 @@ private slots:
         QCOMPARE(m_database.prepare(QStringLiteral("SELECT personality || '|' || updated_at FROM agents WHERE id = ?")).bind(1, builtIn).scalar().toString(), realBefore);
     }
 
+    // Audit finding 8: a saved Agent's own per-task budget and the run's
+    // limit are one calculation. The first task asks for the smaller, so a
+    // trial of an Agent with a small budget of its own runs instead of
+    // being refused, and never asks for more than the Agent allows.
+    void aSavedAgentsOwnBudgetAndTheRunLimitAgree()
+    {
+        const QString agentId = CoreValues::newId();
+        Map definition{
+            {QStringLiteral("name"), QStringLiteral("Penny")},
+            {QStringLiteral("personality"), Map{{QStringLiteral("text"), QStringLiteral("VOICE-penny")}, {QStringLiteral("extensions"), Map{}}}},
+            {QStringLiteral("policy"), Map{{QStringLiteral("permissions"), List{QStringLiteral("models.paid")}}, {QStringLiteral("taskBudgetMicros"), 120000}}},
+        };
+        const Map document = StudioLabPlan::withObjective(StudioLabPlan::trialDocument(definition, agentId), StudioLabPlan::talkObjective(QStringLiteral("Penny"), {}, QStringLiteral("ASK-budget")));
+        StudioLabPlan::Authorization authorization = allowed();
+        authorization.maxSpendMicros = 900000;
+        QVariantMap refusal;
+        const auto prepared = StudioLabPlan::authorized(document, authorization, &refusal, Map{{agentId, definition}});
+        QVERIFY2(prepared, qPrintable(refusal.value(QStringLiteral("message")).toString()));
+        const qint64 asked = prepared->value(QStringLiteral("harness")).toMap().value(QStringLiteral("objective")).toMap().value(QStringLiteral("budget")).toMap().value(QStringLiteral("limitMicros")).toLongLong();
+        QVERIFY2(asked > 0 && asked <= 120000, qPrintable(QString::number(asked)));
+
+        StudioLab::Request request;
+        request.runId = QStringLiteral("budget-trial");
+        request.kind = QStringLiteral("talk");
+        request.document = document;
+        request.authorization = authorization;
+        request.snapshots = Map{{agentId, definition}};
+        const QList<QVariant> ended = runToEnd(request);
+        QVERIFY2(ended.value(0).toString() == QStringLiteral("completed"), qPrintable(ended.value(2).toString() + QStringLiteral(": ") + ended.value(3).toString()));
+    }
+
     // Finding 4: a member bound to a saved Agent needs that Agent's
     // snapshot; without one the run is refused instead of failing inside.
     void aBoundMemberWithoutASnapshotIsRefused()

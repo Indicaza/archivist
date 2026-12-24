@@ -468,6 +468,7 @@ bool StudioStore::openDraft(const QString &draftId)
 
 void StudioStore::loadDraft(const QVariantMap &draft)
 {
+    const bool another = m_draftId != draft.value(QStringLiteral("id")).toString();
     m_draftId = draft.value(QStringLiteral("id")).toString();
     m_kind = draft.value(QStringLiteral("kind")).toString();
     m_revision = draft.value(QStringLiteral("revision")).toInt();
@@ -479,6 +480,10 @@ void StudioStore::loadDraft(const QVariantMap &draft)
     m_selection.clear();
     m_contextOverridden = false;
     m_contextOverride.clear();
+    // Spending is allowed for one swarm at a time, never carried to another.
+    if (another && m_spendingAllowed) {
+        revokeSpending();
+    }
     m_talkTarget.clear();
     m_conversationId.clear();
     m_talkMessages.clear();

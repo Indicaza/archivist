@@ -174,6 +174,16 @@ QVariantMap AgentDraftStore::begin(const QVariantMap &definition, const QVariant
         setError(message);
         return reply(false, QStringLiteral("UNSAVED"), message);
     }
+    // A spending limit is for the Agent it was set for: opening another
+    // (or a new one) starts without one, and stops a try still running.
+    if (agentId.isEmpty() || agentId != m_agentId) {
+        stopTrial();
+        m_trialRunId.clear();
+        m_spendingAllowed = false;
+        m_spendLimitMicros = 0;
+        m_spentMicros = 0;
+        m_reservedMicros = 0;
+    }
     m_draftId = CoreValues::newId();
     m_starterId.clear();
     m_agentId = agentId;

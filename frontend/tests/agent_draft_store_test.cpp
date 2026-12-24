@@ -239,6 +239,16 @@ private slots:
         CoreDatabase database;
         database.open(m_databasePath);
         QCOMPARE(AgentRepository::agentById(database, agent.value(QStringLiteral("id")).toString())->value(QStringLiteral("personality")).toMap().value(QStringLiteral("text")).toString(), QString());
+
+        // Audit finding 8: the limit was set for Mira. Another Agent starts
+        // without one, and nothing is sent for it until the person sets one.
+        m_store->close(true);
+        const int sent = m_seen->requests.load();
+        const Map other = saveAgent(QStringLiteral("Other"), QStringLiteral("Something else."));
+        QVERIFY(m_store->openAgent(other.value(QStringLiteral("id")).toString(), chat).value(QStringLiteral("ok")).toBool());
+        QVERIFY(!m_store->trialSpending().value(QStringLiteral("allowed")).toBool());
+        QCOMPARE(m_store->sendTrial(QStringLiteral("Hello")).value(QStringLiteral("code")).toString(), QStringLiteral("PAID_NOT_AUTHORIZED"));
+        QCOMPARE(m_seen->requests.load(), sent);
         m_store->close(true);
     }
 };
