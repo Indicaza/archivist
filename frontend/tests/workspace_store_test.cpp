@@ -2027,6 +2027,35 @@ private slots:
         store.closeOtherViews(part("yaml"), true);
         QCOMPARE(store.anchor(details).value("views").toStringList().size(), 3);
 
+        // Locked, the dividers still move, and the sizes come back.
+        const QString main = store.primarySurfaceId();
+        const auto chatWidth = [&store, &main] {
+            const QString chat = store.view(store.viewsForResource(QStringLiteral("chat"), QStringLiteral("new")).value(0)).value("anchorId").toString();
+            return static_cast<KeyedListModel *>(store.anchors(main))->row(chat).value("rectWidth").toDouble();
+        };
+        const double original = chatWidth();
+        const auto *dividers = static_cast<KeyedListModel *>(store.splitters(main));
+        bool moved = false;
+        for (int index = 0; index < dividers->count(); ++index) {
+            const QVariantMap divider = dividers->get(index);
+            QCOMPARE(divider.value("locked").toBool(), false);
+            if (divider.value("orientation").toString() == QStringLiteral("horizontal")) {
+                moved = store.resizeSplit(main, divider.value("nodeId").toString(), 0, 220);
+                break;
+            }
+        }
+        QVERIFY(moved);
+        QVERIFY(original > 260);
+        QVERIFY(qAbs(chatWidth() - 220) < 2);
+        QVERIFY(store.saveTemplate(QStringLiteral("My Studio layout"), {}, QStringLiteral("user")).value("ok").toBool());
+        QVERIFY(store.setArrangementLocked(false));
+        QVERIFY(store.applyTemplate(QStringLiteral("studio_workbench"), QStringLiteral("new")).value("ok").toBool());
+        QVERIFY(qAbs(chatWidth() - original) < 2);
+        const QVariantMap again = store.applyTemplate(QStringLiteral("my_studio_layout"), QStringLiteral("new"));
+        QVERIFY2(again.value("ok").toBool(), qPrintable(again.value("error").toString()));
+        QVERIFY(qAbs(chatWidth() - 220) < 3);
+        QVERIFY(store.setArrangementLocked(true));
+
         // Unlocked, changed and saved, it comes back that way.
         QVERIFY(store.setArrangementLocked(false));
         QVERIFY(store.moveView(part("runs"), store.view(part("graph")).value("anchorId").toString(), -1));

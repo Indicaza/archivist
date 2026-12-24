@@ -560,13 +560,31 @@ bool WorkspaceModel::containsLayoutLocked(const QString &nodeId) const
     return false;
 }
 
+bool WorkspaceModel::isSizeLocked(const QString &anchorId) const
+{
+    const auto it = m_anchors.constFind(anchorId);
+    if (it == m_anchors.constEnd() || !it->layoutLocked) {
+        return false;
+    }
+    return !std::any_of(it->views.constBegin(), it->views.constEnd(), [this](const QString &viewId) {
+        return m_views.value(viewId).locked;
+    });
+}
+
+bool WorkspaceModel::containsSizeLocked(const QString &nodeId) const
+{
+    QStringList anchors;
+    collectAnchors(nodeId, anchors);
+    return std::any_of(anchors.constBegin(), anchors.constEnd(), [this](const QString &anchorId) { return isSizeLocked(anchorId); });
+}
+
 bool WorkspaceModel::isSplitBoundaryLocked(const QString &nodeId, int index) const
 {
     const auto it = m_nodes.constFind(nodeId);
     if (it == m_nodes.constEnd() || it->leaf || index < 0 || index + 1 >= it->children.size()) {
         return false;
     }
-    return containsLayoutLocked(it->children.at(index)) || containsLayoutLocked(it->children.at(index + 1));
+    return containsSizeLocked(it->children.at(index)) || containsSizeLocked(it->children.at(index + 1));
 }
 
 QStringList WorkspaceModel::layoutLockedAnchorIds() const
@@ -1861,11 +1879,11 @@ OpResult WorkspaceModel::setSplitSizes(QString nodeId, const QList<double> &size
     const QList<double> next = normalized(sizes);
 
     for (qsizetype i = 0; i < split.children.size(); ++i) {
-        if (std::abs(next.at(i) - split.sizes.value(i)) > 1e-6 && containsLayoutLocked(split.children.at(i))) {
+        if (std::abs(next.at(i) - split.sizes.value(i)) > 1e-6 && containsSizeLocked(split.children.at(i))) {
             QStringList anchors;
             collectAnchors(split.children.at(i), anchors);
             for (const QString &anchorId : anchors) {
-                if (isLayoutLocked(anchorId)) {
+                if (isSizeLocked(anchorId)) {
                     return layoutLockFailure(anchorId, QStringLiteral("it can't be resized"));
                 }
             }
@@ -1889,7 +1907,7 @@ OpResult WorkspaceModel::equalizeSplit(QString nodeId)
     int unlockedCount = 0;
 
     for (qsizetype i = 0; i < split.children.size(); ++i) {
-        if (!containsLayoutLocked(split.children.at(i))) {
+        if (!containsSizeLocked(split.children.at(i))) {
             unlockedTotal += split.sizes.value(i);
             ++unlockedCount;
         }
@@ -1901,7 +1919,7 @@ OpResult WorkspaceModel::equalizeSplit(QString nodeId)
 
     QList<double> sizes = split.sizes;
     for (qsizetype i = 0; i < split.children.size(); ++i) {
-        if (!containsLayoutLocked(split.children.at(i))) {
+        if (!containsSizeLocked(split.children.at(i))) {
             sizes[i] = unlockedTotal / unlockedCount;
         }
     }

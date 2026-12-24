@@ -214,6 +214,10 @@ QString WorkspaceStore::verifyComposition(const WorkspaceModel &model, const QVa
 {
     const QString surfaceId = primarySurfaceId();
     const LayoutGeometry geometry = model.computeGeometry(surfaceId, surfaceSize(surfaceId), m_metrics);
+    // A person's own template may be as tight as they made it (Spec::ownSizes).
+    const bool ownSizes = m_templateOrigins.value(intent.value(QStringLiteral("composition")).toMap().value(QStringLiteral("template")).toString()) == QStringLiteral("user");
+    const double leastWidth = ownSizes ? m_metrics.minimumAnchorWidth : Compose::kMinimumPanelWidth;
+    const double leastHeight = ownSizes ? m_metrics.minimumAnchorHeight : Compose::kMinimumPanelHeight;
     for (const QVariant &value : intent.value(QStringLiteral("slots")).toList()) {
         const QVariantMap slot = value.toMap();
         const QString anchorId = slot.value(QStringLiteral("anchorId")).toString();
@@ -223,7 +227,7 @@ QString WorkspaceStore::verifyComposition(const WorkspaceModel &model, const QVa
         }
         const QRectF rect = geometry.anchors.value(anchorId);
         // A little slack for splitters and rounding.
-        if (rect.width() + 12 < Compose::kMinimumPanelWidth || rect.height() + 12 < Compose::kMinimumPanelHeight) {
+        if (rect.width() + 12 < leastWidth || rect.height() + 12 < leastHeight) {
             return QStringLiteral("“%1” would only get %2 x %3 pixels.").arg(model.anchorDisplayName(anchorId)).arg(qRound(rect.width())).arg(qRound(rect.height()));
         }
         for (const QVariant &itemValue : slot.value(QStringLiteral("items")).toList()) {
@@ -516,6 +520,7 @@ QVariantMap WorkspaceStore::composeIntent(const QVariantMap &request, QVariantMa
     spec.strategy = request.value(QStringLiteral("strategy")).toString();
     spec.focus = request.value(QStringLiteral("focus")).toString();
     spec.viewport = surfaceSize(primarySurfaceId());
+    spec.ownSizes = m_templateOrigins.value(spec.templateId) == QStringLiteral("user");
     spec.rows = request.value(QStringLiteral("rows")).toInt();
     spec.columns = request.value(QStringLiteral("columns")).toInt();
 

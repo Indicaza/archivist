@@ -495,6 +495,81 @@ private slots:
         QVERIFY(StudioDocument::toYaml(moved.document, true).contains(QStringLiteral("presentation")));
     }
 
+    // "Tidy up" is an org chart: whoever gives work stands over the middle
+    // of the agents who get it, a reviewer under what it checks, and no two
+    // cards or teams run into each other, whatever order it was built in.
+    void aTeamIsLaidOutAsAnOrgChart()
+    {
+        const auto build = [](const QStringList &members, const QList<QStringList> &links) {
+            Map document = StudioDocument::blank(QStringLiteral("Paper"));
+            for (const QString &id : members) {
+                document = must(document, command(QStringLiteral("agent.add"), {{QStringLiteral("id"), id}, {QStringLiteral("name"), id}, {QStringLiteral("coordinator"), id == QStringLiteral("chief")}, {QStringLiteral("x"), 35.0}, {QStringLiteral("y"), -15.0}}));
+            }
+            for (const QStringList &link : links) {
+                document = must(document, command(QStringLiteral("connection.add"), {{QStringLiteral("from"), link.at(0)}, {QStringLiteral("to"), link.at(1)}, {QStringLiteral("kind"), link.at(2)}}));
+            }
+            return must(document, command(QStringLiteral("layout.arrange")));
+        };
+        const auto at = [](const Map &doc, const QString &id) {
+            const Map node = doc.value(QStringLiteral("presentation")).toMap().value(QStringLiteral("nodes")).toMap().value(id).toMap();
+            return QPointF(node.value(QStringLiteral("x")).toDouble(), node.value(QStringLiteral("y")).toDouble());
+        };
+        const auto clear = [&at](const Map &doc) {
+            const QStringList ids = StudioDocument::memberIds(doc);
+            for (const QString &one : ids) {
+                if (std::fmod(at(doc, one).x(), StudioDocument::gridStep) != 0 || std::fmod(at(doc, one).y(), StudioDocument::gridStep) != 0) {
+                    return false;
+                }
+                for (const QString &other : ids) {
+                    const QPointF gap = at(doc, one) - at(doc, other);
+                    if (one != other && std::abs(gap.x()) < 30 && std::abs(gap.y()) < 20) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        };
+        const QString gives = HarnessSpec::delegates;
+        const QString checks = HarnessSpec::reviews;
+
+        const Map paper = build({QStringLiteral("proof"), QStringLiteral("writer"), QStringLiteral("chief"), QStringLiteral("desk"), QStringLiteral("scout"), QStringLiteral("photo"), QStringLiteral("spare")}, {
+            {QStringLiteral("chief"), QStringLiteral("desk"), gives},
+            {QStringLiteral("chief"), QStringLiteral("photo"), gives},
+            {QStringLiteral("desk"), QStringLiteral("writer"), gives},
+            {QStringLiteral("desk"), QStringLiteral("scout"), gives},
+            {QStringLiteral("proof"), QStringLiteral("writer"), checks},
+            {QStringLiteral("scout"), QStringLiteral("writer"), HarnessSpec::informs},
+        });
+        QVERIFY(clear(paper));
+        QVERIFY(at(paper, QStringLiteral("chief")).y() < at(paper, QStringLiteral("desk")).y());
+        QCOMPARE(at(paper, QStringLiteral("desk")).y(), at(paper, QStringLiteral("photo")).y());
+        QVERIFY(at(paper, QStringLiteral("desk")).y() < at(paper, QStringLiteral("writer")).y());
+        QCOMPARE(at(paper, QStringLiteral("desk")).x() * 2, at(paper, QStringLiteral("scout")).x() + at(paper, QStringLiteral("writer")).x());
+        QVERIFY(at(paper, QStringLiteral("scout")).x() < at(paper, QStringLiteral("writer")).x());
+        QCOMPARE(at(paper, QStringLiteral("proof")).x(), at(paper, QStringLiteral("writer")).x());
+        QVERIFY(at(paper, QStringLiteral("proof")).y() > at(paper, QStringLiteral("writer")).y());
+        QVERIFY(at(paper, QStringLiteral("spare")).y() > at(paper, QStringLiteral("proof")).y());
+        QCOMPARE(refusal(paper, command(QStringLiteral("layout.arrange"))), QStringLiteral("NO_CHANGE"));
+
+        // A big team wraps instead of running off the canvas.
+        QStringList crew{QStringLiteral("chief")};
+        QList<QStringList> links;
+        for (int index = 1; index <= 7; ++index) {
+            crew.append(QStringLiteral("w%1").arg(index));
+            links.append({QStringLiteral("chief"), crew.last(), gives});
+        }
+        const Map big = build(crew, links);
+        QVERIFY(clear(big));
+        double left = 0;
+        double right = 0;
+        for (const QString &id : crew) {
+            left = std::min(left, at(big, id).x());
+            right = std::max(right, at(big, id).x());
+            QVERIFY(id == QStringLiteral("chief") || at(big, id).y() > at(big, QStringLiteral("chief")).y());
+        }
+        QVERIFY(right - left <= 160);
+    }
+
     void recenteringKeepsTheGraphsShape()
     {
         Map document = department();

@@ -44,7 +44,9 @@ constexpr qint64 kDefaultRunBudget = 500000;
 
 // Where new agents go, in world units (multiples of the grid step).
 constexpr double kColumnGap = 40.0; // even in grid steps, so centred rows stay on lines
-constexpr double kRowGap = 20.0;
+constexpr double kRowGap = 25.0;
+// More workers than this under one manager wrap onto another row.
+constexpr int kWidestTeam = 5;
 
 bool isNull(const QVariant &value)
 {
@@ -202,95 +204,226 @@ Map withNodePositions(Map document, const Map &nodes)
     return document;
 }
 
-// Where every agent goes when placed by who delegates to whom: the
-// coordinator on top, its delegates below it, a reviewer beside what it
-// reviews, and agents nothing reaches in a row underneath.
-QHash<QString, QPointF> arranged(const Map &document)
+// Where every agent goes when placed like an org chart: whoever starts on
+// top, the agents they give work to centred underneath, and a reviewer
+// under the work it checks. Left to right follows the order work passes
+// between them. Agents nobody gives work to wait in a row at the bottom.
+class OrgChart
 {
-    const QStringList ids = StudioDocument::memberIds(document);
-    QHash<QString, QStringList> delegatesOf;
-    QHash<QString, QString> reviewerOf;
-    for (const QVariant &item : StudioDocument::connections(document)) {
-        const Map connection = item.toMap();
-        const QString from = connection.value(QStringLiteral("from")).toString();
-        const QString to = connection.value(QStringLiteral("to")).toString();
-        const QString kind = connection.value(QStringLiteral("kind")).toString();
-        if (kind == HarnessSpec::delegates) {
-            delegatesOf[from].append(to);
-        } else if (kind == HarnessSpec::reviews && !reviewerOf.contains(to)) {
-            reviewerOf.insert(to, from);
+public:
+    explicit OrgChart(const Map &document) : m_ids(StudioDocument::memberIds(document))
+    {
+        for (const QVariant &item : StudioDocument::connections(document)) {
+            const Map connection = item.toMap();
+            const QString from = connection.value(QStringLiteral("from")).toString();
+            const QString to = connection.value(QStringLiteral("to")).toString();
+            const QString kind = connection.value(QStringLiteral("kind")).toString();
+            if (kind == HarnessSpec::delegates) {
+                m_team[from].append(to);
+            } else if (kind == HarnessSpec::reviews) {
+                m_reviewers[to].append(from);
+                m_after[from].append(to);
+            } else {
+                m_after[to].append(from);
+            }
         }
+        m_root = harnessOf(document).value(QStringLiteral("coordinator")).toString();
     }
 
-    QHash<QString, int> row;
-    const QString coordinator = harnessOf(document).value(QStringLiteral("coordinator")).toString();
-    QStringList frontier;
-    if (ids.contains(coordinator)) {
-        row.insert(coordinator, 0);
-        frontier.append(coordinator);
+    QHash<QString, QPointF> positions()
+    {
+        if (m_ids.contains(m_root)) {
+            claim(m_root);
+            place(m_root, 0, 0);
+        }
+        // Teams the coordinator doesn't reach yet stand below the chart,
+        // and agents on their own after them.
+        double left = 0;
+        const double top = m_at.isEmpty() ? 0 : bottom() + kRowGap;
+        for (const bool leading : {true, false}) {
+            for (const QString &id : m_ids) {
+                if (m_claimed.contains(id) || (leading && !leads(id))) {
+                    continue;
+                }
+                claim(id);
+                const double wide = width(id);
+                m_loose.append(id);
+                place(id, left + wide / 2, top);
+                left += wide;
+            }
+        }
+        const double shiftX = left / 2;
+        for (const QString &id : std::as_const(m_loose)) {
+            shift(id, -shiftX);
+        }
+        return centred();
     }
-    while (!frontier.isEmpty()) {
-        const QString id = frontier.takeFirst();
-        for (const QString &next : delegatesOf.value(id)) {
-            if (ids.contains(next) && !row.contains(next)) {
-                row.insert(next, row.value(id) + 1);
-                frontier.append(next);
+
+private:
+    // On top of a team of its own: gives work, and gets none.
+    bool leads(const QString &id) const
+    {
+        if (m_team.value(id).isEmpty()) {
+            return false;
+        }
+        for (const QStringList &team : m_team) {
+            if (team.contains(id)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // Breadth first, so everyone hangs under their most senior manager.
+    void claim(const QString &root)
+    {
+        m_claimed.insert(root);
+        QStringList frontier{root};
+        while (!frontier.isEmpty()) {
+            const QString id = frontier.takeFirst();
+            QStringList team;
+            for (const QString &next : m_team.value(id)) {
+                if (m_ids.contains(next) && !m_claimed.contains(next)) {
+                    m_claimed.insert(next);
+                    team.append(next);
+                }
+            }
+            m_under[id] = inWorkingOrder(team);
+            frontier += m_under.value(id);
+            if (frontier.isEmpty()) {
+                // A reviewer nobody gives work to hangs under the work it checks.
+                for (const QString &reviewed : m_ids) {
+                    for (const QString &reviewer : m_reviewers.value(reviewed)) {
+                        if (m_claimed.contains(reviewed) && m_ids.contains(reviewer) && !m_claimed.contains(reviewer)) {
+                            m_claimed.insert(reviewer);
+                            m_under[reviewed].append(reviewer);
+                            frontier.append(reviewer);
+                        }
+                    }
+                }
             }
         }
     }
-    // A reviewer that only reviews sits on the row of what it reviews.
-    for (auto reviewed = reviewerOf.constBegin(); reviewed != reviewerOf.constEnd(); ++reviewed) {
-        if (!row.contains(reviewed.value()) && row.contains(reviewed.key())) {
-            row.insert(reviewed.value(), row.value(reviewed.key()));
-        }
-    }
-    int lastRow = -1;
-    for (const int value : std::as_const(row)) {
-        lastRow = std::max(lastRow, value);
-    }
-    for (const QString &id : ids) {
-        if (!row.contains(id)) {
-            row.insert(id, lastRow + 1);
-        }
-    }
 
-    QHash<int, QStringList> rows;
-    for (const QString &id : ids) {
-        rows[row.value(id)].append(id);
-    }
-    QHash<QString, QPointF> positions;
-    for (auto entry = rows.constBegin(); entry != rows.constEnd(); ++entry) {
-        // Keep a reviewer right after what it reviews.
+    // Teammates whose work comes first stand to the left, and a reviewer
+    // stands right after what it reviews.
+    QStringList inWorkingOrder(const QStringList &team) const
+    {
         QStringList ordered;
-        for (const QString &id : entry.value()) {
-            if (ordered.contains(id)) {
-                continue;
+        QSet<QString> seen;
+        const std::function<void(const QString &)> add = [&](const QString &id) {
+            if (seen.contains(id)) {
+                return;
+            }
+            seen.insert(id);
+            for (const QString &before : m_after.value(id)) {
+                if (team.contains(before)) {
+                    add(before);
+                }
             }
             ordered.append(id);
-            const QString reviewer = reviewerOf.value(id);
-            if (!reviewer.isEmpty() && entry.value().contains(reviewer) && !ordered.contains(reviewer)) {
-                ordered.append(reviewer);
+            for (const QString &reviewer : m_reviewers.value(id)) {
+                if (team.contains(reviewer)) {
+                    add(reviewer);
+                }
             }
+        };
+        for (const QString &id : team) {
+            add(id);
         }
-        const double width = (ordered.size() - 1) * kColumnGap;
-        for (int index = 0; index < ordered.size(); ++index) {
-            positions.insert(ordered.at(index), QPointF(snapped(index * kColumnGap - width / 2), snapped(entry.key() * kRowGap)));
+        return ordered;
+    }
+
+    // A big team of plain workers wraps; one with teams of its own can't.
+    bool wraps(const QString &id) const
+    {
+        const QStringList under = m_under.value(id);
+        return under.size() > kWidestTeam && std::all_of(under.begin(), under.end(), [this](const QString &one) { return m_under.value(one).isEmpty(); });
+    }
+
+    // Full rows of `columns`, staggered so a line passes between two cards.
+    static int columnsFor(qsizetype size) { return size > 8 ? kWidestTeam : int(size + 1) / 2; }
+
+    double width(const QString &id) const
+    {
+        if (wraps(id)) {
+            return (columnsFor(m_under.value(id).size()) + 0.5) * kColumnGap;
+        }
+        double wide = 0;
+        for (const QString &one : m_under.value(id)) {
+            wide += width(one);
+        }
+        return std::max(wide, kColumnGap);
+    }
+
+    void place(const QString &id, double x, double y)
+    {
+        m_at.insert(id, {x, y});
+        const QStringList under = m_under.value(id);
+        if (wraps(id)) {
+            const int columns = columnsFor(under.size());
+            const double left = x - (columns - 0.5) * kColumnGap / 2;
+            for (int index = 0; index < under.size(); ++index) {
+                const int row = index / columns;
+                place(under.at(index), left + (index % columns + (row % 2 ? 0.5 : 0)) * kColumnGap, y + (row + 1) * kRowGap);
+            }
+            return;
+        }
+        double wide = 0;
+        for (const QString &one : under) {
+            wide += width(one);
+        }
+        double left = x - wide / 2;
+        for (const QString &one : under) {
+            const double room = width(one);
+            place(one, left + room / 2, y + kRowGap);
+            left += room;
         }
     }
-    // Centre the whole graph on the origin.
-    if (!positions.isEmpty()) {
-        double top = 1e18;
-        double bottom = -1e18;
-        for (const QPointF &position : std::as_const(positions)) {
-            top = std::min(top, position.y());
-            bottom = std::max(bottom, position.y());
-        }
-        const double shift = snapped((top + bottom) / 2);
-        for (auto position = positions.begin(); position != positions.end(); ++position) {
-            position->setY(position->y() - shift);
+
+    void shift(const QString &id, double dx)
+    {
+        m_at[id].rx() += dx;
+        for (const QString &one : m_under.value(id)) {
+            shift(one, dx);
         }
     }
-    return positions;
+
+    double bottom() const
+    {
+        double y = -1e18;
+        for (const QPointF &at : m_at) {
+            y = std::max(y, at.y());
+        }
+        return y;
+    }
+
+    // Up and down, the middle of the chart is the origin. Everything lands
+    // on the grid's lines.
+    QHash<QString, QPointF> centred() const
+    {
+        const double middle = m_at.isEmpty() ? 0 : snapped(bottom() / 2);
+        QHash<QString, QPointF> out;
+        for (auto at = m_at.constBegin(); at != m_at.constEnd(); ++at) {
+            out.insert(at.key(), {snapped(at->x()), snapped(at->y() - middle)});
+        }
+        return out;
+    }
+
+    QStringList m_ids;
+    QString m_root;
+    QHash<QString, QStringList> m_team;      // who each agent gives work to
+    QHash<QString, QStringList> m_reviewers; // who checks each agent
+    QHash<QString, QStringList> m_after;     // whose work each agent waits for
+    QHash<QString, QStringList> m_under;     // who stands beneath whom
+    QSet<QString> m_claimed;
+    QStringList m_loose;
+    QHash<QString, QPointF> m_at;
+};
+
+QHash<QString, QPointF> arranged(const Map &document)
+{
+    return OrgChart(document).positions();
 }
 
 // A free place for one more agent beside the ones already placed.
@@ -2411,7 +2544,7 @@ QVariantList catalog()
         return Map{{QStringLiteral("op"), QString::fromLatin1(op)}, {QStringLiteral("summary"), QString::fromLatin1(summary)}, {QStringLiteral("fields"), QString::fromLatin1(fields)}};
     };
     return {
-        entry("agent.add", "Add an agent built from a personality.", "name, id?, role?, summary?, personality?, provider?, model?, permissions?, libraries?, x?, y?, coordinator?"),
+        entry("agent.add", "Add an agent built from a personality.", "name, id?, role?, summary?, personality?, provider?, model?, permissions?, libraries?, coordinator?"),
         entry("agent.remove", "Remove an agent and its relationships.", "id"),
         entry("agent.rename", "Change an agent's id everywhere it is used.", "id, newId"),
         entry("agent.set", "Change one thing about an agent.", "id, field (name, role, summary, personality, provider, model, maxOutputTokens, temperature, permissions, libraries, budgetMicros, maxAttempts, coordinator), value"),
@@ -2426,9 +2559,9 @@ QVariantList catalog()
         entry("variant.use", "Switch a field to a saved variant; unsaved text is kept as a variant.", "target, name"),
         entry("variant.rename", "Rename a variant.", "target, name, newName"),
         entry("variant.remove", "Remove a variant.", "target, name"),
-        entry("layout.move", "Move agents on the canvas.", "positions {id: {x, y}}"),
+        entry("layout.move", "Move agents on the canvas, only when the person asks for a place.", "positions {id: {x, y}}"),
         entry("layout.recenter", "Move the whole graph so its middle is the origin.", ""),
-        entry("layout.arrange", "Place every agent by who delegates to whom.", ""),
+        entry("layout.arrange", "Lay the team out as an org chart: whoever gives work on top.", ""),
         entry("layout.view", "Remember the camera and grid snapping.", "camera? {x, y, zoom}, snap?"),
         entry("document.replace", "Replace the whole document (the YAML editor).", "document"),
     };

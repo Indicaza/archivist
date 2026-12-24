@@ -351,6 +351,10 @@ Item {
             }
             root.flashed = next
             flashTimer.restart()
+            // The conversation laid the team out again: show all of it.
+            if (origin === "assistant") {
+                Qt.callLater(root.fitAll, true)
+            }
         }
     }
 

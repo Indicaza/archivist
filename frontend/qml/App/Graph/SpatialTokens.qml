@@ -60,8 +60,8 @@ QtObject {
     readonly property real liftRest: 5                   // px the shadow falls at rest
     readonly property real liftHover: 6                  // ... and hovered: a slight lift
     readonly property real hoverScale: 0.004             // how much larger a hovered card is
-    readonly property real tiltDepth: 0.011               // how much smaller a sunk edge is drawn
-    readonly property real orbOpacity: 0.065              // the light under the pointer
+    readonly property real tiltDepth: 0.016               // how much smaller a sunk edge is drawn
+    readonly property real orbOpacity: 0.035              // the light under the pointer
     readonly property real glintOpacity: 0.26             // the rim catching it as an edge sinks
 
     // ---- state colours (muted on purpose) ------------------------------

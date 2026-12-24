@@ -122,14 +122,30 @@ clearly defined.
 
 ## Entering, leaving and the lock
 
-Coming in from the top bar starts a new chat, puts what was open away in
+Coming in starts a new chat, from the top bar, from Home, and when the app
+was closed in the Studio and opens there again (`studioFound` in
+`DockWorkspace.qml`). It puts what was open away in
 the Well and locks the arrangement (`WorkspaceStore::setArrangementLocked`):
-every panel stays in place and every tab in its panel. Leaving unlocks it,
+every panel stays in place and every tab in its panel. The dividers still
+move, and the sizes are kept as the person's own layout. Leaving unlocks it,
 puts the previous panels back and selects the previous chat. A Studio chat
 left without a message is used again next time. The Layout menu in the
 canvas header unlocks, saves the arrangement as `my_studio_layout` or
 `my_studio_large_canvas` (ordinary templates, used on entry when present)
 and restores the built-in one.
+
+## How a team is laid out
+
+`layout.arrange` ("Tidy up", and every change of structure made by the
+conversation) places agents as an org chart (`OrgChart` in
+`studio_document.cpp`): whoever starts on top, the agents they give work to
+centred underneath, a reviewer under the work it checks, left to right in
+the order work passes between teammates. More than five plain workers under
+one manager wrap onto staggered rows. Agents nobody gives work to stand
+below. The conversation never places agents: positions in its commands are
+ignored, so the picture always matches who works for whom. A person can
+still drag a card anywhere; it stays until the team itself changes through
+the conversation.
 
 ## Layouts and templates
 

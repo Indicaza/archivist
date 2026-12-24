@@ -654,6 +654,10 @@ QVariantMap StudioStore::applyAll(const QVariantList &commands, const QString &o
     if (commands.isEmpty()) {
         return reply(false, QStringLiteral("INVALID_COMMAND"), QStringLiteral("Nothing to change."));
     }
+    // The conversation says who is in a team and who gives work to whom;
+    // where they stand follows from that. It never places them itself.
+    const bool assistant = origin == QStringLiteral("assistant");
+    bool reshaped = false;
     Map document = m_document;
     QStringList summaries;
     QStringList touchedRefs;
@@ -661,7 +665,11 @@ QVariantMap StudioStore::applyAll(const QVariantList &commands, const QString &o
     QList<QPair<QString, QString>> renames;
     int index = 0;
     for (const QVariant &item : commands) {
-        const Map command = item.toMap();
+        Map command = item.toMap();
+        if (assistant) {
+            command.remove(QStringLiteral("x"));
+            command.remove(QStringLiteral("y"));
+        }
         const StudioCommands::Result result = StudioCommands::apply(document, command);
         if (!result.ok) {
             if (result.code == QStringLiteral("NO_CHANGE") && commands.size() == 1) {
@@ -683,6 +691,8 @@ QVariantMap StudioStore::applyAll(const QVariantList &commands, const QString &o
         document = result.document;
         const QString op = command.value(QStringLiteral("op")).toString();
         undoable = undoable || op != QStringLiteral("layout.view");
+        reshaped = reshaped || op == QStringLiteral("agent.add") || op == QStringLiteral("agent.remove") || op.startsWith(QStringLiteral("connection.")) || op == QStringLiteral("document.replace")
+            || (op == QStringLiteral("agent.set") && command.value(QStringLiteral("field")).toString() == QStringLiteral("coordinator"));
         if (!result.summary.isEmpty()) {
             summaries.append(result.summary);
         }
@@ -695,6 +705,12 @@ QVariantMap StudioStore::applyAll(const QVariantList &commands, const QString &o
             renames.append({command.value(QStringLiteral("id")).toString(), command.value(QStringLiteral("newId")).toString()});
         }
         ++index;
+    }
+    if (assistant && reshaped) {
+        const StudioCommands::Result tidy = StudioCommands::apply(document, {{QStringLiteral("op"), QStringLiteral("layout.arrange")}});
+        if (tidy.ok) {
+            document = tidy.document;
+        }
     }
     if (summaries.isEmpty() && document == m_document) {
         Map same = reply(true);

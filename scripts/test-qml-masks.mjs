@@ -70,3 +70,15 @@ const drawn = fs.readFileSync(path.join(root, "frontend/qml/App/Graph/SpatialTok
 const snapped = fs.readFileSync(path.join(root, "frontend/src/Core/Domains/Studio/studio_document.h"), "utf8").match(/gridStep = ([\d.]+)/)[1];
 assert.equal(Number(drawn), Number(snapped), "the drawn grid and the snapping grid differ");
 console.log("Graph floor OK");
+
+// Every way into the Studio starts a new chat: the top bar, a Studio left
+// open behind Home, and an app that was closed in it. And its notice bar,
+// whose Keep would make the Studio the project's layout, stays away.
+const dock = fs.readFileSync(path.join(root, "frontend/qml/App/Workbench/Dock/DockWorkspace.qml"), "utf8");
+const body = (name) => dock.slice(dock.indexOf(`function ${name}(`)).split("\n    }\n")[0];
+assert.match(body("onWorkspaceRestored"), /studioFound = root\.inStudio/);
+assert.match(body("refreshFoundStudio"), /startStudioChat\(\)/);
+assert.equal(body("enterStudio").match(/startStudioChat\(\)/g).length, 2);
+assert.match(body("startStudioChat"), /if \(chatStoreBusy\)[\s\S]*studioChatOwed = true/);
+assert.match(dock, /open: arrangement\.since !== undefined && !root\.inStudio/);
+console.log("Studio entry OK");

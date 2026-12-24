@@ -454,7 +454,8 @@ it survives docking, splitting, floating, layouts and restarts.
 - **Locked arrangement.** `setArrangementLocked` locks a window as it
   stands: every panel's layout, and every open tab in its panel
   (`ViewRecord::locked`: no closing, moving out or putting away, by anyone;
-  `VIEW_LOCKED`). Tabs opened later come and go, and a chat tab can still
+  `VIEW_LOCKED`). Its dividers still move; only a panel locked by itself
+  (`isSizeLocked`) keeps its size. Tabs opened later come and go, and a chat tab can still
   show another chat. The Studio uses it.
 - **Content lock.** Automation and agents can't replace, retarget or add to
   what the anchor holds (a locked "Architecture" chat never becomes another

@@ -38,7 +38,11 @@ Item {
     readonly property real unit: viewport.unit
 
     // ---- geometry, in world-layer pixels ---------------------------------
-    readonly property bool horizontal: Math.abs(toX - fromX) * 0.62 >= Math.abs(toY - fromY)
+    // Cards on different rows join top to bottom, like an org chart; only
+    // neighbours on about the same row join side to side.
+    readonly property bool horizontal: loose
+        ? Math.abs(toX - fromX) * 0.62 >= Math.abs(toY - fromY)
+        : Math.abs(toY - fromY) < (fromHeight + toHeight) / 2 + 4
     readonly property real directionX: toX >= fromX ? 1 : -1
     readonly property real directionY: toY >= fromY ? 1 : -1
     readonly property real laneShift: lane * 12

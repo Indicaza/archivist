@@ -1010,6 +1010,15 @@ private slots:
         QVERIFY(s.model.closeView(s.a).message.contains(QStringLiteral("locked")));
         QCOMPARE(snapshotBytes(s.model), before);
 
+        // Its dividers still move: locked is about closing and rearranging.
+        const QString root = s.model.surface(primary)->rootNodeId;
+        QVERIFY(!s.model.isSplitBoundaryLocked(root, 0));
+        QList<double> wider = s.model.node(root)->sizes;
+        wider[0] += wider.at(1) / 2;
+        wider[1] /= 2;
+        QVERIFY(s.model.setSplitSizes(root, wider).ok);
+        QVERIFY(std::abs(s.model.node(root)->sizes.at(0) - wider.at(0)) < 1e-6);
+
         // One panel unlocked: its tabs still can't be lost with it.
         QVERIFY(s.model.setAnchorLayoutLocked(s.editors, false).ok);
         QCOMPARE(s.model.closeAnchor(s.editors).code, QStringLiteral("VIEW_LOCKED"));

@@ -345,6 +345,38 @@ private slots:
 
     // --- What doesn't run is never shown as running ---------------------------
 
+    // The conversation says who is in the team; the canvas lays it out. A
+    // place the model made up is ignored, and a person's own stays theirs.
+    void aTeamFromTheConversationIsLaidOutForYou()
+    {
+        m_store->createDraft(QStringLiteral("Gazette"), QStringLiteral("swarm"));
+        const auto add = [](const QString &id, double x, double y) {
+            return command(QStringLiteral("agent.add"), {{QStringLiteral("id"), id}, {QStringLiteral("name"), id}, {QStringLiteral("x"), x}, {QStringLiteral("y"), y}});
+        };
+        const auto at = [this](const QString &id) {
+            const Map node = m_store->nodes()->byId(id);
+            return QPointF(node.value(QStringLiteral("x")).toDouble(), node.value(QStringLiteral("y")).toDouble());
+        };
+        QVERIFY(m_store->applyAll({
+            add(QStringLiteral("nova"), 95, 40), add(QStringLiteral("pip"), -70, -55), add(QStringLiteral("dusty"), 95, 45),
+            command(QStringLiteral("connection.add"), {{QStringLiteral("from"), QStringLiteral("nova")}, {QStringLiteral("to"), QStringLiteral("pip")}, {QStringLiteral("kind"), QStringLiteral("delegates")}}),
+            command(QStringLiteral("connection.add"), {{QStringLiteral("from"), QStringLiteral("nova")}, {QStringLiteral("to"), QStringLiteral("dusty")}, {QStringLiteral("kind"), QStringLiteral("delegates")}}),
+        }, QStringLiteral("assistant")).value(QStringLiteral("ok")).toBool());
+        QCOMPARE(at(QStringLiteral("nova")).x(), 0.0);
+        QVERIFY(at(QStringLiteral("nova")).y() < at(QStringLiteral("pip")).y());
+        QCOMPARE(at(QStringLiteral("pip")).y(), at(QStringLiteral("dusty")).y());
+        QCOMPARE(at(QStringLiteral("pip")).x(), -at(QStringLiteral("dusty")).x());
+
+        // Words changed by the conversation leave a card where the person put it.
+        QVERIFY(m_store->apply(command(QStringLiteral("layout.move"), {{QStringLiteral("positions"), Map{{QStringLiteral("pip"), Map{{QStringLiteral("x"), -60.0}, {QStringLiteral("y"), 30.0}}}}}})).value(QStringLiteral("ok")).toBool());
+        QVERIFY(m_store->applyAll({command(QStringLiteral("agent.set"), {{QStringLiteral("id"), QStringLiteral("pip")}, {QStringLiteral("field"), QStringLiteral("role")}, {QStringLiteral("value"), QStringLiteral("Finds stories")}})}, QStringLiteral("assistant")).value(QStringLiteral("ok")).toBool());
+        QCOMPARE(at(QStringLiteral("pip")), QPointF(-60, 30));
+        // A person places an agent where they like.
+        QVERIFY(m_store->apply(add(QStringLiteral("orbit"), 80, 10)).value(QStringLiteral("ok")).toBool());
+        QCOMPARE(at(QStringLiteral("orbit")), QPointF(80, 10));
+        QCOMPARE(at(QStringLiteral("pip")), QPointF(-60, 30));
+    }
+
     void unsupportedShapesAreRefusedOrKeptAsSketches()
     {
         openTeam();

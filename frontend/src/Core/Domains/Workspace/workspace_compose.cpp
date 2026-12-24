@@ -187,6 +187,7 @@ struct Limits
     double minWidth = kMinimumPanelWidth;
     double minHeight = kMinimumPanelHeight;
     double splitter = 6;
+    double maximumRatio = kMaximumWeightRatio;
 };
 
 double effectiveWeight(const Node &node, const QHash<QString, double> &asked)
@@ -229,7 +230,7 @@ QSizeF minimumSize(const Node &node, const Limits &limits)
 
 // Lengths along one split: proportional to the weights (capped), and never
 // below each child's minimum. Empty when the minimums don't fit.
-QList<double> solveSplit(QList<double> weights, const QList<double> &minimums, double available)
+QList<double> solveSplit(QList<double> weights, const QList<double> &minimums, double available, double maximumRatio)
 {
     double needed = 0;
     for (double minimum : minimums) {
@@ -240,7 +241,7 @@ QList<double> solveSplit(QList<double> weights, const QList<double> &minimums, d
     }
     const double smallest = *std::min_element(weights.cbegin(), weights.cend());
     for (double &weight : weights) {
-        weight = std::min(weight, smallest * kMaximumWeightRatio);
+        weight = std::min(weight, smallest * maximumRatio);
     }
 
     QList<double> lengths(weights.size(), 0);
@@ -295,7 +296,7 @@ bool solve(Node &node, const QSizeF &size, const QHash<QString, double> &asked, 
     }
     const double gaps = limits.splitter * double(node.children.size() - 1);
     const double length = (row ? size.width() : size.height()) - gaps;
-    const QList<double> lengths = solveSplit(weights, minimums, length);
+    const QList<double> lengths = solveSplit(weights, minimums, length, limits.maximumRatio);
     // Too little room across is found by the child split that needs it.
     if (lengths.isEmpty()) {
         *failed = &node;
@@ -923,7 +924,13 @@ Plan plan(const Spec &spec, const WorkspaceModel &model)
     // When panels can't all keep a usable size, the lightest neighbours in
     // the split that overflows share one panel as tabs.
     const QSizeF viewport = spec.viewport.isValid() && spec.viewport.width() > 0 && spec.viewport.height() > 0 ? spec.viewport : QSizeF(1440, 900);
-    const Limits limits;
+    Limits limits;
+    if (spec.ownSizes) {
+        const LayoutMetrics dividers;
+        limits.minWidth = dividers.minimumAnchorWidth;
+        limits.minHeight = dividers.minimumAnchorHeight;
+        limits.maximumRatio = 1e6;
+    }
     QStringList adjustments;
     QString focusWanted = spec.focus.trimmed();
     for (;;) {

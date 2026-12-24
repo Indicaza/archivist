@@ -730,10 +730,19 @@ Item {
         Studio.layoutMode = layout
         // The Studio lives in the workspace: leave Home for it.
         Shell.returnToWorkspace()
-        if (fresh === true && !root.inStudio) {
-            studioReturnChatId = String(ChatStore.selectedChatId || "")
-            startStudioChat()
-            return
+        studioFound = false
+        if (fresh === true) {
+            // Coming back to a Studio that stayed open behind Home counts
+            // as coming in. A chat nobody wrote in yet is new enough.
+            if (!root.inStudio) {
+                studioReturnChatId = String(ChatStore.selectedChatId || "")
+                startStudioChat()
+                return
+            }
+            if (ChatStore.messages.length > 0 || ChatStore.loadingMessages) {
+                startStudioChat()
+                return
+            }
         }
         arrangeStudio(String(ChatStore.selectedChatId || ""))
     }
@@ -747,10 +756,52 @@ Item {
         value: root.inStudio && !root.studioChatPending ? String(ChatStore.selectedChatId || "") : ""
     }
 
+    // The Studio was already there when this project's workspace came back
+    // (the app was closed in it): it opens with a new chat too, once the
+    // chats are loaded and no longer change the selection by themselves.
+    property bool studioFound: false
+
+    function refreshFoundStudio() {
+        if (!studioFound || chatStoreBusy || ChatStore.loadingMessages) {
+            return
+        }
+        studioFound = false
+        if (!root.inStudio) {
+            return
+        }
+        // Carry on with the draft that was open.
+        if (!Studio.open && Studio.drafts.length > 0) {
+            Studio.openDraft(String(Studio.drafts[0].id))
+        }
+        if (String(ChatStore.selectedChatId || "").length > 0 && ChatStore.messages.length === 0) {
+            arrangeStudio(String(ChatStore.selectedChatId))
+        } else {
+            startStudioChat()
+        }
+    }
+
     property bool studioArranging: false
     property bool studioChatPending: false
-    // A reply was streaming, so the new chat waits for it to finish.
+    // The chat store was busy (a reply streaming, a file being attached, an
+    // agent being changed), so the new chat waits for it to finish.
     property bool studioChatOwed: false
+    readonly property bool chatStoreBusy: ChatStore.responding || ChatStore.mutating || ChatStore.mutatingAttachment
+        || ChatStore.mutatingEditProposal || ChatStore.assigningAgent || ChatStore.loadingChats
+    onChatStoreBusyChanged: Qt.callLater(root.settleStudioChat)
+
+    function settleStudioChat() {
+        if (chatStoreBusy) {
+            return
+        }
+        if (studioChatOwed) {
+            studioChatOwed = false
+            if (root.inStudio) {
+                startStudioChat()
+                return
+            }
+        }
+        refreshFoundStudio()
+    }
     property string studioChatId: ""
     property string studioReturnChatId: ""
     // The last Studio chat, if it was left without a message: used again
@@ -780,6 +831,15 @@ Item {
                     keep = keep.concat(Docking.viewIdsOfType("archivist.studio." + parts[index]))
                 }
                 Docking.stepAside(keep)
+            } else if (chatId.length > 0) {
+                // The chat used here before this one isn't kept around.
+                var talks = Docking.viewIdsOfType("archivist.chat")
+                for (var talk = 0; talk < talks.length; talk += 1) {
+                    var shown = Docking.view(talks[talk])
+                    if (shown.minimized !== true && String(shown.resource ? shown.resource.id : "") !== chatId) {
+                        Docking.closeView(talks[talk])
+                    }
+                }
             }
             showFirstStudioTab()
             // Nothing here closes or moves by accident; the layout menu
@@ -828,6 +888,18 @@ Item {
         toast.show("Saved and locked. The Studio opens this way from now on.")
     }
 
+    // The dividers move while the layout is locked, and the Studio opens
+    // with the sizes they were left at. Restore goes back to the original.
+    Connections {
+        target: area
+
+        function onResizingSplitChanged() {
+            if (!area.resizingSplit && root.inStudio && Docking.isArrangementLocked()) {
+                Docking.saveTemplate(root.studioLayoutNames[Studio.layoutMode], "How you arranged the Studio. It opens this way.", "user")
+            }
+        }
+    }
+
     function restoreStudioLayout() {
         Docking.deleteTemplate(studioLayoutId(Studio.layoutMode))
         arrangeStudio(String(ChatStore.selectedChatId || ""))
@@ -841,6 +913,12 @@ Item {
 
     function startStudioChat() {
         studioChatOwed = false
+        if (chatStoreBusy) {
+            // Open now, chat after.
+            studioChatOwed = true
+            arrangeStudio("")
+            return
+        }
         var spare = studioUnusedChat
         studioUnusedChat = null
         if (spare !== null) {
@@ -859,9 +937,8 @@ Item {
         studioChatPending = true
         ChatStore.createChat(String(LibraryStore.selectedLibraryId || ""), String(CollectionStore.scope.defaultAgentId || ""))
         if (!ChatStore.mutating) {
-            // Refused: a reply is still coming in. Open now, chat after.
+            // Refused outright: the Studio opens without one.
             studioChatPending = false
-            studioChatOwed = true
             arrangeStudio("")
         }
     }
@@ -915,11 +992,7 @@ Item {
             }
         }
 
-        function onRespondingChanged() {
-            if (root.studioChatOwed && !ChatStore.responding && root.inStudio) {
-                Qt.callLater(root.startStudioChat)
-            }
-        }
+        function onLoadingMessagesChanged() { Qt.callLater(root.settleStudioChat) }
     }
 
     // The conversation asked for the Studio (a new team, a saved draft, or
@@ -943,6 +1016,30 @@ Item {
         Studio.talkTo("")
         Docking.setArrangementLocked(false)
         Docking.putBackArrangement()
+        if (!root.inStudio) {
+            return
+        }
+        // Kept as this project's own layout, so what was put back is the
+        // Studio again: close its panels, and the chat has the window.
+        var parts = ["graph", "inspector", "yaml", "runs"]
+        var emptied = []
+        Docking.setArrangementLocked(false)
+        for (var index = 0; index < parts.length; index += 1) {
+            var left = Docking.viewIdsOfType("archivist.studio." + parts[index])
+            for (var view = 0; view < left.length; view += 1) {
+                var panel = String(Docking.view(left[view]).anchorId || "")
+                Docking.closeView(left[view])
+                if (emptied.indexOf(panel) < 0) {
+                    emptied.push(panel)
+                }
+            }
+        }
+        for (var gone = 0; gone < emptied.length; gone += 1) {
+            if ((Docking.anchor(emptied[gone]).views || []).length === 0) {
+                Docking.closeAnchor(emptied[gone])
+            }
+        }
+        Qt.callLater(root.openChat, "")
     }
 
     function openStudioView(part) {
@@ -2375,6 +2472,8 @@ Item {
             var chats = Docking.viewIdsOfType("archivist.chat")
             root.preferredChatViewId = chats.length > 0 ? chats[0] : ""
             Qt.callLater(root.surfaceRecoveredDocuments, collectionId)
+            root.studioFound = root.inStudio
+            Qt.callLater(root.refreshFoundStudio)
         }
 
         function onRevisionChanged() {
@@ -2566,7 +2665,9 @@ Item {
         theme: root.theme
         // A demonstration's practice arrangement is put back by the lesson
         // itself; the line returns for anything left afterwards.
-        open: arrangement.since !== undefined && !agentSuggestionBar.open && Tutorials.mode !== "demonstrate"
+        // The Studio has its own way out, and keeping it as the project's
+        // everyday layout is never what someone building a team means.
+        open: arrangement.since !== undefined && !root.inStudio && !agentSuggestionBar.open && Tutorials.mode !== "demonstrate"
         iconName: "workspace"
         text: "Arranged for this task" + (arrangement.summary ? ": " + String(arrangement.summary) : "")
         shortText: "Arranged for this task"

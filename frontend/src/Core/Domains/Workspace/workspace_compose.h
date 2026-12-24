@@ -71,6 +71,9 @@ struct Spec
     // The main window's panel area in pixels (after the sidebar and the
     // bottom panel). Invalid: a typical 1440 x 900.
     QSizeF viewport;
+    // The template is a person's own arrangement: its panels come back at
+    // the sizes they were left at, down to what a divider allows.
+    bool ownSizes = false;
 };
 
 // The smallest panel that is still usable, in pixels.

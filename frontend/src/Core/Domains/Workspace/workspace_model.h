@@ -332,6 +332,10 @@ private:
     OpResult surfaceEdgeLockFailure(QString surfaceId, Edge edge) const;
     [[nodiscard]] bool isLayoutLocked(const QString &anchorId) const;
     [[nodiscard]] bool containsLayoutLocked(const QString &nodeId) const;
+    // A panel locked by itself keeps its size. In an arrangement locked as
+    // a whole (setArrangementLocked) the dividers still move.
+    [[nodiscard]] bool isSizeLocked(const QString &anchorId) const;
+    [[nodiscard]] bool containsSizeLocked(const QString &nodeId) const;
     // Gives `share` of a split to (or takes it from) the children that are
     // not layout locked, so a locked anchor keeps its size when a sibling
     // comes or goes. Falls back to every child when all are locked.
