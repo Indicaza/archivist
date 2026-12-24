@@ -16,7 +16,7 @@ const QString runSelect = QStringLiteral(
     "SELECT id, chat_id, library_id, agent_id, user_message_id, assistant_message_id, context_run_id, "
     "context_compiler_id, context_compiler_version, status, phase, provider, model, final_response, "
     "error_code, error_message, started_at, completed_at, cancelled_at, workspace_root, repository_key, "
-    "worktree_branch, worktree_head FROM ai_runs "
+    "worktree_branch, worktree_head, hat_id FROM ai_runs "
 );
 
 const QString eventSelect = QStringLiteral(
@@ -52,6 +52,7 @@ QVariantMap mapRun(const QVariantMap &row)
         {QStringLiteral("chatId"), row.value(QStringLiteral("chat_id"))},
         {QStringLiteral("libraryId"), nullable(row.value(QStringLiteral("library_id")))},
         {QStringLiteral("agentId"), row.value(QStringLiteral("agent_id"))},
+        {QStringLiteral("hatId"), nullable(row.value(QStringLiteral("hat_id")))},
         {QStringLiteral("userMessageId"), row.value(QStringLiteral("user_message_id"))},
         {QStringLiteral("assistantMessageId"), row.value(QStringLiteral("assistant_message_id"))},
         {QStringLiteral("contextRunId"), nullable(row.value(QStringLiteral("context_run_id")))},
@@ -200,8 +201,8 @@ QVariantMap createRun(CoreDatabase &database, const QVariantMap &input)
         .prepare(QStringLiteral(
             "INSERT INTO ai_runs (id, chat_id, library_id, agent_id, user_message_id, assistant_message_id, "
             "context_compiler_id, context_compiler_version, status, phase, provider, model, workspace_root, "
-            "repository_key, worktree_branch, worktree_head) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'running', 'run.started', ?, ?, ?, ?, ?, ?)"
+            "repository_key, worktree_branch, worktree_head, hat_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'running', 'run.started', ?, ?, ?, ?, ?, ?, ?)"
         ))
         .bind(1, runId)
         .bind(2, chatId)
@@ -217,6 +218,7 @@ QVariantMap createRun(CoreDatabase &database, const QVariantMap &input)
         .bind(12, nullableString(workspace.value(QStringLiteral("repositoryKey")).toString()))
         .bind(13, nullableString(workspace.value(QStringLiteral("branch")).toString()))
         .bind(14, nullableString(workspace.value(QStringLiteral("head")).toString()))
+        .bind(15, nullableString(input.value(QStringLiteral("hatId")).toString()))
         .run();
     // Both messages of the exchange belong to the Agent that answers it,
     // whatever the chat is assigned to later (migration 31).

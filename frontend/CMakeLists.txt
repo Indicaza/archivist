@@ -209,6 +209,14 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Identity/local_profiles.h
     src/Core/Domains/Identity/oidc.cpp
     src/Core/Domains/Identity/oidc.h
+    src/Core/Domains/UserIntelligence/user_context.cpp
+    src/Core/Domains/UserIntelligence/user_context.h
+    src/Core/Domains/UserIntelligence/user_hats.cpp
+    src/Core/Domains/UserIntelligence/user_hats.h
+    src/Core/Domains/UserIntelligence/user_learning.cpp
+    src/Core/Domains/UserIntelligence/user_learning.h
+    src/Core/Domains/UserIntelligence/user_observations.cpp
+    src/Core/Domains/UserIntelligence/user_observations.h
     src/Core/Domains/Capabilities/capability_registry.cpp
     src/Core/Domains/Capabilities/capability_registry.h
     src/Core/Domains/Tutorials/lesson_composer.cpp

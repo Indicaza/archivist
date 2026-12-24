@@ -1100,7 +1100,10 @@ QVariantMap searchChatMessages(CoreDatabase &database, const QString &query, con
     // today: a reassigned chat or a deleted Agent's history stays with its
     // owner, and a message with no reliable owner (NULL) reaches no one.
     const QString chatFilter = acrossAgentChats
-        ? QStringLiteral("AND (message_search.chat_id = ?2 OR message_search.message_id IN (SELECT id FROM messages WHERE agent_id = ?4))")
+        // ...and only from conversations of the current one's Hat: what was
+        // said under one Hat never surfaces under another (UserHats).
+        ? QStringLiteral("AND (message_search.chat_id = ?2 OR (message_search.message_id IN (SELECT id FROM messages WHERE agent_id = ?4) "
+                         "AND chats.hat_id IS (SELECT hat_id FROM chats WHERE id = ?2) AND COALESCE(chats.hat_id, 'none') <> 'none'))")
         : QStringLiteral("AND message_search.chat_id = ?2");
     auto statement = database.prepare(QStringLiteral(
         "SELECT message_search.message_id AS messageId, message_search.chat_id AS chatId, chats.title AS chatTitle, "

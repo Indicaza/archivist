@@ -108,7 +108,10 @@ namespace TaskPrompt
 QString instructions(const QVariantMap &definition, const Turn &turn)
 {
     // The same behaviour compiler as a chat reply (agent_behavior.h).
-    const QString agent = AgentBehavior::compile(definition).text.trimmed();
+    QString agent = AgentBehavior::compile(definition).text.trimmed();
+    if (!turn.userContext.isEmpty()) {
+        agent += (agent.isEmpty() ? QString() : QStringLiteral("\n\n")) + turn.userContext;
+    }
     const QString rules = (turn.tools.isEmpty() ? noToolsRules : toolRules) + answerRules;
     return agent.isEmpty() ? rules : agent + QStringLiteral("\n\n") + rules;
 }

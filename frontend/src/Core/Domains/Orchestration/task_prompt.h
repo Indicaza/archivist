@@ -34,6 +34,9 @@ struct Turn
     QString progress;
     // Offer several tool calls per round (a coordinator fanning out work).
     bool parallelTools = false;
+    // UserContext::prepare(..., Purpose::Delegated).instructions for the
+    // task's Hat: only what the person allowed delegates to see; "" when none.
+    QString userContext;
 };
 
 // The Agent's own instructions followed by how to work and answer.

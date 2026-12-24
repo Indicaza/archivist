@@ -56,9 +56,15 @@ public:
     // -> {proposal, synchronization}
     void undoEditProposal(const QString &proposalId, QObject *context, Callback done);
 
+    // The opt-in learner (UserLearning): reads the Hat's conversation with
+    // the most unread messages now. -> {started, chatId, reason}
+    void learnNow(const QString &hatId, QObject *context, Callback done);
+
 signals:
     // {id, runId, sequence, eventType, payload, createdAt}
     void runEvent(const QVariantMap &event);
+    // A learning pass ended: {chatId, hatId, written, error}.
+    void learningEvent(const QVariantMap &event);
 
 private:
     // `operation` names the call on the Observatory trace (a string literal).
