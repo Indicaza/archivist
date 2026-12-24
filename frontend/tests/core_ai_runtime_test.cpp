@@ -882,7 +882,7 @@ private slots:
         QCOMPARE(asked.first().toMap().value(QStringLiteral("commands")).toList().size(), 1);
         QVERIFY(toolNames(openai.requests.first()).contains(QStringLiteral("studio_edit")));
 
-        // The person turned "Edit Studio drafts" off for this agent: the tools
+        // The person turned "Edit drafts" off for this agent: the tools
         // aren't offered, and the model can say which permission it lacks.
         const auto setPermissions = [this](QStringList permissions) {
             CoreDatabase database;
@@ -901,7 +901,7 @@ private slots:
         const Turn lacking = runTurn(runtime, QStringLiteral("Use a mock newsroom to try this out"));
         QVERIFY(!toolNames(openai.requests.at(restricted)).contains(QStringLiteral("studio_edit")));
         const QString told = openai.requests.at(restricted).value(QStringLiteral("instructions")).toString();
-        QVERIFY2(told.contains(QStringLiteral("\"Edit Studio drafts\" (studio.edit)")), qPrintable(told));
+        QVERIFY2(told.contains(QStringLiteral("\"Edit drafts\" (studio.edit)")), qPrintable(told));
         QVERIFY(!lacking.events.contains(QStringLiteral("tool.completed")));
         QCOMPARE(asked.size(), 0);
         setPermissions(everything);

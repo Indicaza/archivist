@@ -359,7 +359,7 @@ QList<AITools::Definition> draftTools()
             "can't be changed here. Nothing is saved; the person saves."
         )
             .arg(commandHelp(), extensionHelp()),
-        AITools::readOnlyPermission,
+        AITools::safeLocalMutationPermission,
         AITools::agentsMode,
         objectSchema(
             {

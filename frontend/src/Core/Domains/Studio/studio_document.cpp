@@ -1057,7 +1057,7 @@ Result agentSet(const Map &document, const Map &command)
     const QString name = memberName(document, id);
     const QString bound = member.value(QStringLiteral("agentId")).toString();
     const auto boundRefusal = [&]() {
-        return refused(QStringLiteral("INVALID_COMMAND"), QStringLiteral("%1 is a saved Agent, so its role, personality, instructions and model belong to that Agent: edit them in the inspector, which edits the saved Agent, and save it there. The swarm only sets what it may do here.").arg(name));
+        return refused(QStringLiteral("INVALID_COMMAND"), QStringLiteral("%1 is a saved Agent, so its role, personality, instructions and model belong to that Agent. Selecting it opens it beside this conversation; then change it with agents_edit, as in the agent editor, and the person saves it. The swarm only sets what it may do here.").arg(name));
     };
     const auto commit = [&](const QString &summary, const QString &part) {
         members[index] = member;

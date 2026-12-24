@@ -457,6 +457,15 @@ private slots:
     {
         const Call call = lead();
         QString code;
+        // Audit finding 7: editing the open draft from a conversation needs
+        // "Edit drafts", as the Studio's tools do; this agent lacks it.
+        const QVariantMap refused = execute(call, AgentDraftTool::editToolId, {
+            {QStringLiteral("draft_id"), QStringLiteral("draft")},
+            {QStringLiteral("expected_revision"), 0},
+            {QStringLiteral("commands"), QStringLiteral("[{\"op\":\"agent.set\",\"field\":\"role\",\"value\":\"x\"}]")},
+        }, &code);
+        QCOMPARE(code, QStringLiteral("permission_denied"));
+        QCOMPARE(refused.value(QStringLiteral("details")).toMap().value(QStringLiteral("requiredPermission")).toString(), AgentPolicy::studioEdit);
         QVariantMap input = draftInput();
         input.insert(QStringLiteral("permissions"), QVariantList{QStringLiteral("files.delete")});
         execute(call, AgentDraftTool::toolId, input, &code);

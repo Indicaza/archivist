@@ -167,6 +167,12 @@ std::optional<QString> requiredPermission(const Definition &tool)
     if (tool.executionMode == studioMode && (reads || changes)) {
         return AgentPolicy::studioEdit;
     }
+    // A conversation changing an open draft (agents_edit beside the editor,
+    // like studio_* in the Studio): one permission for both, so an agent
+    // edits drafts from a conversation everywhere or nowhere.
+    if (tool.executionMode == agentsMode && changes) {
+        return AgentPolicy::studioEdit;
+    }
     // Archivist's own lessons, and a draft the person reviews before
     // anything is saved.
     if ((tool.executionMode == helpMode || tool.executionMode == agentsMode) && reads) {

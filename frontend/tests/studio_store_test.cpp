@@ -842,7 +842,7 @@ private slots:
             return QStringLiteral("ok");
         };
         // Outside the Studio's conversation nothing is built, whatever the
-        // agent may do; inside it, the agent needs "Edit Studio drafts".
+        // agent may do; inside it, the agent needs "Edit drafts".
         context.grantedPermissions = AgentPolicy::permissionIds();
         QCOMPARE(attempt(), QStringLiteral("permission_denied"));
         QVERIFY(m_store->title() != QStringLiteral("Moon Gazette"));

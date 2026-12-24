@@ -109,8 +109,9 @@ risky it is in `ai_tool_executions`; it grants nothing.
 | Edit proposals (`proposalMode`) | `library.propose_edits` (Propose edits) |
 | `workspace_*` | `workspace.arrange` (Arrange the workspace) |
 | `tasks_*` | `tasks.delegate` (Assign tasks) |
-| `studio_*` | `studio.edit` (Edit Studio drafts), and only from the Studio's own conversation (`Context::studio`) |
-| `help_*`, `agents_draft`, `agents_edit` | none: they read Archivist itself or save nothing (`agents_edit` changes only the unsaved draft in the editor beside the chat, never permissions or budgets; the person saves) |
+| `studio_*` | `studio.edit` (Edit drafts), and only from the Studio's own conversation (`Context::studio`) |
+| `agents_edit` | `studio.edit` (Edit drafts), the same permission: it changes the unsaved draft open in the agent editor beside the chat (in the Workbench, or a saved Agent selected in the Studio), never permissions or budgets; the person saves |
+| `help_*`, `agents_draft` | none: they read Archivist itself or save nothing (`agents_draft` proposes a new Agent the person creates) |
 | a chat reply on a paid provider | `models.paid` (Use paid models) |
 
 `AITools::requiredAgentPermission` holds this mapping. `execute()` refuses a
