@@ -3,6 +3,7 @@
 // for GET /v1/models, so nothing reaches a real provider, Keychain or
 // settings file.
 
+#include "Core/Database/core_database.h"
 #include "Core/Domains/AI/ai_key_check.h"
 #include "Core/Domains/AI/ai_provider.h"
 #include "Core/Domains/AI/ai_settings.h"
@@ -10,6 +11,7 @@
 #include "Core/Domains/Models/model_catalog_cache.h"
 #include "Core/Support/app_profile.h"
 #include "Core/Support/secret_redaction.h"
+#include "Core/Support/credential_vault.h"
 #include "Core/Support/secret_store.h"
 
 #include <QDir>
@@ -124,6 +126,10 @@ class CoreAICredentialCheckTest final : public QObject
         QVERIFY(AppProfile::isolateSettings());
         QDir(m_profile->path()).mkpath(QStringLiteral("data"));
         m_databasePath = QDir(m_profile->path()).filePath(QStringLiteral("data/archivist.db"));
+        // Saved keys go to the encrypted vault in the profile's database.
+        CoreDatabase database;
+        database.open(m_databasePath);
+        database.runMigrations();
         m_server = std::make_unique<FakeModels>();
         qputenv("OPENAI_BASE_URL", m_server->baseUrl().toUtf8());
     }
@@ -218,7 +224,7 @@ private slots:
         QVERIFY(keys.candidateReady());
         // Accepted is not saved.
         QVERIFY(!settings.openAIKeyConfigured());
-        QVERIFY(SecretStore::read(AIProvider::openAIKeyAccount).isEmpty());
+        QVERIFY(SecretStore::readProviderKey(m_databasePath, AIProvider::openAIKeyAccount).isEmpty());
 
         QVERIFY(keys.save());
         QCOMPARE(settings.openAIKeySource(), QStringLiteral("app"));
@@ -392,8 +398,8 @@ private slots:
         check(keys, QLatin1String(goodKey));
         waitForOutcome(keys);
         QVERIFY(keys.candidateReady());
-        // A folder where the settings file should be: no write succeeds.
-        QVERIFY(QDir().mkpath(QSettings().fileName()));
+        // A folder where the vault's key file should be: no save succeeds.
+        QVERIFY(QDir().mkpath(CredentialVault::masterKeyPath(m_databasePath)));
         QVERIFY(!keys.save());
         QCOMPARE(keys.state(), QStringLiteral("storage-failed"));
         QVERIFY(keys.candidateReady());
@@ -402,8 +408,9 @@ private slots:
         verifyNoSecrets(settings, keys);
     }
 
-    // A developer's environment and .env win over app storage, and the
-    // settings say which one is in use without showing any key.
+    // In a test profile OPENAI_API_KEY wins over the vault; a .env file is
+    // never a source. The settings say which one is in use without showing
+    // any key.
     void sourcesAreListedInPrecedenceOrder()
     {
         useFreshProfile();
@@ -416,7 +423,7 @@ private slots:
         settings.reload();
 
         const QVariantList sources = settings.openAIKeySources();
-        QCOMPARE(sources.size(), 3);
+        QCOMPARE(sources.size(), 2);
         QStringList ids;
         QStringList active;
         for (const QVariant &value : sources) {
@@ -432,7 +439,7 @@ private slots:
                 }
             }
         }
-        QCOMPARE(ids, (QStringList{QStringLiteral("environment"), QStringLiteral("env-file"), QStringLiteral("app")}));
+        QCOMPARE(ids, (QStringList{QStringLiteral("environment"), QStringLiteral("app")}));
         QCOMPARE(active, QStringList{QStringLiteral("environment")});
 
         // Saving while the environment wins says the saved key isn't used.
@@ -441,14 +448,15 @@ private slots:
         QVERIFY(keys.save());
         QVERIFY2(settings.statusMessage().contains(QStringLiteral("isn't in use")), qPrintable(settings.statusMessage()));
 
+        // Without the variable the vault's key is used, never the .env's.
         qunsetenv("OPENAI_API_KEY");
         settings.reload();
-        QCOMPARE(settings.openAIKeySource(), QStringLiteral("env-file"));
+        QCOMPARE(settings.openAIKeySource(), QStringLiteral("app"));
+        QCOMPARE(AIProvider::openAIConfig(m_databasePath).apiKey, QLatin1String(goodKey));
 
-        // Removing the saved key names the .env that takes over, by its path.
         QVERIFY(settings.removeOpenAIKey());
-        QVERIFY2(settings.statusMessage().contains(settings.envFilePath()), qPrintable(settings.statusMessage()));
-        QCOMPARE(settings.openAIKeySource(), QStringLiteral("env-file"));
+        QCOMPARE(settings.openAIKeySource(), QString());
+        QVERIFY(AIProvider::openAIConfig(m_databasePath).apiKey.isEmpty());
         verifyNoSecrets(settings, keys);
     }
 
@@ -518,7 +526,7 @@ private slots:
         QCOMPARE(keys.state(), QStringLiteral("destination-changed"));
         QVERIFY(!keys.candidateReady());
         QVERIFY(!settings.openAIKeyConfigured());
-        QVERIFY(SecretStore::read(AIProvider::openAIKeyAccount).isEmpty());
+        QVERIFY(SecretStore::readProviderKey(m_databasePath, AIProvider::openAIKeyAccount).isEmpty());
 
         // Retrying goes to the new URL only after it is confirmed.
         keys.retry();
@@ -813,7 +821,7 @@ private slots:
 
         QVERIFY(settings.removeOpenAIKey());
         QVERIFY(!settings.savedKeyPresent());
-        QVERIFY(SecretStore::read(AIProvider::openAIKeyAccount).isEmpty());
+        QVERIFY(SecretStore::readProviderKey(m_databasePath, AIProvider::openAIKeyAccount).isEmpty());
         QCOMPARE(settings.openAIKeySource(), QStringLiteral("environment"));
         QVERIFY2(settings.statusMessage().contains(QStringLiteral("OPENAI_API_KEY from the environment")), qPrintable(settings.statusMessage()));
         QVERIFY(settings.errorMessage().isEmpty());

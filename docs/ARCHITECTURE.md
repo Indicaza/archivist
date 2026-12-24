@@ -126,7 +126,8 @@ WebSocket server in the app.
 | App settings in the database | `app_settings` | AppState |
 | Workspace layouts, Explorer state, panel state, drafts, interface scale | QSettings (an INI file under a test profile) | App stores (`WorkspaceStore`, `ShellStore`, `ChatDraftStore`, …) |
 | Unsaved editor text | `recovery/unsaved.json` beside the app data | `UnsavedRecovery` |
-| API keys | Keychain on macOS, Credential Manager on Windows, the Secret Service (libsecret) on Linux; session-only when no keyring exists; or `OPENAI_API_KEY` | `SecretStore` |
+| API keys | Encrypted with XChaCha20-Poly1305 in the profile's `archivist.db` (`provider_credentials`), master key in an owner-only `credential-vault.key` beside it; no OS keyring, no prompts ([CREDENTIAL_VAULT.md](../frontend/src/Core/Support/CREDENTIAL_VAULT.md)) | `CredentialVault` through `SecretStore` |
+| Account sign-in token | Keychain on macOS, Credential Manager on Windows, the Secret Service (libsecret) on Linux; session-only when no keyring exists | `SecretStore` |
 | Logs, PID file, chat traces | `runtime/` in the checkout (or the profile's `runtime/`) | the launcher (`scripts/runtime-paths.mjs`) and `AppProfile` |
 | Build timings and UI Lab runs | the Observatory folder | `scripts/observatory/` |
 

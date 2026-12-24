@@ -26,6 +26,15 @@ void AISettings::setDatabasePath(const QString &databasePath)
 {
     m_databasePath = databasePath;
     reload();
+
+    // A saved key that can't be unlocked (its vault key file is gone, or the
+    // row was changed) is reported once, so the person knows to enter it
+    // again instead of finding AI silently disconnected.
+    QString problem;
+    if (m_keySource.isEmpty() && !databasePath.isEmpty()
+        && SecretStore::readProviderKey(databasePath, AIProvider::openAIKeyAccount, &problem).isEmpty() && !problem.isEmpty()) {
+        setMessages({}, problem);
+    }
 }
 
 void AISettings::reload()
@@ -51,7 +60,6 @@ QVariantList AISettings::openAIKeySources() const
 {
     static const QHash<QString, QString> labels{
         {QStringLiteral("environment"), QStringLiteral("OPENAI_API_KEY in the environment")},
-        {QStringLiteral("env-file"), QStringLiteral(".env file")},
         {QStringLiteral("app"), QStringLiteral("Saved in Archivist")},
         {QStringLiteral("session"), QStringLiteral("This session only")},
     };
@@ -81,12 +89,14 @@ QString AISettings::envFilePath() const
 
 QString AISettings::keyLocation() const
 {
-    return SecretStore::locationName();
+    return SecretStore::providerKeyLocationName();
 }
 
 bool AISettings::persistentStorageAvailable() const
 {
-    return SecretStore::persistentAvailable();
+    // The encrypted vault needs no keyring, so it is there on every
+    // platform. A failed save still offers the session-only key.
+    return true;
 }
 
 bool AISettings::sessionOnlyKey() const
@@ -96,13 +106,13 @@ bool AISettings::sessionOnlyKey() const
 
 QString AISettings::openAIHost() const
 {
-    const QUrl url = AIProvider::openAIConfig(m_databasePath).baseUrl;
+    const QUrl url = AIProvider::openAIBaseUrl(m_databasePath);
     return url.port() > 0 ? QStringLiteral("%1:%2").arg(url.host()).arg(url.port()) : url.host();
 }
 
 bool AISettings::openAIHostIsCustom() const
 {
-    return !CredentialCheck::isOfficialOpenAIUrl(AIProvider::openAIConfig(m_databasePath).baseUrl);
+    return !CredentialCheck::isOfficialOpenAIUrl(AIProvider::openAIBaseUrl(m_databasePath));
 }
 
 QString AISettings::localBaseUrl() const
@@ -176,7 +186,7 @@ AIKeyCheck *AISettings::createKeyCheck(QObject *owner)
 
 QUrl AISettings::openAIBaseUrl() const
 {
-    return AIProvider::openAIConfig(m_databasePath).baseUrl;
+    return AIProvider::openAIBaseUrl(m_databasePath);
 }
 
 QString AISettings::activeOpenAIKey() const
@@ -346,12 +356,12 @@ void AISettings::adoptCheckedKeyForSession(const QString &key, const QUrl &desti
 
 bool AISettings::storeKey(const QString &key, QString *error)
 {
-    if (!SecretStore::write(AIProvider::openAIKeyAccount, key, error)) {
+    if (!SecretStore::writeProviderKey(m_databasePath, AIProvider::openAIKeyAccount, key, error)) {
         return false;
     }
 
     // Only once the new copy reads back is the older plain copy removed.
-    if (SecretStore::read(AIProvider::openAIKeyAccount) != key) {
+    if (SecretStore::readProviderKey(m_databasePath, AIProvider::openAIKeyAccount) != key) {
         if (error) {
             *error = QStringLiteral("The saved key could not be read back.");
         }
@@ -364,15 +374,11 @@ bool AISettings::storeKey(const QString &key, QString *error)
 
 QString AISettings::shadowNotice() const
 {
+    // Only a disposable test profile reads OPENAI_API_KEY (see
+    // AIProvider::openAIConfig).
     if (m_keySource == QLatin1String("environment")) {
         return QStringLiteral(" OPENAI_API_KEY in the environment still takes precedence, so the saved key isn't in use. "
                               "Unset it and restart Archivist to use the saved key.");
-    }
-
-    if (m_keySource == QLatin1String("env-file")) {
-        return QStringLiteral(" %1 still sets OPENAI_API_KEY and takes precedence, so the saved key isn't in use. "
-                              "Remove that line to use the saved key; no restart is needed.")
-            .arg(envFilePath());
     }
 
     return {};
@@ -436,14 +442,16 @@ bool AISettings::saveOpenAIKey(const QString &key)
 bool AISettings::removeOpenAIKey()
 {
     const bool hadSavedKey = savedKeyPresent();
-    SecretStore::remove(AIProvider::openAIKeyAccount);
+    QString removeError;
+    const bool removedFromVault = SecretStore::removeProviderKey(m_databasePath, AIProvider::openAIKeyAccount, &removeError);
     QSettings().remove(QStringLiteral("ai/openaiApiKey"));
     reload();
 
     // Check it is really gone rather than trusting the call.
-    if (savedKeyPresent()) {
-        setMessages({}, QStringLiteral("Archivist couldn't remove the key saved in the %1. Nothing changed. Try again, or remove it there yourself.")
-                            .arg(keyLocation()));
+    if (!removedFromVault || savedKeyPresent()) {
+        setMessages({}, removeError.isEmpty()
+                            ? QStringLiteral("Archivist couldn't remove the key saved in the %1. Nothing changed. Try again.").arg(keyLocation())
+                            : removeError);
         return false;
     }
 
@@ -452,8 +460,6 @@ bool AISettings::removeOpenAIKey()
     if (m_keySource == QStringLiteral("environment")) {
         setMessages(removed + QStringLiteral(" OPENAI_API_KEY from the environment is still set, so that key stays in use."),
                     {});
-    } else if (m_keySource == QStringLiteral("env-file")) {
-        setMessages(removed + QStringLiteral(" The key in %1 is now in use.").arg(envFilePath()), {});
     } else {
         setMessages(QStringLiteral("Removed the key from the %1. Archivist has no OpenAI key now.").arg(keyLocation()), {});
     }

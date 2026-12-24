@@ -4,8 +4,16 @@
 
 #include <memory>
 
-// Small secrets such as API keys, kept in the operating system's protected
-// storage:
+// Small secrets.
+//
+// Provider credentials (API keys) go to Archivist's own encrypted vault in
+// the profile's database (credential_vault.h, CREDENTIAL_VAULT.md), through
+// readProviderKey() and friends. They never touch an operating-system
+// credential store, so saving or using one never prompts for a password,
+// and a rebuilt app keeps finding them.
+//
+// Everything else, such as the account sign-in's refresh token, stays in
+// the operating system's protected storage through read() and write():
 //
 //   macOS    the login Keychain (service "Archivist")
 //   Windows  Credential Manager (generic credentials "Archivist/<account>")
@@ -24,12 +32,11 @@
 // Each local profile has its own secrets (AppProfile::secretAccount): the
 // default profile files them under the account name as it always did, any
 // other profile under "profile/<id>/<account>", so one profile never reads
-// another's keys or sign-in.
+// another's keys or sign-in. Provider keys are isolated the same way by
+// living in the profile's own database and vault key file.
 //
-// In a disposable test profile (ARCHIVIST_PROFILE_DIR) secrets always go to
-// the profile's settings file and never reach the OS stores.
-// OPENAI_API_KEY in the environment needs no storage at all (see
-// AIProvider::openAIConfig).
+// In a disposable test profile (ARCHIVIST_PROFILE_DIR) the OS-store secrets
+// always go to the profile's settings file and never reach the OS stores.
 namespace SecretStore
 {
 [[nodiscard]] QString read(const QString &account);
@@ -43,6 +50,23 @@ void remove(const QString &account);
 [[nodiscard]] QString locationName();
 // False when write() can't persist anything (no keyring on Linux).
 [[nodiscard]] bool persistentAvailable();
+
+// Provider credentials, in the encrypted vault of the profile whose
+// database is `databasePath`. A session secret set for the same account
+// wins, as it does for read(). readProviderKey() returns "" when there is
+// none or it can't be opened, and in the second case says why in `problem`
+// (missing or wrong vault key file, damaged row; never a secret).
+[[nodiscard]] QString readProviderKey(const QString &databasePath, const QString &account, QString *problem = nullptr);
+// Returns false and sets `error` when the key could not be saved; the
+// previous one, if any, is unchanged then. Once it is saved, copies older
+// builds left in plain text in the settings file are removed.
+bool writeProviderKey(const QString &databasePath, const QString &account, const QString &secret, QString *error = nullptr);
+// Removes the vault's copy, the session copy and any older plain copy.
+// Returns false when the vault's copy could not be removed. Never touches
+// the OS credential stores, so it never prompts.
+bool removeProviderKey(const QString &databasePath, const QString &account, QString *error = nullptr);
+// "encrypted key vault", for messages.
+[[nodiscard]] QString providerKeyLocationName();
 
 // Session-only use: kept in this process's memory, never written. Wins over
 // a stored copy until the app quits or remove() is called.

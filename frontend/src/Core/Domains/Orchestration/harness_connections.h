@@ -13,8 +13,8 @@
 //
 // A disposable profile (harness_profile.h) has no connections of its own.
 // It borrows the ones the person already configured in Archivist, by
-// reference: the key is read from where it lives (the environment, .env, or
-// the system's protected storage), stays in this process's memory, and is
+// reference: the key is read from where it lives (the profile's encrypted
+// vault, or OPENAI_API_KEY in a disposable profile), stays in this process's memory, and is
 // handed only to the request that needs it. It is never written to the
 // disposable profile, a report, an event or a message; describe() says where
 // it came from, not what it is.
@@ -42,14 +42,14 @@ class Connections
 {
 public:
     // Reads the connections of `providers` as the app would for the profile
-    // at `databasePath` (its .env, its saved key). Nothing there is changed:
+    // at `databasePath` (its vault's saved key). Nothing there is changed:
     // SecretStore is made read-only first. Fails when a provider that needs
     // a key has none.
     [[nodiscard]] static std::optional<Connections> borrow(const QStringList &providers, const QString &databasePath, QString *error = nullptr);
 
     // Only what was borrowed: any other provider gets an empty connection.
     [[nodiscard]] AIProvider::OpenAIConfig configFor(const QString &provider) const;
-    // "openai: api.openai.com, key from macOS Keychain". Never the key.
+    // "openai: api.openai.com, key from encrypted key vault". Never the key.
     [[nodiscard]] QStringList describe() const;
 
 private:

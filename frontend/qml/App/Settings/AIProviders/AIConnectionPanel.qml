@@ -102,7 +102,7 @@ ColumnLayout {
         }
     }
 
-    // "the key saved in macOS Keychain", "OPENAI_API_KEY from the environment"
+    // "the key saved in the encrypted key vault", "OPENAI_API_KEY from the environment"
     function sourcePhrase(source) {
         if (!source) {
             return "a key"
@@ -113,9 +113,6 @@ ColumnLayout {
         if (source.id === "environment") {
             return "OPENAI_API_KEY from the environment"
         }
-        if (source.id === "env-file") {
-            return "the key in " + source.location
-        }
         return "the key saved in the " + AISettings.keyLocation
     }
 
@@ -124,11 +121,6 @@ ColumnLayout {
             return source.active
                 ? "Set before Archivist started. To change it, unset OPENAI_API_KEY and restart."
                 : "Not set."
-        }
-        if (source.id === "env-file") {
-            return source.present
-                ? source.location + (source.active ? ". Edit the file to change the key; Archivist never changes it." : "")
-                : "No file at " + source.location + "."
         }
         if (AISettings.sessionOnlyKey) {
             return "Kept in memory until Archivist quits. Nothing is written to disk."
@@ -519,7 +511,7 @@ ColumnLayout {
                 visible: !root.keyCheck.activeKey
                     && (root.keyCheck.state === "confirm-destination" || root.retryable || root.keyCheck.state === "storage-failed")
 
-                // Saving failed (keyring locked or refused): the checked key
+                // Saving failed (the vault could not be written): the checked key
                 // can still be used until Archivist quits.
                 DockDialogButton {
                     theme: root.theme

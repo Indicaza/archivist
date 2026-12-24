@@ -3,7 +3,8 @@
 // own Keychain, Credential Manager, keyring, settings or AI key:
 //
 // - ARCHIVIST_PROFILE_DIR points at a temporary folder (SecretStore then
-//   keeps secrets in that profile's settings file, never the OS store);
+//   keeps OS-store secrets in that profile's settings file, never the OS
+//   store; API keys always go to the vault in the test's own database);
 // - QSettings write inside that folder;
 // - OPENAI_API_KEY and OPENAI_BASE_URL from the developer's shell are
 //   dropped, so a test only ever talks to the fake server it starts.

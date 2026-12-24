@@ -2,6 +2,7 @@
 
 #include "Core/Domains/AI/credential_check.h"
 #include "Core/Domains/Observatory/live_events.h"
+#include "Core/Support/app_profile.h"
 #include "Core/Support/database_location.h"
 #include "Core/Support/secret_redaction.h"
 #include "Core/Support/secret_store.h"
@@ -167,20 +168,30 @@ QString dotEnvPath(const QString &databasePath)
 {
     return DatabaseLocations::envFileFor(databasePath);
 }
+
+// OPENAI_API_KEY from the environment counts only inside a disposable test
+// profile (ARCHIVIST_PROFILE_DIR: the native tests, the Observatory, the
+// harness acceptance run), so those can point the app at a fake server. A
+// real profile uses only the key saved in Archivist's encrypted vault: no
+// environment variable or .env file can supply or shadow it.
+QString testProfileKey()
+{
+    return AppProfile::active() ? qEnvironmentVariable("OPENAI_API_KEY").trimmed() : QString();
+}
+
+QString savedKey(const QString &databasePath)
+{
+    return SecretStore::readProviderKey(databasePath, openAIKeyAccount).trimmed();
+}
 }
 
 QString openAIKeySource(const QString &databasePath)
 {
-    if (!qEnvironmentVariable("OPENAI_API_KEY").trimmed().isEmpty()) {
+    if (!testProfileKey().isEmpty()) {
         return QStringLiteral("environment");
     }
 
-    if (!dotEnvValue(dotEnvPath(databasePath), QStringLiteral("OPENAI_API_KEY")).isEmpty()) {
-        return QStringLiteral("env-file");
-    }
-
-    if (!SecretStore::read(openAIKeyAccount).trimmed().isEmpty()
-        || !QSettings().value(QStringLiteral("ai/openaiApiKey")).toString().trimmed().isEmpty()) {
+    if (!savedKey(databasePath).isEmpty()) {
         return QStringLiteral("app");
     }
 
@@ -189,17 +200,12 @@ QString openAIKeySource(const QString &databasePath)
 
 QList<KeySource> openAIKeySources(const QString &databasePath)
 {
-    const QString dotEnv = dotEnvPath(databasePath);
-    return {
-        KeySource{QStringLiteral("environment"), !qEnvironmentVariable("OPENAI_API_KEY").trimmed().isEmpty(), QStringLiteral("OPENAI_API_KEY")},
-        KeySource{QStringLiteral("env-file"), !dotEnvValue(dotEnv, QStringLiteral("OPENAI_API_KEY")).isEmpty(), QDir::toNativeSeparators(dotEnv)},
-        KeySource{
-            QStringLiteral("app"),
-            !SecretStore::read(openAIKeyAccount).trimmed().isEmpty()
-                || !QSettings().value(QStringLiteral("ai/openaiApiKey")).toString().trimmed().isEmpty(),
-            SecretStore::locationName(),
-        },
-    };
+    QList<KeySource> sources;
+    if (AppProfile::active()) {
+        sources.append(KeySource{QStringLiteral("environment"), !testProfileKey().isEmpty(), QStringLiteral("OPENAI_API_KEY")});
+    }
+    sources.append(KeySource{QStringLiteral("app"), !savedKey(databasePath).isEmpty(), SecretStore::providerKeyLocationName()});
+    return sources;
 }
 
 QString envFilePath(const QString &databasePath)
@@ -207,31 +213,27 @@ QString envFilePath(const QString &databasePath)
     return QDir::toNativeSeparators(dotEnvPath(databasePath));
 }
 
-OpenAIConfig openAIConfig(const QString &databasePath)
+QUrl openAIBaseUrl(const QString &databasePath)
 {
-    const QString dotEnv = dotEnvPath(databasePath);
-    OpenAIConfig config;
-    config.apiKey = qEnvironmentVariable("OPENAI_API_KEY").trimmed();
-
-    if (config.apiKey.isEmpty()) {
-        config.apiKey = dotEnvValue(dotEnv, QStringLiteral("OPENAI_API_KEY"));
-    }
-
-    if (config.apiKey.isEmpty()) {
-        config.apiKey = SecretStore::read(openAIKeyAccount).trimmed();
-    }
-
-    if (config.apiKey.isEmpty()) {
-        config.apiKey = QSettings().value(QStringLiteral("ai/openaiApiKey")).toString().trimmed();
-    }
-
     QString baseUrl = qEnvironmentVariable("OPENAI_BASE_URL").trimmed();
 
     if (baseUrl.isEmpty()) {
-        baseUrl = dotEnvValue(dotEnv, QStringLiteral("OPENAI_BASE_URL"));
+        baseUrl = dotEnvValue(dotEnvPath(databasePath), QStringLiteral("OPENAI_BASE_URL"));
     }
 
-    config.baseUrl = QUrl(baseUrl.isEmpty() ? QStringLiteral("https://api.openai.com/v1") : baseUrl);
+    return QUrl(baseUrl.isEmpty() ? QStringLiteral("https://api.openai.com/v1") : baseUrl);
+}
+
+OpenAIConfig openAIConfig(const QString &databasePath)
+{
+    OpenAIConfig config;
+    config.apiKey = testProfileKey();
+
+    if (config.apiKey.isEmpty()) {
+        config.apiKey = savedKey(databasePath);
+    }
+
+    config.baseUrl = openAIBaseUrl(databasePath);
     return config;
 }
 

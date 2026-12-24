@@ -1,11 +1,14 @@
-// M1 5a: where the OpenAI key is kept, and what the settings UI says about
-// it. Every case runs inside a disposable profile (ARCHIVIST_PROFILE_DIR), so
-// no test reads or changes the person's own Keychain, registry or settings,
-// and only fake keys are used. Requests go to a closed loopback port.
+// M1 5a: where the OpenAI key is kept (the encrypted credential vault in the
+// profile's database), and what the settings UI says about it. Every case
+// runs inside a disposable profile (ARCHIVIST_PROFILE_DIR), so no test reads
+// or changes the person's own Keychain, registry or settings, and only fake
+// keys are used. Requests go to a closed loopback port.
 
+#include "Core/Database/core_database.h"
 #include "Core/Domains/AI/ai_provider.h"
 #include "Core/Domains/AI/ai_settings.h"
 #include "Core/Support/app_profile.h"
+#include "Core/Support/credential_vault.h"
 #include "Core/Support/secret_store.h"
 
 #include <QDir>
@@ -53,6 +56,22 @@ class CoreSecretSettingsTest final : public QObject
         // both inside the profile too.
         QDir(path).mkpath(QStringLiteral("data"));
         m_databasePath = QDir(path).filePath(QStringLiteral("data/archivist.db"));
+        // The vault lives in the profile's database, as the app makes it.
+        CoreDatabase database;
+        database.open(m_databasePath);
+        database.runMigrations();
+    }
+
+    QByteArray databaseBytes() const
+    {
+        QByteArray bytes;
+        for (const QString &suffix : {QString(), QStringLiteral("-wal"), QStringLiteral("-shm")}) {
+            QFile file(m_databasePath + suffix);
+            if (file.open(QIODevice::ReadOnly)) {
+                bytes += file.readAll();
+            }
+        }
+        return bytes;
     }
 
     static QString settingsFile()
@@ -104,7 +123,7 @@ private slots:
         AISettings settings;
         settings.setDatabasePath(m_databasePath);
         QVERIFY(!settings.openAIKeyConfigured());
-        QCOMPARE(settings.keyLocation(), QStringLiteral("test profile settings"));
+        QCOMPARE(settings.keyLocation(), QStringLiteral("encrypted key vault"));
 
         QVERIFY(!settings.saveOpenAIKey(QStringLiteral("   ")));
         QVERIFY(settings.saveOpenAIKey(QLatin1String(fakeKey)));
@@ -112,8 +131,10 @@ private slots:
         waitUntilIdle(settings);
         QVERIFY(!settings.errorMessage().contains(QLatin1String(fakeKey)));
         QVERIFY(!settings.statusMessage().contains(QLatin1String(fakeKey)));
-        QVERIFY2(AppProfile::contains(settingsFile()), qPrintable(settingsFile()));
-        QVERIFY(settingsBytes().contains(fakeKey));
+        // Encrypted in the profile's database, never in plain text anywhere.
+        QVERIFY(!settingsBytes().contains(fakeKey));
+        QVERIFY(!databaseBytes().contains(fakeKey));
+        QVERIFY(QFileInfo::exists(CredentialVault::masterKeyPath(m_databasePath)));
 
         // A restart (a new settings object) finds the saved key.
         AISettings reloaded;
@@ -123,14 +144,15 @@ private slots:
 
         reloaded.removeOpenAIKey();
         QVERIFY(!reloaded.openAIKeyConfigured());
-        QCOMPARE(reloaded.statusMessage(), QStringLiteral("Removed the key from the test profile settings. Archivist has no OpenAI key now."));
+        QCOMPARE(reloaded.statusMessage(), QStringLiteral("Removed the key from the encrypted key vault. Archivist has no OpenAI key now."));
         QVERIFY(!settingsBytes().contains(fakeKey));
         QVERIFY(AIProvider::openAIConfig(m_databasePath).apiKey.isEmpty());
     }
 
 #ifndef Q_OS_WIN
-    // The settings file holds the key unencrypted: only its owner may read
-    // it, including files older builds left readable by everyone.
+    // A test profile's settings file holds OS-store secrets (the account
+    // sign-in) unencrypted: only its owner may read it, including files
+    // older builds left readable by everyone.
     void theSettingsFileIsReadableOnlyByItsOwner()
     {
         useFreshProfile();
@@ -152,13 +174,13 @@ private slots:
     void unavailableStorageIsReported()
     {
         useFreshProfile();
-        // A folder where the settings file should be: no write can succeed,
-        // whoever runs the test.
-        QVERIFY(QDir().mkpath(settingsFile()));
+        // A folder where the vault's key file should be: no save can
+        // succeed, whoever runs the test.
+        QVERIFY(QDir().mkpath(CredentialVault::masterKeyPath(m_databasePath)));
         AISettings settings;
         settings.setDatabasePath(m_databasePath);
         QVERIFY(!settings.saveOpenAIKey(QLatin1String(fakeKey)));
-        QVERIFY2(settings.errorMessage().startsWith(QStringLiteral("Could not save the key to the test profile settings")),
+        QVERIFY2(settings.errorMessage().startsWith(QStringLiteral("Could not save the key to the encrypted key vault")),
                  qPrintable(settings.errorMessage()));
         QVERIFY(!settings.errorMessage().contains(QLatin1String(fakeKey)));
         QVERIFY(!settings.busy());
@@ -168,7 +190,8 @@ private slots:
         QVERIFY(!reloaded.openAIKeyConfigured());
     }
 
-    // A developer can use a key without saving it anywhere.
+    // In a disposable test profile only, OPENAI_API_KEY can stand in for a
+    // saved key (the Observatory and the harness acceptance run use it).
     void anEnvironmentKeyNeedsNoStorage()
     {
         useFreshProfile();
@@ -187,7 +210,8 @@ private slots:
         QVERIFY(!settingsBytes().contains(fakeKey));
     }
 
-    void anEnvFileKeyNeedsNoStorage()
+    // A .env file never supplies a key, even in a test profile.
+    void anEnvFileNeverSuppliesAKey()
     {
         useFreshProfile();
         QFile env(QDir(m_profile->path()).filePath(QStringLiteral(".env")));
@@ -197,9 +221,12 @@ private slots:
 
         AISettings settings;
         settings.setDatabasePath(m_databasePath);
-        QCOMPARE(settings.openAIKeySource(), QStringLiteral("env-file"));
-        QCOMPARE(AIProvider::openAIConfig(m_databasePath).apiKey, QLatin1String(fakeKey));
-        QVERIFY(!settingsBytes().contains(fakeKey));
+        QCOMPARE(settings.openAIKeySource(), QString());
+        QVERIFY(!settings.openAIKeyConfigured());
+        QVERIFY(AIProvider::openAIConfig(m_databasePath).apiKey.isEmpty());
+        for (const QVariant &source : settings.openAIKeySources()) {
+            QVERIFY(source.toMap().value(QStringLiteral("id")).toString() != QStringLiteral("env-file"));
+        }
     }
 
     // One profile never sees another's key.
@@ -221,8 +248,8 @@ private slots:
         SecretStore::remove(QStringLiteral("openai"));
     }
 
-    // Older builds kept the key as ai/openaiApiKey. Saving moves it to the
-    // secret store; removing clears both.
+    // Older builds kept the key as ai/openaiApiKey in plain text. It is no
+    // longer read; saving a key to the vault removes it.
     void anOlderPlainKeyIsReplaced()
     {
         useFreshProfile();
@@ -232,7 +259,8 @@ private slots:
         }
         AISettings settings;
         settings.setDatabasePath(m_databasePath);
-        QCOMPARE(settings.openAIKeySource(), QStringLiteral("app"));
+        QCOMPARE(settings.openAIKeySource(), QString());
+        QVERIFY(QSettings().contains(QStringLiteral("ai/openaiApiKey")));
 
         QVERIFY(settings.saveOpenAIKey(QLatin1String(fakeKey)));
         waitUntilIdle(settings);
@@ -243,9 +271,15 @@ private slots:
         QVERIFY(!settings.openAIKeyConfigured());
     }
 
-    // What the settings UI promises about storage, without a profile.
+    // What the settings UI promises about storage, without a profile: API
+    // keys go to the vault on every platform; the OS store only keeps the
+    // account sign-in.
     void theStorageLabelIsAccurate()
     {
+        QCOMPARE(SecretStore::providerKeyLocationName(), QStringLiteral("encrypted key vault"));
+        AISettings settings;
+        QCOMPARE(settings.keyLocation(), QStringLiteral("encrypted key vault"));
+        QVERIFY(settings.persistentStorageAvailable());
         const QByteArray saved = qgetenv("ARCHIVIST_PROFILE_DIR");
         qunsetenv("ARCHIVIST_PROFILE_DIR");
         const QString label = SecretStore::locationName();

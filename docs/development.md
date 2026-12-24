@@ -58,7 +58,7 @@ Save your work before using the QML watcher. It restarts the app and can reset f
 
 ## Isolated profiles
 
-Set `ARCHIVIST_PROFILE_DIR` to a folder to run the app with nothing of yours: the database, settings (an INI file), unsaved-edit recovery, imported themes, caches, logs and the PID file all live under it, and stored API keys stay out of your Keychain. It never falls back to your real profile.
+Set `ARCHIVIST_PROFILE_DIR` to a folder to run the app with nothing of yours: the database, settings (an INI file), unsaved-edit recovery, imported themes, caches, logs and the PID file all live under it, and saved API keys go to that profile's own encrypted vault. It never falls back to your real profile.
 
 ```sh
 ARCHIVIST_PROFILE_DIR=/tmp/archivist-try npm run dev
@@ -132,7 +132,7 @@ The first match wins ([database_location.h](../frontend/src/Core/Support/databas
 
 The app never moves, copies or deletes a database to follow this rule, and never copies keys. When another Archivist database exists that the rule passed over, or `ARCHIVIST_DB_PATH` points outside a test profile, the app log says so at startup. Run `archivist-qt --database-location` (for example `build/frontend-debug/archivist-qt --database-location`, or `…/archivist-qt.app/Contents/MacOS/archivist-qt --database-location` on macOS) to print the choice, the reason and any unused databases, without opening anything.
 
-Settings follow a fixed order too. The OpenAI key comes from `OPENAI_API_KEY` in the environment, then a `.env` file one folder above the database's folder, then the app's saved key. The OpenAI base URL comes from `OPENAI_BASE_URL`, then that `.env` file, then the public API. The local model URL comes from `ARCHIVIST_LOCAL_AI_URL`, then the app's saved URL, then the default. For the checkout database the `.env` file is `backend/.env`; for the other locations it is the folder above the database's folder, which normally has no `.env`. That lookup is older than this rule and is unchanged; `--database-location` shows the file it reads. **Settings > AI Providers** lists all three sources in this order, marks the one in use and the ones it overrides, and never shows a key or edits a `.env` file.
+Settings follow a fixed order too. The OpenAI key comes only from the key saved in Settings, which Archivist keeps encrypted in the profile's database ([credential vault](../frontend/src/Core/Support/CREDENTIAL_VAULT.md)); `OPENAI_API_KEY` and `.env` files no longer supply keys, except that a disposable test profile (`ARCHIVIST_PROFILE_DIR`) still takes `OPENAI_API_KEY` from the environment for fixtures. The OpenAI base URL comes from `OPENAI_BASE_URL`, then that `.env` file, then the public API. The local model URL comes from `ARCHIVIST_LOCAL_AI_URL`, then the app's saved URL, then the default. For the checkout database the `.env` file is `backend/.env`; for the other locations it is the folder above the database's folder, which normally has no `.env`. That lookup is older than this rule and is unchanged; `--database-location` shows the file it reads. **Settings > AI Providers** shows where the key in use comes from and never shows a key.
 
 ## Check your work
 
@@ -186,7 +186,7 @@ node scripts/test-chat-workspace.mjs
 node scripts/test-gravity-wells.mjs
 ```
 
-Every native test that links the core starts in a throwaway profile ([`test_profile_guard.cpp`](../frontend/tests/support/test_profile_guard.cpp)): secrets go to that profile's settings file, never your Keychain, Credential Manager or keyring, and `OPENAI_API_KEY` and `OPENAI_BASE_URL` from your shell are dropped. A test that talks to a provider starts its own fake server.
+Every native test that links the core starts in a throwaway profile ([`test_profile_guard.cpp`](../frontend/tests/support/test_profile_guard.cpp)): API keys go to that profile's own vault and other secrets to its settings file, never your Keychain, Credential Manager or keyring, and `OPENAI_API_KEY` and `OPENAI_BASE_URL` from your shell are dropped. A test that talks to a provider starts its own fake server.
 
 To change the schema, add a migration as described in the [migrations README](../frontend/src/Core/Database/Migrations/README.md), then run `npm run check:migrations` and the native tests. Shipped migrations are frozen: `core-database-test` and `check:migrations` compare their bytes with `frontend/tests/fixtures/migrations-baseline.json`.
 
@@ -219,8 +219,8 @@ Use the Theme's size tokens (`textCaptionSize`, `textMetadataSize`, `typeLabel`,
 | WebEngine won't start as root (containers) | `QTWEBENGINE_DISABLE_SANDBOX=1` |
 | The app opened a different database than expected | `build/frontend-debug/archivist-qt --database-location` prints the choice and why |
 | A lesson can't find a control | The card says so and offers Continue. If a lesson points at a control that was renamed, `npm run check:tutorials` names it |
-| Chat says no API key | Open Settings > AI Providers (Cmd+, or Ctrl+,) and paste a key, then confirm after the check passes. Alternatively, set `OPENAI_API_KEY` in the shell before `npm run dev` |
-| A new key is saved but not used | Settings > AI Providers marks it Overridden: `OPENAI_API_KEY` or a `.env` file wins. Unset the variable and restart, or remove the line from the `.env` file named there |
+| Chat says no API key | Open Settings > AI Providers (Cmd+, or Ctrl+,) and paste a key, then confirm after the check passes. It is saved once, encrypted, and survives restarts and rebuilds. `OPENAI_API_KEY` and `backend/.env` are no longer read for keys |
+| Settings says the vault key file is missing | `credential-vault.key` beside the database was deleted or moved. Paste the key again; see [the credential vault](../frontend/src/Core/Support/CREDENTIAL_VAULT.md#when-something-is-wrong) |
 | Key check says Offline | No answer within 5 seconds. Check the connection or `OPENAI_BASE_URL`, then Retry; the key in use is unchanged |
 | `npm run dev:stop` didn't stop a second checkout's app | By design: each checkout stops only its own app |
 | A check fails and the output is cut off | The full log is in `runtime/logs/check-fast.log` (or `check-pre-pr.log`) |
