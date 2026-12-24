@@ -9,13 +9,17 @@ import "../Workbench/Studio"
 // wide margins and the definition read top to bottom. It shows
 // AgentDraftStore's draft; everything it changes goes through that store's
 // commands, the same as the Studio inspector. Being modal, it keeps the
-// conversation behind it out of reach while it is open; refining an Agent
-// by conversation happens in the Studio, beside its inspector.
+// conversation behind it out of reach while it is open. "Refine in chat"
+// tucks it into a pill and keeps the draft open beside that chat, so the
+// conversation can edit it (agents_edit), as in the Studio; the pill brings
+// the editor back.
 Popup {
     id: root
 
     required property var theme
     property bool trying: false
+    // Tucked into the pill: the draft stays open, the chat is usable.
+    property bool tucked: false
     property bool confirmingClose: false
     property bool confirmingArchive: false
     property string notice: ""
@@ -30,6 +34,7 @@ Popup {
     readonly property var lastChange: AgentDraftStore.lastChange
 
     function show() {
+        tucked = false
         trying = false
         confirmingClose = false
         confirmingArchive = false
@@ -50,6 +55,11 @@ Popup {
             return
         }
         AgentDraftStore.close(true)
+        close()
+    }
+
+    function tuck() {
+        tucked = true
         close()
     }
 
@@ -166,8 +176,11 @@ Popup {
 
         function onEditorRequested() { root.show() }
         function onOpenChanged() {
-            if (!AgentDraftStore.isOpen && root.visible) {
-                root.close()
+            if (!AgentDraftStore.isOpen) {
+                root.tucked = false
+                if (root.visible) {
+                    root.close()
+                }
             }
         }
         function onAgentSaved(agent, created) {
@@ -280,6 +293,14 @@ Popup {
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: root.theme.px(2)
 
+                StudioButton {
+                    theme: root.theme
+                    iconName: "chat"
+                    label: "Refine in chat"
+                    visible: AgentDraftStore.chatId.length > 0
+                    tip: "Tuck the editor away and ask the chat to change this draft. You still save it."
+                    onClicked: root.tuck()
+                }
                 StudioButton {
                     theme: root.theme
                     iconName: "undo"
@@ -630,6 +651,65 @@ Popup {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // The tucked editor: the draft's name, where its last change came from,
+    // and the way back. Above the workspace, never over the composer.
+    Popup {
+        id: pill
+
+        parent: Overlay.overlay
+        visible: root.tucked && AgentDraftStore.isOpen && !root.visible
+        modal: false
+        focus: false
+        closePolicy: Popup.NoAutoClose
+        x: parent ? Math.round((parent.width - width) / 2) : 0
+        y: root.theme.px(52)
+        padding: 0
+        z: 999
+
+        background: Rectangle {
+            radius: height / 2
+            color: root.theme.surfaceBg
+            border.width: 1
+            border.color: pillHover.hovered ? root.theme.panelBorder : root.theme.quietBorder
+
+            Behavior on border.color { ColorAnimation { duration: root.theme.motionFast } }
+        }
+
+        contentItem: Row {
+            leftPadding: root.theme.px(6)
+            rightPadding: root.theme.px(6)
+            topPadding: root.theme.px(4)
+            bottomPadding: root.theme.px(4)
+            spacing: root.theme.px(8)
+
+            HoverHandler { id: pillHover }
+
+            AgentPortrait {
+                anchors.verticalCenter: parent.verticalCenter
+                theme: root.theme
+                agentId: AgentDraftStore.agentId
+                name: String(root.definition.name || "")
+                size: root.theme.px(22)
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: "Editing " + String(root.definition.name || "an agent")
+                    + (AgentDraftStore.dirty ? ", unsaved" : "")
+                    + (String(root.lastChange.source) === "conversation" ? " · changed from the chat" : "")
+                color: root.theme.appText
+                font.family: root.theme.bodyFontFamily
+                font.pixelSize: root.theme.typeLabel
+            }
+            StudioButton {
+                anchors.verticalCenter: parent.verticalCenter
+                theme: root.theme
+                label: "Open editor"
+                tip: "Bring the editor back"
+                onClicked: root.show()
             }
         }
     }

@@ -93,6 +93,8 @@ A command returns a new definition or a refusal (`INVALID_COMMAND`, `INVALID_VAL
 - the last change and who made it ("from the conversation") are shown in the editor's header;
 - the YAML view sends the revision its text was taken at (`applyYaml(text, baseRevision)`). Text from an older revision is refused (`STALE_YAML`), so it never replaces a newer edit, permissions included. Untouched text follows the draft; edited text is kept, and when the draft moves under it the editor offers "Use the draft's" or "Apply mine over it" (one undoable step). The Studio's YAML view works the same way.
 
+The Workbench editor is modal, so **Refine in chat** tucks it into a pill at the top of the window: the draft stays open beside the chat it was opened from, the chat can change it with `agents_edit`, the pill says when a change came from the chat, and **Open editor** brings it back. In the Studio the inspector sits beside the chat, so nothing needs tucking.
+
 From a conversation, `agents_edit` needs the "Edit drafts" permission (`studio.edit`), the same as the Studio's tools, and reaches only the draft open beside that chat.
 
 Limits are one set, in `agent_schemas.h`, for the editor, YAML, imports and the Studio: name 120 characters, role 200 (one line), personality 20,000, instructions 50,000.
