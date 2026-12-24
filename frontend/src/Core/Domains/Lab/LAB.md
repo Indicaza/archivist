@@ -168,3 +168,4 @@ npm run lab -- rate <run> <trial> --overall 4 --preference this --against <other
 - One dataset. Its cases are short and synthetic.
 - Repetitions of one case aren't independent, so intervals are a lower bound on uncertainty.
 - Memory as a dimension covers the existing history, recall and learned-note budgets. The memory overhaul is out of scope.
+- Each run builds its own snapshot, so database ids differ between runs. The context compiler breaks equal-score ties between sources by their reference key, which contains those ids. Variants in one run share a snapshot, so their comparison is paired and fair, but two runs of the same experiment can differ where a tight budget has to choose between equally scored sources. The Lab found this on its first repeated runs (`sw-db-lead` under a 300-token evidence budget); a stable tie-break belongs in the compiler, not in the Lab.

@@ -323,6 +323,19 @@ bool borrowConnections(const QVariantMap &planned, Authorization &authorization,
     return true;
 }
 
+// The trials run Archivist's own runtime, which logs as it would in the
+// app. Those lines belong in the run's engine.log, not in the output an AI
+// or a person reads.
+QFile *g_runLog = nullptr;
+
+void logToRun(QtMsgType, const QMessageLogContext &, const QString &message)
+{
+    if (g_runLog) {
+        g_runLog->write(message.toUtf8() + '\n');
+        g_runLog->flush();
+    }
+}
+
 int executeRun(const QString &root, const QString &runId, const QCommandLineParser &parser)
 {
     Failure failure;
@@ -343,6 +356,18 @@ int executeRun(const QString &root, const QString &runId, const QCommandLinePars
     if (parser.isSet(QStringLiteral("no-latency"))) {
         options.mockLatencyScale = 0;
     }
+    QFile runLog(QDir(Records::runDirectory(root, runId)).filePath(QStringLiteral("engine.log")));
+    if (runLog.open(QIODevice::WriteOnly | QIODevice::Append)) {
+        g_runLog = &runLog;
+        qInstallMessageHandler(logToRun);
+    }
+    const struct LogReset {
+        ~LogReset()
+        {
+            qInstallMessageHandler(nullptr);
+            g_runLog = nullptr;
+        }
+    } logReset;
     Engine engine(root, runId, options);
     QString error;
     if (!engine.start(&error)) {

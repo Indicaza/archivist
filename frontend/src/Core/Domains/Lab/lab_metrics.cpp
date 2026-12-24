@@ -64,6 +64,11 @@ double minimumEffect(const MetricInfo &info, double baseline)
     if (info.unit == QStringLiteral("count")) {
         return 0.0001;
     }
+    if (info.unit == QStringLiteral("ms")) {
+        // Wall-clock steps of a few milliseconds jitter by more than 2%
+        // between identical trials; below 5 ms a difference is noise.
+        return std::max(0.02 * std::abs(baseline), 5.0);
+    }
     return std::max(0.02 * std::abs(baseline), 1e-9);
 }
 } // namespace

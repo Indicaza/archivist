@@ -453,6 +453,28 @@ private slots:
         QVERIFY(leakGateFailed);
     }
 
+    void millisecondJitterIsNotAnImprovement()
+    {
+        const QVariantList variants{QVariantMap{{QStringLiteral("id"), QStringLiteral("baseline")}, {QStringLiteral("role"), QStringLiteral("baseline")}},
+                                    QVariantMap{{QStringLiteral("id"), QStringLiteral("same")}, {QStringLiteral("role"), QStringLiteral("candidate")}}};
+        QVariantList trials;
+        for (int index = 0; index < 12; ++index) {
+            const auto trial = [&](const QString &variant, double retrievalMs) {
+                return QVariantMap{{QStringLiteral("variantId"), variant}, {QStringLiteral("caseId"), QStringLiteral("c%1").arg(index)}, {QStringLiteral("repetition"), 0},
+                                   {QStringLiteral("status"), QStringLiteral("completed")},
+                                   {QStringLiteral("metrics"), QVariantMap{{QStringLiteral("quality.correctness"), 1.0},
+                                                                          {QStringLiteral("efficiency.retrievalMs"), retrievalMs}}}};
+            };
+            // 4 ms against 2 ms: a steady difference, but jitter-sized.
+            trials.append(trial(QStringLiteral("baseline"), 4.0 + (index % 2) * 0.1));
+            trials.append(trial(QStringLiteral("same"), 2.0 + (index % 2) * 0.1));
+        }
+        const QVariantMap results = aggregate(variants, trials, {{QStringLiteral("primaryMetric"), QStringLiteral("quality.correctness")}});
+        const QVariantMap comparison = results.value(QStringLiteral("comparisons")).toList().value(0).toMap();
+        QVERIFY(comparison.value(QStringLiteral("efficiencyImproved")).toList().isEmpty());
+        QCOMPARE(comparison.value(QStringLiteral("verdict")).toString(), verdictNoDifference);
+    }
+
     void humanRatingsFeedTheResults()
     {
         QString error;
