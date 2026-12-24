@@ -208,6 +208,7 @@ Popup {
                                     font.family: root.theme.bodyFontFamily
                                     font.pixelSize: root.theme.typeMicro
                                 }
+                                HoverHandler { id: reviewHover; cursorShape: Qt.PointingHandCursor }
                                 TapHandler {
                                     onTapped: root.requestEdit("hat", String(row.modelData.id), "knowledge")
                                 }
@@ -255,7 +256,8 @@ Popup {
                             cursorShape: Qt.PointingHandCursor
                         }
                         TapHandler {
-                            onTapped: root.choose(row.index)
+                            // Edit and "to review" are their own buttons.
+                            onTapped: if (!editHover.hovered && !reviewHover.hovered) root.choose(row.index)
                         }
                     }
                 }
