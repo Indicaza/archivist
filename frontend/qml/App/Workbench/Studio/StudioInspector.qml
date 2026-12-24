@@ -359,6 +359,22 @@ Item {
                         : AgentDraftStore.errorMessage
                 }
 
+                // What a test or run uses, read the way runs read it
+                // (AgentVersions::resolve): the version the member is locked
+                // to, else the Agent's saved definition. Unsaved edits never run.
+                Note {
+                    readonly property int runs: Number(root.agent.runsVersion || 0)
+                    readonly property int latest: Number(root.agent.latestVersion || 0)
+                    readonly property bool unsaved: AgentDraftStore.isOpen && AgentDraftStore.agentId === root.boundAgentId && AgentDraftStore.dirty
+
+                    visible: root.bound
+                    text: root.agent.versionMissing === true
+                        ? "This swarm asks for a version " + String(root.agent.name || "this Agent") + " doesn't have, so it can't run."
+                        : root.agent.versionPinned === true
+                            ? "Runs version " + runs + ", which this swarm is locked to" + (latest > runs ? " (the latest is " + latest + "). Edits here change the latest, not what runs." : ".")
+                            : "Runs the saved Agent" + (runs > 0 ? ", version " + runs : "") + (unsaved ? ". Your unsaved changes run once you save them." : ".")
+                }
+
                 AgentDefinitionEditor {
                     id: definitionEditor
 

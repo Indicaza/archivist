@@ -1,6 +1,7 @@
 #include "studio_store.h"
 
 #include "Core/Domains/Agents/agent_repository.h"
+#include "Core/Domains/Agents/agent_versions.h"
 
 #include "Core/Domains/Agents/agent_policy.h"
 #include "Core/Domains/Observatory/live_events.h"
@@ -595,13 +596,23 @@ void StudioStore::setDocument(const QVariantMap &document, bool definitionChange
                 continue;
             }
             try {
-                if (const auto agent = AgentRepository::agentById(core->reader(), agentId)) {
-                    const Map generation = agent->value(QStringLiteral("generation")).toMap();
-                    node.insert(QStringLiteral("role"), agent->value(QStringLiteral("role")));
+                // What it will run (AgentVersions::resolve, as runs use): the
+                // version it is locked to, else the saved Agent.
+                const Map member = StudioDocument::member(m_document, node.value(QStringLiteral("id")).toString());
+                if (const auto resolved = AgentVersions::resolve(core->reader(), agentId, member.value(QStringLiteral("agentVersion")))) {
+                    const Map definition = resolved->value(QStringLiteral("definition")).toMap();
+                    const Map generation = definition.value(QStringLiteral("generation")).toMap();
+                    node.insert(QStringLiteral("role"), definition.value(QStringLiteral("role")));
                     node.insert(QStringLiteral("provider"), generation.value(QStringLiteral("provider")));
                     node.insert(QStringLiteral("model"), generation.value(QStringLiteral("model")));
-                    item = node;
+                    node.insert(QStringLiteral("runsVersion"), resolved->value(QStringLiteral("version")));
+                    node.insert(QStringLiteral("latestVersion"), resolved->value(QStringLiteral("latestVersion")));
+                    node.insert(QStringLiteral("versionPinned"), resolved->value(QStringLiteral("pinned")));
+                } else {
+                    node.insert(QStringLiteral("runsVersion"), 0);
+                    node.insert(QStringLiteral("versionMissing"), true);
                 }
+                item = node;
             } catch (const std::exception &) {
             }
         }

@@ -22,6 +22,12 @@ namespace AgentVersions
 // before schema 26).
 QVariantMap pin(CoreDatabase &database, const QString &agentId);
 [[nodiscard]] std::optional<QVariantMap> versionById(CoreDatabase &database, const QString &versionId);
+// What a member bound to the Agent runs, for every view that shows it and
+// every run that uses it: {definition, version, latestVersion, pinned}.
+// `lockedVersion` null: the Agent's saved definition (its latest version);
+// a number: that version. nullopt when the Agent is missing or archived or
+// has no such version. Reads only.
+[[nodiscard]] std::optional<QVariantMap> resolve(CoreDatabase &database, const QString &agentId, const QVariant &lockedVersion);
 // Newest first.
 [[nodiscard]] QVariantList history(CoreDatabase &database, const QString &agentId);
 // The history as the Agent editor shows it, newest first, without the

@@ -20,6 +20,8 @@
 #include "App/Domains/Studio/studio_store.h"
 #include "Core/Database/core_database.h"
 #include "Core/Domains/Agents/agent_policy.h"
+#include "Core/Domains/Agents/agent_repository.h"
+#include "Core/Domains/Agents/agent_versions.h"
 #include "Core/Domains/AI/ai_tools_definition.h"
 #include "Core/Domains/AI/ai_tools_input.h"
 #include "Core/Domains/Studio/studio_document.h"
@@ -217,6 +219,43 @@ private slots:
         QCOMPARE(stale.value(QStringLiteral("code")).toString(), QStringLiteral("STALE_YAML"));
         QCOMPARE(m_store->agent(QStringLiteral("writer")).value(QStringLiteral("role")).toString(), QStringLiteral("Newer role"));
         QVERIFY(m_store->applyYaml(text, m_store->revision()).value(QStringLiteral("ok")).toBool());
+    }
+
+    // Audit finding 10: a saved Agent's card and inspector show what a run
+    // uses (AgentVersions::resolve): its latest saved version, or the one
+    // the swarm is locked to, never the newest when it is locked.
+    void aBoundMemberShowsTheVersionItRuns()
+    {
+        QString agentId;
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            agentId = AgentRepository::createAgent(database, {{QStringLiteral("name"), QStringLiteral("Helper")}, {QStringLiteral("role"), QStringLiteral("First role")}}).value(QStringLiteral("id")).toString();
+            QVERIFY(!agentId.isEmpty());
+            AgentVersions::pin(database, agentId);
+            AgentRepository::updateAgent(database, agentId, {{QStringLiteral("role"), QStringLiteral("Second role")}});
+            QCOMPARE(AgentVersions::pin(database, agentId).value(QStringLiteral("version")).toInt(), 2);
+        }
+        QVERIFY(!m_store->createDraft(QStringLiteral("Pinned"), QStringLiteral("swarm")).isEmpty());
+        const Map added = m_store->apply(command(QStringLiteral("agent.add"), {{QStringLiteral("id"), QStringLiteral("helper")}, {QStringLiteral("name"), QStringLiteral("Helper")}, {QStringLiteral("agentId"), agentId}}));
+        QVERIFY2(added.value(QStringLiteral("ok")).toBool(), qPrintable(added.value(QStringLiteral("message")).toString()));
+        Map shown = m_store->agent(QStringLiteral("helper"));
+        QCOMPARE(shown.value(QStringLiteral("runsVersion")).toInt(), 2);
+        QCOMPARE(shown.value(QStringLiteral("role")).toString(), QStringLiteral("Second role"));
+        QVERIFY(!shown.value(QStringLiteral("versionPinned")).toBool());
+
+        QString text = m_store->yaml();
+        const QRegularExpression line(QStringLiteral("^( *)agentId: ([^\\n]+)$"), QRegularExpression::MultilineOption);
+        const QRegularExpressionMatch match = line.match(text);
+        QVERIFY2(match.hasMatch(), qPrintable(text));
+        text.insert(match.capturedEnd(), QStringLiteral("\n") + match.captured(1) + QStringLiteral("agentVersion: 1"));
+        const Map locked = m_store->applyYaml(text, m_store->revision());
+        QVERIFY2(locked.value(QStringLiteral("ok")).toBool(), qPrintable(locked.value(QStringLiteral("message")).toString()));
+        shown = m_store->agent(QStringLiteral("helper"));
+        QCOMPARE(shown.value(QStringLiteral("runsVersion")).toInt(), 1);
+        QCOMPARE(shown.value(QStringLiteral("latestVersion")).toInt(), 2);
+        QVERIFY(shown.value(QStringLiteral("versionPinned")).toBool());
+        QCOMPARE(shown.value(QStringLiteral("role")).toString(), QStringLiteral("First role"));
     }
 
     void everySurfaceEditsTheSameDraftAndSharesOneHistory()

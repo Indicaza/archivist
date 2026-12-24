@@ -45,19 +45,9 @@ Map snapshotsFor(CoreDatabase &database, const Map &document)
         if (agentId.isEmpty() || out.contains(agentId)) {
             continue;
         }
-        const auto agent = AgentRepository::agentById(database, agentId);
-        if (!agent || !agent->value(QStringLiteral("archivedAt")).toString().isEmpty()) {
-            continue;
-        }
-        const QVariant locked = member.value(QStringLiteral("agentVersion"));
-        if (!locked.isValid() || locked.isNull()) {
-            out.insert(agentId, AgentPortable::definition(*agent));
-            continue;
-        }
-        for (const QVariant &version : AgentVersions::history(database, agentId)) {
-            if (version.toMap().value(QStringLiteral("version")).toInt() == locked.toInt()) {
-                out.insert(agentId, version.toMap().value(QStringLiteral("definition")));
-            }
+        // The same resolution the inspector and the cards show.
+        if (const auto resolved = AgentVersions::resolve(database, agentId, member.value(QStringLiteral("agentVersion")))) {
+            out.insert(agentId, resolved->value(QStringLiteral("definition")));
         }
     }
     return out;

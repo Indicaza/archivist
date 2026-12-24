@@ -94,6 +94,36 @@ std::optional<QVariantMap> versionById(CoreDatabase &database, const QString &ve
     return row ? std::optional<QVariantMap>(mapVersion(*row)) : std::nullopt;
 }
 
+std::optional<QVariantMap> resolve(CoreDatabase &database, const QString &agentId, const QVariant &lockedVersion)
+{
+    const auto agent = AgentRepository::agentById(database, agentId);
+    if (!agent || !agent->value(QStringLiteral("archivedAt")).toString().isEmpty()) {
+        return std::nullopt;
+    }
+    const QVariantList versions = history(database, agentId);
+    const int latest = versions.isEmpty() ? 0 : versions.first().toMap().value(QStringLiteral("version")).toInt();
+    if (!lockedVersion.isValid() || lockedVersion.isNull()) {
+        return QVariantMap{
+            {QStringLiteral("definition"), AgentPortable::definition(*agent)},
+            {QStringLiteral("version"), latest},
+            {QStringLiteral("latestVersion"), latest},
+            {QStringLiteral("pinned"), false},
+        };
+    }
+    for (const QVariant &item : versions) {
+        const QVariantMap version = item.toMap();
+        if (version.value(QStringLiteral("version")).toInt() == lockedVersion.toInt()) {
+            return QVariantMap{
+                {QStringLiteral("definition"), version.value(QStringLiteral("definition"))},
+                {QStringLiteral("version"), lockedVersion.toInt()},
+                {QStringLiteral("latestVersion"), latest},
+                {QStringLiteral("pinned"), true},
+            };
+        }
+    }
+    return std::nullopt;
+}
+
 QVariantList history(CoreDatabase &database, const QString &agentId)
 {
     QVariantList versions;
