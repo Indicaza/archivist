@@ -47,6 +47,11 @@ ViewTypeRegistry ViewTypeRegistry::withBuiltIns()
     lab.allowsDuplicates = false;
     registry.registerType(lab);
 
+    // Memory: one per window set.
+    ViewTypeDescriptor memory = builtIn(ViewTypes::Memory, QStringLiteral("Memory"), QStringLiteral("context-memory"), QStringLiteral("memory"), false);
+    memory.allowsDuplicates = false;
+    registry.registerType(memory);
+
     // The Studio's surfaces: one of each, all showing the open draft.
     const auto studio = [&registry](const QString &typeId, const QString &name, const QString &icon) {
         ViewTypeDescriptor descriptor = builtIn(typeId, name, icon, QStringLiteral("studio"), false);

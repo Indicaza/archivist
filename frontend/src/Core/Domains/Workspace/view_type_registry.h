@@ -94,6 +94,8 @@ inline const QString Welcome = QStringLiteral("archivist.welcome");
 inline const QString Observatory = QStringLiteral("archivist.observatory");
 // The Intelligence Lab: experiments, runs and comparisons (Core: Lab).
 inline const QString Lab = QStringLiteral("archivist.lab");
+// Everything Archivist remembers, with its controls (Core: Memory).
+inline const QString Memory = QStringLiteral("archivist.memory");
 // The Agent and Swarm Studio's surfaces. Each shows the open Studio draft
 // (never a fixed one), so a layout or template that holds them binds to
 // whatever agent or swarm is being worked on.

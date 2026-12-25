@@ -952,6 +952,29 @@ QVariantMap descriptor(const QString &id, int version)
     };
 }
 
+bool readsMemoriesWith(const QVariantMap &parsedConfig)
+{
+    return parsedConfig.value(QStringLiteral("memoryRetrieval")).toString() != QStringLiteral("off")
+        && parsedConfig.value(QStringLiteral("memoryTokens"), 400).toInt() > 0;
+}
+
+bool readsMemories(const QVariantMap &context)
+{
+    const QVariantMap compiler = context.value(QStringLiteral("compiler")).toMap();
+    const QString id = compiler.value(QStringLiteral("id")).toString();
+    const int version = compiler.value(QStringLiteral("version")).toInt();
+    if (id != QStringLiteral("context-assembly") || version != 3) {
+        return false;
+    }
+    const QVariantMap config = context.value(QStringLiteral("config")).toMap();
+    try {
+        return readsMemoriesWith(parseConfig(id, version, config));
+    } catch (const std::exception &) {
+        // An incomplete config (no budgets yet) still says whether memories are on.
+        return readsMemoriesWith(config);
+    }
+}
+
 QVariantMap parseConfig(const QString &id, int version, const QVariantMap &config)
 {
     ContextCompilerCatalog::validateConfig(id, version, config);

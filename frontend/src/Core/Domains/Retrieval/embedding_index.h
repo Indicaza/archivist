@@ -133,6 +133,9 @@ struct ScopeCounts
 };
 [[nodiscard]] ScopeCounts scopeCounts(CoreDatabase &database, const QString &scopeType, const QString &scopeId, const EmbeddingConfig &config);
 [[nodiscard]] int vectorCount(CoreDatabase &database);
+// A Library's current memories and how many of them search by meaning with
+// this config: {memories, searchable}.
+[[nodiscard]] QVariantMap memoryCounts(CoreDatabase &database, const QString &libraryId, const EmbeddingConfig &config);
 
 // ---- Jobs ----------------------------------------------------------------
 

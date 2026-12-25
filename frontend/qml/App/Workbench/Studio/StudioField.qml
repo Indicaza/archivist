@@ -87,7 +87,9 @@ Column {
 
         width: parent.width
         height: root.multiline
-            ? Math.max(root.minLines, Math.min(root.maxLines, input.lineCount)) * metrics.height + root.theme.px(14)
+            // The text's own height up to maxLines: counting lines times the
+            // font's height cut the last line of a long text.
+            ? Math.min(root.maxLines * metrics.lineSpacing, Math.max(root.minLines * metrics.lineSpacing, input.implicitHeight)) + root.theme.px(14)
             : Math.max(root.theme.px(28), metrics.height + root.theme.px(12))
         radius: root.theme.radiusSmall
         color: root.readOnly ? "transparent"

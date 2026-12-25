@@ -147,9 +147,15 @@ Remembered remember(CoreDatabase &database, const NewMemory &memory);
 
 [[nodiscard]] QVariantMap memory(CoreDatabase &database, const QString &id);
 
-// filter: scope, agentId, hatId, libraryId, kind, origin, status ("active"
-// by default; "all" for everything), query (substring), limit (200).
+// filter: scope, agentId, hatId, libraryId, chatId, kind, origin,
+// reviewStatus, since (learned at or after, ISO 8601), status ("active" by
+// default; "all" for everything), query (substring), limit (200).
 [[nodiscard]] QVariantList list(CoreDatabase &database, const QVariantMap &filter = {});
+// {active, superseded, archived} under the same filter (status ignored).
+[[nodiscard]] QVariantMap counts(CoreDatabase &database, const QVariantMap &filter = {});
+// What current memories exist to filter by: {agents, hats, libraries,
+// kinds, origins: [{id, count}]}, largest first.
+[[nodiscard]] QVariantMap facets(CoreDatabase &database);
 // What holds now in place of a replaced memory: the current memory of its
 // slot, never one set aside or rejected. Empty when nothing does.
 [[nodiscard]] QString currentReplacement(CoreDatabase &database, const QString &id);

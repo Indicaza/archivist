@@ -46,6 +46,13 @@ struct Compiled
 // Validates the config and fills schema defaults, like registry.parseConfig.
 [[nodiscard]] QVariantMap parseConfig(const QString &id, int version, const QVariantMap &config);
 
+// Whether an Agent's context reads persistent memories: only the
+// context-assembly:v3 pipeline does, unless its config turns them off
+// (memoryRetrieval "off" or memoryTokens 0). `context` is the Agent's
+// {compiler {id, version}, config}. An unregistered compiler reads none.
+[[nodiscard]] bool readsMemories(const QVariantMap &context);
+[[nodiscard]] bool readsMemoriesWith(const QVariantMap &parsedConfig);
+
 // Runs the compiler. `config` must already be parsed.
 [[nodiscard]] Compiled compile(
     CoreDatabase &database,

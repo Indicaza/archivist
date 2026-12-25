@@ -1,6 +1,7 @@
 // Persistent memory (Core/Domains/Memory): storage, scopes, supersession,
 // correction and forgetting, retrieval, and formation from conversations.
 #include "Core/Database/core_database.h"
+#include "Core/Domains/AI/context_compilers.h"
 #include "Core/Domains/Memory/memory_admission.h"
 #include "Core/Domains/Memory/memory_formation.h"
 #include "Core/Domains/Memory/memory_model_formation.h"
@@ -455,6 +456,66 @@ private slots:
         Memory::setFormationEnabled(database, false);
         QCOMPARE(MF::settings(database).strategy, MF::Strategy::adaptive);
         Memory::setFormationEnabled(database, true);
+    }
+
+    void theMemoryViewsFiltersCountsAndFacetsAgree()
+    {
+        CoreDatabase database;
+        freshDatabase(database);
+        // Two Agents, two Hats, two Libraries, two kinds; one learned long ago.
+        QStringList ids;
+        for (int i = 0; i < 12; ++i) {
+            Memory::NewMemory memory = fact(QStringLiteral("Note %1 about the lantern room number %2.").arg(i).arg(i * 7), QStringLiteral("lantern %1").arg(i), {},
+                                            i % 2 == 0 ? QStringLiteral("agent-a") : QStringLiteral("agent-b"), i % 3 == 0 ? QStringLiteral("hat-1") : QStringLiteral("hat-2"));
+            memory.libraryId = i < 6 ? QStringLiteral("library-x") : QStringLiteral("library-y");
+            memory.kind = i % 4 == 0 ? Memory::Kind::procedural : Memory::Kind::semantic;
+            ids.append(Memory::remember(database, memory).memory.value(QStringLiteral("id")).toString());
+        }
+        database.prepare(QStringLiteral("UPDATE memories SET created_at = '2020-01-01T00:00:00.000Z' WHERE id = ?")).bind(1, ids.at(1)).run();
+        Memory::archive(database, ids.at(2));
+
+        const QList<QVariantMap> filters{
+            {},
+            {{QStringLiteral("agentId"), QStringLiteral("agent-a")}},
+            {{QStringLiteral("hatId"), QStringLiteral("hat-1")}},
+            {{QStringLiteral("libraryId"), QStringLiteral("library-y")}},
+            {{QStringLiteral("kind"), Memory::Kind::procedural}},
+            {{QStringLiteral("since"), QStringLiteral("2025-01-01T00:00:00.000Z")}},
+            {{QStringLiteral("agentId"), QStringLiteral("agent-b")}, {QStringLiteral("libraryId"), QStringLiteral("library-x")}, {QStringLiteral("query"), QStringLiteral("lantern")}},
+        };
+        for (const QVariantMap &filter : filters) {
+            const QVariantMap counts = Memory::counts(database, filter);
+            for (const QString &status : {QStringLiteral("active"), QStringLiteral("archived"), QStringLiteral("superseded")}) {
+                QVariantMap listed = filter;
+                listed.insert(QStringLiteral("status"), status);
+                QCOMPARE(counts.value(status).toInt(), int(Memory::list(database, listed).size()));
+            }
+        }
+        // Learned-since leaves out the old one and nothing else.
+        QCOMPARE(Memory::counts(database, {{QStringLiteral("since"), QStringLiteral("2025-01-01T00:00:00.000Z")}}).value(QStringLiteral("active")).toInt(), 10);
+        QCOMPARE(Memory::counts(database, {}).value(QStringLiteral("active")).toInt(), 11);
+
+        // Facets count current memories only, largest first.
+        const QVariantMap facets = Memory::facets(database);
+        int agentTotal = 0;
+        for (const QVariant &agent : facets.value(QStringLiteral("agents")).toList()) {
+            agentTotal += agent.toMap().value(QStringLiteral("count")).toInt();
+        }
+        QCOMPARE(agentTotal, 11);
+        const QVariantList libraries = facets.value(QStringLiteral("libraries")).toList();
+        QCOMPARE(libraries.size(), 2);
+        QCOMPARE(libraries.first().toMap().value(QStringLiteral("id")).toString(), QStringLiteral("library-y")); // 6 vs 5 (one set aside)
+        QCOMPARE(facets.value(QStringLiteral("kinds")).toList().size(), 2);
+
+        // Which Agents read memories: only context-assembly v3, unless turned off.
+        const auto context = [](const QString &id, int version, const QVariantMap &config) {
+            return QVariantMap{{QStringLiteral("compiler"), QVariantMap{{QStringLiteral("id"), id}, {QStringLiteral("version"), version}}}, {QStringLiteral("config"), config}};
+        };
+        QVERIFY(ContextCompilers::readsMemories(context(QStringLiteral("context-assembly"), 3, {})));
+        QVERIFY(!ContextCompilers::readsMemories(context(QStringLiteral("context-assembly"), 3, {{QStringLiteral("memoryRetrieval"), QStringLiteral("off")}})));
+        QVERIFY(!ContextCompilers::readsMemories(context(QStringLiteral("context-assembly"), 3, {{QStringLiteral("memoryTokens"), 0}})));
+        QVERIFY(!ContextCompilers::readsMemories(context(QStringLiteral("auto-balanced"), 2, {})));
+        QVERIFY(!ContextCompilers::readsMemories({}));
     }
 
     void extractionKeepsWhatMatters()

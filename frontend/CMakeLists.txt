@@ -607,6 +607,10 @@ qt_add_executable(archivist-qt
     src/App/Domains/Account/hat_store.h
     src/App/Domains/Account/memory_inspector_store.cpp
     src/App/Domains/Account/memory_inspector_store.h
+    src/App/Domains/Account/memory_manager_store.cpp
+    src/App/Domains/Account/memory_manager_store.h
+    src/App/Domains/Account/memory_presentation.cpp
+    src/App/Domains/Account/memory_presentation.h
     src/App/Domains/Lab/lab_store.cpp
     src/App/Domains/Lab/lab_store.h
     src/App/Domains/Capabilities/capability_store.cpp
@@ -794,6 +798,11 @@ qt_add_qml_module(archivist-qt
         qml/App/Hats/HatEditor.qml
         qml/App/Hats/HatKnowledge.qml
         qml/App/Hats/HatMemories.qml
+        qml/App/Memory/MemoryAttentionCard.qml
+        qml/App/Memory/MemoryCard.qml
+        qml/App/Memory/MemoryControls.qml
+        qml/App/Memory/MemoryFilters.qml
+        qml/App/Memory/MemoryView.qml
         qml/App/Hats/HatButton.qml
         qml/App/Hats/HatPicker.qml
         qml/App/Hats/HatPortrait.qml
@@ -1367,6 +1376,18 @@ if(ARCHIVIST_BUILD_TESTS)
     set_tests_properties(document-saves-test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
 
     # ChatStore over the real core and AI runtime with a fake provider (M1 9d).
+    qt_add_executable(memory-manager-store-test
+        tests/memory_manager_store_test.cpp
+        src/App/Domains/Account/memory_manager_store.cpp
+        src/App/Domains/Account/memory_manager_store.h
+        src/App/Domains/Account/memory_presentation.cpp
+        src/App/Domains/Account/memory_presentation.h
+    )
+    target_include_directories(memory-manager-store-test PRIVATE src)
+    target_link_libraries(memory-manager-store-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(memory-manager-store-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME memory-manager-store-test COMMAND memory-manager-store-test)
+
     qt_add_executable(chat-store-runs-test
         tests/chat_store_runs_test.cpp
         tests/support/fake_openai.h

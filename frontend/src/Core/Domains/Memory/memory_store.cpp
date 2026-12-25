@@ -578,10 +578,12 @@ QVariantMap memory(CoreDatabase &database, const QString &id)
     return requireMemory(database, id);
 }
 
-QVariantList list(CoreDatabase &database, const QVariantMap &filter)
+namespace
 {
-    QString sql = QStringLiteral("SELECT %1 FROM memories m WHERE 1 = 1").arg(columns);
-    QVariantList values;
+// The WHERE clause of list() and counts(), without the status condition.
+QString filterSql(const QVariantMap &filter, QVariantList &values)
+{
+    QString sql = QStringLiteral(" WHERE 1 = 1");
     const auto add = [&](const char *key, const char *column) {
         const QString value = filter.value(QLatin1String(key)).toString();
         if (!value.isEmpty()) {
@@ -597,10 +599,11 @@ QVariantList list(CoreDatabase &database, const QVariantMap &filter)
     add("kind", "kind");
     add("origin", "origin");
     add("reviewStatus", "review_status");
-    const QString status = filter.value(QStringLiteral("status"), QStringLiteral("active")).toString();
-    if (status != QStringLiteral("all")) {
-        sql += QStringLiteral(" AND m.status = ?");
-        values.append(status);
+    // Learned on or after this time (ISO 8601).
+    const QString since = filter.value(QStringLiteral("since")).toString();
+    if (!since.isEmpty()) {
+        sql += QStringLiteral(" AND m.created_at >= ?");
+        values.append(since);
     }
     const QString query = filter.value(QStringLiteral("query")).toString().trimmed();
     if (!query.isEmpty()) {
@@ -610,6 +613,19 @@ QVariantList list(CoreDatabase &database, const QVariantMap &filter)
         values.append(QLatin1Char('%') + escaped + QLatin1Char('%'));
         values.append(QLatin1Char('%') + escaped + QLatin1Char('%'));
     }
+    return sql;
+}
+}
+
+QVariantList list(CoreDatabase &database, const QVariantMap &filter)
+{
+    QVariantList values;
+    QString sql = QStringLiteral("SELECT %1 FROM memories m").arg(columns) + filterSql(filter, values);
+    const QString status = filter.value(QStringLiteral("status"), QStringLiteral("active")).toString();
+    if (status != QStringLiteral("all")) {
+        sql += QStringLiteral(" AND m.status = ?");
+        values.append(status);
+    }
     const int limit = std::clamp(filter.value(QStringLiteral("limit"), 200).toInt(), 1, 2000);
     sql += QStringLiteral(" ORDER BY m.updated_at DESC, m.id LIMIT %1").arg(limit);
     QVariantList result;
@@ -617,6 +633,38 @@ QVariantList list(CoreDatabase &database, const QVariantMap &filter)
         result.append(mapMemory(row));
     }
     return result;
+}
+
+QVariantMap counts(CoreDatabase &database, const QVariantMap &filter)
+{
+    QVariantList values;
+    QVariantMap result{{QStringLiteral("active"), 0}, {QStringLiteral("superseded"), 0}, {QStringLiteral("archived"), 0}};
+    for (const QVariantMap &row : database.prepare(QStringLiteral("SELECT m.status, COUNT(*) AS n FROM memories m") + filterSql(filter, values) + QStringLiteral(" GROUP BY m.status"))
+                                      .bindAll(values)
+                                      .all()) {
+        result.insert(row.value(QStringLiteral("status")).toString(), row.value(QStringLiteral("n")).toInt());
+    }
+    return result;
+}
+
+QVariantMap facets(CoreDatabase &database)
+{
+    const auto group = [&database](const char *column) {
+        QVariantList list;
+        for (const QVariantMap &row : database
+                                          .prepare(QStringLiteral("SELECT %1 AS id, COUNT(*) AS n FROM memories WHERE status = 'active' AND %1 IS NOT NULL AND %1 <> '' "
+                                                                  "GROUP BY %1 ORDER BY n DESC, %1 LIMIT 200")
+                                                       .arg(QLatin1String(column)))
+                                          .all()) {
+            list.append(QVariantMap{{QStringLiteral("id"), row.value(QStringLiteral("id"))}, {QStringLiteral("count"), row.value(QStringLiteral("n"))}});
+        }
+        return list;
+    };
+    return {{QStringLiteral("agents"), group("agent_id")},
+            {QStringLiteral("hats"), group("hat_id")},
+            {QStringLiteral("libraries"), group("library_id")},
+            {QStringLiteral("kinds"), group("kind")},
+            {QStringLiteral("origins"), group("origin")}};
 }
 
 QString currentReplacement(CoreDatabase &database, const QString &id)

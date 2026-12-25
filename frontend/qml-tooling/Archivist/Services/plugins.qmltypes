@@ -3330,6 +3330,103 @@ Module {
     }
 
     Component {
+        name: "MemoryManagerStore"
+        prototype: "QObject"
+        exports: ["Archivist.Services/MemoryManager 1.0"]
+        exportMetaObjectRevisions: [256]
+        isSingleton: true
+        isCreatable: false
+        Property { name: "filter"; type: "QVariantMap"; isReadonly: true; notify: "changed" }
+        Property { name: "memories"; type: "QVariantList"; isReadonly: true; notify: "changed" }
+        Property { name: "counts"; type: "QVariantMap"; isReadonly: true; notify: "changed" }
+        Property { name: "facets"; type: "QVariantMap"; isReadonly: true; notify: "changed" }
+        Property { name: "attention"; type: "QVariantList"; isReadonly: true; notify: "changed" }
+        Property { name: "controls"; type: "QVariantMap"; isReadonly: true; notify: "changed" }
+        Property { name: "busy"; type: "bool"; isReadonly: true; notify: "busyChanged" }
+        Property { name: "errorMessage"; type: "QString"; isReadonly: true; notify: "errorMessageChanged" }
+        Signal {
+            name: "changed"
+        }
+        Signal {
+            name: "busyChanged"
+        }
+        Signal {
+            name: "errorMessageChanged"
+        }
+        Method {
+            name: "reload"
+        }
+        Method {
+            name: "setFilter"
+            Parameter { name: "key"; type: "QString" }
+            Parameter { name: "value"; type: "QString" }
+        }
+        Method {
+            name: "clearFilters"
+        }
+        Method {
+            name: "history"
+            type: "QVariantList"
+            Parameter { name: "id"; type: "QString" }
+        }
+        Method {
+            name: "correct"
+            Parameter { name: "id"; type: "QString" }
+            Parameter { name: "content"; type: "QString" }
+        }
+        Method {
+            name: "archive"
+            Parameter { name: "id"; type: "QString" }
+        }
+        Method {
+            name: "restore"
+            Parameter { name: "id"; type: "QString" }
+        }
+        Method {
+            name: "forget"
+            Parameter { name: "id"; type: "QString" }
+        }
+        Method {
+            name: "keepOne"
+            Parameter { name: "attentionId"; type: "QString" }
+            Parameter { name: "keepId"; type: "QString" }
+        }
+        Method {
+            name: "setAsideFinding"
+            Parameter { name: "attentionId"; type: "QString" }
+        }
+        Method {
+            name: "dismiss"
+            Parameter { name: "attentionId"; type: "QString" }
+        }
+        Method {
+            name: "setFormationEnabled"
+            Parameter { name: "enabled"; type: "bool" }
+        }
+        Method {
+            name: "setFormationMethod"
+            Parameter { name: "method"; type: "QString" }
+        }
+        Method {
+            name: "setFormationModel"
+            Parameter { name: "where"; type: "QString" }
+            Parameter { name: "model"; type: "QString" }
+            Parameter { name: "consent"; type: "bool" }
+        }
+        Method {
+            name: "setDailyRequestLimit"
+            Parameter { name: "limit"; type: "int" }
+        }
+        Method {
+            name: "includePause"
+            Parameter { name: "pauseId"; type: "QString" }
+        }
+        Method {
+            name: "clearError"
+        }
+    }
+
+    Component {
         name: "MessageBlockParser"
         prototype: "QObject"
         exports: ["Archivist.Services/MessageBlocks 1.0"]
@@ -4304,6 +4401,18 @@ Module {
             Parameter { name: "pageType"; type: "QString" }
             Parameter { name: "content"; type: "QString" }
             Parameter { name: "baseRevision"; type: "int" }
+        }
+        Method {
+            name: "addAlias"
+            type: "QVariantMap"
+            Parameter { name: "pageId"; type: "QString" }
+            Parameter { name: "alias"; type: "QString" }
+        }
+        Method {
+            name: "removeAlias"
+            type: "QVariantMap"
+            Parameter { name: "pageId"; type: "QString" }
+            Parameter { name: "alias"; type: "QString" }
         }
         Method {
             name: "reviewClaim"

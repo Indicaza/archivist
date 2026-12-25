@@ -289,6 +289,9 @@ Item {
         if (typeId === "archivist.lab") {
             return "flask"
         }
+        if (typeId === "archivist.memory") {
+            return "context-memory"
+        }
         if (typeId.indexOf("archivist.studio.") === 0) {
             return ({ graph: "graph", yaml: "code", inspector: "sliders", runs: "play" })[typeId.slice(17)] || "graph"
         }
@@ -692,6 +695,16 @@ Item {
             "archivist.lab",
             { kind: "lab", id: "lab" },
             "Intelligence Lab",
+            { anchorId: String(anchorId || ""), reveal: true }
+        )
+    }
+
+    // Everything Archivist remembers. One, like the Lab.
+    function openMemory(anchorId) {
+        Docking.openView(
+            "archivist.memory",
+            { kind: "memory", id: "memory" },
+            "Memory",
             { anchorId: String(anchorId || ""), reveal: true }
         )
     }

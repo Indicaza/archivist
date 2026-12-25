@@ -105,6 +105,21 @@ Column {
         }
     }
 
+    // Using memories is this Agent's choice; forming them is global
+    // (the Memory view's Controls).
+    StudioToggleRow {
+        theme: root.theme
+        width: parent.width
+        visible: root.assembly
+        title: "Use what it remembers"
+        summary: String(root.config.memoryRetrieval || "auto") === "off"
+            ? "Its remembered notes stay unused in its answers."
+            : "Brings in its remembered notes when they bear on the request."
+        checked: String(root.config.memoryRetrieval || "auto") !== "off"
+        locked: root.readOnly
+        onToggled: function(checked) { root.setContext("context-assembly", { memoryRetrieval: checked ? "auto" : "off" }) }
+    }
+
     StudioToggleRow {
         theme: root.theme
         width: parent.width

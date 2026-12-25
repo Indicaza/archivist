@@ -537,6 +537,24 @@ int collectGarbage(CoreDatabase &database, const EmbeddingConfig &config)
     return database.changes();
 }
 
+QVariantMap memoryCounts(CoreDatabase &database, const QString &libraryId, const EmbeddingConfig &config)
+{
+    const auto row = database
+                         .prepare(QStringLiteral(
+                             "SELECT COUNT(*) AS memories, COUNT(v.id) AS searchable FROM memories m "
+                             "LEFT JOIN embedding_sources s ON s.source_type = 'memory' AND s.source_id = m.id AND s.content_hash = m.content_hash "
+                             "LEFT JOIN embedding_vectors v ON v.content_hash = s.content_hash AND v.model = ? AND v.dimensions = ? AND v.input_version = ? "
+                             "WHERE m.library_id = ? AND m.status = 'active'"
+                         ))
+                         .bind(1, config.model)
+                         .bind(2, config.dimensions)
+                         .bind(3, config.inputVersion)
+                         .bind(4, libraryId)
+                         .one();
+    return {{QStringLiteral("memories"), row ? row->value(QStringLiteral("memories")).toInt() : 0},
+            {QStringLiteral("searchable"), row ? row->value(QStringLiteral("searchable")).toInt() : 0}};
+}
+
 ScopeCounts scopeCounts(CoreDatabase &database, const QString &scopeType, const QString &scopeId, const EmbeddingConfig &config)
 {
     const auto row = database

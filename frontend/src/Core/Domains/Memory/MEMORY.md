@@ -160,11 +160,45 @@ formed, not later.
 
 ## The person's controls
 
+**The Memory view** (`archivist.memory`, Studio menu > Memory;
+`qml/App/Memory/`, store `MemoryManagerStore`, QML `MemoryManager`) is the one
+place for all of it, a workspace panel rather than a modal:
+
+- **Current, Replaced, Set aside**: every memory, filtered by Agent, Hat,
+  Library, type, source and when it was learned (`Memory::list`,
+  `Memory::counts` and `Memory::facets` take the same filter, so the counts
+  always match the list), with search. Each card shows where it came from
+  (Agent, Hat, Library, the conversation, the date, how often it was used,
+  the message on hover). **Correct** writes a new revision with origin
+  `person` and keeps the old one in history; **Set aside** archives;
+  **Forget** deletes it and everything derived.
+- **Needs attention**: open librarian findings about memories (repeated,
+  old temporary note, may be outdated, belongs with a Wiki page) and repeats
+  `Memory::duplicates` finds now that no finding covers yet. **Keep this**
+  sets the others aside; **Not the same**, **Keep it**, **Still right** and
+  **Dismiss** close the question, recorded as a dismissed finding so it is
+  not asked again. Nothing changes a memory without the person.
+- **Controls**, each saying where it applies:
+  - *Forming* (every Agent and Hat): remembering on or off (a pause), the
+    method (rules, a model when unsure, a model on every message), where
+    the model runs (this computer, or OpenAI after an explicit consent that
+    ends when the person switches back), the daily request limit and today's
+    usage (tokens a provider didn't report are shown as not reported, never
+    as zero), and paused periods with **Include this period**.
+  - *Using* (each Agent): whether its context reads memories. Only Assembled
+    context does (`ContextCompilers::readsMemories`); the Agent editor's
+    Memory and knowledge section has **Use what it remembers**.
+  - *Search by meaning* (each Library): how many memories are searchable by
+    meaning and whether they are sent to the embedding provider, with the
+    same per-Library consent as the index strip.
+
 The Hat editor's **Remembered** section (`qml/App/Hats/HatMemories.qml`)
-lists current, replaced and set-aside memories with where each came from.
-**Correct** writes a new revision with origin `person` and keeps the old one
-in history; **Set aside** archives; **Forget** deletes it and everything
-derived. The Context Inspector lists the memories a reply used and why.
+keeps a short list for one Hat with the same card (`MemoryCard.qml`). The
+Context Inspector lists the memories a reply used and why.
+
+Screenshots of each state (populated, filtered, replaced, needs attention,
+controls, remembering off, narrow, long text, empty):
+`/mnt/project-files/memory-second-pass/memory-view/`.
 
 ## Tests
 

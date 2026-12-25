@@ -1967,8 +1967,7 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
         : ContextSources::wikiKnowledge(db(), m_libraryId, userContent, m_queryVector, hybridPolicy, std::max(1, wikiLimit));
     // Persistent memories this Agent may read under this Hat (Memory/MEMORY.md).
     ContextSources::Retrieval memories;
-    if (!skipRetrieval && config.value(QStringLiteral("memoryRetrieval")).toString() != QStringLiteral("off")
-        && config.value(QStringLiteral("memoryTokens"), 400).toInt() > 0) {
+    if (!skipRetrieval && ContextCompilers::readsMemoriesWith(config)) {
         LiveEvents::Step memoryStep(QStringLiteral("ai"), QStringLiteral("memory-retrieval"));
         Memory::SearchPolicy memoryPolicy;
         memoryPolicy.limit = std::max(1, config.value(QStringLiteral("maxMemoryItems"), 8).toInt()) * 2;
@@ -2294,8 +2293,7 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
     // from them stand in, and the context is assembled once more.
     int compactionMemories = 0;
     int compactionDigestLines = 0;
-    if (!skipRetrieval && config.value(QStringLiteral("memoryRetrieval")).toString() != QStringLiteral("off")
-        && config.value(QStringLiteral("memoryTokens"), 400).toInt() > 0) {
+    if (!skipRetrieval && ContextCompilers::readsMemoriesWith(config)) {
         QStringList omittedMessages;
         QStringList includedMessages;
         for (const Context::Outcome &outcome : compiled.outcomes) {
