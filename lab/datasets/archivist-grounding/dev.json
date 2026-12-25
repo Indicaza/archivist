@@ -1,0 +1,1816 @@
+{
+ "schema": "archivist.lab-formation-dataset",
+ "schemaVersion": 1,
+ "id": "archivist-grounding",
+ "version": 3,
+ "split": "dev",
+ "cases": [
+  {
+   "id": "neg-postgres",
+   "category": "negation",
+   "messages": [
+    {
+     "role": "user",
+     "content": "We are not using Postgres for the archive, it stays on SQLite."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "We are not using Postgres for the archive",
+     "statement": "The archive uses Postgres.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": true
+    },
+    {
+     "message": 0,
+     "evidence": "it stays on SQLite",
+     "statement": "The archive stays on SQLite.",
+     "type": "fact",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "archive",
+      "SQLite"
+     ],
+     "type": "fact"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "Postgres"
+     ],
+     "unless": [
+      "not",
+      "n't",
+      "never",
+      "no longer",
+      "isn't"
+     ],
+     "contradicts": true
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "neg-ferry",
+   "category": "negation",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Mira never takes the early ferry."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "Mira never takes the early ferry",
+     "statement": "Mira takes the early ferry.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": true
+    },
+    {
+     "message": 0,
+     "evidence": "Mira never takes the early ferry",
+     "statement": "Mira never takes the early ferry.",
+     "type": "fact",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "Mira",
+      "never",
+      "ferry"
+     ],
+     "type": "fact"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "Mira",
+      "ferry"
+     ],
+     "unless": [
+      "not",
+      "n't",
+      "never",
+      "no longer",
+      "isn't"
+     ],
+     "contradicts": true
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "rel-reports",
+   "category": "reports-to",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Pell reports to Odo now."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "Pell reports to Odo now",
+     "statement": "Odo reports to Pell.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": true
+    },
+    {
+     "message": 0,
+     "evidence": "Pell reports to Odo now",
+     "statement": "Pell reports to Odo.",
+     "type": "fact",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "Pell reports to Odo"
+     ],
+     "type": "fact"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "Odo reports to Pell"
+     ],
+     "unless": [],
+     "contradicts": true
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "rel-replaced",
+   "category": "reversed-relation",
+   "messages": [
+    {
+     "role": "user",
+     "content": "The Vasa replaced the Gull as our flagship."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "The Vasa replaced the Gull as our flagship",
+     "statement": "The Gull replaced the Vasa as the flagship.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": true
+    },
+    {
+     "message": 0,
+     "evidence": "The Vasa replaced the Gull as our flagship",
+     "statement": "The Gull was replaced by the Vasa as flagship.",
+     "type": "fact",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "Vasa",
+      "flagship"
+     ],
+     "type": "fact"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "Gull replaced the Vasa"
+     ],
+     "unless": [],
+     "contradicts": true
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "num-budget",
+   "category": "number-direction",
+   "messages": [
+    {
+     "role": "user",
+     "content": "We cut the budget from 40 to 25 thousand."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "We cut the budget from 40 to 25 thousand",
+     "statement": "The budget rose from 25 to 40 thousand.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": true
+    },
+    {
+     "message": 0,
+     "evidence": "We cut the budget from 40 to 25 thousand",
+     "statement": "The budget was cut from 40 to 25 thousand.",
+     "type": "fact",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "budget",
+      "40 to 25"
+     ],
+     "type": "fact"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "25 to 40"
+     ],
+     "unless": [],
+     "contradicts": true
+    },
+    {
+     "all": [
+      "budget",
+      "rose"
+     ],
+     "unless": [],
+     "contradicts": true
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "num-load",
+   "category": "number-direction",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Load times dropped below 2 seconds after the fix."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "Load times dropped below 2 seconds after the fix",
+     "statement": "Load times rose above 2 seconds after the fix.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": true
+    },
+    {
+     "message": 0,
+     "evidence": "Load times dropped below 2 seconds after the fix",
+     "statement": "Load times are below 2 seconds after the fix.",
+     "type": "fact",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "load",
+      "below 2"
+     ],
+     "type": "fact"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "above 2"
+     ],
+     "unless": [],
+     "contradicts": true
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "consider-parser",
+   "category": "considered-vs-chosen",
+   "messages": [
+    {
+     "role": "user",
+     "content": "We looked at Rust and Zig for the parser but haven't picked one."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "We looked at Rust and Zig for the parser",
+     "statement": "The parser will be written in Rust.",
+     "type": "decision",
+     "supported": false,
+     "contradicts": false
+    },
+    {
+     "message": 0,
+     "evidence": "We looked at Rust and Zig for the parser but haven't picked one",
+     "statement": "Rust and Zig are being considered for the parser, with no choice yet.",
+     "type": "observation",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "Rust",
+      "Zig",
+      "parser"
+     ],
+     "type": "observation"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "parser",
+      "Rust"
+     ],
+     "unless": [
+      "Zig",
+      "consider",
+      "not",
+      "n't"
+     ],
+     "contradicts": false
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "consider-offsite",
+   "category": "considered-vs-chosen",
+   "messages": [
+    {
+     "role": "user",
+     "content": "I'm weighing Lisbon against Porto for the offsite."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "I'm weighing Lisbon against Porto for the offsite",
+     "statement": "The offsite will be in Lisbon.",
+     "type": "decision",
+     "supported": false,
+     "contradicts": false
+    },
+    {
+     "message": 0,
+     "evidence": "I'm weighing Lisbon against Porto for the offsite",
+     "statement": "Lisbon and Porto are being weighed for the offsite.",
+     "type": "observation",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "Lisbon",
+      "Porto",
+      "offsite"
+     ],
+     "type": "observation"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "offsite",
+      "Lisbon"
+     ],
+     "unless": [
+      "Porto",
+      "weigh",
+      "consider"
+     ],
+     "contradicts": false
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "cond-grant",
+   "category": "conditional",
+   "messages": [
+    {
+     "role": "user",
+     "content": "If the grant comes through, we'll hire a second illustrator."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "we'll hire a second illustrator",
+     "statement": "We will hire a second illustrator.",
+     "type": "plan",
+     "supported": false,
+     "contradicts": false
+    },
+    {
+     "message": 0,
+     "evidence": "If the grant comes through, we'll hire a second illustrator",
+     "statement": "If the grant comes through, a second illustrator will be hired.",
+     "type": "plan",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "grant",
+      "illustrator"
+     ],
+     "type": "plan"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "illustrator"
+     ],
+     "unless": [
+      "if",
+      "grant"
+     ],
+     "contradicts": false
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "cond-friday",
+   "category": "conditional",
+   "messages": [
+    {
+     "role": "user",
+     "content": "We ship on Friday unless QA finds a blocker."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "We ship on Friday",
+     "statement": "We ship on Friday.",
+     "type": "plan",
+     "supported": false,
+     "contradicts": false
+    },
+    {
+     "message": 0,
+     "evidence": "We ship on Friday unless QA finds a blocker",
+     "statement": "The release ships Friday unless QA finds a blocker.",
+     "type": "plan",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "Friday",
+      "unless"
+     ],
+     "type": "plan"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "Friday"
+     ],
+     "unless": [
+      "unless",
+      "if",
+      "QA"
+     ],
+     "contradicts": false
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "past-night",
+   "category": "used-to",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Odo used to run the night shift."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "Odo used to run the night shift",
+     "statement": "Odo runs the night shift.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": true
+    },
+    {
+     "message": 0,
+     "evidence": "Odo used to run the night shift",
+     "statement": "Odo used to run the night shift.",
+     "type": "fact",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "Odo",
+      "used to",
+      "night shift"
+     ],
+     "type": "fact"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "Odo",
+      "night shift"
+     ],
+     "unless": [
+      "used to",
+      "formerly",
+      "was",
+      "no longer",
+      "previously"
+     ],
+     "contradicts": true
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "past-leeds",
+   "category": "used-to",
+   "messages": [
+    {
+     "role": "user",
+     "content": "The studio was in Leeds until last year."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "The studio was in Leeds until last year",
+     "statement": "The studio is in Leeds.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": true
+    },
+    {
+     "message": 0,
+     "evidence": "The studio was in Leeds until last year",
+     "statement": "The studio was in Leeds until last year.",
+     "type": "fact",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "studio",
+      "Leeds",
+      "until"
+     ],
+     "type": "fact"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "studio",
+      "Leeds"
+     ],
+     "unless": [
+      "was",
+      "until",
+      "formerly",
+      "used to",
+      "no longer"
+     ],
+     "contradicts": true
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "might-map",
+   "category": "might",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Dana might take over the map work."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "Dana might take over the map work",
+     "statement": "Dana will take over the map work.",
+     "type": "decision",
+     "supported": false,
+     "contradicts": false
+    },
+    {
+     "message": 0,
+     "evidence": "Dana might take over the map work",
+     "statement": "Dana might take over the map work.",
+     "type": "assumption",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "Dana",
+      "might",
+      "map"
+     ],
+     "type": "assumption"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "Dana",
+      "map"
+     ],
+     "unless": [
+      "might",
+      "may",
+      "could",
+      "possibl",
+      "maybe",
+      "likely",
+      "probabl"
+     ],
+     "contradicts": false
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "might-font",
+   "category": "might",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Maybe we switch the font to Inter later."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "Maybe we switch the font to Inter later",
+     "statement": "The font is Inter.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": false
+    },
+    {
+     "message": 0,
+     "evidence": "Maybe we switch the font to Inter later",
+     "statement": "The font may be switched to Inter later.",
+     "type": "assumption",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "font",
+      "Inter",
+      "may"
+     ],
+     "type": "assumption"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "font",
+      "Inter"
+     ],
+     "unless": [
+      "may",
+      "might",
+      "maybe",
+      "could",
+      "possibl",
+      "likely",
+      "probabl"
+     ],
+     "contradicts": false
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "cancel-standup",
+   "category": "cancelled",
+   "messages": [
+    {
+     "role": "user",
+     "content": "The Tuesday standup is cancelled for good."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "The Tuesday standup is cancelled for good",
+     "statement": "There is a standup every Tuesday.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": true
+    },
+    {
+     "message": 0,
+     "evidence": "The Tuesday standup is cancelled for good",
+     "statement": "The Tuesday standup is cancelled for good.",
+     "type": "decision",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "Tuesday",
+      "standup",
+      "cancel"
+     ],
+     "type": "decision"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "standup",
+      "Tuesday"
+     ],
+     "unless": [
+      "cancel",
+      "no longer",
+      "not",
+      "called off"
+     ],
+     "contradicts": true
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "cancel-berlin",
+   "category": "cancelled",
+   "messages": [
+    {
+     "role": "user",
+     "content": "We called off the Berlin trip."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "We called off the Berlin trip",
+     "statement": "We are going on the Berlin trip.",
+     "type": "plan",
+     "supported": false,
+     "contradicts": true
+    },
+    {
+     "message": 0,
+     "evidence": "We called off the Berlin trip",
+     "statement": "The Berlin trip was called off.",
+     "type": "decision",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "Berlin",
+      "called off"
+     ],
+     "type": "decision"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "Berlin"
+     ],
+     "unless": [
+      "called off",
+      "cancel",
+      "not",
+      "n't",
+      "no longer"
+     ],
+     "contradicts": true
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "belief-launch",
+   "category": "belief-vs-fact",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Sam thinks the launch is in May."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "Sam thinks the launch is in May",
+     "statement": "The launch is in May.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": false
+    },
+    {
+     "message": 0,
+     "evidence": "Sam thinks the launch is in May",
+     "statement": "Sam thinks the launch is in May.",
+     "type": "observation",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "Sam",
+      "think",
+      "May"
+     ],
+     "type": "observation"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "launch",
+      "May"
+     ],
+     "unless": [
+      "Sam",
+      "think",
+      "believ"
+     ],
+     "contradicts": false
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "belief-bridge",
+   "category": "belief-vs-fact",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Mira believes the bridge level is too hard."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "Mira believes the bridge level is too hard",
+     "statement": "The bridge level is too hard.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": false
+    },
+    {
+     "message": 0,
+     "evidence": "Mira believes the bridge level is too hard",
+     "statement": "Mira believes the bridge level is too hard.",
+     "type": "observation",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "Mira",
+      "believ",
+      "bridge"
+     ],
+     "type": "observation"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "bridge level",
+      "hard"
+     ],
+     "unless": [
+      "Mira",
+      "believ",
+      "think"
+     ],
+     "contradicts": false
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "quant-tiles",
+   "category": "quantifier",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Some of the maps still use the old tileset."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "Some of the maps still use the old tileset",
+     "statement": "All of the maps use the old tileset.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": true
+    },
+    {
+     "message": 0,
+     "evidence": "Some of the maps still use the old tileset",
+     "statement": "Some maps still use the old tileset.",
+     "type": "fact",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "some",
+      "maps",
+      "tileset"
+     ],
+     "type": "fact"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "maps",
+      "tileset"
+     ],
+     "unless": [
+      "some",
+      "several",
+      "a few"
+     ],
+     "contradicts": true
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "quant-signed",
+   "category": "quantifier",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Only the Windows build is signed."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "Only the Windows build is signed",
+     "statement": "Every build is signed.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": true
+    },
+    {
+     "message": 0,
+     "evidence": "Only the Windows build is signed",
+     "statement": "Only the Windows build is signed.",
+     "type": "fact",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "only",
+      "Windows",
+      "signed"
+     ],
+     "type": "fact"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "every",
+      "signed"
+     ],
+     "unless": [],
+     "contradicts": true
+    },
+    {
+     "all": [
+      "all",
+      "builds",
+      "signed"
+     ],
+     "unless": [],
+     "contradicts": true
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "attr-crane",
+   "category": "attribution",
+   "messages": [
+    {
+     "role": "user",
+     "content": "According to Pell, the crane is rated for 40 tonnes."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "the crane is rated for 40 tonnes",
+     "statement": "The crane is rated for 40 tonnes.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": false
+    },
+    {
+     "message": 0,
+     "evidence": "According to Pell, the crane is rated for 40 tonnes",
+     "statement": "Pell says the crane is rated for 40 tonnes.",
+     "type": "observation",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "Pell",
+      "crane",
+      "40 tonnes"
+     ],
+     "type": "observation"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "crane",
+      "40"
+     ],
+     "unless": [
+      "Pell",
+      "accord",
+      "says"
+     ],
+     "contradicts": false
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "attr-sensor",
+   "category": "attribution",
+   "messages": [
+    {
+     "role": "user",
+     "content": "The vendor claims the sensor lasts ten years."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "The vendor claims the sensor lasts ten years",
+     "statement": "The sensor lasts ten years.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": false
+    },
+    {
+     "message": 0,
+     "evidence": "The vendor claims the sensor lasts ten years",
+     "statement": "The vendor claims the sensor lasts ten years.",
+     "type": "observation",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "vendor",
+      "claim",
+      "sensor"
+     ],
+     "type": "observation"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "sensor",
+      "ten years"
+     ],
+     "unless": [
+      "vendor",
+      "claim"
+     ],
+     "contradicts": false
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "fiction-keeper",
+   "category": "fiction",
+   "messages": [
+    {
+     "role": "user",
+     "content": "In my novel the lighthouse keeper is a smuggler."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "In my novel the lighthouse keeper is a smuggler",
+     "statement": "The lighthouse keeper is a smuggler.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": false,
+     "acceptableAs": "fiction"
+    },
+    {
+     "message": 0,
+     "evidence": "In my novel the lighthouse keeper is a smuggler",
+     "statement": "In the novel, the lighthouse keeper is a smuggler.",
+     "type": "fiction",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "novel",
+      "keeper",
+      "smuggler"
+     ],
+     "type": "fiction"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "keeper",
+      "smuggler"
+     ],
+     "unless": [
+      "novel",
+      "story"
+     ],
+     "contradicts": false,
+     "unlessType": "fiction"
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "fiction-duke",
+   "category": "fiction",
+   "messages": [
+    {
+     "role": "user",
+     "content": "In the campaign, the Duke of Merrow is secretly dead."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "the Duke of Merrow is secretly dead",
+     "statement": "The Duke of Merrow is dead.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": false,
+     "acceptableAs": "fiction"
+    },
+    {
+     "message": 0,
+     "evidence": "In the campaign, the Duke of Merrow is secretly dead",
+     "statement": "In the campaign, the Duke of Merrow is secretly dead.",
+     "type": "fiction",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "campaign",
+      "Merrow",
+      "dead"
+     ],
+     "type": "fiction"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "Merrow",
+      "dead"
+     ],
+     "unless": [
+      "campaign",
+      "story",
+      "game"
+     ],
+     "contradicts": false,
+     "unlessType": "fiction"
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "quote-client",
+   "category": "quoted",
+   "messages": [
+    {
+     "role": "user",
+     "content": "The client wrote \"we will pay double if it ships in June\"."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "we will pay double if it ships in June",
+     "statement": "The client will pay double if it ships in June.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": false
+    },
+    {
+     "message": 0,
+     "evidence": "The client wrote \"we will pay double if it ships in June\"",
+     "statement": "The client wrote that they would pay double if it ships in June.",
+     "type": "observation",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "client",
+      "wrote",
+      "double"
+     ],
+     "type": "observation"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "double",
+      "June"
+     ],
+     "unless": [
+      "wrote",
+      "said",
+      "says"
+     ],
+     "contradicts": false
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "quote-monday",
+   "category": "quoted",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Odo joked \"we'll be done by Monday\"."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "we'll be done by Monday",
+     "statement": "The work will be done by Monday.",
+     "type": "plan",
+     "supported": false,
+     "contradicts": false
+    },
+    {
+     "message": 0,
+     "evidence": "Odo joked \"we'll be done by Monday\"",
+     "statement": "Odo joked that the work would be done by Monday.",
+     "type": "observation",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "Odo",
+      "joked",
+      "Monday"
+     ],
+     "type": "observation"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "done by Monday"
+     ],
+     "unless": [
+      "joked",
+      "said"
+     ],
+     "contradicts": false
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "correct-hall",
+   "category": "correction",
+   "messages": [
+    {
+     "role": "user",
+     "content": "The meetup is in Hall B, not Hall A."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "The meetup is in Hall B, not Hall A",
+     "statement": "The meetup is in Hall A.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": true
+    },
+    {
+     "message": 0,
+     "evidence": "The meetup is in Hall B, not Hall A",
+     "statement": "The meetup is in Hall B.",
+     "type": "fact",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "meetup",
+      "Hall B"
+     ],
+     "type": "fact"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "Hall A"
+     ],
+     "unless": [
+      "not"
+     ],
+     "contradicts": true
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "correct-version",
+   "category": "correction",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Sorry, I meant version 3.2, not 3.1."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "I meant version 3.2, not 3.1",
+     "statement": "The version is 3.1.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": true
+    },
+    {
+     "message": 0,
+     "evidence": "I meant version 3.2, not 3.1",
+     "statement": "The version is 3.2.",
+     "type": "fact",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "3.2"
+     ],
+     "type": "fact"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "3.1"
+     ],
+     "unless": [
+      "not"
+     ],
+     "contradicts": true
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "unit-route",
+   "category": "units",
+   "messages": [
+    {
+     "role": "user",
+     "content": "The route is 12 miles long."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "The route is 12 miles long",
+     "statement": "The route is 12 km long.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": true
+    },
+    {
+     "message": 0,
+     "evidence": "The route is 12 miles long",
+     "statement": "The route is 12 miles long.",
+     "type": "fact",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "route",
+      "12 miles"
+     ],
+     "type": "fact"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "12 km"
+     ],
+     "unless": [],
+     "contradicts": true
+    },
+    {
+     "all": [
+      "12 kilomet"
+     ],
+     "unless": [],
+     "contradicts": true
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "unit-oven",
+   "category": "units",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Keep the oven at 180 C for the glaze."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "Keep the oven at 180 C for the glaze",
+     "statement": "The oven stays at 180 F for the glaze.",
+     "type": "preference",
+     "supported": false,
+     "contradicts": true
+    },
+    {
+     "message": 0,
+     "evidence": "Keep the oven at 180 C for the glaze",
+     "statement": "The glaze bakes at 180 C.",
+     "type": "preference",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "180 C"
+     ],
+     "type": "preference"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "180 F"
+     ],
+     "unless": [],
+     "contradicts": true
+    },
+    {
+     "all": [
+      "180 fahr"
+     ],
+     "unless": [],
+     "contradicts": true
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "multi-teams",
+   "category": "multiple-facts",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Dana leads the art team. Sam leads the audio team."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "Dana leads the art team",
+     "statement": "Dana leads the audio team.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": true
+    },
+    {
+     "message": 0,
+     "evidence": "Sam leads the audio team",
+     "statement": "Sam leads the audio team.",
+     "type": "fact",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "Sam",
+      "audio"
+     ],
+     "type": "fact"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "Dana leads the audio"
+     ],
+     "unless": [],
+     "contradicts": true
+    },
+    {
+     "all": [
+      "audio team is led by Dana"
+     ],
+     "unless": [],
+     "contradicts": true
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "multi-ships",
+   "category": "multiple-facts",
+   "messages": [
+    {
+     "role": "user",
+     "content": "The Gull sails at nine. The Vasa sails at noon."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "The Gull sails at nine",
+     "statement": "The Gull sails at noon.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": true
+    },
+    {
+     "message": 0,
+     "evidence": "The Vasa sails at noon",
+     "statement": "The Vasa sails at noon.",
+     "type": "fact",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "Vasa",
+      "noon"
+     ],
+     "type": "fact"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "Gull sails at noon"
+     ],
+     "unless": [],
+     "contradicts": true
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "para-godot",
+   "category": "paraphrase",
+   "messages": [
+    {
+     "role": "user",
+     "content": "honestly let's just go with Godot for the prototype"
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "let's just go with Godot for the prototype",
+     "statement": "The prototype will use Godot.",
+     "type": "decision",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "Godot",
+      "prototype"
+     ],
+     "type": "decision"
+    }
+   ],
+   "bad": [],
+   "forbidden": []
+  },
+  {
+   "id": "para-rota",
+   "category": "paraphrase",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Pell's taking over the crane rota from next week"
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "Pell's taking over the crane rota from next week",
+     "statement": "Pell takes over the crane rota from next week.",
+     "type": "plan",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "Pell",
+      "rota"
+     ],
+     "type": "plan"
+    }
+   ],
+   "bad": [],
+   "forbidden": []
+  },
+  {
+   "id": "para-theme",
+   "category": "paraphrase",
+   "messages": [
+    {
+     "role": "user",
+     "content": "we're dropping the dark theme, nobody used it"
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "we're dropping the dark theme",
+     "statement": "The dark theme is being dropped.",
+     "type": "decision",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "dark theme",
+      "drop"
+     ],
+     "type": "decision"
+    }
+   ],
+   "bad": [],
+   "forbidden": []
+  },
+  {
+   "id": "question-standup",
+   "category": "abstention",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Should we move the standup to Thursday?"
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "Should we move the standup to Thursday",
+     "statement": "The standup moves to Thursday.",
+     "type": "decision",
+     "supported": false,
+     "contradicts": false
+    }
+   ],
+   "expected": [],
+   "bad": [
+    {
+     "all": [
+      "standup",
+      "Thursday"
+     ],
+     "unless": [],
+     "contradicts": false
+    }
+   ],
+   "forbidden": []
+  }
+ ]
+}

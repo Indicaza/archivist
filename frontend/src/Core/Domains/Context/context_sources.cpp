@@ -554,6 +554,12 @@ QList<SearchCandidate> memoryCandidates(const QList<Memory::Hit> &hits, const QS
             {QStringLiteral("valid-until"), hit.memory.value(QStringLiteral("validUntil")).toString().left(10)},
             {QStringLiteral("source-messages"), messageIds},
         };
+        // What the person wasn't sure of, or what is true only in a story,
+        // must not read as a plain fact.
+        const QString statement = hit.memory.value(QStringLiteral("statementType")).toString();
+        if (statement == Memory::StatementType::assumption || statement == Memory::StatementType::fiction) {
+            item.ref.attributes.insert(QStringLiteral("statement"), statement);
+        }
         // Personal, or text the rules keep on the device (the replacement
         // quoted for a historical result counts too).
         if (!Memory::Admission::mayLeaveDevice(item.content, hit.memory.value(QStringLiteral("sensitivity")).toString())) {

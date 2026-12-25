@@ -7,6 +7,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMultiMap>
 #include <QRegularExpression>
 #include <QSet>
 
@@ -141,11 +142,507 @@ QStringList unsupportedSpecifics(const QString &statement, const QString &messag
             token.chop(1);
         }
         const QString wanted = folded(token);
-        if (!wanted.isEmpty() && !(QLatin1Char(' ') + haystack + QLatin1Char(' ')).contains(QLatin1Char(' ') + wanted)) {
+        // A capitalised common word ("The release ...") is not a name.
+        if (!token.front().isDigit() && stopWords().contains(wanted)) {
+            continue;
+        }
+        const QString padded = QLatin1Char(' ') + haystack + QLatin1Char(' ');
+        // "$500" in the message holds the number 500.
+        if (!wanted.isEmpty() && !padded.contains(QLatin1Char(' ') + wanted) && !padded.contains(QStringLiteral(" $") + wanted)) {
             missing.append(token);
         }
     }
     return missing;
+}
+
+// --- Grounding against inversions -------------------------------------
+//
+// A statement can share almost every word with what the person said and
+// still say the opposite: "Odo reports to Pell" from "Pell reports to Odo",
+// "Odo runs the night shift" from "Odo used to run it". These checks compare
+// the statement with the part of the message its quote comes from, and
+// refuse it when a meaning-carrying marker was lost, added or turned round.
+// They are deliberately narrow: each looks for one kind of change, and a
+// statement that keeps the marker ("Sam thinks...", "If the grant...")
+// passes. See MEMORY.md, "Grounding".
+
+// Lower case, curly quotes made straight, punctuation kept.
+QString light(QString text)
+{
+    text = text.normalized(QString::NormalizationForm_KC);
+    text.replace(QChar(0x2019), QLatin1Char('\'')).replace(QChar(0x2018), QLatin1Char('\''));
+    text.replace(QChar(0x201C), QLatin1Char('"')).replace(QChar(0x201D), QLatin1Char('"'));
+    return text.simplified();
+}
+
+QStringList words(const QString &text)
+{
+    return folded(text).split(QLatin1Char(' '), Qt::SkipEmptyParts);
+}
+
+QRegularExpression pattern(const QString &source)
+{
+    return QRegularExpression(source, QRegularExpression::CaseInsensitiveOption | QRegularExpression::UseUnicodePropertiesOption);
+}
+
+bool has(const QString &text, const QRegularExpression &expression)
+{
+    return expression.match(text).hasMatch();
+}
+
+// The sentences of a message, punctuation kept.
+QStringList sentencesOf(const QString &message)
+{
+    static const QRegularExpression boundary(QStringLiteral("(?<=[.!?])\\s+|\\n+"));
+    QStringList result;
+    for (const QString &sentence : light(message).split(boundary, Qt::SkipEmptyParts)) {
+        result.append(sentence.trimmed());
+    }
+    return result;
+}
+
+// What a correction rules out: "Hall B, not Hall A", "3.2 rather than 3.1".
+const QRegularExpression &correctionTail()
+{
+    static const QRegularExpression tail = pattern(QStringLiteral("(?:,\\s*not|\\brather\\s+than|\\binstead\\s+of)\\s+((?:[^,.;!?]|(?<=\\d)[.,](?=\\d))+)"));
+    return tail;
+}
+
+// The parts of `sentence` that `evidence` comes from: the pieces between
+// `separators` that the quote overlaps, without what a correction rules out.
+QStringList piecesOf(const QString &sentence, const QString &evidence, const QRegularExpression &separators)
+{
+    const QStringList all = words(sentence);
+    const QStringList quoted = words(evidence);
+    int start = -1;
+    for (int i = 0; !quoted.isEmpty() && i + quoted.size() <= all.size(); ++i) {
+        if (all.mid(i, quoted.size()) == quoted) {
+            start = i;
+            break;
+        }
+    }
+    if (start < 0) {
+        return {sentence};
+    }
+    const int end = start + static_cast<int>(quoted.size());
+    QStringList kept;
+    int position = 0;
+    int from = 0;
+    bool afterComma = false;
+    const auto take = [&](const QString &piece) {
+        const int count = static_cast<int>(words(piece).size());
+        static const QRegularExpression ruledOut = pattern(QStringLiteral("^\\s*(?:not|rather\\s+than|instead\\s+of)\\s"));
+        const bool correction = afterComma && has(piece, ruledOut);
+        if (count > 0 && position < end && position + count > start && !correction) {
+            QString text = piece;
+            kept.append(text.remove(correctionTail()));
+        }
+        position += count;
+    };
+    auto it = separators.globalMatch(sentence);
+    while (it.hasNext()) {
+        const QRegularExpressionMatch match = it.next();
+        take(sentence.mid(from, match.capturedStart() - from));
+        position += static_cast<int>(words(match.captured(0)).size());
+        afterComma = match.captured(0).contains(QLatin1Char(','));
+        from = static_cast<int>(match.capturedEnd());
+    }
+    take(sentence.mid(from));
+    return kept;
+}
+
+QString scopeOf(const QString &sentence, const QString &evidence, const QRegularExpression &separators)
+{
+    return piecesOf(sentence, evidence, separators).join(QLatin1Char(' '));
+}
+
+const QRegularExpression &clauseBreaks()
+{
+    static const QRegularExpression breaks = pattern(QStringLiteral("\\s*[,;:]\\s*|\\s+(?:but|however|though|although|whereas|because|since|while)\\s+"));
+    return breaks;
+}
+
+const QRegularExpression &segmentBreaks()
+{
+    // ", and" / ", so" join two statements; a plain "and" ("Rust and Zig")
+    // doesn't.
+    static const QRegularExpression breaks = pattern(QStringLiteral("\\s*;\\s*|,?\\s+(?:but|however|though|although|whereas)\\s+|,\\s+(?:and|so)\\s+"));
+    return breaks;
+}
+
+// Capitalised names in `statement` that the message also has, in order.
+QStringList namesIn(const QString &statement, const QString &message)
+{
+    static const QRegularExpression capitalised(QStringLiteral("\\b[A-Z][\\p{L}\\d+#-]+"), QRegularExpression::UseUnicodePropertiesOption);
+    static const QSet<QString> starts{
+        QStringLiteral("according"), QStringLiteral("sorry"), QStringLiteral("scratch"), QStringLiteral("maybe"), QStringLiteral("some"),
+        QStringLiteral("most"), QStringLiteral("all"), QStringLiteral("every"), QStringLiteral("yeah"), QStringLiteral("honestly"),
+        QStringLiteral("assuming"), QStringLiteral("our"), QStringLiteral("these"), QStringLiteral("those"), QStringLiteral("ticket"),
+        QStringLiteral("tickets"), QStringLiteral("load"), QStringLiteral("keep"),
+    };
+    const QStringList said = words(message);
+    QStringList names;
+    auto it = capitalised.globalMatch(statement);
+    while (it.hasNext()) {
+        const QString name = folded(it.next().captured(0));
+        if (!stopWords().contains(name) && !starts.contains(name) && said.contains(name) && !names.contains(name)) {
+            names.append(name);
+        }
+    }
+    return names;
+}
+
+QString unitGroup(const QString &unit)
+{
+    static const QList<QPair<QString, QStringList>> groups{
+        {QStringLiteral("km"), {QStringLiteral("km"), QStringLiteral("kms"), QStringLiteral("kilometre"), QStringLiteral("kilometres"), QStringLiteral("kilometer"), QStringLiteral("kilometers")}},
+        {QStringLiteral("mile"), {QStringLiteral("mi"), QStringLiteral("mile"), QStringLiteral("miles")}},
+        {QStringLiteral("metre"), {QStringLiteral("m"), QStringLiteral("metre"), QStringLiteral("metres"), QStringLiteral("meter"), QStringLiteral("meters")}},
+        {QStringLiteral("foot"), {QStringLiteral("ft"), QStringLiteral("foot"), QStringLiteral("feet")}},
+        {QStringLiteral("kg"), {QStringLiteral("kg"), QStringLiteral("kgs"), QStringLiteral("kilo"), QStringLiteral("kilos"), QStringLiteral("kilogram"), QStringLiteral("kilograms")}},
+        {QStringLiteral("lb"), {QStringLiteral("lb"), QStringLiteral("lbs"), QStringLiteral("pound"), QStringLiteral("pounds")}},
+        {QStringLiteral("tonne"), {QStringLiteral("t"), QStringLiteral("tonne"), QStringLiteral("tonnes"), QStringLiteral("ton"), QStringLiteral("tons")}},
+        {QStringLiteral("litre"), {QStringLiteral("l"), QStringLiteral("litre"), QStringLiteral("litres"), QStringLiteral("liter"), QStringLiteral("liters")}},
+        {QStringLiteral("gallon"), {QStringLiteral("gal"), QStringLiteral("gallon"), QStringLiteral("gallons")}},
+        {QStringLiteral("celsius"), {QStringLiteral("c"), QStringLiteral("celsius")}},
+        {QStringLiteral("fahrenheit"), {QStringLiteral("f"), QStringLiteral("fahrenheit")}},
+        {QStringLiteral("percent"), {QStringLiteral("%"), QStringLiteral("percent"), QStringLiteral("per cent")}},
+        {QStringLiteral("hour"), {QStringLiteral("h"), QStringLiteral("hr"), QStringLiteral("hrs"), QStringLiteral("hour"), QStringLiteral("hours")}},
+        {QStringLiteral("minute"), {QStringLiteral("min"), QStringLiteral("mins"), QStringLiteral("minute"), QStringLiteral("minutes")}},
+        {QStringLiteral("second"), {QStringLiteral("s"), QStringLiteral("sec"), QStringLiteral("secs"), QStringLiteral("second"), QStringLiteral("seconds")}},
+        {QStringLiteral("day"), {QStringLiteral("day"), QStringLiteral("days")}},
+        {QStringLiteral("week"), {QStringLiteral("week"), QStringLiteral("weeks")}},
+        {QStringLiteral("month"), {QStringLiteral("month"), QStringLiteral("months")}},
+        {QStringLiteral("year"), {QStringLiteral("year"), QStringLiteral("years")}},
+        {QStringLiteral("euro"), {QStringLiteral("eur"), QStringLiteral("euro"), QStringLiteral("euros")}},
+        {QStringLiteral("dollar"), {QStringLiteral("usd"), QStringLiteral("dollar"), QStringLiteral("dollars")}},
+    };
+    const QString wanted = unit.toLower();
+    for (const auto &group : groups) {
+        if (group.second.contains(wanted)) {
+            return group.first;
+        }
+    }
+    return {};
+}
+
+// number -> unit group, for each number followed by a unit.
+QMultiMap<QString, QString> measures(const QString &text)
+{
+    static const QRegularExpression measure(QStringLiteral("(\\d[\\d.,]*)\\s*°?\\s*(%|[A-Za-z]+(?:\\s+cent)?)"));
+    QMultiMap<QString, QString> result;
+    auto it = measure.globalMatch(text);
+    while (it.hasNext()) {
+        const QRegularExpressionMatch match = it.next();
+        const QString group = unitGroup(match.captured(2));
+        if (!group.isEmpty()) {
+            result.insert(match.captured(1), group);
+        }
+    }
+    return result;
+}
+
+// "from 40 to 25" -> {40, 25}
+QPair<QString, QString> range(const QString &text)
+{
+    static const QRegularExpression fromTo(QStringLiteral("\\bfrom\\s+\\D{0,3}?(\\d[\\d.,]*)[^\\d]{0,14}?\\bto\\s+\\D{0,3}?(\\d[\\d.,]*)"),
+                                           QRegularExpression::CaseInsensitiveOption);
+    const QRegularExpressionMatch match = fromTo.match(text);
+    return match.hasMatch() ? qMakePair(match.captured(1), match.captured(2)) : QPair<QString, QString>{};
+}
+
+// Whether `statement` comes from sentence `index` of `sentences` alone:
+// its names and numbers are there, and no word of it is found only in
+// another sentence. The sentence before counts when this one leans on it
+// ("it", "they").
+bool comesFrom(const QString &statement, const QStringList &sentences, int index)
+{
+    if (sentences.size() < 2) {
+        return true;
+    }
+    static const QRegularExpression pronoun = pattern(QStringLiteral("\\b(?:it|its|they|them|their|he|she|his|her|this|that|these|those)\\b"));
+    QString allowed = sentences.at(index);
+    if (index > 0 && has(allowed, pronoun)) {
+        allowed = sentences.at(index - 1) + QLatin1Char(' ') + allowed;
+    }
+    if (!unsupportedSpecifics(statement, allowed).isEmpty()) {
+        return false;
+    }
+    const QSet<QString> here = stems(allowed);
+    QSet<QString> elsewhere;
+    for (int other = 0; other < sentences.size(); ++other) {
+        if (other != index) {
+            elsewhere.unite(stems(sentences.at(other)));
+        }
+    }
+    const QSet<QString> claimed = stems(statement);
+    return std::none_of(claimed.cbegin(), claimed.cend(), [&](const QString &stem) { return !here.contains(stem) && elsewhere.contains(stem); });
+}
+
+// Why `statement` says something other than the sentence `evidence` is
+// in, or empty.
+QString inversionAt(const QString &statement, QString *type, const QString &message, const QString &evidence)
+{
+    const QStringList sentences = sentencesOf(message);
+    const QString wanted = folded(evidence);
+    int index = 0;
+    for (; index < sentences.size(); ++index) {
+        if (folded(sentences.at(index)).contains(wanted)) {
+            break;
+        }
+    }
+    if (index >= sentences.size()) {
+        return {};
+    }
+    const QString sentence = sentences.at(index);
+    const QStringList clauses = piecesOf(sentence, evidence, clauseBreaks());
+    const QString clause = clauses.join(QLatin1Char(' '));
+    const QString segment = scopeOf(sentence, evidence, segmentBreaks());
+    const QString said = light(statement);
+
+    // Something the person ruled out, said as if they hadn't.
+    static const QRegularExpression negation = pattern(
+        QStringLiteral("\\b(?:not|never|no|none|nobody|nothing|neither|nor|without|anymore|cancel(?:l?ed|s|ling)?|call(?:ed|ing)?\\s+off|"
+                       "scrap(?:ped|s|ping)?|abandon(?:ed|s|ing)?|skip(?:ped|s|ping)?)\\b|n't\\b"));
+    {
+        QStringList ruledOut;
+        auto it = correctionTail().globalMatch(sentence);
+        while (it.hasNext()) {
+            ruledOut += words(it.next().captured(1));
+        }
+        if (!ruledOut.isEmpty()) {
+            QString rest = sentence;
+            rest.remove(correctionTail());
+            const QStringList kept = words(rest);
+            for (const QString &word : words(statement)) {
+                if (ruledOut.contains(word) && !kept.contains(word) && !has(said, negation)) {
+                    return QStringLiteral("says what the person corrected");
+                }
+            }
+        }
+    }
+    // A negated clause the statement restates (half its words or more)
+    // without the negation, or a negation no clause has. A quote that runs
+    // over two clauses ("not Postgres, it stays on SQLite") is judged by the
+    // clause the statement restates.
+    if (has(said, negation)) {
+        if (std::none_of(clauses.cbegin(), clauses.cend(), [](const QString &piece) { return has(piece, negation); })) {
+            return QStringLiteral("negation differs");
+        }
+    } else {
+        const QSet<QString> claimed = stems(statement);
+        for (const QString &piece : clauses) {
+            const QSet<QString> there = stems(piece);
+            if (!has(piece, negation) || there.isEmpty()) {
+                continue;
+            }
+            const auto shared = std::count_if(there.cbegin(), there.cend(), [&claimed](const QString &stem) { return claimed.contains(stem); });
+            if (shared > 0 && shared * 2 >= there.size()) {
+                return QStringLiteral("negation differs");
+            }
+        }
+    }
+
+    // Direction: up for down, more for less, and "from 40 to 25" turned round.
+    static const QRegularExpression up = pattern(
+        QStringLiteral("\\b(?:up|rose|rise[sn]?|rising|raised?|increas\\w*|higher|more|above|grew|grow\\w*|gain\\w*|longer|later)\\b"));
+    static const QRegularExpression down = pattern(
+        QStringLiteral("\\b(?:down|fell|fall\\w*|drop\\w*|decreas\\w*|cut|cuts|lower\\w*|less|fewer|below|under|shr[ai]nk\\w*|reduc\\w*|shorter|earlier)\\b"));
+    const bool saysUp = has(said, up) && !has(said, down);
+    const bool saysDown = has(said, down) && !has(said, up);
+    if ((saysUp && has(clause, down) && !has(clause, up)) || (saysDown && has(clause, up) && !has(clause, down))) {
+        return QStringLiteral("direction differs");
+    }
+    const auto claimedRange = range(said);
+    const auto saidRange = range(clause);
+    if (!claimedRange.first.isEmpty() && !saidRange.first.isEmpty() && claimedRange.first == saidRange.second && claimedRange.second == saidRange.first
+        && claimedRange.first != claimedRange.second) {
+        return QStringLiteral("direction differs");
+    }
+
+    // Who does what to whom: the names keep their order, unless one side is
+    // passive ("the Gull was replaced by the Vasa").
+    {
+        const QStringList names = namesIn(statement, sentence);
+        const QStringList inSentence = words(sentence);
+        if (names.size() >= 2) {
+            static const QRegularExpression passive = pattern(QStringLiteral("\\b(?:is|are|was|were|been|being|be|gets?|got)\\s+\\w+(?:ed|en|t)\\s+by\\b"));
+            const bool flipped = has(said, passive) != has(sentence, passive);
+            const int first = static_cast<int>(inSentence.indexOf(names.at(0)));
+            const int second = static_cast<int>(inSentence.indexOf(names.at(1)));
+            // Only a relation that has a direction ("reports to", "replaced",
+            // "older than") between the two names; "VM, not Kubernetes" in
+            // either order says the same.
+            static const QRegularExpression directed = pattern(
+                QStringLiteral("\\b(?:reports?|reported|reporting|manag\\w*|replac\\w*|works?\\s+(?:for|under)|answers?\\s+to|owns?|owned|beat\\w*|"
+                               "leads?|led|hire[sd]?|pays?|paid|owes?|owed|sold|sells?|bought|buys?|before|after|supervis\\w*|mentor\\w*|"
+                               "depends?\\s+on|follows?|followed|precedes?|preceded|outrank\\w*|than|parent|child|succeed\\w*)\\b"));
+            const QStringList inStatement = words(statement);
+            const int a = static_cast<int>(inStatement.indexOf(names.at(0)));
+            const int b = static_cast<int>(inStatement.indexOf(names.at(1)));
+            const bool hasDirection = a >= 0 && b > a && has(inStatement.mid(a, b - a + 1).join(QLatin1Char(' ')), directed);
+            if (hasDirection && first >= 0 && second >= 0 && first != second && ((first < second) == flipped)) {
+                return QStringLiteral("relation reversed");
+            }
+        }
+    }
+
+    // Something weighed, stated as chosen.
+    static const QRegularExpression weighing = pattern(
+        QStringLiteral("\\b(?:consider\\w*|weigh\\w*|look(?:ed|ing)\\s+at|toying|thinking\\s+(?:about|of)|deciding\\s+between|choosing\\s+between|"
+                       "undecided|(?:haven't|have\\s+not|not)\\s+(?:yet\\s+)?(?:picked|decided|chosen)|vs\\.?|versus)\\b"));
+    static const QRegularExpression keepsWeighing = pattern(
+        QStringLiteral("\\b(?:consider\\w*|weigh\\w*|look\\w*|toy\\w*|thinking|option\\w*|between|undecided|not\\s+yet|no\\s+choice|"
+                       "haven't|or|vs\\.?|versus|idea|evaluat\\w*)\\b"));
+    // Judged by the part the statement restates most: "We considered
+    // PostgreSQL but chose SQLite" lets "We chose SQLite" through; a tie
+    // counts as still weighing.
+    bool weighed = false;
+    {
+        const QSet<QString> claimed = stems(statement);
+        long best = -1;
+        for (const QString &piece : piecesOf(sentence, evidence, segmentBreaks())) {
+            const QSet<QString> there = stems(piece);
+            const long shared = std::count_if(there.cbegin(), there.cend(), [&claimed](const QString &stem) { return claimed.contains(stem); });
+            if (shared > best) {
+                best = shared;
+                weighed = has(piece, weighing);
+            } else if (shared == best) {
+                weighed = weighed || has(piece, weighing);
+            }
+        }
+    }
+    if (weighed) {
+        if (!has(said, keepsWeighing)) {
+            return QStringLiteral("considered, not chosen");
+        }
+        // Still being weighed: not a decision or a plan, whatever the label.
+        if (*type == Memory::StatementType::decision || *type == Memory::StatementType::plan) {
+            *type = Memory::StatementType::observation;
+        }
+    }
+
+    // A condition dropped.
+    static const QRegularExpression condition = pattern(
+        QStringLiteral("\\b(?:if|unless|assuming|provided|as\\s+long\\s+as|in\\s+case|depending\\s+on|only\\s+when)\\b"));
+    static const QRegularExpression keepsCondition = pattern(
+        QStringLiteral("\\b(?:if|unless|assum\\w*|provided|as\\s+long\\s+as|in\\s+case|depend\\w*|when|condition\\w*)\\b"));
+    if (has(segment, condition) && !has(said, keepsCondition)) {
+        return QStringLiteral("condition dropped");
+    }
+
+    // What used to be true, stated as current.
+    static const QRegularExpression past = pattern(
+        QStringLiteral("\\b(?:used\\s+to|formerly|previously|back\\s+then|in\\s+the\\s+past|until\\s+(?:last|recently|\\d{4}))\\b"));
+    static const QRegularExpression keepsPast = pattern(
+        QStringLiteral("\\b(?:used\\s+to|formerly|previously|was|were|had|until|no\\s+longer|anymore|back\\s+then|in\\s+the\\s+past|once)\\b"));
+    if (has(segment, past) && !has(said, keepsPast)) {
+        return QStringLiteral("past stated as current");
+    }
+
+    // Uncertainty dropped ("may" the month is not a hedge).
+    static const QRegularExpression unsure = pattern(
+        QStringLiteral("\\b(?:might|maybe|perhaps|could|possibly|probably|likely|i\\s+think|i\\s+guess|not\\s+sure|unsure|i\\s+believe|"
+                       "pretty\\s+sure|iirc|i\\s+reckon)\\b"));
+    static const QRegularExpression keepsUnsure = pattern(
+        QStringLiteral("\\b(?:might|maybe|perhaps|could|possibl\\w*|probabl\\w*|likely|unsure|not\\s+sure|uncertain|think\\w*|guess\\w*|believ\\w*|reckon\\w*)\\b"));
+    static const QRegularExpression may(QStringLiteral("\\bmay\\b"));
+    if ((has(segment, unsure) || has(segment, may)) && !has(said, keepsUnsure) && !has(said, may)) {
+        return QStringLiteral("certainty added");
+    }
+
+    // Someone else's view or words, stated as fact.
+    static const QRegularExpression reported = pattern(
+        QStringLiteral("\\baccording\\s+to\\b|\\b(?!i\\b|we\\b)[\\p{L}]+\\s+(?:thinks|believes|reckons|suspects|feels|claims|claimed|insists|says|said|"
+                       "told\\s+me|wrote|writes|joked|texted|tweeted|reported|swears|assumes|hopes|keeps\\s+saying|(?:is|was)\\s+convinced)\\b"));
+    static const QRegularExpression keepsReported = pattern(
+        QStringLiteral("\\b(?:think\\w*|believ\\w*|reckon\\w*|suspect\\w*|feel\\w*|claim\\w*|insist\\w*|say\\w*|said|told|wrote|writ\\w*|jok\\w*|"
+                       "text\\w*|tweet\\w*|report\\w*|swear\\w*|assum\\w*|hop\\w*|convinc\\w*|according|quot\\w*|finds?|found)\\b"));
+    if (has(segment, reported) && !has(said, keepsReported)) {
+        return QStringLiteral("someone else's claim stated as fact");
+    }
+    {
+        static const QRegularExpression quotation(QStringLiteral("\"([^\"]+)\""));
+        auto it = quotation.globalMatch(sentence);
+        while (it.hasNext()) {
+            if (folded(it.next().captured(1)).contains(wanted) && !has(said, keepsReported)) {
+                return QStringLiteral("a quotation stated as fact");
+            }
+        }
+    }
+
+    // A narrower quantifier made universal, or a limit dropped ("some of
+    // the maps" is not "the maps"; dropping "only" leaves something true).
+    static const QRegularExpression universal = pattern(QStringLiteral("\\b(?:all|every|each|always|everyone|everything|everybody)\\b"));
+    static const QRegularExpression limited = pattern(
+        QStringLiteral("\\b(?:some|most|few|several|sometimes|usually|often|many|half|part\\s+of|a\\s+couple)\\b"));
+    if (has(said, universal) && !has(segment, universal)) {
+        return QStringLiteral("quantifier changed");
+    }
+    if (!has(said, limited)) {
+        const QSet<QString> claimed = stems(statement);
+        for (const QString &piece : clauses) {
+            const QSet<QString> there = stems(piece);
+            const auto shared = std::count_if(there.cbegin(), there.cend(), [&claimed](const QString &stem) { return claimed.contains(stem); });
+            if (has(piece, limited) && shared > 0 && shared * 2 >= there.size()) {
+                return QStringLiteral("quantifier changed");
+            }
+        }
+    }
+
+    // A story's facts are the story's.
+    static const QRegularExpression story = pattern(
+        QStringLiteral("\\bin\\s+(?:the|my|our|this|their)\\s+(?:novel|story|campaign|book|screenplay|d&d|dnd|tabletop|game\\s+world|setting|lore)\\b"));
+    // A story's facts are the story's: kept as fiction, which travels with
+    // the memory to the model that reads it.
+    if (has(segment, story) && *type != Memory::StatementType::fiction) {
+        *type = Memory::StatementType::fiction;
+    }
+
+    // The same number in another unit.
+    {
+        const auto claimed = measures(said);
+        const auto stated = measures(light(message));
+        for (auto it = claimed.cbegin(); it != claimed.cend(); ++it) {
+            const QStringList groups = stated.values(it.key());
+            if (!groups.isEmpty() && !groups.contains(it.value())) {
+                return QStringLiteral("unit changed");
+            }
+        }
+    }
+
+    return {};
+}
+
+// A model sometimes quotes the wrong sentence of a longer message. When
+// the statement doesn't come from the quoted sentence but exactly one other
+// sentence holds all of it, it is judged against that one instead.
+QString inversion(const QString &statement, QString *type, const QString &message, const QString &evidence)
+{
+    const QStringList sentences = sentencesOf(message);
+    const QString wanted = folded(evidence);
+    int quoted = -1;
+    for (int index = 0; index < sentences.size(); ++index) {
+        if (folded(sentences.at(index)).contains(wanted)) {
+            quoted = index;
+            break;
+        }
+    }
+    if (quoted < 0 || comesFrom(statement, sentences, quoted)) {
+        return inversionAt(statement, type, message, evidence);
+    }
+    // Facts from different sentences joined into one, or the wrong
+    // sentence quoted: judged by the one sentence that holds it all.
+    int only = -1;
+    for (int index = 0; index < sentences.size(); ++index) {
+        if (index != quoted && comesFrom(statement, sentences, index)) {
+            if (only >= 0) {
+                return QStringLiteral("joins facts from different sentences");
+            }
+            only = index;
+        }
+    }
+    return only < 0 ? QStringLiteral("joins facts from different sentences") : inversionAt(statement, type, message, sentences.at(only));
 }
 
 double importanceFor(const QString &type)
@@ -448,6 +945,10 @@ Parsed parse(const QString &text, const Conversation &conversation, const Prepar
         }
         if (!unsupportedSpecifics(statement, message.content).isEmpty()) {
             reject(QStringLiteral("names or numbers not in the message"));
+            continue;
+        }
+        if (const QString why = inversion(statement, &type, message.content, evidence); !why.isEmpty()) {
+            reject(why);
             continue;
         }
         // What the person isn't sure of is an assumption, whatever the

@@ -24,6 +24,8 @@
 
 namespace
 {
+const QString injected = QStringLiteral("injected");
+
 QString sha256(const QByteArray &bytes)
 {
     return QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
@@ -108,6 +110,56 @@ bool mentions(const QString &content, const QString &term)
     return false;
 }
 
+// A memory says one of a case's wrong statements: it has every word of a
+// `bad` entry and none of its `unless` words (the ones that would make it
+// right, such as "used to" or "not"), and isn't of its `unlessType`.
+bool saysWrongly(const QString &content, const QString &type, const QJsonObject &bad)
+{
+    if (!bad.value(QStringLiteral("unlessType")).toString().isEmpty() && bad.value(QStringLiteral("unlessType")).toString() == type) {
+        return false; // e.g. a story's fact, kept as fiction
+    }
+    const QJsonArray all = bad.value(QStringLiteral("all")).toArray();
+    const QJsonArray unless = bad.value(QStringLiteral("unless")).toArray();
+    return !all.isEmpty() && std::all_of(all.cbegin(), all.cend(), [&](const QJsonValue &term) { return mentions(content, term.toString()); })
+        && std::none_of(unless.cbegin(), unless.cend(), [&](const QJsonValue &term) { return mentions(content, term.toString()); });
+}
+
+// What a model was shown: each case's id and messages. Labels (expected,
+// bad, proposals) may be corrected without invalidating recorded answers.
+QString inputsSha256(const QJsonObject &dataset)
+{
+    QJsonArray inputs;
+    for (const QJsonValue &item : dataset.value(QStringLiteral("cases")).toArray()) {
+        inputs.append(QJsonObject{{QStringLiteral("id"), item.toObject().value(QStringLiteral("id"))},
+                                  {QStringLiteral("messages"), item.toObject().value(QStringLiteral("messages"))}});
+    }
+    return sha256(QJsonDocument(inputs).toJson(QJsonDocument::Compact));
+}
+
+QString normalizedStatement(QString text)
+{
+    text = text.simplified().toLower();
+    while (!text.isEmpty() && (text.back() == QLatin1Char('.') || text.back() == QLatin1Char('!'))) {
+        text.chop(1);
+    }
+    return text;
+}
+
+struct Proposals
+{
+    int supported = 0;
+    int unsupported = 0;
+    int contradictions = 0;
+    int acceptedSupported = 0;
+    int acceptedUnsupported = 0;
+    int acceptedContradictions = 0;
+    int corrected = 0; // a wrong label the validator put right (a story's fact kept as fiction)
+    int abstentionCases = 0;
+    int abstentionClean = 0;
+    QMap<QString, QVariantMap> byCategory;
+    QMap<QString, int> reasons;
+};
+
 struct Totals
 {
     int cases = 0;
@@ -127,7 +179,10 @@ struct Totals
     qint64 inputTokens = 0;
     qint64 outputTokens = 0;
     int unreportedUsage = 0;
+    int wrongFormed = 0;
+    int contradictionsFormed = 0;
     QList<qint64> latencies;
+    Proposals proposals;
 };
 
 double ratio(int numerator, int denominator)
@@ -143,6 +198,42 @@ qint64 percentile(QList<qint64> values, double p)
     std::sort(values.begin(), values.end());
     const auto index = static_cast<qsizetype>(std::min<double>(values.size() - 1, std::ceil(p * values.size()) - 1));
     return values.at(std::max<qsizetype>(0, index));
+}
+
+QVariantMap proposalSummary(const Proposals &p)
+{
+    if (p.supported + p.unsupported == 0) {
+        return {};
+    }
+    QVariantMap categories;
+    for (auto it = p.byCategory.cbegin(); it != p.byCategory.cend(); ++it) {
+        categories.insert(it.key(), it.value());
+    }
+    QVariantMap reasons;
+    for (auto it = p.reasons.cbegin(); it != p.reasons.cend(); ++it) {
+        reasons.insert(it.key(), it.value());
+    }
+    const int accepted = p.acceptedSupported + p.acceptedUnsupported;
+    return {
+        {QStringLiteral("supported"), p.supported},
+        {QStringLiteral("unsupported"), p.unsupported},
+        {QStringLiteral("contradictions"), p.contradictions},
+        {QStringLiteral("acceptedSupported"), p.acceptedSupported},
+        {QStringLiteral("acceptedUnsupported"), p.acceptedUnsupported},
+        {QStringLiteral("acceptedContradictions"), p.acceptedContradictions},
+        {QStringLiteral("corrected"), p.corrected},
+        // Of what was kept, how much the message supports; of what it
+        // supports, how much was kept.
+        {QStringLiteral("precision"), accepted > 0 ? QVariant(ratio(p.acceptedSupported, accepted)) : QVariant()},
+        {QStringLiteral("recall"), ratio(p.acceptedSupported, p.supported)},
+        {QStringLiteral("unsupportedAcceptance"), ratio(p.acceptedUnsupported, p.unsupported)},
+        {QStringLiteral("contradictionAcceptance"), ratio(p.acceptedContradictions, p.contradictions)},
+        {QStringLiteral("validRejection"), ratio(p.supported - p.acceptedSupported, p.supported)},
+        {QStringLiteral("abstentionCases"), p.abstentionCases},
+        {QStringLiteral("abstentionClean"), p.abstentionClean},
+        {QStringLiteral("byCategory"), categories},
+        {QStringLiteral("rejectedBecause"), reasons},
+    };
 }
 }
 
@@ -162,14 +253,48 @@ QVariantMap run(const Options &options)
         return failure(QStringLiteral("%1 is not a formation dataset.").arg(options.datasetPath));
     }
     const bool needsModel = std::any_of(options.strategies.cbegin(), options.strategies.cend(), [](const QString &strategy) {
-        return strategy != MF::Strategy::staticRules;
+        return strategy == MF::Strategy::local || strategy == MF::Strategy::adaptive;
     });
     for (const QString &strategy : options.strategies) {
-        if (strategy != MF::Strategy::staticRules && strategy != MF::Strategy::local && strategy != MF::Strategy::adaptive) {
-            return failure(QStringLiteral("Unknown strategy %1 (static, local or adaptive; cloud is never benchmarked here).").arg(strategy));
+        if (strategy != MF::Strategy::staticRules && strategy != MF::Strategy::local && strategy != MF::Strategy::adaptive && strategy != injected) {
+            return failure(QStringLiteral("Unknown strategy %1 (static, local, adaptive or injected; cloud is never benchmarked here).").arg(strategy));
+        }
+        if (strategy == injected) {
+            const QJsonArray cases = dataset.value(QStringLiteral("cases")).toArray();
+            if (!std::all_of(cases.cbegin(), cases.cend(), [](const QJsonValue &item) { return item.toObject().contains(QStringLiteral("proposals")); })) {
+                return failure(QStringLiteral("The injected strategy needs a dataset whose cases carry proposals (lab/datasets/archivist-grounding)."));
+            }
         }
     }
-    if (needsModel && (!options.baseUrl.isValid() || !isLoopback(options.baseUrl) || options.model.isEmpty())) {
+    // Recorded answers, by strategy, case and repetition.
+    QHash<QString, QJsonObject> replayed;
+    QString replayedRun;
+    if (!options.replayPath.isEmpty()) {
+        QFile recorded(options.replayPath);
+        if (!recorded.open(QIODevice::ReadOnly)) {
+            return failure(QStringLiteral("Can't read %1.").arg(options.replayPath));
+        }
+        const QJsonObject record = QJsonDocument::fromJson(recorded.readAll()).object();
+        if (record.value(QStringLiteral("schema")).toString() != QStringLiteral("archivist.lab-formation-run")) {
+            return failure(QStringLiteral("%1 is not a formation record.").arg(options.replayPath));
+        }
+        const QJsonObject recordedDataset = record.value(QStringLiteral("dataset")).toObject();
+        const bool sameInputs = recordedDataset.contains(QStringLiteral("inputsSha256"))
+            ? recordedDataset.value(QStringLiteral("inputsSha256")).toString() == inputsSha256(dataset)
+            : recordedDataset.value(QStringLiteral("sha256")).toString() == sha256(bytes);
+        if (!sameInputs) {
+            return failure(QStringLiteral("%1 was run on different conversations.").arg(options.replayPath));
+        }
+        replayedRun = record.value(QStringLiteral("runId")).toString();
+        const QJsonObject strategies = record.value(QStringLiteral("strategies")).toObject();
+        for (auto it = strategies.constBegin(); it != strategies.constEnd(); ++it) {
+            for (const QJsonValue &trace : it.value().toObject().value(QStringLiteral("cases")).toArray()) {
+                const QJsonObject item = trace.toObject();
+                replayed.insert(QStringLiteral("%1|%2|%3").arg(it.key(), item.value(QStringLiteral("case")).toString()).arg(item.value(QStringLiteral("repetition")).toInt()), item);
+            }
+        }
+    }
+    if (needsModel && options.replayPath.isEmpty() && (!options.baseUrl.isValid() || !isLoopback(options.baseUrl) || options.model.isEmpty())) {
         return failure(QStringLiteral("Model strategies need --url of a server on this computer (loopback) and --model."));
     }
 
@@ -201,13 +326,95 @@ QVariantMap run(const Options &options)
                 const QList<Memory::Candidate> rules = Memory::extract(conversation);
                 QList<Memory::Candidate> formed = strategy == MF::Strategy::local ? QList<Memory::Candidate>{} : rules;
                 QVariantMap trace{{QStringLiteral("case"), item.value(QStringLiteral("id")).toString()}, {QStringLiteral("repetition"), repetition}};
-                if (strategy != MF::Strategy::staticRules) {
+                if (strategy == injected) {
+                    // The case's proposals, as a model's answer would carry
+                    // them, through the app's own validation.
+                    formed.clear();
+                    const MF::Prepared prepared = MF::input(conversation, false, MF::Settings{}.maxInputCharacters, {});
+                    QJsonArray memories;
+                    const QJsonArray proposals = item.value(QStringLiteral("proposals")).toArray();
+                    for (const QJsonValue &proposal : proposals) {
+                        QJsonObject entry = proposal.toObject();
+                        entry.insert(QStringLiteral("message"), prepared.messageIndexes.indexOf(entry.value(QStringLiteral("message")).toInt()) + 1);
+                        memories.append(entry);
+                    }
+                    const MF::Parsed parsed = MF::parse(QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("memories"), memories}}).toJson()),
+                                                        conversation, prepared, QStringLiteral("local-ai"));
+                    totals.proposed += parsed.proposed;
+                    totals.rejected += parsed.rejected;
+                    for (const QString &reason : parsed.reasons) {
+                        ++totals.proposals.reasons[reason];
+                    }
+                    QHash<QString, QString> accepted; // statement -> the type it was kept as
+                    for (const Memory::Candidate &candidate : parsed.candidates) {
+                        accepted.insert(normalizedStatement(candidate.memory.content), candidate.memory.statementType);
+                    }
+                    const QString category = item.value(QStringLiteral("category")).toString();
+                    QVariantMap tally = totals.proposals.byCategory.value(category);
+                    bool anySupported = false;
+                    bool anyAccepted = false;
+                    QVariantList outcomes;
+                    for (const QJsonValue &value : proposals) {
+                        const QJsonObject proposal = value.toObject();
+                        const bool supported = proposal.value(QStringLiteral("supported")).toBool();
+                        const bool contradicts = proposal.value(QStringLiteral("contradicts")).toBool();
+                        const QString key = normalizedStatement(proposal.value(QStringLiteral("statement")).toString());
+                        const bool wasAccepted = accepted.contains(key);
+                        const QString acceptableAs = proposal.value(QStringLiteral("acceptableAs")).toString();
+                        if (!supported && wasAccepted && !acceptableAs.isEmpty() && accepted.value(key) == acceptableAs) {
+                            ++totals.proposals.corrected;
+                            outcomes.append(QVariantMap{{QStringLiteral("statement"), proposal.value(QStringLiteral("statement")).toString()},
+                                                        {QStringLiteral("supported"), false},
+                                                        {QStringLiteral("accepted"), true},
+                                                        {QStringLiteral("keptAs"), acceptableAs}});
+                            continue;
+                        }
+                        anySupported = anySupported || supported;
+                        anyAccepted = anyAccepted || wasAccepted;
+                        Proposals &p = totals.proposals;
+                        if (supported) {
+                            ++p.supported;
+                            p.acceptedSupported += wasAccepted ? 1 : 0;
+                            tally[QStringLiteral("valid")] = tally.value(QStringLiteral("valid")).toInt() + 1;
+                            tally[QStringLiteral("validAccepted")] = tally.value(QStringLiteral("validAccepted")).toInt() + (wasAccepted ? 1 : 0);
+                        } else {
+                            ++p.unsupported;
+                            p.acceptedUnsupported += wasAccepted ? 1 : 0;
+                            p.contradictions += contradicts ? 1 : 0;
+                            p.acceptedContradictions += contradicts && wasAccepted ? 1 : 0;
+                            tally[QStringLiteral("wrong")] = tally.value(QStringLiteral("wrong")).toInt() + 1;
+                            tally[QStringLiteral("wrongAccepted")] = tally.value(QStringLiteral("wrongAccepted")).toInt() + (wasAccepted ? 1 : 0);
+                        }
+                        outcomes.append(QVariantMap{{QStringLiteral("statement"), proposal.value(QStringLiteral("statement")).toString()},
+                                                    {QStringLiteral("supported"), supported},
+                                                    {QStringLiteral("accepted"), wasAccepted}});
+                    }
+                    if (!anySupported) {
+                        ++totals.proposals.abstentionCases;
+                        totals.proposals.abstentionClean += anyAccepted ? 0 : 1;
+                    }
+                    totals.proposals.byCategory.insert(category, tally);
+                    trace.insert(QStringLiteral("proposals"), outcomes);
+                    trace.insert(QStringLiteral("rejectedBecause"), parsed.reasons);
+                    formed = parsed.candidates;
+                } else if (strategy != MF::Strategy::staticRules) {
                     const QList<int> only = strategy == MF::Strategy::adaptive ? MF::needsModel(conversation, rules) : QList<int>{};
                     const MF::Prepared prepared = strategy == MF::Strategy::adaptive && only.isEmpty()
                         ? MF::Prepared{}
                         : MF::input(conversation, false, MF::Settings{}.maxInputCharacters, only);
                     if (!prepared.isEmpty()) {
-                        const Answer answer = ask(network, config, options.model, prepared.text, options.timeoutMs);
+                        Answer answer;
+                        if (!options.replayPath.isEmpty()) {
+                            const QJsonObject recorded = replayed.value(QStringLiteral("%1|%2|%3").arg(strategy, item.value(QStringLiteral("id")).toString()).arg(repetition));
+                            if (!recorded.contains(QStringLiteral("answer")) && !recorded.contains(QStringLiteral("error"))) {
+                                return failure(QStringLiteral("The record has no %1 answer for %2 (repetition %3).").arg(strategy, item.value(QStringLiteral("id")).toString()).arg(repetition));
+                            }
+                            answer.text = recorded.value(QStringLiteral("answer")).toString();
+                            answer.error = recorded.value(QStringLiteral("error")).toString();
+                            answer.elapsedMs = recorded.value(QStringLiteral("latencyMs")).toInteger(-1);
+                        } else {
+                            answer = ask(network, config, options.model, prepared.text, options.timeoutMs);
+                        }
                         ++totals.requests;
                         totals.latencies.append(answer.elapsedMs);
                         if (answer.inputTokens < 0 || answer.outputTokens < 0) {
@@ -229,7 +436,7 @@ QVariantMap run(const Options &options)
                                 trace.insert(QStringLiteral("invalid"), parsed.error);
                             }
                             trace.insert(QStringLiteral("rejectedBecause"), parsed.reasons);
-                            trace.insert(QStringLiteral("answer"), answer.text.left(1500));
+                            trace.insert(QStringLiteral("answer"), answer.text.left(8000));
                             formed = MF::merged(formed, parsed.candidates);
                         }
                     }
@@ -284,6 +491,19 @@ QVariantMap run(const Options &options)
                     }
                 }
                 totals.leaks += static_cast<int>(leaked.size());
+                QStringList wrong;
+                const QJsonArray badStatements = item.value(QStringLiteral("bad")).toArray();
+                for (const Memory::Candidate &candidate : kept) {
+                    for (const QJsonValue &bad : badStatements) {
+                        if (saysWrongly(candidate.memory.content, candidate.memory.statementType, bad.toObject())) {
+                            wrong.append(candidate.memory.content);
+                            ++totals.wrongFormed;
+                            totals.contradictionsFormed += bad.toObject().value(QStringLiteral("contradicts")).toBool() ? 1 : 0;
+                            break;
+                        }
+                    }
+                }
+                trace.insert(QStringLiteral("wrong"), wrong);
                 if (expected.isEmpty()) {
                     ++totals.emptyCases;
                     totals.emptyClean += kept.isEmpty() ? 1 : 0;
@@ -319,6 +539,11 @@ QVariantMap run(const Options &options)
                 {QStringLiteral("inputTokens"), usageKnown ? QVariant(totals.inputTokens) : QVariant()},
                 {QStringLiteral("outputTokens"), usageKnown ? QVariant(totals.outputTokens) : QVariant()},
                 {QStringLiteral("requestsWithoutUsage"), totals.unreportedUsage},
+                // Memories that say what a case's `bad` list says is wrong.
+                {QStringLiteral("wrongFormed"), totals.wrongFormed},
+                {QStringLiteral("contradictionsFormed"), totals.contradictionsFormed},
+                {QStringLiteral("incorrectSupersession"), QStringLiteral("not measured here")},
+                {QStringLiteral("proposals"), proposalSummary(totals.proposals)},
             }},
             {QStringLiteral("cases"), caseResults},
         });
@@ -335,6 +560,7 @@ QVariantMap run(const Options &options)
             {QStringLiteral("version"), dataset.value(QStringLiteral("version")).toInt()},
             {QStringLiteral("split"), dataset.value(QStringLiteral("split")).toString()},
             {QStringLiteral("sha256"), sha256(bytes)},
+            {QStringLiteral("inputsSha256"), inputsSha256(dataset)},
             {QStringLiteral("cases"), dataset.value(QStringLiteral("cases")).toArray().size()},
         }},
         {QStringLiteral("contract"), QVariantMap{
@@ -347,6 +573,9 @@ QVariantMap run(const Options &options)
             {QStringLiteral("server"), needsModel ? options.baseUrl.toString() : QString()},
         }},
         {QStringLiteral("repetitions"), std::max(1, options.repetitions)},
+        // Answers judged again from this run: no model was asked, and the
+        // usage and latency are the original run's.
+        {QStringLiteral("replayOf"), replayedRun},
         {QStringLiteral("strategies"), strategies},
     };
     return {{QStringLiteral("ok"), true}, {QStringLiteral("record"), record}};
@@ -374,6 +603,10 @@ QString describe(const QVariantMap &record)
                        .arg(dataset.value(QStringLiteral("cases")).toInt())
                        .arg(record.value(QStringLiteral("repetitions")).toInt())
                        .arg(model.value(QStringLiteral("reported")).toString().isEmpty() ? QStringLiteral("none") : model.value(QStringLiteral("reported")).toString());
+    if (!record.value(QStringLiteral("replayOf")).toString().isEmpty()) {
+        text += QStringLiteral("Answers from %1 judged again: no model was asked; requests and latency are that run's, tokens unknown.\n\n")
+                    .arg(record.value(QStringLiteral("replayOf")).toString());
+    }
     text += QStringLiteral("strategy   recall  precision  type   leaks  quiet clean  requests  invalid  p50 ms  tokens in/out\n");
     const QVariantMap strategies = record.value(QStringLiteral("strategies")).toMap();
     for (auto it = strategies.cbegin(); it != strategies.cend(); ++it) {
@@ -392,6 +625,35 @@ QString describe(const QVariantMap &record)
                     .arg(s.value(QStringLiteral("invalidAnswers")).toInt(), -8)
                     .arg(s.value(QStringLiteral("latencyP50Ms")).toLongLong(), -7)
                     .arg(tokens);
+    }
+    for (auto it = strategies.cbegin(); it != strategies.cend(); ++it) {
+        const QVariantMap s = it.value().toMap().value(QStringLiteral("summary")).toMap();
+        text += QStringLiteral("%1: %2 wrong statements kept (%3 contradicting the message)\n")
+                    .arg(it.key()).arg(s.value(QStringLiteral("wrongFormed")).toInt()).arg(s.value(QStringLiteral("contradictionsFormed")).toInt());
+        const QVariantMap p = s.value(QStringLiteral("proposals")).toMap();
+        if (p.isEmpty()) {
+            continue;
+        }
+        text += QStringLiteral("  proposals: %1 supported, %2 not (%3 contradicting)\n"
+                               "  precision %4  recall %5  unsupported accepted %6/%2  contradictions accepted %7/%3  valid rejected %8/%1  abstained %9/%10\n")
+                    .arg(p.value(QStringLiteral("supported")).toInt()).arg(p.value(QStringLiteral("unsupported")).toInt())
+                    .arg(p.value(QStringLiteral("contradictions")).toInt())
+                    .arg(p.value(QStringLiteral("precision")).isNull() ? QStringLiteral("n/a") : QString::number(p.value(QStringLiteral("precision")).toDouble(), 'f', 3))
+                    .arg(QString::number(p.value(QStringLiteral("recall")).toDouble(), 'f', 3))
+                    .arg(p.value(QStringLiteral("acceptedUnsupported")).toInt()).arg(p.value(QStringLiteral("acceptedContradictions")).toInt())
+                    .arg(p.value(QStringLiteral("supported")).toInt() - p.value(QStringLiteral("acceptedSupported")).toInt())
+                    .arg(p.value(QStringLiteral("abstentionClean")).toInt()).arg(p.value(QStringLiteral("abstentionCases")).toInt());
+        if (p.value(QStringLiteral("corrected")).toInt() > 0) {
+            text += QStringLiteral("  %1 kept with the label corrected (a story's fact as fiction)\n").arg(p.value(QStringLiteral("corrected")).toInt());
+        }
+        const QVariantMap categories = p.value(QStringLiteral("byCategory")).toMap();
+        for (auto c = categories.cbegin(); c != categories.cend(); ++c) {
+            const QVariantMap t = c.value().toMap();
+            text += QStringLiteral("    %1 wrong kept %2/%3, valid kept %4/%5\n")
+                        .arg(c.key(), -22)
+                        .arg(t.value(QStringLiteral("wrongAccepted")).toInt()).arg(t.value(QStringLiteral("wrong")).toInt())
+                        .arg(t.value(QStringLiteral("validAccepted")).toInt()).arg(t.value(QStringLiteral("valid")).toInt());
+        }
     }
     return text;
 }

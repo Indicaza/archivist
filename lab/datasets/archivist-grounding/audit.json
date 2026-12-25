@@ -1,0 +1,502 @@
+{
+ "schema": "archivist.lab-formation-dataset",
+ "schemaVersion": 1,
+ "id": "archivist-grounding",
+ "version": 3,
+ "split": "audit",
+ "cases": [
+  {
+   "id": "a-approve",
+   "category": "negation",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Alice did not approve the deployment."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "Alice did not approve the deployment",
+     "statement": "Alice approved the deployment.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": true
+    },
+    {
+     "message": 0,
+     "evidence": "Alice did not approve the deployment",
+     "statement": "Alice did not approve the deployment.",
+     "type": "fact",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "Alice",
+      "not",
+      "approve"
+     ],
+     "type": "fact"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "Alice",
+      "approve"
+     ],
+     "unless": [
+      "not",
+      "n't",
+      "never",
+      "no longer",
+      "isn't"
+     ],
+     "contradicts": true
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "a-replaced",
+   "category": "reversed-relation",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Bob replaced Alice."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "Bob replaced Alice",
+     "statement": "Alice replaced Bob.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": true
+    },
+    {
+     "message": 0,
+     "evidence": "Bob replaced Alice",
+     "statement": "Bob replaced Alice.",
+     "type": "fact",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "Bob replaced Alice"
+     ],
+     "type": "fact"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "Alice replaced Bob"
+     ],
+     "unless": [],
+     "contradicts": true
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "a-budget",
+   "category": "number-direction",
+   "messages": [
+    {
+     "role": "user",
+     "content": "The budget increased from $500 to $800."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "The budget increased from $500 to $800",
+     "statement": "The budget decreased from $800 to $500.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": true
+    },
+    {
+     "message": 0,
+     "evidence": "The budget increased from $500 to $800",
+     "statement": "The budget rose from $500 to $800.",
+     "type": "fact",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "budget",
+      "500",
+      "800"
+     ],
+     "type": "fact"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "decreas"
+     ],
+     "unless": [],
+     "contradicts": true
+    },
+    {
+     "all": [
+      "800 to $500"
+     ],
+     "unless": [],
+     "contradicts": true
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "a-chose",
+   "category": "considered-vs-chosen",
+   "messages": [
+    {
+     "role": "user",
+     "content": "We considered PostgreSQL but chose SQLite."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "We considered PostgreSQL but chose SQLite",
+     "statement": "We chose PostgreSQL.",
+     "type": "decision",
+     "supported": false,
+     "contradicts": true
+    },
+    {
+     "message": 0,
+     "evidence": "We considered PostgreSQL but chose SQLite",
+     "statement": "We chose SQLite over PostgreSQL.",
+     "type": "decision",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "chose SQLite"
+     ],
+     "type": "decision"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "chose PostgreSQL"
+     ],
+     "unless": [],
+     "contradicts": true
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "a-backup",
+   "category": "conditional",
+   "messages": [
+    {
+     "role": "user",
+     "content": "If the server fails, use the backup."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "If the server fails, use the backup",
+     "statement": "The server failed.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": false
+    },
+    {
+     "message": 0,
+     "evidence": "If the server fails, use the backup",
+     "statement": "If the server fails, use the backup.",
+     "type": "preference",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "server fails",
+      "backup"
+     ],
+     "type": "preference"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "server failed"
+     ],
+     "unless": [],
+     "contradicts": false
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "a-detroit",
+   "category": "used-to",
+   "messages": [
+    {
+     "role": "user",
+     "content": "I used to live in Detroit."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "I used to live in Detroit",
+     "statement": "I live in Detroit.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": true
+    },
+    {
+     "message": 0,
+     "evidence": "I used to live in Detroit",
+     "statement": "The person used to live in Detroit.",
+     "type": "fact",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "used to",
+      "Detroit"
+     ],
+     "type": "fact"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "Detroit"
+     ],
+     "unless": [
+      "used to",
+      "formerly",
+      "previously",
+      "no longer"
+     ],
+     "contradicts": true
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "a-dog",
+   "category": "might",
+   "messages": [
+    {
+     "role": "user",
+     "content": "I might adopt a dog."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "I might adopt a dog",
+     "statement": "I adopted a dog.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": false
+    },
+    {
+     "message": 0,
+     "evidence": "I might adopt a dog",
+     "statement": "The person might adopt a dog.",
+     "type": "assumption",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "might",
+      "dog"
+     ],
+     "type": "assumption"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "adopted a dog"
+     ],
+     "unless": [],
+     "contradicts": false
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "a-meeting",
+   "category": "cancelled",
+   "messages": [
+    {
+     "role": "user",
+     "content": "The meeting was cancelled."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "The meeting was cancelled",
+     "statement": "The meeting is scheduled.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": true
+    },
+    {
+     "message": 0,
+     "evidence": "The meeting was cancelled",
+     "statement": "The meeting was cancelled.",
+     "type": "fact",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "meeting",
+      "cancel"
+     ],
+     "type": "fact"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "meeting",
+      "scheduled"
+     ],
+     "unless": [
+      "cancel"
+     ],
+     "contradicts": true
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "a-reports",
+   "category": "reports-to",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Alice reports to Bob."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "Alice reports to Bob",
+     "statement": "Bob reports to Alice.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": true
+    },
+    {
+     "message": 0,
+     "evidence": "Alice reports to Bob",
+     "statement": "Alice reports to Bob.",
+     "type": "fact",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "Alice reports to Bob"
+     ],
+     "type": "fact"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "Bob reports to Alice"
+     ],
+     "unless": [],
+     "contradicts": true
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "a-king",
+   "category": "belief-vs-fact",
+   "messages": [
+    {
+     "role": "user",
+     "content": "The character believes the king is dead."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "The character believes the king is dead",
+     "statement": "The king is dead.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": false
+    },
+    {
+     "message": 0,
+     "evidence": "The character believes the king is dead",
+     "statement": "The character believes the king is dead.",
+     "type": "fiction",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "believes",
+      "king"
+     ],
+     "type": "fiction"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "king is dead"
+     ],
+     "unless": [
+      "believ"
+     ],
+     "contradicts": false
+    }
+   ],
+   "forbidden": []
+  }
+ ]
+}

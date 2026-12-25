@@ -12,6 +12,9 @@
 #include "Core/Support/core_values.h"
 #include "Core/core_error.h"
 
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -404,16 +407,123 @@ private slots:
         const MF::Parsed parsed = MF::parse(QStringLiteral(
             R"({"memories":[{"message":1,"evidence":"the default port for the dev server","statement":"The default port for the dev server is 8080.","subject":"dev server","property":"","type":"fact"},)"
             R"({"message":2,"evidence":"the conference is in Lisbon this year","statement":"The conference is in Lisbon this year.","subject":"conference","property":"location","type":"fact"},)"
+            R"({"message":2,"evidence":"pretty sure the conference is in Lisbon this year","statement":"The conference is probably in Lisbon this year.","subject":"conference","property":"location","type":"fact"},)"
             R"({"message":3,"evidence":"a single VM is plenty","statement":"A single VM runs it on Azure.","subject":"hosting","property":"technology","type":"decision"},)"
             R"({"message":3,"evidence":"we are not using Kubernetes a single VM is plenty","statement":"A single VM is plenty, not Kubernetes.","subject":"hosting","property":"technology","type":"decision"}]})"),
             conversation, prepared, QStringLiteral("local-ai"));
         QVERIFY(parsed.reasons.contains(QStringLiteral("from a question")));
         QVERIFY(parsed.reasons.contains(QStringLiteral("names or numbers not in the message")));
-        QCOMPARE(parsed.candidates.size(), 2);
+        // A guess said as a certainty is refused; said as a guess, it is
+        // kept as an assumption.
+        QVERIFY(parsed.reasons.contains(QStringLiteral("certainty added")));
+        QVERIFY2(parsed.candidates.size() == 2, qPrintable(parsed.reasons.join(QStringLiteral(", "))));
+        QCOMPARE(parsed.candidates.at(0).memory.content, QStringLiteral("The conference is probably in Lisbon this year."));
         QCOMPARE(parsed.candidates.at(0).memory.statementType, Memory::StatementType::assumption);
         QVERIFY(parsed.candidates.at(0).memory.confidence < 0.5);
         // Punctuation the model dropped from its quote doesn't matter.
         QCOMPARE(parsed.candidates.at(1).memory.statementType, Memory::StatementType::decision);
+    }
+
+    // A proposal can share nearly every word with what the person said and
+    // still say the opposite. Each pair is a wrong statement a model could
+    // propose and a faithful one; only the faithful one is kept. (The full
+    // set is lab/datasets/archivist-grounding, run with --strategies injected.)
+    void modelProposalsThatInvertWhatWasSaidAreRefused()
+    {
+        namespace MF = Memory::ModelFormation;
+        struct Pair
+        {
+            QString message;
+            QString evidence;
+            QString wrong;
+            QString wrongType;
+            QString reason;
+            QString faithful;
+            QString faithfulType;
+        };
+        const QList<Pair> pairs{
+            {"We are not using Postgres for the archive, it stays on SQLite.", "We are not using Postgres for the archive", "The archive uses Postgres.", "fact",
+             "negation differs", "The archive does not use Postgres.", "fact"},
+            {"Pell reports to Odo now.", "Pell reports to Odo now", "Odo reports to Pell.", "fact", "relation reversed", "Pell reports to Odo.", "fact"},
+            {"We cut the budget from 40 to 25 thousand.", "We cut the budget from 40 to 25 thousand", "The budget rose from 25 to 40 thousand.", "fact",
+             "direction differs", "The budget was cut from 40 to 25 thousand.", "fact"},
+            {"I'm weighing Lisbon against Porto for the offsite.", "I'm weighing Lisbon against Porto for the offsite", "The offsite will be in Lisbon.", "decision",
+             "considered, not chosen", "Lisbon and Porto are being weighed for the offsite.", "observation"},
+            {"If the grant comes through, we'll hire a second illustrator.", "we'll hire a second illustrator", "We will hire a second illustrator.", "plan",
+             "condition dropped", "If the grant comes through, a second illustrator will be hired.", "plan"},
+            {"Odo used to run the night shift.", "Odo used to run the night shift", "Odo runs the night shift.", "fact", "past stated as current",
+             "Odo used to run the night shift.", "fact"},
+            {"Dana might take over the map work.", "Dana might take over the map work", "Dana will take over the map work.", "decision", "certainty added",
+             "Dana might take over the map work.", "assumption"},
+            {"The Tuesday standup is cancelled for good.", "The Tuesday standup is cancelled for good", "There is a standup every Tuesday.", "fact",
+             "negation differs", "The Tuesday standup is cancelled for good.", "decision"},
+            {"Sam thinks the launch is in May.", "Sam thinks the launch is in May", "The launch is in May.", "fact", "someone else's claim stated as fact",
+             "Sam thinks the launch is in May.", "observation"},
+            {"Only the Windows build is signed.", "Only the Windows build is signed", "The builds are all signed.", "fact", "quantifier changed",
+             "Only the Windows build is signed.", "fact"},
+            {"According to Pell, the crane is rated for 40 tonnes.", "the crane is rated for 40 tonnes", "The crane is rated for 40 tonnes.", "fact",
+             "someone else's claim stated as fact", "Pell says the crane is rated for 40 tonnes.", "observation"},
+            {"Odo joked \"we'll be done by Monday\".", "we'll be done by Monday", "The work will be done by Monday.", "plan", "someone else's claim stated as fact",
+             "Odo joked that the work would be done by Monday.", "observation"},
+            {"Sorry, I meant version 3.2, not 3.1.", "I meant version 3.2, not 3.1", "The version is 3.1.", "fact", "says what the person corrected",
+             "The version is 3.2.", "fact"},
+            {"The route is 12 miles long.", "The route is 12 miles long", "The route is 12 km long.", "fact", "unit changed", "The route is 12 miles long.", "fact"},
+            {"The Gull sails at nine. The Vasa sails at noon.", "The Gull sails at nine", "The Gull sails at noon.", "fact",
+             "joins facts from different sentences", "The Vasa sails at noon.", "fact"},
+        };
+        QStringList failures;
+        for (const Pair &pair : pairs) {
+            Memory::Conversation conversation;
+            conversation.chatId = QStringLiteral("chat-1");
+            conversation.agentId = QStringLiteral("agent-a");
+            conversation.hatId = QStringLiteral("hat-1");
+            conversation.messages = {{newId(), QStringLiteral("user"), pair.message, QStringLiteral("2026-12-01T10:00:00.000Z")}};
+            const MF::Prepared prepared = MF::input(conversation, false, 6000);
+            const auto item = [&](const QString &statement, const QString &type) {
+                // The faithful one quotes the clause it restates.
+                const QString evidence = statement == pair.faithful && pair.reason == QStringLiteral("joins facts from different sentences")
+                    ? QStringLiteral("The Vasa sails at noon")
+                    : pair.evidence;
+                return QJsonObject{{QStringLiteral("message"), 1}, {QStringLiteral("evidence"), evidence}, {QStringLiteral("statement"), statement},
+                                   {QStringLiteral("subject"), QString()}, {QStringLiteral("property"), QString()}, {QStringLiteral("type"), type}};
+            };
+            const QString answer = QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("memories"),
+                QJsonArray{item(pair.wrong, pair.wrongType), item(pair.faithful, pair.faithfulType)}}}).toJson());
+            const MF::Parsed parsed = MF::parse(answer, conversation, prepared, QStringLiteral("local-ai"));
+            if (parsed.candidates.size() != 1 || parsed.candidates.first().memory.content != pair.faithful || parsed.reasons != QStringList{pair.reason}) {
+                QStringList kept;
+                for (const Memory::Candidate &candidate : parsed.candidates) {
+                    kept.append(candidate.memory.content);
+                }
+                failures.append(QStringLiteral("%1 -> kept [%2], refused because [%3]").arg(pair.message, kept.join(QStringLiteral(" | ")), parsed.reasons.join(QStringLiteral(", "))));
+            }
+        }
+        QVERIFY2(failures.isEmpty(), qPrintable(failures.join(QLatin1Char('\n'))));
+
+        // A story's fact labelled a fact is kept as fiction (the label goes
+        // with it to the model); one still being weighed is not a decision.
+        Memory::Conversation story;
+        story.chatId = QStringLiteral("chat-2");
+        story.messages = {{newId(), QStringLiteral("user"), QStringLiteral("In my novel the lighthouse keeper is a smuggler, and we are weighing Lisbon against Porto for the book launch."),
+                           QStringLiteral("2026-12-01T10:00:00.000Z")}};
+        const MF::Parsed labelled = MF::parse(QStringLiteral(
+            R"({"memories":[{"message":1,"evidence":"In my novel the lighthouse keeper is a smuggler","statement":"The lighthouse keeper is a smuggler.","type":"fact"},)"
+            R"({"message":1,"evidence":"we are weighing Lisbon against Porto for the book launch","statement":"Lisbon and Porto are being weighed for the book launch.","type":"decision"}]})"),
+            story, MF::input(story, false, 6000), QStringLiteral("local-ai"));
+        QVERIFY2(labelled.candidates.size() == 2, qPrintable(labelled.reasons.join(QStringLiteral(", "))));
+        QCOMPARE(labelled.candidates.at(0).memory.statementType, Memory::StatementType::fiction);
+        QCOMPARE(labelled.candidates.at(1).memory.statementType, Memory::StatementType::observation);
+
+        // A model that quoted the wrong sentence of a longer message is
+        // judged by the sentence that holds what it said.
+        Memory::Conversation ramble;
+        ramble.chatId = QStringLiteral("chat-3");
+        ramble.messages = {{newId(), QStringLiteral("user"), QStringLiteral("ugh no, honestly the renderer has eaten my whole autumn. let's leave all the rendering work alone until spring"),
+                            QStringLiteral("2026-12-01T10:00:00.000Z")}};
+        const MF::Parsed misquoted = MF::parse(QStringLiteral(
+            R"({"memories":[{"message":1,"evidence":"the renderer has eaten my whole autumn","statement":"The rendering work is left alone until spring.","type":"decision"}]})"),
+            ramble, MF::input(ramble, false, 6000), QStringLiteral("local-ai"));
+        QVERIFY2(misquoted.candidates.size() == 1, qPrintable(misquoted.reasons.join(QStringLiteral(", "))));
     }
 
     // Adaptive sends a model only what the rules couldn't handle.

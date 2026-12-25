@@ -250,6 +250,25 @@ carries the contract version, the prompt's sha256, the dataset's sha256 and
 the model the server reported; tokens are null when any request went
 unreported. Tune on `dev.json`; `heldout.json` is for confirming.
 
+`--strategies injected` needs a dataset whose cases carry `proposals`
+(`lab/datasets/archivist-grounding`): each case's wrong and faithful
+statements go, as a model's answer would carry them, through
+`ModelFormation::parse`, with no model and no request. It reports, over
+proposals, precision (of what was kept, how much the message supports),
+recall (of what it supports, how much was kept), unsupported and
+contradiction acceptance, valid statements refused, abstention on cases
+with nothing to keep, counts by category and the refusal reasons. A case's
+`bad` list (words that make a statement wrong, and `unless` words that make
+it right) is checked against what every strategy keeps, so a real model's
+answers are scored for wrong statements too (`wrongFormed`,
+`contradictionsFormed`). Supersession is not measured here.
+
+`--replay <record>` judges the answers stored in an earlier formation
+record again instead of asking a model (same dataset, refused otherwise).
+Two builds replaying the same record compare their validators on identical
+answers; a live rerun would differ by sampling alone. The record notes
+`replayOf`; latency is the original's and tokens are unknown.
+
 ## Retrieval benchmark
 
 `archivist-lab retrieval --queries lab/datasets/archivist-retrieval/queries.json

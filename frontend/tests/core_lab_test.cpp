@@ -7,6 +7,7 @@
 #include "Core/Database/core_database.h"
 #include "Core/Domains/Lab/lab_dataset.h"
 #include "Core/Domains/Lab/lab_fixtures.h"
+#include "Core/Domains/Lab/lab_formation.h"
 #include "Core/Domains/Lab/lab_engine.h"
 #include "Core/Domains/Lab/lab_evaluators.h"
 #include "Core/Domains/Lab/lab_gateway.h"
@@ -2146,6 +2147,37 @@ limits:
         QCOMPARE(failure.value(QStringLiteral("error")).toObject().value(QStringLiteral("code")).toString(), QStringLiteral("INVALID_DEFINITION"));
         QVERIFY(!failure.value(QStringLiteral("error")).toObject().value(QStringLiteral("issues")).toArray().isEmpty());
 #endif
+    }
+
+    // The grounding benchmark feeds each case's proposals, wrong and
+    // faithful, through the app's own validation of a model's answer, with
+    // no model. Every wrong one (an inverted negation, relation, direction,
+    // condition, tense, certainty, attribution, quantifier, story, unit or
+    // correction) is refused, every faithful one kept; and the evaluator's
+    // own list of wrong statements agrees with the labels.
+    void theGroundingBenchmarkRefusesInversionsAndKeepsFaithfulStatements()
+    {
+        // A formation dataset (JSON), beside the repository's Lab datasets.
+        const QString directory = QDir(QFileInfo(findDataset(m_root.path(), QStringLiteral("archivist-bench"))).absolutePath()).filePath(QStringLiteral("archivist-grounding"));
+        QVERIFY(QFileInfo::exists(QDir(directory).filePath(QStringLiteral("dev.json"))));
+        for (const QString &split : {QStringLiteral("dev"), QStringLiteral("heldout"), QStringLiteral("audit")}) {
+            Lab::Formation::Options options;
+            options.datasetPath = QDir(directory).filePath(split + QStringLiteral(".json"));
+            options.strategies = {QStringLiteral("injected")};
+            const QVariantMap outcome = Lab::Formation::run(options);
+            QVERIFY2(outcome.value(QStringLiteral("ok")).toBool(), qPrintable(outcome.value(QStringLiteral("error")).toString()));
+            const QVariantMap summary = outcome.value(QStringLiteral("record")).toMap().value(QStringLiteral("strategies")).toMap()
+                                            .value(QStringLiteral("injected")).toMap().value(QStringLiteral("summary")).toMap();
+            const QVariantMap proposals = summary.value(QStringLiteral("proposals")).toMap();
+            QVERIFY(proposals.value(QStringLiteral("unsupported")).toInt() >= 10);
+            QVERIFY(proposals.value(QStringLiteral("contradictions")).toInt() >= 7);
+            QCOMPARE(proposals.value(QStringLiteral("acceptedUnsupported")).toInt(), 0);
+            QCOMPARE(proposals.value(QStringLiteral("acceptedSupported")).toInt(), proposals.value(QStringLiteral("supported")).toInt());
+            QCOMPARE(summary.value(QStringLiteral("wrongFormed")).toInt(), 0);
+            QCOMPARE(summary.value(QStringLiteral("requests")).toInt(), 0);
+            QVERIFY(summary.value(QStringLiteral("inputTokens")).isNull()); // no requests: none, not zero
+            QCOMPARE(summary.value(QStringLiteral("incorrectSupersession")).toString(), QStringLiteral("not measured here"));
+        }
     }
 
     // The operations dataset does what the Memory view does, one card at a

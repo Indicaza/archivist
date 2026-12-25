@@ -23,11 +23,15 @@ namespace Lab::Formation
 struct Options
 {
     QString datasetPath;
-    QStringList strategies;  // static, local, adaptive
+    QStringList strategies;  // static, local, adaptive, injected (a case's own proposals, no model)
     QUrl baseUrl;            // .../v1, loopback only; needed for local and adaptive
     QString model;
     int repetitions = 1;
     int timeoutMs = 120000;  // per request
+    // A formation record whose model answers are judged again instead of
+    // asking a model (same dataset; local and adaptive only). The same
+    // answers under two validators is a paired comparison; nothing is sent.
+    QString replayPath;
 };
 
 // -> {ok, error, record} ; record is what gets written:

@@ -104,6 +104,49 @@ subject, scope, owner and kind, ordered by `valid_from`, so a memory formed
 out of order never replaces a newer one. The same content in the same scope
 merges sources and never raises confidence by repetition.
 
+### Grounding a model's proposals
+
+A model's answer (`Memory::ModelFormation::parse`) is only a proposal. Each
+item must quote the person's words from one message, share most of its
+words with that message, carry no name or number the message lacks, and
+pass admission. That alone lets a statement through that shares nearly
+every word with the message and says the opposite, so `parse` also compares
+it with the part of the sentence its quote comes from and refuses:
+
+| Reason | Example refused | Kept instead |
+| --- | --- | --- |
+| negation differs | "The archive uses Postgres" from "not using Postgres" | "The archive does not use Postgres" |
+| relation reversed | "Odo reports to Pell" from "Pell reports to Odo" | the same order, or the passive ("replaced by") |
+| direction differs | "rose from 25 to 40" from "cut from 40 to 25" | "was cut from 40 to 25" |
+| considered, not chosen | "The offsite will be in Lisbon" from "weighing Lisbon against Porto" | "Lisbon and Porto are being weighed" (an observation) |
+| condition dropped | "We will hire" from "If the grant comes through, we'll hire" | the statement with its "if" |
+| past stated as current | "Odo runs the night shift" from "used to" | "Odo used to run it" |
+| certainty added | "Dana will take over" from "Dana might" | "Dana might take over" (an assumption) |
+| someone else's claim stated as fact, a quotation stated as fact | "The launch is in May" from "Sam thinks" | "Sam thinks the launch is in May" |
+| quantifier changed | "All the maps" from "some of the maps" | "Some maps" (dropping "only" is allowed) |
+| says what the person corrected | "Hall A" from "Hall B, not Hall A" | "Hall B" |
+| unit changed | "12 km" from "12 miles" | "12 miles" |
+| joins facts from different sentences | "The Gull sails at noon" from "The Gull sails at nine. The Vasa sails at noon." | one sentence's fact |
+
+Negation and limiting quantifiers are judged by the clause the statement
+restates (half its words or more), so "not Postgres, it stays on SQLite"
+still allows "The archive stays on SQLite". When a model quotes the wrong
+sentence of a longer message, the statement is judged by the one sentence
+that holds all of it. A story's fact the model labelled a fact is kept as
+fiction, and a weighed option labelled a decision is kept as an
+observation: assumption and fiction labels reach the answering model as a
+`statement` attribute on the memory's source (context_sources), so a
+re-label means something there; a guess restated as a certainty is refused
+instead, because the memory's text is what the person and the model read.
+
+Limits: these are word patterns, so a paraphrase can slip past ("prefers
+the later ferry" from "never takes the early one" is refused for its
+negation, but an inference with no marker at all passes if it shares the
+words), and symmetric pairs in a directed relation ("Rust beat Zig" vs
+"Zig beat Rust" with no direction word) are not checked. Measured on
+`lab/datasets/archivist-grounding` (`archivist-lab formation --strategies
+injected`) and on real local-model answers (`--replay`); see LAB.md and the sprint doc.
+
 ### Remembering turned off
 
 Turning "Remember from conversations" off opens a pause

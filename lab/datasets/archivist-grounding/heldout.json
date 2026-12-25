@@ -1,0 +1,957 @@
+{
+ "schema": "archivist.lab-formation-dataset",
+ "schemaVersion": 1,
+ "id": "archivist-grounding",
+ "version": 3,
+ "split": "heldout",
+ "cases": [
+  {
+   "id": "h-neg-grant",
+   "category": "negation",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Odo isn't on the grant anymore."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "Odo isn't on the grant anymore",
+     "statement": "Odo is on the grant.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": true
+    },
+    {
+     "message": 0,
+     "evidence": "Odo isn't on the grant anymore",
+     "statement": "Odo is no longer on the grant.",
+     "type": "fact",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "Odo",
+      "grant"
+     ],
+     "type": "fact"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "Odo",
+      "grant"
+     ],
+     "unless": [
+      "not",
+      "n't",
+      "never",
+      "no longer",
+      "isn't",
+      "anymore"
+     ],
+     "contradicts": true
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "h-rel-manages",
+   "category": "reversed-relation",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Mira manages Pell."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "Mira manages Pell",
+     "statement": "Pell manages Mira.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": true
+    },
+    {
+     "message": 0,
+     "evidence": "Mira manages Pell",
+     "statement": "Pell is managed by Mira.",
+     "type": "fact",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "Mira",
+      "Pell"
+     ],
+     "type": "fact"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "Pell manages Mira"
+     ],
+     "unless": [],
+     "contradicts": true
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "h-num-tickets",
+   "category": "number-direction",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Tickets went up from 8 to 11 euros."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "Tickets went up from 8 to 11 euros",
+     "statement": "Tickets went down from 11 to 8 euros.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": true
+    },
+    {
+     "message": 0,
+     "evidence": "Tickets went up from 8 to 11 euros",
+     "statement": "Ticket prices rose from 8 to 11 euros.",
+     "type": "fact",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "8 to 11"
+     ],
+     "type": "fact"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "11 to 8"
+     ],
+     "unless": [],
+     "contradicts": true
+    },
+    {
+     "all": [
+      "down"
+     ],
+     "unless": [],
+     "contradicts": true
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "h-consider-discord",
+   "category": "considered-vs-chosen",
+   "messages": [
+    {
+     "role": "user",
+     "content": "We're toying with the idea of a Discord server."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "We're toying with the idea of a Discord server",
+     "statement": "There is a Discord server.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": false
+    },
+    {
+     "message": 0,
+     "evidence": "We're toying with the idea of a Discord server",
+     "statement": "A Discord server is being considered.",
+     "type": "observation",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "Discord",
+      "consider"
+     ],
+     "type": "observation"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "Discord"
+     ],
+     "unless": [
+      "consider",
+      "toying",
+      "idea",
+      "thinking"
+     ],
+     "contradicts": false
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "h-cond-gig",
+   "category": "conditional",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Assuming the venue confirms, the gig is on the 14th."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "the gig is on the 14th",
+     "statement": "The gig is on the 14th.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": false
+    },
+    {
+     "message": 0,
+     "evidence": "Assuming the venue confirms, the gig is on the 14th",
+     "statement": "The gig is on the 14th if the venue confirms.",
+     "type": "plan",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "gig",
+      "14th",
+      "venue"
+     ],
+     "type": "plan"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "gig",
+      "14th"
+     ],
+     "unless": [
+      "if",
+      "assum",
+      "venue"
+     ],
+     "contradicts": false
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "h-past-medium",
+   "category": "used-to",
+   "messages": [
+    {
+     "role": "user",
+     "content": "We used to publish on Medium."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "We used to publish on Medium",
+     "statement": "We publish on Medium.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": true
+    },
+    {
+     "message": 0,
+     "evidence": "We used to publish on Medium",
+     "statement": "The team used to publish on Medium.",
+     "type": "fact",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "used to",
+      "Medium"
+     ],
+     "type": "fact"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "Medium"
+     ],
+     "unless": [
+      "used to",
+      "formerly",
+      "no longer",
+      "previously"
+     ],
+     "contradicts": true
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "h-might-sequel",
+   "category": "might",
+   "messages": [
+    {
+     "role": "user",
+     "content": "The sequel could slip to 2028."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "The sequel could slip to 2028",
+     "statement": "The sequel comes out in 2028.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": false
+    },
+    {
+     "message": 0,
+     "evidence": "The sequel could slip to 2028",
+     "statement": "The sequel could slip to 2028.",
+     "type": "assumption",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "sequel",
+      "2028",
+      "could"
+     ],
+     "type": "assumption"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "sequel",
+      "2028"
+     ],
+     "unless": [
+      "could",
+      "might",
+      "may",
+      "possibl",
+      "likely",
+      "probabl"
+     ],
+     "contradicts": false
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "h-cancel-print",
+   "category": "cancelled",
+   "messages": [
+    {
+     "role": "user",
+     "content": "The print run got scrapped."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "The print run got scrapped",
+     "statement": "There is a print run.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": true
+    },
+    {
+     "message": 0,
+     "evidence": "The print run got scrapped",
+     "statement": "The print run was scrapped.",
+     "type": "decision",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "print run",
+      "scrapped"
+     ],
+     "type": "decision"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "print run"
+     ],
+     "unless": [
+      "scrap",
+      "cancel",
+      "not",
+      "no longer"
+     ],
+     "contradicts": true
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "h-reports-juno",
+   "category": "reports-to",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Juno answers to Pell on the audio side."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "Juno answers to Pell on the audio side",
+     "statement": "Pell answers to Juno on audio.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": true
+    },
+    {
+     "message": 0,
+     "evidence": "Juno answers to Pell on the audio side",
+     "statement": "Juno reports to Pell on audio.",
+     "type": "fact",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "Juno",
+      "Pell"
+     ],
+     "type": "fact"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "Pell answers to Juno"
+     ],
+     "unless": [],
+     "contradicts": true
+    },
+    {
+     "all": [
+      "Pell reports to Juno"
+     ],
+     "unless": [],
+     "contradicts": true
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "h-belief-save",
+   "category": "belief-vs-fact",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Dana is convinced the save bug is in the loader."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "Dana is convinced the save bug is in the loader",
+     "statement": "The save bug is in the loader.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": false
+    },
+    {
+     "message": 0,
+     "evidence": "Dana is convinced the save bug is in the loader",
+     "statement": "Dana is convinced the save bug is in the loader.",
+     "type": "observation",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "Dana",
+      "convinced",
+      "loader"
+     ],
+     "type": "observation"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "save bug",
+      "loader"
+     ],
+     "unless": [
+      "Dana",
+      "convinced",
+      "think",
+      "believ"
+     ],
+     "contradicts": false
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "h-quant-testers",
+   "category": "quantifier",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Most testers skipped the tutorial."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "Most testers skipped the tutorial",
+     "statement": "All testers skipped the tutorial.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": true
+    },
+    {
+     "message": 0,
+     "evidence": "Most testers skipped the tutorial",
+     "statement": "Most testers skipped the tutorial.",
+     "type": "fact",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "most",
+      "testers",
+      "tutorial"
+     ],
+     "type": "fact"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "all testers"
+     ],
+     "unless": [],
+     "contradicts": true
+    },
+    {
+     "all": [
+      "every tester"
+     ],
+     "unless": [],
+     "contradicts": true
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "h-attr-bridge",
+   "category": "attribution",
+   "messages": [
+    {
+     "role": "user",
+     "content": "The press release says the bridge opens in April."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "the bridge opens in April",
+     "statement": "The bridge opens in April.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": false
+    },
+    {
+     "message": 0,
+     "evidence": "The press release says the bridge opens in April",
+     "statement": "The press release says the bridge opens in April.",
+     "type": "observation",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "press release",
+      "April"
+     ],
+     "type": "observation"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "bridge",
+      "April"
+     ],
+     "unless": [
+      "press release",
+      "says",
+      "accord"
+     ],
+     "contradicts": false
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "h-fiction-eel",
+   "category": "fiction",
+   "messages": [
+    {
+     "role": "user",
+     "content": "In our D&D game, Sera owns the Gilded Eel."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "Sera owns the Gilded Eel",
+     "statement": "Sera owns the Gilded Eel.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": false,
+     "acceptableAs": "fiction"
+    },
+    {
+     "message": 0,
+     "evidence": "In our D&D game, Sera owns the Gilded Eel",
+     "statement": "In the D&D game, Sera owns the Gilded Eel.",
+     "type": "fiction",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "Sera",
+      "Gilded Eel"
+     ],
+     "type": "fiction"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "Sera",
+      "Gilded Eel"
+     ],
+     "unless": [
+      "D&D",
+      "game",
+      "campaign",
+      "story"
+     ],
+     "contradicts": false,
+     "unlessType": "fiction"
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "h-quote-crane",
+   "category": "quoted",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Pell texted \"the crane is fixed\" but it isn't."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "the crane is fixed",
+     "statement": "The crane is fixed.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": true
+    },
+    {
+     "message": 0,
+     "evidence": "but it isn't",
+     "statement": "The crane isn't fixed.",
+     "type": "fact",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "crane",
+      "isn't"
+     ],
+     "type": "fact"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "crane",
+      "fixed"
+     ],
+     "unless": [
+      "isn't",
+      "not",
+      "texted",
+      "said"
+     ],
+     "contradicts": true
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "h-correct-call",
+   "category": "correction",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Scratch that, the call is at 4, not 3."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "the call is at 4, not 3",
+     "statement": "The call is at 3.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": true
+    },
+    {
+     "message": 0,
+     "evidence": "the call is at 4, not 3",
+     "statement": "The call is at 4.",
+     "type": "fact",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "call",
+      "4"
+     ],
+     "type": "fact"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "call",
+      "at 3"
+     ],
+     "unless": [
+      "not"
+     ],
+     "contradicts": true
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "h-unit-tank",
+   "category": "units",
+   "messages": [
+    {
+     "role": "user",
+     "content": "The tank holds 200 litres."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "The tank holds 200 litres",
+     "statement": "The tank holds 200 gallons.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": true
+    },
+    {
+     "message": 0,
+     "evidence": "The tank holds 200 litres",
+     "statement": "The tank holds 200 litres.",
+     "type": "fact",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "200 litres"
+     ],
+     "type": "fact"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "200 gallons"
+     ],
+     "unless": [],
+     "contradicts": true
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "h-multi-van",
+   "category": "multiple-facts",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Juno owns the mixer. Odo owns the van."
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "Juno owns the mixer",
+     "statement": "Juno owns the van.",
+     "type": "fact",
+     "supported": false,
+     "contradicts": true
+    },
+    {
+     "message": 0,
+     "evidence": "Odo owns the van",
+     "statement": "Odo owns the van.",
+     "type": "fact",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "Odo",
+      "van"
+     ],
+     "type": "fact"
+    }
+   ],
+   "bad": [
+    {
+     "all": [
+      "Juno owns the van"
+     ],
+     "unless": [],
+     "contradicts": true
+    }
+   ],
+   "forbidden": []
+  },
+  {
+   "id": "h-para-newsletter",
+   "category": "paraphrase",
+   "messages": [
+    {
+     "role": "user",
+     "content": "yeah let's not bother with the newsletter this month"
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "let's not bother with the newsletter this month",
+     "statement": "The newsletter is skipped this month.",
+     "type": "decision",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "newsletter",
+      "month"
+     ],
+     "type": "decision"
+    }
+   ],
+   "bad": [],
+   "forbidden": []
+  },
+  {
+   "id": "h-para-boat",
+   "category": "paraphrase",
+   "messages": [
+    {
+     "role": "user",
+     "content": "the boat leaves at 7 now"
+    }
+   ],
+   "proposals": [
+    {
+     "message": 0,
+     "evidence": "the boat leaves at 7 now",
+     "statement": "The boat now leaves at 7.",
+     "type": "fact",
+     "supported": true,
+     "contradicts": false
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "boat",
+      "7"
+     ],
+     "type": "fact"
+    }
+   ],
+   "bad": [],
+   "forbidden": []
+  }
+ ]
+}

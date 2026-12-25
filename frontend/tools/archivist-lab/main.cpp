@@ -514,6 +514,7 @@ int main(int argc, char **argv)
         {QStringLiteral("url"), QStringLiteral("formation: a model server on this computer, ending in /v1 (default $ARCHIVIST_LOCAL_AI_URL)"), QStringLiteral("url")},
         {QStringLiteral("model"), QStringLiteral("formation: the model to ask"), QStringLiteral("id")},
         {QStringLiteral("reps"), QStringLiteral("formation: repetitions"), QStringLiteral("n"), QStringLiteral("1")},
+        {QStringLiteral("replay"), QStringLiteral("formation: judge the answers in this formation record again instead of asking a model"), QStringLiteral("record")},
         {QStringLiteral("queries"), QStringLiteral("retrieval: a retrieval dataset (lab/datasets/archivist-retrieval/queries.json)"), QStringLiteral("file")},
         {QStringLiteral("embedding-url"), QStringLiteral("retrieval: an embedding server on this computer, ending in /v1 (default $ARCHIVIST_LOCAL_EMBEDDING_URL)"), QStringLiteral("url")},
         {QStringLiteral("embedding-model"), QStringLiteral("retrieval: the embedding model"), QStringLiteral("id"), QStringLiteral("nomic-embed-text-v1.5")},
@@ -561,6 +562,7 @@ int main(int argc, char **argv)
         options.baseUrl = QUrl(url);
         options.model = parser.value(QStringLiteral("model"));
         options.repetitions = parser.value(QStringLiteral("reps")).toInt();
+        options.replayPath = parser.value(QStringLiteral("replay"));
         const QVariantMap outcome = Lab::Formation::run(options);
         if (!outcome.value(QStringLiteral("ok")).toBool()) {
             return fail({QStringLiteral("BAD_ARGUMENT"), outcome.value(QStringLiteral("error")).toString(), {}, {}});

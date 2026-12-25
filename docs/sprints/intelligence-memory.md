@@ -645,3 +645,80 @@ matters: the "Lisbon" fact is never formed as a fact (only the summary
 quotes it), so a single-card forget that skipped summaries left it stored;
 the timeline now picks the summary card when no fact says it, as the person
 would. Records: memory-corrective/evidence/longitudinal/.
+
+### Grounding a model's proposals against inversions (audit section 8)
+
+Confirmed. `ModelFormation::parse` checked that the quote was the person's,
+that half the statement's word stems were in the message and that its names
+and numbers were there. A statement that keeps the words and flips the
+meaning passed: of the auditor's ten examples, the old validator kept 9.
+
+Fix (memory_model_formation.cpp, `inversion`): the statement is compared
+with the part of the sentence its quote comes from, and refused when a
+marker of meaning was lost, added or turned round: negation (judged by the
+clause it restates), a directed relation between two names (passive
+allowed), direction and "from A to B" order, weighing vs choosing, a
+dropped condition, past as current, certainty added, someone else's claim
+or a quotation as fact, a changed quantifier, a corrected alternative, a
+changed unit, and facts joined across sentences (or judged by the right
+sentence when the model quoted the wrong one). A story's fact labelled a
+fact is kept as fiction and a weighed option labelled a decision is kept as
+an observation; assumption and fiction labels now reach the answering
+model (`statement` attribute in context_sources). Two old bugs found on the
+way: a capitalised common word ("The release ...") counted as a name, and
+"$500" didn't hold 500; both refused faithful statements.
+
+Decision D18: a guess restated as a certainty is refused, not re-labelled,
+because the memory's text is what the person and the model read.
+
+Policy for what can't be verified: refused with a recorded reason (the
+formation trace and Lab records keep each reason); nothing is downgraded
+silently except the two re-labels above.
+
+Measurement. New dataset `lab/datasets/archivist-grounding` (dev 36 cases,
+held-out 19, audit 10 = the brief's table), `archivist-lab formation
+--strategies injected` (proposals through the real `parse`, no model) and
+`--replay` (old and new validators judge the same recorded answers).
+
+| Proposals (injected) | wrong kept, before | after | faithful refused, before | after |
+| --- | --- | --- | --- | --- |
+| dev (tuned on) | 27/33 | 0/31 | 2/35 | 0/35 |
+| held-out (written before the checks, same author) | 14/17 | 0/16 | 1/19 | 0/19 |
+| audit, first run of the frozen checks | 9/10 | 0/10 | 3/10 | 2/10 |
+| audit, after fixing the two bugs it exposed ($, "but chose") | | 0/10 | | 0/10 |
+
+The audit split was run once on frozen checks; the second line is after
+changes prompted by it, so it is not independent. Dev/held-out counts of
+wrong proposals dropped from 33/17 to 31/16 in dataset v2, when three
+story facts became acceptable as fiction (`acceptableAs`).
+
+Real model, llama3.2-3b (Q4 GGUF, llama.cpp, default sampling, 2
+repetitions), the same answers judged by both validators (`--replay`):
+
+| Answers | recall old → new | precision old → new | wrong kept old → new |
+| --- | --- | --- | --- |
+| grounding dev, 72 requests | 0.486 → 0.514 | 0.630 → 0.735 | 9 → 0 |
+| grounding held-out, 38 requests | 0.500 → 0.526 | 0.679 → 0.833 | 6 → 0 |
+| formation dev run A, 40 requests | 0.694 → 0.722 | 0.828 → 0.862 | 0 → 0 |
+| formation dev run B, 40 requests | 0.667 → 0.694 | 0.840 → 0.786 | 0 → 0 |
+| formation held-out, 18 requests | 0.500 → 0.500 | 1.000 → 1.000 | 0 → 0 |
+
+Latency p50 5.9 to 7.5 s per request; tokens are the live runs' (for
+example 27,844 in / 3,519 out for grounding dev); none unreported. Run B's
+precision fell because a newly kept, correct preference ("No bullet points
+in summaries") doesn't match the case's expected word ("paragraph"), an
+evaluator gap left as it is. Evaluator corrections, reported rather than
+hidden: in v3 the `bad` markers for "likely", "probably" and for messages
+with two facts were narrowed after real answers showed false positives
+("Dana leads the art team, Sam leads the audio team" is right); every
+paired number above uses v3 for both validators. Still counted wrong but
+arguable: "tentatively planned for 2028" (hedge kept).
+
+Not measured here: supersession by a model's statement (section 9).
+Evidence: memory-corrective/evidence/grounding/ and
+grounding-before-fix.txt (the new tests fail on the old validator).
+Tests: core-memory `modelProposalsThatInvertWhatWasSaidAreRefused`,
+`modelProposalsFromQuestionsOrGuessesAreHeldBack` (now expects the
+refusal), core-lab `theGroundingBenchmarkRefusesInversionsAndKeepsFaithfulStatements`.
+Limits: word patterns, not understanding (MEMORY.md, "Grounding a model's
+proposals").
