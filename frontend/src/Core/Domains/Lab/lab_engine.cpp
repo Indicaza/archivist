@@ -926,6 +926,9 @@ bool Engine::start(QString *error)
         }
         return false;
     };
+    if (!Records::isRunId(m_runId)) {
+        return fail(QStringLiteral("\"%1\" isn't a run id.").arg(m_runId));
+    }
     const auto run = Records::readJson(runPath(m_directory));
     const auto planned = Records::readJson(planPath(m_directory));
     if (!run || !planned) {

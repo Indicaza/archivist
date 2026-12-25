@@ -32,9 +32,19 @@ namespace
 bool copyTree(const QString &from, const QString &to, QString *error)
 {
     QDir().mkpath(to);
+    // Only what is really inside the Library folder is copied: a link that
+    // leads elsewhere is refused (the dataset check refuses it first).
+    const QString root = QFileInfo(from).canonicalFilePath();
     QDirIterator it(from, QDir::Files | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
     while (it.hasNext()) {
         const QString source = it.next();
+        const QString real = QFileInfo(source).canonicalFilePath();
+        if (root.isEmpty() || real.isEmpty() || !real.startsWith(root + QLatin1Char('/'))) {
+            if (error) {
+                *error = QStringLiteral("%1 leads out of its Library folder; nothing was copied from outside.").arg(source);
+            }
+            return false;
+        }
         const QString target = QDir(to).filePath(QDir(from).relativeFilePath(source));
         QDir().mkpath(QFileInfo(target).absolutePath());
         if (!QFile::copy(source, target)) {
@@ -43,7 +53,8 @@ bool copyTree(const QString &from, const QString &to, QString *error)
             }
             return false;
         }
-        QFile::setPermissions(target, QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup | QFile::ReadOther);
+        // Read-only: trials share these files, and none may change them for the others.
+        QFile::setPermissions(target, QFile::ReadOwner | QFile::ReadGroup | QFile::ReadOther);
     }
     return true;
 }

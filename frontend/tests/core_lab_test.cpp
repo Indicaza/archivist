@@ -314,6 +314,50 @@ private slots:
 
     // ---- limits, cancellation and resume -----------------------------------------
 
+    // A dataset can't reach outside its folder: no absolute paths, no "..",
+    // no links that lead out. Nothing from outside is ever copied.
+    void datasetsStayInsideTheirFolder()
+    {
+        QTemporaryDir scratch;
+        const QString outside = QDir(scratch.path()).filePath(QStringLiteral("outside"));
+        QDir().mkpath(outside);
+        QVERIFY(Records::writeText(QDir(outside).filePath(QStringLiteral("secret.md")), QStringLiteral("CANARY-OUTSIDE-1")));
+        const auto makeDataset = [&](const QString &name, const QString &libraryPath) {
+            const QString root = QDir(scratch.path()).filePath(name);
+            QDir().mkpath(QDir(root).filePath(QStringLiteral("libraries/notes")));
+            Records::writeText(QDir(root).filePath(QStringLiteral("libraries/notes/a.md")), QStringLiteral("Blue."));
+            Records::writeText(QDir(root).filePath(QStringLiteral("dataset.yaml")),
+                               QStringLiteral("schema: archivist.lab-dataset\nschemaVersion: 1\nid: tiny\nversion: 1\nlibraries:\n  - id: notes\n    path: \"%1\"\n"
+                                              "caseFiles: [cases.yaml]\n").arg(libraryPath));
+            Records::writeText(QDir(root).filePath(QStringLiteral("cases.yaml")),
+                               QStringLiteral("cases:\n  - id: c1\n    split: dev\n    library: notes\n    question: Colour?\n    expected:\n      answers: [blue]\n"));
+            return root;
+        };
+        QString error;
+        QVERIFY2(loadDataset(makeDataset(QStringLiteral("good"), QStringLiteral("libraries/notes")), &error).has_value(), qPrintable(error));
+
+        QVERIFY(!loadDataset(makeDataset(QStringLiteral("absolute"), outside), &error).has_value());
+        QVERIFY2(error.contains(QStringLiteral("absolute")), qPrintable(error));
+        QVERIFY(!loadDataset(makeDataset(QStringLiteral("climb"), QStringLiteral("libraries/../../outside")), &error).has_value());
+        QVERIFY2(error.contains(QStringLiteral("climbs out")), qPrintable(error));
+
+        // A link inside a Library that points outside the dataset.
+        const QString linked = makeDataset(QStringLiteral("linked"), QStringLiteral("libraries/notes"));
+        QVERIFY(QFile::link(QDir(outside).filePath(QStringLiteral("secret.md")), QDir(linked).filePath(QStringLiteral("libraries/notes/secret.md"))));
+        QVERIFY(!loadDataset(linked, &error).has_value());
+        QVERIFY2(error.contains(QStringLiteral("leads out")), qPrintable(error));
+        // A Library folder that is itself a link out.
+        const QString linkedFolder = makeDataset(QStringLiteral("linked-folder"), QStringLiteral("libraries/elsewhere"));
+        QVERIFY(QFile::link(outside, QDir(linkedFolder).filePath(QStringLiteral("libraries/elsewhere"))));
+        QVERIFY(!loadDataset(linkedFolder, &error).has_value());
+        QVERIFY2(error.contains(QStringLiteral("link")), qPrintable(error));
+
+        // The engine refuses a run id that isn't one (no path tricks).
+        Engine engine(m_root.path(), QStringLiteral("../../outside"), {});
+        QVERIFY(!engine.start(&error));
+        QVERIFY2(error.contains(QStringLiteral("isn't a run id")), qPrintable(error));
+    }
+
     void theGatewayEnforcesLimitsOutsideThePrompt()
     {
         Gateway gateway;

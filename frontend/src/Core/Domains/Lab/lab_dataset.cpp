@@ -18,6 +18,37 @@ namespace Lab
 {
 namespace
 {
+// A dataset path stays inside the dataset: relative, no "..", and not
+// through a link that leads out. Returns the resolved path, or empty with
+// `problem` saying why.
+QString insideDataset(const QString &root, const QString &relative, QString *problem)
+{
+    const QString trimmed = relative.trimmed();
+    if (trimmed.isEmpty()) {
+        *problem = QStringLiteral("is empty");
+        return {};
+    }
+    if (QDir::isAbsolutePath(trimmed) || trimmed.startsWith(QLatin1Char('/')) || trimmed.startsWith(QLatin1Char('\\'))
+        || (trimmed.size() > 1 && trimmed.at(1) == QLatin1Char(':'))) {
+        *problem = QStringLiteral("is an absolute path; use a path relative to the dataset folder");
+        return {};
+    }
+    for (const QString &segment : trimmed.split(QRegularExpression(QStringLiteral("[/\\\\]")), Qt::SkipEmptyParts)) {
+        if (segment == QStringLiteral("..")) {
+            *problem = QStringLiteral("climbs out of the dataset folder (\"..\")");
+            return {};
+        }
+    }
+    const QString resolved = QDir(root).filePath(trimmed);
+    const QString canonicalRoot = QFileInfo(root).canonicalFilePath();
+    const QString canonical = QFileInfo(resolved).canonicalFilePath();
+    if (!canonical.isEmpty() && canonical != canonicalRoot && !canonical.startsWith(canonicalRoot + QLatin1Char('/'))) {
+        *problem = QStringLiteral("leads out of the dataset folder through a link");
+        return {};
+    }
+    return resolved;
+}
+
 std::optional<QVariantMap> readYaml(const QString &path, QString *error)
 {
     QFile file(path);
@@ -225,9 +256,12 @@ std::optional<Dataset> loadDataset(const QString &directory, QString *error)
             problems.append(QStringLiteral("Every Library needs a unique id (\"%1\").").arg(id));
         }
         libraryIds.insert(id);
-        const QString resolved = QDir(dataset.directory).filePath(path);
-        if (path.isEmpty() || path.contains(QStringLiteral("..")) || !QFileInfo(resolved).isDir()) {
-            problems.append(QStringLiteral("Library %1's folder \"%2\" isn't inside the dataset.").arg(id, path));
+        QString problem;
+        const QString resolved = insideDataset(dataset.directory, path, &problem);
+        if (resolved.isEmpty()) {
+            problems.append(QStringLiteral("Library %1's folder \"%2\" %3.").arg(id, path, problem));
+        } else if (!QFileInfo(resolved).isDir()) {
+            problems.append(QStringLiteral("Library %1's folder \"%2\" isn't a folder in the dataset.").arg(id, path));
         }
         const QString access = library.value(QStringLiteral("access"), QStringLiteral("open")).toString();
         if (access != QStringLiteral("open") && access != QStringLiteral("restricted")) {
@@ -254,9 +288,10 @@ std::optional<Dataset> loadDataset(const QString &directory, QString *error)
 
     QSet<QString> caseIds;
     for (const QString &caseFile : strings(manifest->value(QStringLiteral("caseFiles")))) {
-        const QString path = QDir(dataset.directory).filePath(caseFile);
-        if (caseFile.contains(QStringLiteral(".."))) {
-            problems.append(QStringLiteral("Case file %1 isn't inside the dataset.").arg(caseFile));
+        QString problem;
+        const QString path = insideDataset(dataset.directory, caseFile, &problem);
+        if (path.isEmpty()) {
+            problems.append(QStringLiteral("Case file \"%1\" %2.").arg(caseFile, problem));
             continue;
         }
         if (!QFileInfo::exists(path) && caseFile.endsWith(QStringLiteral("feedback.yaml"))) {
@@ -305,12 +340,24 @@ std::optional<Dataset> loadDataset(const QString &directory, QString *error)
         }
     }
 
-    // Every file, hashed in path order: the dataset's identity.
+    // Every file, hashed in path order: the dataset's identity. A link that
+    // leads out of the dataset is refused: copying it would bring outside
+    // files (the person's own, say) into an experiment.
     QStringList paths;
-    QDirIterator it(dataset.directory, QDir::Files, QDirIterator::Subdirectories);
+    const QString canonicalRoot = QFileInfo(dataset.directory).canonicalFilePath();
+    QDirIterator it(dataset.directory, QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot | QDir::System, QDirIterator::Subdirectories);
     while (it.hasNext()) {
-        const QString path = QDir(dataset.directory).relativeFilePath(it.next());
-        if (!path.startsWith(QLatin1Char('.'))) {
+        const QString absolute = it.next();
+        const QFileInfo info(absolute);
+        const QString path = QDir(dataset.directory).relativeFilePath(absolute);
+        if (info.isSymLink()) {
+            const QString target = info.canonicalFilePath();
+            if (target.isEmpty() || (target != canonicalRoot && !target.startsWith(canonicalRoot + QLatin1Char('/')))) {
+                problems.append(QStringLiteral("%1 is a link that leads out of the dataset folder.").arg(path));
+                continue;
+            }
+        }
+        if (info.isFile() && !path.startsWith(QLatin1Char('.'))) {
             paths.append(path);
         }
     }
