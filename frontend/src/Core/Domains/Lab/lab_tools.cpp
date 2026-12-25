@@ -1,0 +1,395 @@
+#include "lab_tools.h"
+
+#include "lab_dataset.h"
+#include "lab_engine.h"
+#include "lab_records.h"
+#include "lab_schema.h"
+#include "Core/Domains/AI/ai_tools_definition.h"
+#include "Core/Domains/AI/ai_tools_input.h"
+
+#include <QDir>
+#include <QFileInfo>
+
+using namespace AITools::Input;
+using AITools::Context;
+using AITools::ToolError;
+
+namespace
+{
+constexpr int maximumDefinition = 60000;
+constexpr int maximumListed = 12;
+
+struct Installed
+{
+    LabTools::Launcher launcher;
+    QString root;
+};
+
+Installed &installed()
+{
+    static Installed value;
+    return value;
+}
+
+QString root()
+{
+    return installed().root.isEmpty() ? Lab::Records::defaultRoot() : installed().root;
+}
+
+// Who started a run, as its record says: one conversation's agent.
+QString starter(const Context &context)
+{
+    return QStringLiteral("agent in chat %1").arg(context.chatId);
+}
+
+// The most an agent may ask for. A person raises a limit, never an agent:
+// these are the schema's own defaults.
+const QList<QPair<QString, double>> &agentCeilings()
+{
+    static const QList<QPair<QString, double>> ceilings{
+        {QStringLiteral("maxRequests"), 1000},
+        {QStringLiteral("maxConcurrent"), 2},
+        {QStringLiteral("maxTokens"), 5000000},
+        {QStringLiteral("maxRuntimeSeconds"), 1800},
+        {QStringLiteral("maxSpendUsd"), 0},
+    };
+    return ceilings;
+}
+
+QString definitionFrom(const QVariantMap &input)
+{
+    const QString experiment = input.value(QStringLiteral("experiment")).toString();
+    if (experiment.isEmpty()) {
+        return input.value(QStringLiteral("definition")).toString();
+    }
+    // Only a saved experiment, by the id lab_overview lists: never a path.
+    for (const QVariant &item : Lab::Records::listExperiments(root())) {
+        const QVariantMap entry = item.toMap();
+        if (entry.value(QStringLiteral("id")).toString() == experiment) {
+            return Lab::Records::readText(entry.value(QStringLiteral("path")).toString());
+        }
+    }
+    throw ToolError(QStringLiteral("not_found"), QStringLiteral("No saved experiment \"%1\"; lab_overview lists them.").arg(experiment));
+}
+
+QVariantMap definitionInput(const QVariant &value)
+{
+    const QVariantMap map = strictObject(value, {QStringLiteral("definition"), QStringLiteral("experiment")});
+    const QString definition = stringField(map, QStringLiteral("definition"), 0, maximumDefinition, false, QString());
+    const QString experiment = stringField(map, QStringLiteral("experiment"), 0, 64, true, QString());
+    if (definition.isEmpty() == experiment.isEmpty()) {
+        invalid(QStringLiteral("definition"), QStringLiteral("Give exactly one of definition (YAML or JSON) or experiment (a saved id)."));
+    }
+    return {{QStringLiteral("definition"), definition}, {QStringLiteral("experiment"), experiment}};
+}
+
+QVariantMap runInput(const QVariant &value)
+{
+    const QVariantMap map = strictObject(value, {QStringLiteral("runId")});
+    const QString runId = stringField(map, QStringLiteral("runId"), 1, 64, true);
+    if (!Lab::Records::isRunId(runId)) {
+        invalid(QStringLiteral("runId"), QStringLiteral("A run id looks like lab-YYYYMMDDTHHMMSS-xxxxxx."));
+    }
+    return {{QStringLiteral("runId"), runId}};
+}
+
+QVariantMap requireRun(const QString &runId)
+{
+    const auto run = Lab::Records::readRun(root(), runId);
+    if (!run) {
+        throw ToolError(QStringLiteral("not_found"), QStringLiteral("No run %1.").arg(runId));
+    }
+    return *run;
+}
+
+// ---- handlers ----
+
+QVariantMap overview(const QVariantMap &, Context &)
+{
+    const QVariantMap capabilities = Lab::capabilities(root());
+    QVariantList dimensions;
+    for (const QVariant &item : capabilities.value(QStringLiteral("dimensions")).toList()) {
+        const QVariantMap dimension = item.toMap();
+        dimensions.append(QVariantMap{
+            {QStringLiteral("path"), dimension.value(QStringLiteral("path"))},
+            {QStringLiteral("type"), dimension.value(QStringLiteral("type"))},
+            {QStringLiteral("description"), dimension.value(QStringLiteral("description"))},
+        });
+    }
+    QVariantList models;
+    for (const QVariant &item : capabilities.value(QStringLiteral("mockModels")).toList()) {
+        models.append(item.toMap().value(QStringLiteral("id")));
+    }
+    QVariantList datasets;
+    for (const QVariant &item : Lab::listDatasets(root())) {
+        QVariantMap dataset = item.toMap();
+        dataset.remove(QStringLiteral("directory"));
+        datasets.append(dataset);
+    }
+    QVariantList experiments;
+    for (const QVariant &item : Lab::Records::listExperiments(root())) {
+        const QVariantMap entry = item.toMap();
+        experiments.append(QVariantMap{
+            {QStringLiteral("id"), entry.value(QStringLiteral("id"))},
+            {QStringLiteral("title"), entry.value(QStringLiteral("title"))},
+            {QStringLiteral("hypothesis"), entry.value(QStringLiteral("hypothesis"))},
+        });
+    }
+    return {
+        {QStringLiteral("template"), Lab::writeYaml(Lab::templateDefinition(QStringLiteral("my-experiment")))},
+        {QStringLiteral("dimensions"), dimensions},
+        {QStringLiteral("scriptedModels"), models},
+        {QStringLiteral("datasets"), datasets},
+        {QStringLiteral("experiments"), experiments},
+        {QStringLiteral("runs"), Lab::Records::listRuns(root(), maximumListed)},
+        {QStringLiteral("rules"),
+         QStringLiteral("Agents run scripted models only, within the default limits (1000 requests, 5M tokens, 30 minutes, 2 at once, no spending). "
+                        "A person starts paid runs and raises limits. Scripted results measure the context pipeline, not a model's intelligence.")},
+    };
+}
+
+QVariantMap planOf(const QString &text, bool forAgent)
+{
+    const Lab::PlanResult planned = Lab::plan(text, root());
+    const QVariantMap plan = planned.plan;
+    const QVariantMap normalized = plan.value(QStringLiteral("definition")).toMap();
+    QVariantList refusals;
+    if (forAgent && planned.ok) {
+        if (Lab::usesPaidProviders(normalized)) {
+            refusals.append(QStringLiteral("A variant or the judge uses a paid provider. Only a person can start a paid run, from the Lab panel."));
+        }
+        const QVariantMap limits = normalized.value(QStringLiteral("limits")).toMap();
+        for (const auto &ceiling : agentCeilings()) {
+            if (limits.value(ceiling.first).toDouble() > ceiling.second) {
+                refusals.append(QStringLiteral("limits.%1 is %2; an agent may use at most %3. Only a person raises a limit.")
+                                    .arg(ceiling.first, limits.value(ceiling.first).toString(), QString::number(ceiling.second)));
+            }
+        }
+    }
+    QVariantList variants;
+    for (const QVariant &item : plan.value(QStringLiteral("variants")).toList()) {
+        const QVariantMap variant = item.toMap();
+        variants.append(QVariantMap{{QStringLiteral("id"), variant.value(QStringLiteral("id"))},
+                                    {QStringLiteral("label"), variant.value(QStringLiteral("label"))},
+                                    {QStringLiteral("changes"), variant.value(QStringLiteral("changes"))}});
+    }
+    return {
+        {QStringLiteral("ok"), planned.ok && refusals.isEmpty()},
+        {QStringLiteral("errors"), planned.validation.value(QStringLiteral("errors"))},
+        {QStringLiteral("warnings"), planned.validation.value(QStringLiteral("warnings"))},
+        {QStringLiteral("refusals"), refusals},
+        {QStringLiteral("variants"), variants},
+        {QStringLiteral("trials"), plan.value(QStringLiteral("trials")).toList().size()},
+        {QStringLiteral("estimate"), plan.value(QStringLiteral("estimate"))},
+    };
+}
+
+QVariantMap check(const QVariantMap &input, Context &)
+{
+    return planOf(definitionFrom(input), true);
+}
+
+QVariantMap start(const QVariantMap &input, Context &context)
+{
+    const QString text = definitionFrom(input);
+    const QVariantMap checked = planOf(text, true);
+    if (!checked.value(QStringLiteral("ok")).toBool()) {
+        throw ToolError(QStringLiteral("refused"),
+                        QStringLiteral("The experiment can't start from a conversation; lab_check explains why."),
+                        {{QStringLiteral("errors"), checked.value(QStringLiteral("errors"))}, {QStringLiteral("refusals"), checked.value(QStringLiteral("refusals"))}});
+    }
+    if (!installed().launcher) {
+        throw ToolError(QStringLiteral("unavailable"), QStringLiteral("The Lab runner isn't available in this build."));
+    }
+    QString error;
+    // No authorization: the gateway refuses any paid request in this run.
+    const QString runId = Lab::createRun(root(), text, starter(context), Lab::Authorization{}, &error);
+    if (runId.isEmpty()) {
+        throw ToolError(QStringLiteral("refused"), error);
+    }
+    if (!installed().launcher(root(), runId, &error)) {
+        throw ToolError(QStringLiteral("unavailable"), error);
+    }
+    return {
+        {QStringLiteral("runId"), runId},
+        {QStringLiteral("trials"), checked.value(QStringLiteral("trials"))},
+        {QStringLiteral("estimate"), checked.value(QStringLiteral("estimate"))},
+        {QStringLiteral("note"), QStringLiteral("Running in the background; the person can watch it in the Intelligence Lab. Check it with lab_status.")},
+    };
+}
+
+QVariantMap status(const QVariantMap &input, Context &)
+{
+    const QString runId = input.value(QStringLiteral("runId")).toString();
+    const QVariantMap run = requireRun(runId);
+    QVariantMap output{
+        {QStringLiteral("runId"), runId},
+        {QStringLiteral("title"), run.value(QStringLiteral("title"))},
+        {QStringLiteral("status"), run.value(QStringLiteral("status"))},
+        {QStringLiteral("statusNote"), run.value(QStringLiteral("statusNote"))},
+        {QStringLiteral("progress"), run.value(QStringLiteral("progress"))},
+        {QStringLiteral("usage"), run.value(QStringLiteral("usage"))},
+        {QStringLiteral("startedBy"), run.value(QStringLiteral("startedBy"))},
+    };
+    if (const auto results = Lab::Records::results(root(), runId)) {
+        QVariantList verdicts;
+        for (const QVariant &item : results->value(QStringLiteral("comparisons")).toList()) {
+            const QVariantMap comparison = item.toMap();
+            QVariantList failedGates;
+            for (const QVariant &gate : comparison.value(QStringLiteral("gates")).toList()) {
+                if (!gate.toMap().value(QStringLiteral("passed")).toBool()) {
+                    failedGates.append(gate.toMap().value(QStringLiteral("reason")));
+                }
+            }
+            verdicts.append(QVariantMap{
+                {QStringLiteral("candidate"), comparison.value(QStringLiteral("label"))},
+                {QStringLiteral("verdict"), comparison.value(QStringLiteral("verdict"))},
+                {QStringLiteral("reasons"), comparison.value(QStringLiteral("reasons"))},
+                {QStringLiteral("failedGates"), failedGates},
+                {QStringLiteral("winsLossesTies"), QStringLiteral("%1/%2/%3").arg(comparison.value(QStringLiteral("wins")).toInt())
+                                                       .arg(comparison.value(QStringLiteral("losses")).toInt())
+                                                       .arg(comparison.value(QStringLiteral("ties")).toInt())},
+            });
+        }
+        output.insert(QStringLiteral("verdicts"), verdicts);
+        output.insert(QStringLiteral("notes"), results->value(QStringLiteral("notes")));
+    }
+    return output;
+}
+
+QVariantMap cancel(const QVariantMap &input, Context &context)
+{
+    const QString runId = input.value(QStringLiteral("runId")).toString();
+    const QVariantMap run = requireRun(runId);
+    if (run.value(QStringLiteral("startedBy")).toString() != starter(context)) {
+        throw ToolError(QStringLiteral("refused"), QStringLiteral("This conversation didn't start run %1; the person can stop it in the Lab.").arg(runId));
+    }
+    if (!Lab::Records::isActive(run.value(QStringLiteral("status")).toString())) {
+        return {{QStringLiteral("runId"), runId}, {QStringLiteral("status"), run.value(QStringLiteral("status"))}, {QStringLiteral("cancelled"), false}};
+    }
+    Lab::Records::requestCancel(root(), runId);
+    return {{QStringLiteral("runId"), runId}, {QStringLiteral("status"), run.value(QStringLiteral("status"))}, {QStringLiteral("cancelled"), true}};
+}
+
+QVariantMap propose(const QVariantMap &input, Context &)
+{
+    const QString runId = input.value(QStringLiteral("runId")).toString();
+    requireRun(runId);
+    QString error;
+    const QVariantMap proposal = Lab::proposeFollowUp(root(), runId, &error);
+    if (proposal.isEmpty()) {
+        throw ToolError(QStringLiteral("refused"), error);
+    }
+    return {
+        {QStringLiteral("rationale"), proposal.value(QStringLiteral("rationale"))},
+        {QStringLiteral("definition"), Lab::writeYaml(proposal.value(QStringLiteral("definition")).toMap())},
+    };
+}
+
+QVariantMap countOf(const QVariantMap &output, const QString &key)
+{
+    return {{key + QStringLiteral("Count"), output.value(key).toList().size()}};
+}
+
+QList<AITools::Definition> labTools()
+{
+    using AITools::labMode;
+    using AITools::readOnlyPermission;
+    using AITools::safeLocalMutationPermission;
+
+    const QVariantMap definitionSchema = objectSchema(
+        {
+            {QStringLiteral("definition"), stringSchema(0, maximumDefinition, QStringLiteral("An experiment in YAML or JSON (lab_overview has a template). Empty when experiment is set."))},
+            {QStringLiteral("experiment"), stringSchema(0, 64, QStringLiteral("A saved experiment's id from lab_overview. Empty when definition is set."))},
+        },
+        {QStringLiteral("definition"), QStringLiteral("experiment")}
+    );
+    const QVariantMap runSchema = objectSchema({{QStringLiteral("runId"), stringSchema(1, 64, QStringLiteral("A run id from lab_start or lab_overview."))}}, {QStringLiteral("runId")});
+
+    QList<AITools::Definition> tools;
+    tools.append({
+        QStringLiteral("lab_overview"),
+        QStringLiteral("Intelligence Lab Overview"),
+        QStringLiteral(
+            "What an Intelligence Lab experiment can vary (dimension paths for candidates' changes), the scripted models, the datasets, "
+            "saved experiments, recent runs, a template definition and the rules for agents. Read-only."
+        ),
+        readOnlyPermission, labMode,
+        objectSchema({}, {}),
+        [](const QVariant &input) { return strictObject(input, {}); },
+        overview,
+        [](const QVariantMap &) { return QVariantMap{}; },
+        [](const QVariantMap &output) {
+            QVariantMap summary = countOf(output, QStringLiteral("experiments"));
+            summary.insert(countOf(output, QStringLiteral("runs")));
+            return summary;
+        },
+    });
+    tools.append({
+        QStringLiteral("lab_check"),
+        QStringLiteral("Check Lab Experiment"),
+        QStringLiteral(
+            "Validate and plan an experiment without running it: errors with paths and hints, the variants, the trial count and the estimate. "
+            "refusals lists what an agent may not start (paid models, limits above the defaults). Read-only."
+        ),
+        readOnlyPermission, labMode, definitionSchema, definitionInput, check,
+        [](const QVariantMap &input) { return pick(input, {QStringLiteral("experiment")}); },
+        [](const QVariantMap &output) {
+            return QVariantMap{{QStringLiteral("ok"), output.value(QStringLiteral("ok"))}, {QStringLiteral("trials"), output.value(QStringLiteral("trials"))}};
+        },
+    });
+    tools.append({
+        QStringLiteral("lab_start"),
+        QStringLiteral("Start Lab Experiment"),
+        QStringLiteral(
+            "Start an experiment in the background with scripted models; it returns a run id at once. It refuses paid providers and limits above "
+            "the defaults: tell the person to start those from the Intelligence Lab. Check the experiment with lab_check first."
+        ),
+        safeLocalMutationPermission, labMode, definitionSchema, definitionInput, start,
+        [](const QVariantMap &input) { return pick(input, {QStringLiteral("experiment")}); },
+        [](const QVariantMap &output) {
+            return pick(output, {QStringLiteral("runId"), QStringLiteral("trials")});
+        },
+    });
+    tools.append({
+        QStringLiteral("lab_status"),
+        QStringLiteral("Lab Run Status"),
+        QStringLiteral(
+            "A run's status, progress and usage, and once it finishes each candidate's verdict against the baseline with its reasons and failed "
+            "gates. Scripted results measure the context pipeline, not a model's intelligence: say so. Read-only."
+        ),
+        readOnlyPermission, labMode, runSchema, runInput, status,
+        [](const QVariantMap &input) { return pick(input, {QStringLiteral("runId")}); },
+        [](const QVariantMap &output) { return pick(output, {QStringLiteral("runId"), QStringLiteral("status")}); },
+    });
+    tools.append({
+        QStringLiteral("lab_cancel"),
+        QStringLiteral("Cancel Lab Run"),
+        QStringLiteral("Stop a run this conversation started. Finished trials are kept, and the person can resume it in the Intelligence Lab."),
+        safeLocalMutationPermission, labMode, runSchema, runInput, cancel,
+        [](const QVariantMap &input) { return pick(input, {QStringLiteral("runId")}); },
+        [](const QVariantMap &output) { return pick(output, {QStringLiteral("runId"), QStringLiteral("cancelled")}); },
+    });
+    tools.append({
+        QStringLiteral("lab_propose"),
+        QStringLiteral("Propose Lab Follow-up"),
+        QStringLiteral(
+            "The follow-up experiment a finished run suggests (confirm a win on held-out cases, sweep a rejected setting), as a definition you "
+            "can check and start, with the reasons. Saves nothing. Read-only."
+        ),
+        readOnlyPermission, labMode, runSchema, runInput, propose,
+        [](const QVariantMap &input) { return pick(input, {QStringLiteral("runId")}); },
+        [](const QVariantMap &output) { return countOf(output, QStringLiteral("rationale")); },
+    });
+    return tools;
+}
+} // namespace
+
+namespace LabTools
+{
+void registerLabTools(Launcher launcher, const QString &labRoot)
+{
+    installed() = {std::move(launcher), labRoot};
+    AITools::registerToolFamily(labTools);
+}
+}

@@ -102,8 +102,17 @@ private:
     void loadSelection();
     void setError(const QString &message);
     bool spawn(const QString &runId, const QStringList &extra);
-    [[nodiscard]] QString runnerPath() const;
 
+public:
+    // The archivist-lab runner beside the app or where this build made it;
+    // "" when there is none.
+    [[nodiscard]] static QString runnerPath();
+    // Starts `archivist-lab execute <runId>` detached, logging to the run's
+    // engine.log. The app's panel and Archivist's own agents (LabTools) both
+    // start runs this way.
+    static bool launchRunner(const QString &labRoot, const QString &runId, const QStringList &extra, QString *error);
+
+private:
     QString m_root;
     QVariantMap m_capabilities;
     QVariantList m_experiments;

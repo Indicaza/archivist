@@ -2031,6 +2031,18 @@ ChatRunJob::ToolPlan ChatRunJob::planTools(int initialRetrievalSourceCount, cons
         m_maximumToolRounds = std::max(m_maximumToolRounds, 4);
     }
 
+    // Intelligence Lab experiments, only for an Agent a person allowed to
+    // run them (lab.experiment). The tools refuse paid runs and raised limits.
+    if (m_granted.contains(AgentPolicy::labExperiment)) {
+        AITools::Availability labOnly;
+        labOnly.discovery = false;
+        labOnly.fullFileRead = false;
+        labOnly.verification = false;
+        labOnly.lab = true;
+        providerTools.append(AITools::providerTools(labOnly));
+        m_maximumToolRounds = std::max(m_maximumToolRounds, 6);
+    }
+
     // The Studio: the conversation in it is the open draft's Designer,
     // and a message asking for a team of agents opens one. The tools edit
     // the draft through the Studio's own commands; they cannot read private

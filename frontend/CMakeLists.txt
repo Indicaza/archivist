@@ -119,6 +119,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Lab/lab_trial.h
     src/Core/Domains/Lab/lab_engine.cpp
     src/Core/Domains/Lab/lab_engine.h
+    src/Core/Domains/Lab/lab_tools.cpp
+    src/Core/Domains/Lab/lab_tools.h
     src/Core/Domains/Studio/studio_lab.cpp
     src/Core/Domains/Studio/studio_lab.h
     src/Core/Domains/Studio/studio_repository.cpp

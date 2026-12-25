@@ -37,7 +37,7 @@ bool LabStore::runnerAvailable() const
     return !runnerPath().isEmpty();
 }
 
-QString LabStore::runnerPath() const
+QString LabStore::runnerPath()
 {
     // Beside the app first (a packaged build), then where this build made it.
 #ifdef Q_OS_WIN
@@ -240,10 +240,27 @@ QString LabStore::start(const QString &text, double maxSpendUsd)
 
 bool LabStore::spawn(const QString &runId, const QStringList &extra)
 {
+    QString error;
+    if (!launchRunner(m_root, runId, extra, &error)) {
+        setError(error);
+        return false;
+    }
+    return true;
+}
+
+bool LabStore::launchRunner(const QString &labRoot, const QString &runId, const QStringList &extra, QString *error)
+{
+    const QString runner = runnerPath();
+    if (runner.isEmpty()) {
+        if (error) {
+            *error = QStringLiteral("This build has no archivist-lab runner.");
+        }
+        return false;
+    }
     QProcess process;
-    process.setProgram(runnerPath());
-    process.setArguments(QStringList{QStringLiteral("execute"), runId, QStringLiteral("--root"), m_root, QStringLiteral("--json")} + extra);
-    const QString log = QDir(Lab::Records::runDirectory(m_root, runId)).filePath(QStringLiteral("engine.log"));
+    process.setProgram(runner);
+    process.setArguments(QStringList{QStringLiteral("execute"), runId, QStringLiteral("--root"), labRoot, QStringLiteral("--json")} + extra);
+    const QString log = QDir(Lab::Records::runDirectory(labRoot, runId)).filePath(QStringLiteral("engine.log"));
     process.setStandardOutputFile(log, QIODevice::Append);
     process.setStandardErrorFile(log, QIODevice::Append);
     process.setStandardInputFile(QProcess::nullDevice());
@@ -251,7 +268,9 @@ bool LabStore::spawn(const QString &runId, const QStringList &extra)
     process.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *args) { args->flags |= 0x08000000; /* CREATE_NO_WINDOW */ });
 #endif
     if (!process.startDetached()) {
-        setError(QStringLiteral("Couldn't start the lab runner: %1").arg(process.errorString()));
+        if (error) {
+            *error = QStringLiteral("Couldn't start the lab runner: %1").arg(process.errorString());
+        }
         return false;
     }
     return true;

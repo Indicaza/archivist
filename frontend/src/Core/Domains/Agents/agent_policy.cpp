@@ -28,6 +28,9 @@ const QList<Permission> &permissions()
         {AgentPolicy::tasksDelegate,
          QStringLiteral("Assign tasks"),
          QStringLiteral("Assign tasks to other Agents, from a conversation or from its own task.")},
+        {AgentPolicy::labExperiment,
+         QStringLiteral("Run experiments"),
+         QStringLiteral("Design, start and read Intelligence Lab experiments with free scripted models. Paid runs and higher limits stay with you.")},
         {AgentPolicy::modelsPaid, QStringLiteral("Use paid models"), QStringLiteral("Send requests to a provider that bills for them.")},
     };
     return list;

@@ -162,6 +162,21 @@ npm run lab -- rate <run> <trial> --overall 4 --preference this --against <other
 
 `npm run observatory -- lab …` is the same command.
 
+## For agents inside Archivist
+
+An Agent whose permissions include **Run experiments** (`lab.experiment`, off by default, in the agent editor) gets the `lab_*` tools in its conversations (`lab_tools.cpp`, registered from `main.cpp` like the other tool families):
+
+| Tool | Does |
+| --- | --- |
+| `lab_overview` | dimensions, scripted models, datasets, saved experiments, recent runs, a template |
+| `lab_check` | validates and plans a definition; `refusals` says what an agent may not start |
+| `lab_start` | starts a run in the background through the same detached runner as the panel |
+| `lab_status` | progress, usage, and each candidate's verdict, reasons and failed gates |
+| `lab_cancel` | stops a run this conversation started |
+| `lab_propose` | the follow-up definition a finished run suggests; saves nothing |
+
+An agent can't spend money or raise a limit. `lab_start` refuses any paid provider and any limit above the defaults (1000 requests, 5M tokens, 30 minutes, 2 at once, $0). Its run also carries no spending authorization, so the gateway would refuse a paid request anyway. The person sees agent runs in the panel, marked "started by agent in chat …", and can stop or resume them there.
+
 ## Limits of this version
 
 - Scripted models measure the pipeline, not intelligence. Real-model runs work through the gateway, but none has been run with a paid budget yet.

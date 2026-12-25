@@ -123,6 +123,8 @@ QVariantList providerTools(const Availability &availability)
             include = availability.agentDrafts;
         } else if (tool.executionMode == studioMode) {
             include = availability.studio;
+        } else if (tool.executionMode == labMode) {
+            include = availability.lab;
         } else if (tool.permission == safeLocalMutationPermission && tool.executionMode == proposalMode) {
             include = availability.mutationProposals;
         } else if (tool.permission == readOnlyPermission) {
@@ -166,6 +168,11 @@ std::optional<QString> requiredPermission(const Definition &tool)
     // execute() also wants the Studio's own conversation (Context::studio).
     if (tool.executionMode == studioMode && (reads || changes)) {
         return AgentPolicy::studioEdit;
+    }
+    // Experiments: scripted models within the default limits. Paid runs and
+    // higher limits stay with a person (lab_tools refuses them).
+    if (tool.executionMode == labMode && (reads || changes)) {
+        return AgentPolicy::labExperiment;
     }
     // A conversation changing an open draft (agents_edit beside the editor,
     // like studio_* in the Studio): one permission for both, so an agent

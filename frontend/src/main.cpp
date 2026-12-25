@@ -25,6 +25,7 @@
 #include "App/Domains/Account/account_store.h"
 #include "App/Domains/Account/hat_store.h"
 #include "App/Domains/Lab/lab_store.h"
+#include "Core/Domains/Lab/lab_tools.h"
 #include "App/Domains/Agent/agent_draft_store.h"
 #include "App/Domains/Agent/agent_store.h"
 #include "Core/Domains/Agents/agent_draft_gateway.h"
@@ -258,6 +259,9 @@ int main(int argc, char *argv[])
     TaskTools::registerTaskTools();
     AgentDraftTool::registerAgentDraftTool();
     StudioTools::registerStudioTools();
+    LabTools::registerLabTools([](const QString &labRoot, const QString &runId, QString *error) {
+        return LabStore::launchRunner(labRoot, runId, {}, error);
+    });
     AIRuntime aiRuntime;
 
     {

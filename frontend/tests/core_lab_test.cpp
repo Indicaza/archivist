@@ -11,6 +11,9 @@
 #include "Core/Domains/Lab/lab_metrics.h"
 #include "Core/Domains/Lab/lab_records.h"
 #include "Core/Domains/Lab/lab_schema.h"
+#include "Core/Domains/Lab/lab_tools.h"
+#include "Core/Domains/AI/ai_tools_definition.h"
+#include "Core/Domains/Agents/agent_policy.h"
 
 #include <QDir>
 #include <QJsonDocument>
@@ -485,6 +488,88 @@ private slots:
         QVERIFY(writeResults(m_root.path(), runId, &error));
         QCOMPARE(Records::results(m_root.path(), runId)->value(QStringLiteral("humanRatings")).toInt(), 1);
         QCOMPARE(Records::humanRatings(m_root.path(), runId).size(), 1);
+    }
+
+    // ---- Archivist's own agents ------------------------------------------------
+
+    void agentsRunExperimentsButNeverPaidOrRaisedLimits()
+    {
+        QStringList launched;
+        const QString root = m_root.path();
+        const qsizetype runsBefore = Records::listRuns(root, 1000).size();
+        LabTools::registerLabTools(
+            [&launched](const QString &labRoot, const QString &runId, QString *) {
+                launched.append(runId);
+                return execute(labRoot, runId) == Records::completed;
+            },
+            root);
+
+        // Every lab_* tool needs the listed "Run experiments" permission, and
+        // none is offered without it.
+        AITools::Availability labOnly;
+        labOnly.discovery = false;
+        labOnly.fullFileRead = false;
+        labOnly.verification = false;
+        labOnly.lab = true;
+        const QVariantList offered = AITools::providerTools(labOnly);
+        QCOMPARE(offered.size(), 6);
+        for (const QVariant &tool : offered) {
+            QCOMPARE(AITools::requiredAgentPermission(tool.toMap().value(QStringLiteral("name")).toString()).value_or(QString()), AgentPolicy::labExperiment);
+        }
+        QVERIFY(AgentPolicy::permissionIds().contains(AgentPolicy::labExperiment));
+        QCOMPARE(AITools::permittedTools(offered, AgentPolicy::defaults().value(QStringLiteral("permissions")).toStringList()).size(), 0);
+        QCOMPARE(AITools::permittedTools(offered, {AgentPolicy::labExperiment}).size(), 6);
+
+        AITools::Context context;
+        context.chatId = QStringLiteral("chat-a");
+        context.grantedPermissions = {AgentPolicy::labExperiment};
+        const auto call = [&context](const QString &id, const QVariantMap &input) {
+            const AITools::Definition *tool = AITools::findTool(id);
+            return tool->run(tool->parse(input), context);
+        };
+        const auto refused = [&call](const QString &id, const QVariantMap &input) {
+            try {
+                call(id, input);
+            } catch (const AITools::ToolError &error) {
+                return error.code() == QStringLiteral("refused");
+            }
+            return false;
+        };
+        const auto withDefinition = [](const QString &text) {
+            return QVariantMap{{QStringLiteral("definition"), text}, {QStringLiteral("experiment"), QString()}};
+        };
+
+        // Paid providers stay with a person, even with a budget in the definition.
+        const QString paid = definition()
+                                 .replace(QStringLiteral("      context.config.libraryEvidenceTokens: 0"),
+                                          QStringLiteral("      engine.provider: openai\n      engine.model: gpt-5-mini"))
+                                 .replace(QStringLiteral("maxSpendUsd: 0"), QStringLiteral("maxSpendUsd: 0.25"));
+        QVERIFY(!call(QStringLiteral("lab_check"), withDefinition(paid)).value(QStringLiteral("ok")).toBool());
+        QVERIFY(refused(QStringLiteral("lab_start"), withDefinition(paid)));
+        // So does any limit above the defaults.
+        const QString raised = definition().replace(QStringLiteral("maxRequests: 400"), QStringLiteral("maxRequests: 5000"));
+        QVERIFY(refused(QStringLiteral("lab_start"), withDefinition(raised)));
+        QVERIFY(launched.isEmpty());
+        QCOMPARE(Records::listRuns(root, 1000).size(), runsBefore);
+
+        // A scripted experiment within the limits runs, and its verdicts come back.
+        const QVariantMap checked = call(QStringLiteral("lab_check"), withDefinition(definition()));
+        QVERIFY2(checked.value(QStringLiteral("ok")).toBool(), QJsonDocument::fromVariant(checked).toJson().constData());
+        const QString runId = call(QStringLiteral("lab_start"), withDefinition(definition())).value(QStringLiteral("runId")).toString();
+        QCOMPARE(launched, QStringList{runId});
+        const QVariantMap status = call(QStringLiteral("lab_status"), {{QStringLiteral("runId"), runId}});
+        QCOMPARE(status.value(QStringLiteral("status")).toString(), Records::completed);
+        QCOMPARE(status.value(QStringLiteral("verdicts")).toList().size(), 1);
+        QCOMPARE(status.value(QStringLiteral("verdicts")).toList().first().toMap().value(QStringLiteral("verdict")).toString(), verdictRejected);
+        QVERIFY(!Records::readRun(root, runId)->value(QStringLiteral("authorization")).toMap().value(QStringLiteral("paid")).toBool());
+
+        // Its follow-up is an experiment the agent can check.
+        const QVariantMap proposal = call(QStringLiteral("lab_propose"), {{QStringLiteral("runId"), runId}});
+        QVERIFY(call(QStringLiteral("lab_check"), withDefinition(proposal.value(QStringLiteral("definition")).toString())).value(QStringLiteral("ok")).toBool());
+
+        // Another conversation can't stop it.
+        context.chatId = QStringLiteral("chat-b");
+        QVERIFY(refused(QStringLiteral("lab_cancel"), {{QStringLiteral("runId"), runId}}));
     }
 
     // ---- follow-ups and exports -------------------------------------------------------
