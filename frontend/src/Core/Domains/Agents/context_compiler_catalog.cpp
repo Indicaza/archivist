@@ -155,11 +155,18 @@ const QList<CompilerSchema> &schemas()
              // Which model plans retrieval (Context/context_planner.h): the
              // reply's own ("same"), a model on this computer, or OpenAI.
              {QStringLiteral("plannerProvider"), {QStringLiteral("same"), QStringLiteral("local"), QStringLiteral("openai")}, true},
+             // Reranking reference candidates (Context/context_rerank.h).
+             {QStringLiteral("reranker"), {QStringLiteral("deterministic"), QStringLiteral("local"), QStringLiteral("off")}, true},
+             // What stands in for older messages that didn't fit, besides
+             // the memories formed from them (ContextSources::conversationDigest).
+             {QStringLiteral("compaction"), {QStringLiteral("digest"), QStringLiteral("memories")}, true},
          },
          {Refinement::ReserveBelowTotal},
          {
              // The planner's model id when plannerProvider isn't "same".
              {QStringLiteral("plannerModel"), 120, true},
+             // The cross-encoder's model id when reranker is "local".
+             {QStringLiteral("rerankerModel"), 120, true},
          }},
     };
 

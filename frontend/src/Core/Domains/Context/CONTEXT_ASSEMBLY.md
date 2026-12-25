@@ -204,6 +204,41 @@ Inspector shows. Measured with a 3B local model, `assisted` added 3.6 s to the
 first token without raising correctness (`docs/sprints/intelligence-memory.md`),
 so `static` stays the default.
 
+The planner can be another model than the reply's: `plannerProvider`
+(`same`, the default, `local` or `openai`) and `plannerModel` (an identifier,
+validated). A paid planner needs the Agent's "Use paid models" permission like
+the reply. The manifest's `strategy.planner` records the provider, the model
+and `plannerContractVersion` (bump it when the planner's input or output
+changes).
+
+## Reranking
+
+Retrievers score on their own scales, so after retrieval and before assembly
+`Context::Rerank::apply` (`context_rerank.h`) scores every Library, Wiki and
+persistent-memory candidate against the request (and the planner's queries)
+on one 0–1 scale. The v3 config's `reranker` chooses who scores:
+
+| `reranker` | Scores by | Cost |
+| --- | --- | --- |
+| `deterministic` (default) | share of the request's content words covered, plus a shared phrase | none |
+| `local` | a cross-encoder on this computer (`rerankerModel`, llama.cpp `/v1/rerank`); the deterministic checks still apply | one local request, 4 s at most; any failure falls back to deterministic and says so |
+| `off` | nothing (the first sprint's behaviour; Lab baselines pin it) | none |
+
+Then, with the reason in the manifest's `rerank.items` and as an omission:
+
+- `low-relevance`: below 30% of the best score (and always below 0.08). Word
+  coverage can't refute a match found by meaning or by a deliberate hop, so
+  semantic, hybrid, linked and compaction candidates are never dropped for it.
+- `near-duplicate`: word trigrams overlap 80% or more with a better-scoring
+  candidate (a memory restating a document, two copies of a chunk).
+- `other-context`: tied to a setting the request doesn't name ("at the
+  farmers market stall" for "in the shop"), while another candidate about
+  the same subject names no setting. Nothing is ranked by kind: a document
+  tied to another setting yields to a neutral memory just the same.
+
+The order within a kind follows the reranked score; priorities between kinds
+are unchanged.
+
 ## Adding a retriever (semantic search, Wiki, memory)
 
 1. Add a function to `context_sources` that returns `SearchCandidate`s with a

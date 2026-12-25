@@ -124,6 +124,18 @@ void setAsideHistorical(CoreDatabase &database, Retrieval &retrieval, bool keep)
     const QVector<float> &queryVector = {}
 );
 
+// Structured compaction (CONTEXT_ASSEMBLY.md, "Compaction"): one reference
+// item standing in for the person's messages that did not fit, oldest
+// first, one line per message: what they asked or said, its date and the
+// message it came from, so the original can be found again (conversation
+// recall, the Inspector). Built only from the original messages, never
+// from an earlier digest, so nothing is summarized twice; messages that
+// formed a memory (coveredMessageIds) are left to that memory. Credentials
+// and personal details are left out (Memory::Admission::redacted). The
+// assistant's replies are counted, never quoted: a model's earlier claim is
+// not evidence. Empty when nothing is left to say.
+[[nodiscard]] Retrieval conversationDigest(const QString &chatId, const QList<StoredMessage> &omitted, const QSet<QString> &coveredMessageIds, int maxLines = 24);
+
 // Memories formed from these (omitted) messages of the conversation, as
 // Memory candidates (Memory::formedFrom).
 [[nodiscard]] Retrieval conversationMemories(

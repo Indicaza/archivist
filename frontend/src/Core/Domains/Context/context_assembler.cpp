@@ -323,6 +323,9 @@ CompiledContext assemble(const ContextRequest &request, const TokenEstimator &es
         if (item.kind == Kind::ConversationHistory && item.order < policy.historyFloorMessages) {
             item.priority = std::max(item.priority, policy.historyFloorPriority);
         }
+        if (item.ref.sourceType == QStringLiteral("conversation-digest")) {
+            item.priority = std::max(item.priority, policy.compactionPriority);
+        }
     }
 
     std::stable_sort(optional.begin(), optional.end(), [](const ContextItem &left, const ContextItem &right) {

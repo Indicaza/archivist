@@ -1755,7 +1755,9 @@ private slots:
         QVERIFY2(turn.events.contains(QStringLiteral("run.completed")), qPrintable(turn.events.join(QLatin1Char(','))));
         const QString sent = QString::fromUtf8(QJsonDocument(openai.requests.last()).toJson());
         QVERIFY2(sent.contains(QStringLiteral("ferry leaves from pier 9")), qPrintable(sent.left(400)));
-        QVERIFY(!sent.contains(QStringLiteral("Filler turn 2 ")));
+        // The old message itself isn't sent; the compaction digest names it
+        // in one shortened line.
+        QVERIFY(!sent.contains(QStringLiteral("Filler turn 2 about weather, tides and the fishing schedule for the coming season. ").repeated(2)));
         const QVariantMap manifest = contextRunFor(question).value(QStringLiteral("manifest")).toMap();
         const QVariantMap memoryRetrieval = manifest.value(QStringLiteral("memoryRetrieval")).toMap();
         QVERIFY(memoryRetrieval.value(QStringLiteral("compactionMemories")).toInt() >= 1);
@@ -1835,6 +1837,57 @@ private slots:
         qunsetenv("OPENAI_BASE_URL");
         qunsetenv("OPENAI_API_KEY");
     }
+
+    // Structured compaction: what the person asked or said in the stretch
+    // that no longer fits stands in line by line, linked to the original
+    // messages, without the assistant's claims or credentials, and without
+    // repeating what a memory already covers.
+    void compactionListsWhatDidNotFitFromTheOriginals()
+    {
+        useContextAssembly({{QStringLiteral("totalTokens"), 10000}, {QStringLiteral("responseTokenReserve"), 300}});
+        QString early;
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            const QString hatId = UserHats::defaultHatId(database);
+            const auto insert = [&](int index, const QString &role, const QString &content) {
+                const QString id = newId();
+                database.prepare(QStringLiteral("INSERT INTO messages (id, chat_id, role, content, agent_id, hat_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"))
+                    .bindAll({id, m_chatId, role, content, AgentDefaults::defaultAgentId, hatId,
+                              QStringLiteral("2026-12-01T10:%1:00.000Z").arg(index, 2, 10, QLatin1Char('0'))})
+                    .run();
+                return id;
+            };
+            early = insert(0, QStringLiteral("user"), QStringLiteral("Can the lighthouse keeper's log be split by tide?"));
+            insert(1, QStringLiteral("assistant"), QStringLiteral("The keeper's log is stored in Norwegian."));
+            insert(2, QStringLiteral("user"), QStringLiteral("Remember that the ferry leaves from pier 9 at dawn."));
+            insert(3, QStringLiteral("user"), QStringLiteral("the harbour wifi password is gullwing77, by the way"));
+            for (int index = 4; index < 40; ++index) {
+                insert(index, index % 2 == 0 ? QStringLiteral("user") : QStringLiteral("assistant"),
+                       QStringLiteral("Filler turn %1 about weather, tides and the fishing schedule for the coming season. ").arg(index).repeated(6));
+            }
+            QVERIFY(Memory::formFromChat(database, m_chatId).created > 0);
+        }
+        FakeOpenAI openai;
+        qputenv("OPENAI_API_KEY", "test-key");
+        qputenv("OPENAI_BASE_URL", openai.baseUrl().toUtf8());
+        openai.responses.append(textTurn(QStringLiteral("resp_answer"), QStringLiteral("Yes.")));
+        AIRuntime runtime;
+        QVERIFY(runtime.start(m_databasePath));
+        const QString question = QStringLiteral("Going back to the first thing I asked, what did I want?");
+        QVERIFY(runTurn(runtime, question).events.contains(QStringLiteral("run.completed")));
+        const QString sent = QString::fromUtf8(QJsonDocument(openai.requests.last()).toJson());
+        QVERIFY2(sent.contains(QStringLiteral("asked: Can the lighthouse keeper's log be split by tide? (message %1)").arg(early)), qPrintable(sent.left(1500)));
+        QVERIFY(!sent.contains(QStringLiteral("Norwegian")));
+        QVERIFY(!sent.contains(QStringLiteral("gullwing77")));
+        // The ferry is a memory; the digest doesn't repeat it.
+        QCOMPARE(sent.count(QStringLiteral("pier 9")), 1);
+        const QVariantMap memoryRetrieval = contextRunFor(question).value(QStringLiteral("manifest")).toMap().value(QStringLiteral("memoryRetrieval")).toMap();
+        QVERIFY(memoryRetrieval.value(QStringLiteral("compactionDigestLines")).toInt() >= 1);
+        qunsetenv("OPENAI_BASE_URL");
+        qunsetenv("OPENAI_API_KEY");
+    }
+
 
     // A document kept for history only (an archive folder, or one that says
     // it is outdated) stays out of the context unless the request asks about

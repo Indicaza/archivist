@@ -163,6 +163,10 @@ struct Policy
     // The newest N history messages rank above evidence.
     int historyFloorMessages = 2;
     int historyFloorPriority = 85;
+    // The compaction digest (ContextSources::conversationDigest) stands for
+    // many older messages at once: ahead of older history, behind the
+    // newest messages and remembered notes.
+    int compactionPriority = 65;
     QHash<Kind, KindPolicy> kinds;
 
     [[nodiscard]] KindPolicy forKind(Kind kind) const { return kinds.value(kind); }

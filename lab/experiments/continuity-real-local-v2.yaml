@@ -10,7 +10,7 @@ baseline:
   label: Pre-sprint defaults
   engine: { provider: local, model: llama3.2-3b }
   context:
-    config: { totalTokens: 16000, responseTokenReserve: 2000, memoryRetrieval: "off", historicalDocuments: include, linkedDocuments: "off" }
+    config: { totalTokens: 16000, responseTokenReserve: 2000, memoryRetrieval: "off", historicalDocuments: include, linkedDocuments: "off", reranker: "off" }
 candidates:
   - id: memory-aside
     label: Memory + historical documents set aside

@@ -4,6 +4,7 @@
 #include "Core/Domains/Agents/agent_policy.h"
 #include "Core/Domains/Agents/agent_repository.h"
 #include "Core/Domains/Chats/chat_repository.h"
+#include "Core/Domains/Context/context_rerank.h"
 #include "Core/Domains/Context/context_assembler.h"
 #include "Core/Domains/Context/context_planner.h"
 #include "Core/Domains/Context/context_sources.h"
@@ -43,6 +44,8 @@
 #include <QNetworkAccessManager>
 #include <QRegularExpression>
 #include <QSet>
+#include <QEventLoop>
+#include <QNetworkReply>
 #include <QTimer>
 #include <QtDebug>
 #include <cmath>
@@ -1028,6 +1031,36 @@ private:
     // Who reads memories this turn. Without "Read the Library" the Agent
     // reads none restricted to the Library, even ones formed while it had
     // the permission: revoking it takes effect at once (Memory/MEMORY.md).
+    // A cross-encoder on this computer scores the candidates (llama.cpp
+    // /v1/rerank). Waits at most 4 s; any failure leaves the deterministic
+    // reranker in charge and says why.
+    QList<double> crossEncode(const QString &model, const QString &query, const QList<Context::SearchCandidate> &candidates, QString *failure)
+    {
+        if (model.isEmpty()) {
+            *failure = QStringLiteral("no reranker model chosen");
+            return {};
+        }
+        const AIProvider::OpenAIConfig local = AIProvider::configFor(AIProvider::localProvider, m_worker.databasePath());
+        QNetworkRequest request = AIProvider::jsonRequest(local, QStringLiteral("rerank"), 4000);
+        QNetworkReply *reply = m_worker.network()->post(request, QJsonDocument(Context::Rerank::crossEncoderRequest(model, query, candidates)).toJson(QJsonDocument::Compact));
+        QEventLoop wait;
+        connect(reply, &QNetworkReply::finished, &wait, &QEventLoop::quit);
+        QTimer::singleShot(4500, &wait, &QEventLoop::quit);
+        wait.exec(QEventLoop::ExcludeUserInputEvents);
+        if (!reply->isFinished()) {
+            reply->abort();
+        }
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QByteArray body = reply->readAll();
+        reply->deleteLater();
+        if (status != 200) {
+            *failure = status == 0 ? QStringLiteral("the reranker didn't answer") : QStringLiteral("the reranker answered %1").arg(status);
+            return {};
+        }
+        return Context::Rerank::parseCrossEncoder(body, static_cast<int>(candidates.size()), failure);
+    }
+    QVariantMap m_rerankManifest;
+
     [[nodiscard]] Memory::Reader memoryReader() const
     {
         return {m_agent.value(QStringLiteral("id")).toString(), m_hatId, mayReadLibrary() ? m_libraryId : QString(), m_chatId};
@@ -1994,6 +2027,52 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
     }
     // Semantic hits from documents kept for history only, too.
     ContextSources::setAsideHistorical(db(), library, keepHistorical);
+    // One relevance scale across Library, Wiki and memory candidates
+    // (Context/context_rerank.h): far-off ones, near duplicates and
+    // statements about another setting stay out, and say why.
+    m_rerankManifest.clear();
+    const QString rerankerChoice = config.value(QStringLiteral("reranker"), QStringLiteral("deterministic")).toString();
+    if (!skipRetrieval && rerankerChoice != QStringLiteral("off")
+        && library.candidates.size() + wiki.candidates.size() + memories.candidates.size() > 0) {
+        LiveEvents::Step rerankStep(QStringLiteral("ai"), QStringLiteral("rerank"));
+        const QList<Context::SearchCandidate> pool = library.candidates + wiki.candidates + memories.candidates;
+        QList<double> modelScores;
+        QString used = Context::Rerank::deterministicId;
+        QString fallback;
+        if (rerankerChoice == QStringLiteral("local")) {
+            const QString model = config.value(QStringLiteral("rerankerModel")).toString();
+            modelScores = crossEncode(model, userContent, pool, &fallback);
+            if (!modelScores.isEmpty()) {
+                used = QStringLiteral("local:") + model;
+            }
+        }
+        QStringList queries{userContent};
+        if (m_plan.valid) {
+            queries.append(m_plan.queries);
+        }
+        const Context::Rerank::Outcome reranked = Context::Rerank::apply(queries, pool, modelScores, {});
+        library.candidates.clear();
+        wiki.candidates.clear();
+        memories.candidates.clear();
+        for (const Context::SearchCandidate &candidate : reranked.kept) {
+            (candidate.kind == Context::Kind::LibraryEvidence ? library.candidates
+             : candidate.kind == Context::Kind::WikiKnowledge ? wiki.candidates : memories.candidates).append(candidate);
+        }
+        for (const auto &dropped : reranked.dropped) {
+            library.setAside.append(dropped);
+        }
+        m_rerankManifest = {
+            {QStringLiteral("reranker"), used},
+            {QStringLiteral("contract"), Context::Rerank::contractVersion},
+            {QStringLiteral("kept"), reranked.kept.size()},
+            {QStringLiteral("dropped"), reranked.dropped.size()},
+            {QStringLiteral("items"), reranked.trace},
+        };
+        if (!fallback.isEmpty()) {
+            m_rerankManifest.insert(QStringLiteral("fallback"), fallback);
+        }
+        rerankStep.done(1, {{QStringLiteral("reranker"), used}, {QStringLiteral("dropped"), reranked.dropped.size()}});
+    }
     QSet<QString> retrievedFileIds;
     QVariantList retrievedSources;
 
@@ -2203,6 +2282,7 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
     // conversation did not fit (or were focused away), the memories formed
     // from them stand in, and the context is assembled once more.
     int compactionMemories = 0;
+    int compactionDigestLines = 0;
     if (!skipRetrieval && config.value(QStringLiteral("memoryRetrieval")).toString() != QStringLiteral("off")
         && config.value(QStringLiteral("memoryTokens"), 400).toInt() > 0) {
         QStringList omittedMessages;
@@ -2220,6 +2300,40 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
             if (!rescued.candidates.isEmpty()) {
                 compactionMemories = static_cast<int>(rescued.candidates.size());
                 request.candidates.append(rescued.candidates);
+            }
+            // What the person asked or said in the stretch that didn't fit
+            // and no memory covers, one line per original message.
+            if (config.value(QStringLiteral("compaction"), QStringLiteral("digest")).toString() == QStringLiteral("digest")) {
+                QSet<QString> coveredMessages;
+                for (const Context::SearchCandidate &memory : rescued.candidates) {
+                    for (const QString &id : memory.ref.attributes.value(QStringLiteral("source-messages")).toStringList()) {
+                        coveredMessages.insert(id);
+                    }
+                }
+                const QSet<QString> omittedSet(omittedMessages.cbegin(), omittedMessages.cend());
+                QList<ContextSources::StoredMessage> stretch;
+                for (const ContextSources::StoredMessage &message : std::as_const(complete)) {
+                    if (omittedSet.contains(message.id)) {
+                        stretch.append(message);
+                    }
+                }
+                const ContextSources::Retrieval digest = ContextSources::conversationDigest(m_chatId, stretch, coveredMessages);
+                if (!digest.candidates.isEmpty()) {
+                    // Priority: ContextPolicy::compactionPriority.
+                    const Context::SearchCandidate &candidate = digest.candidates.first();
+                    compactionDigestLines = static_cast<int>(candidate.ref.attributes.value(QStringLiteral("source-messages")).toStringList().size());
+                    Context::ContextItem item;
+                    item.id = QStringLiteral("conversation-digest:") + candidate.ref.sourceId;
+                    item.kind = candidate.kind;
+                    item.trust = Context::trustFor(candidate.kind);
+                    item.content = candidate.content;
+                    item.relevance = candidate.score;
+                    item.dedupeKey = candidate.ref.key();
+                    item.ref = candidate.ref;
+                    request.items.append(item);
+                }
+            }
+            if (compactionMemories > 0 || compactionDigestLines > 0) {
                 compiled = Context::assemble(request, estimator);
             }
         }
@@ -2285,6 +2399,9 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
 
     if (!m_strategyManifest.isEmpty()) {
         m_contextManifest.insert(QStringLiteral("strategy"), m_strategyManifest);
+        if (!m_rerankManifest.isEmpty()) {
+            m_contextManifest.insert(QStringLiteral("rerank"), m_rerankManifest);
+        }
     }
     if (!linkedDiagnostics.isEmpty()) {
         m_contextManifest.insert(QStringLiteral("linkedRetrieval"), linkedDiagnostics);
@@ -2292,6 +2409,7 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
     if (!memories.diagnostics.isEmpty() || compactionMemories > 0) {
         QVariantMap diagnostics = memories.diagnostics;
         diagnostics.insert(QStringLiteral("compactionMemories"), compactionMemories);
+        diagnostics.insert(QStringLiteral("compactionDigestLines"), compactionDigestLines);
         // Each memory the compiler considered, with why it was retrieved and
         // what became of it, for the Context Inspector.
         QVariantList memoryItems;

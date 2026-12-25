@@ -1,6 +1,7 @@
 #include "context_sources.h"
 
 #include "Core/Domains/Knowledge/knowledge_retrieval.h"
+#include "Core/Domains/Memory/memory_admission.h"
 
 #include "Core/Domains/AI/context_compilers.h"
 #include "Core/Domains/Retrieval/library_retrieval.h"
@@ -529,6 +530,74 @@ Retrieval conversationMemories(CoreDatabase &database, const QStringList &omitte
 {
     Retrieval result;
     result.candidates = memoryCandidates(Memory::formedFrom(database, omittedMessageIds, includedMessageIds, reader, limit), QStringLiteral("memory-compaction"));
+    return result;
+}
+
+Retrieval conversationDigest(const QString &chatId, const QList<StoredMessage> &omitted, const QSet<QString> &coveredMessageIds, int maxLines)
+{
+    Retrieval result;
+    QStringList lines;
+    QStringList sources;
+    int replies = 0;
+    int covered = 0;
+    QString first;
+    QString last;
+    for (const StoredMessage &message : omitted) {
+        if (message.role == QStringLiteral("assistant")) {
+            ++replies;
+            continue;
+        }
+        if (message.role != QStringLiteral("user")) {
+            continue;
+        }
+        if (coveredMessageIds.contains(message.id)) {
+            ++covered;
+            continue;
+        }
+        const QString safe = Memory::Admission::redacted(message.content).simplified();
+        if (safe.isEmpty()) {
+            continue;
+        }
+        const QString date = message.createdAt.left(10);
+        first = first.isEmpty() ? date : first;
+        last = date;
+        const bool question = safe.endsWith(QLatin1Char('?')) || safe.contains(QStringLiteral("? "));
+        QString text = safe.left(160);
+        if (safe.size() > 160) {
+            const qsizetype cut = text.lastIndexOf(QLatin1Char(' '));
+            text = text.left(cut > 80 ? cut : 160) + QStringLiteral("…");
+        }
+        lines.append(QStringLiteral("- %1 %2: %3 (message %4)").arg(date, question ? QStringLiteral("asked") : QStringLiteral("said"), text, message.id));
+        sources.append(message.id);
+    }
+    if (lines.isEmpty()) {
+        return result;
+    }
+    // The newest lines matter most when there are too many.
+    if (lines.size() > maxLines) {
+        const qsizetype dropped = lines.size() - maxLines;
+        lines = lines.mid(dropped);
+        sources = sources.mid(dropped);
+        lines.prepend(QStringLiteral("- (%1 earlier messages not listed)").arg(dropped));
+    }
+    const QString header = QStringLiteral("Earlier in this conversation, before the messages shown (%1 to %2), the person wrote:").arg(first, last);
+    QString footer;
+    if (replies > 0 || covered > 0) {
+        footer = QStringLiteral("\n(%1 assistant replies in that stretch are not repeated here%2.)")
+                     .arg(replies)
+                     .arg(covered > 0 ? QStringLiteral("; %1 messages are summed up by remembered notes").arg(covered) : QString());
+    }
+    SearchCandidate candidate;
+    candidate.kind = Context::Kind::ConversationRecall;
+    candidate.content = header + QLatin1Char('\n') + lines.join(QLatin1Char('\n')) + footer;
+    candidate.score = 1.0;
+    candidate.reason = QStringLiteral("older messages that did not fit, line by line from the originals");
+    candidate.ref.sourceType = QStringLiteral("conversation-digest");
+    candidate.ref.sourceId = chatId + QLatin1Char(':') + sources.first() + QLatin1Char('-') + sources.last();
+    candidate.ref.chatId = chatId;
+    candidate.ref.producer = QStringLiteral("compaction-digest");
+    candidate.ref.attributes.insert(QStringLiteral("source-messages"), sources);
+    result.candidates.append(candidate);
     return result;
 }
 }

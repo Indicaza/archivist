@@ -15,6 +15,7 @@ baseline:
       memoryRetrieval: "off"
       historicalDocuments: include
       linkedDocuments: "off"
+      reranker: "off"
 candidates:
   - id: memory
     label: Persistent memory
