@@ -32,10 +32,13 @@ Archivist's existing `local` provider. No paid API was used in this sprint.
 
 ## Status
 
-Phase: integration. Every milestone below is built, tested in the cloud
-(check:fast passed, 70 of 70 native tests) and measured. Remaining: Mac
-verification of the final commit, a migration test on a copy of Zach's
-database, the unified PR to main.
+Phase: second pass (Zach's brief of 2026-12-25 16:46Z), integrating on the
+same branch and PR 216. Parts I–IV are built, tested and measured except the
+items under "Second pass: outstanding". Last cloud check: 632687f
+(check:fast passed; core-memory 33, core-lab 50, core-knowledge 18,
+core-retrieval 19, core-context-assembly 22, all passing). Mac
+verification of 632687f and a migration test on a copy of Zach's database
+were started from this thread.
 
 ## Milestones
 
@@ -245,6 +248,65 @@ Decisions:
   broadens it.
 - D16. Old rows (hash version 1) are upgraded at startup, at most 5,000 per
   start, and old episode summaries become `derived` with message sources.
+
+### Part II: intelligence (§9–§15)
+
+- [x] §9 Formation strategies static | local | cloud | adaptive behind one
+  contract (`Memory::ModelFormation`, Settings > Memory). A model proposal is
+  kept only when its words are grounded in the person's message; questions
+  and guesses are held back. Formation benchmark
+  (`lab/datasets/archivist-formation`, `archivist-lab formation`):
+  llama3.2-3b adaptive held-out recall 1.0 vs static 0.167, leaks 0. Usage
+  that a server doesn't report is unknown, never 0.
+- [x] §10 (part) The planner can use its own provider and model
+  (`plannerProvider`, `plannerModel`). Not done: missing-evidence detection,
+  bounded extra retrieval on a miss, dynamic budgets.
+- [x] §11 Compaction keeps a structured digest or the memories formed from
+  the trimmed turns (`compaction: digest | memories`).
+- [x] §12 (part) Reranker contract: deterministic | local cross-encoder
+  (qwen3-reranker on its own URL, falls back on failure) | off; near
+  duplicates collapsed. Not done: contextual chunk text.
+- [x] §13 Real embeddings in the Lab: per-model prefixes, model chosen in
+  Settings > Search. `archivist-lab retrieval` with real nomic vectors:
+  semantic hit@3 0.97 vs keyword 0.81; hybrid's hit@1 below semantic;
+  prefixes no measurable gain.
+- [x] §14 Wiki aliases and typed relations (migration 39 keeps a relation's
+  wording); two-step bounded traversal with provenance.
+- [x] §15 Librarians review memories: stale temporary notes, notes a current
+  document contradicts, notes that belong with a Wiki page (findings only);
+  search rows and stale embedding sources are repaired.
+
+### Part III: performance and the Memory view (§16–§17)
+
+- [x] §16 `archivist-lab perf` at 1k/10k/100k memories with budgets
+  (LAB.md, "Performance benchmark"). Semantic memory search at 100k: p95
+  258 → 118 ms (CROSS JOIN keeps the reader's memories first).
+- [x] §17 One Memory view (Studio menu > Memory): Current / Replaced / Set
+  aside with filters, Needs attention, and controls for forming, using and
+  sending. Finding for Zach: default and duplicated Agents use the
+  recent-history v1 compiler, which never reads memories; only Agents on
+  "Assembled context" (context-assembly v3) do. The Agent editor's "Use what
+  it remembers" switch shows this.
+
+### Part IV: Lab integrity (§18)
+
+- [x] Unreported usage is unknown in trials, metrics, the report, the CLI and
+  the Lab view; an efficiency measure missing on some cases isn't compared.
+- [x] Held-out and the new `confirm` split are confirmatory only when every
+  planned trial was evaluated; the 47 of 48 run is recorded as incomplete.
+- [x] Requests record the served model, fingerprint and an instructions hash
+  ("What answered" in each report). `propose` refuses held-out and confirm.
+
+### Second pass: outstanding
+
+- Change detection as its own step (the confirmation runs show supersession,
+  not extraction, is the bottleneck), judged on a fresh confirmation set.
+- §10 missing-evidence detection, bounded extra retrieval, dynamic budgets.
+- §12 contextual chunk text.
+- Real-model runs with more repetitions (continuity v4, the day-120
+  experiment on held-out), and the librarian's downstream effect on answers.
+- An explicit "use everywhere" action for a memory in the Memory view (the
+  global-preference case), instead of automatic widening.
 
 ### Longitudinal simulation (§19)
 
