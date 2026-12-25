@@ -5,6 +5,8 @@
 #include <QUrl>
 #include <QVariantMap>
 
+class CoreDatabase;
+
 // The formation benchmark (LAB.md, "Formation benchmark"): runs memory
 // formation strategies over a dataset of short conversations
 // (lab/datasets/archivist-formation) and scores what each would store.
@@ -38,4 +40,13 @@ QString save(const QString &root, const QVariantMap &record);
 
 // The text report for a record.
 [[nodiscard]] QString describe(const QVariantMap &record);
+
+// Forms memories from one conversation's new messages with `strategy`
+// (local or adaptive) and a model on this computer, through the same
+// Memory::collect, ModelFormation contract and Memory::store as the app.
+// A failed request leaves the rules' candidates (adaptive) or nothing
+// (local). Adds to `stats`: requests, failedRequests, invalidAnswers,
+// inputTokens and outputTokens (null once any request reported no usage).
+void formWithModel(CoreDatabase &database, const QString &chatId, const QString &strategy, const QUrl &baseUrl, const QString &model, int timeoutMs,
+                   QVariantMap *stats);
 }

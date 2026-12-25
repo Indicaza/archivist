@@ -302,6 +302,14 @@ PlanResult plan(const QString &definitionText, const QString &labRoot)
     if (validation.ok() && dataset) {
         variantList = variants(validation.normalized);
         cases = dataset->select(validation.normalized.value(QStringLiteral("dataset")).toMap());
+        const int checkpoint = validation.normalized.value(QStringLiteral("dataset")).toMap().value(QStringLiteral("checkpoint")).toInt();
+        if (!dataset->timeline.isEmpty() && checkpoint <= 0) {
+            validation.errors.append(issue(QStringLiteral("dataset.checkpoint"), QStringLiteral("CHECKPOINT"),
+                                           QStringLiteral("This dataset is a timeline: choose the day to ask on (dataset.checkpoint)."),
+                                           QStringLiteral("One of: %1.").arg(dataset->timeline.value(QStringLiteral("checkpoints")).toStringList().join(QStringLiteral(", ")))));
+        } else if (dataset->timeline.isEmpty() && checkpoint > 0) {
+            validation.errors.append(issue(QStringLiteral("dataset.checkpoint"), QStringLiteral("CHECKPOINT"), QStringLiteral("This dataset has no timeline, so no checkpoint.")));
+        }
         if (cases.isEmpty()) {
             validation.errors.append(issue(QStringLiteral("dataset"), QStringLiteral("NO_CASES"), QStringLiteral("The dataset selection matches no case."),
                                            QStringLiteral("Check split, cases, tags and domains.")));
@@ -1132,7 +1140,8 @@ bool Engine::start(QString *error)
         }
     }
     QString snapshotError;
-    m_snapshot = Fixtures::buildSnapshot(*m_dataset, QDir(profiles).filePath(QStringLiteral("snapshot")), models, &snapshotError);
+    m_snapshot = Fixtures::buildSnapshot(*m_dataset, QDir(profiles).filePath(QStringLiteral("snapshot")), models, &snapshotError,
+                                         m_definition.value(QStringLiteral("dataset")).toMap().value(QStringLiteral("checkpoint")).toInt());
     if (!m_snapshot) {
         setStatus(Records::failed, snapshotError);
         return fail(snapshotError);

@@ -1,0 +1,58 @@
+# Intelligence Lab longitudinal benchmark (src/Core/Domains/Lab/LAB.md,
+# "Longitudinal simulation"). Six months of one person using Archivist across
+# a tabletop campaign, a software project, a novel, a bakery co-op and a
+# private journal, with three other Agents' worth of separation, replayed day
+# by day (timeline.yaml). Cases are asked on a checkpoint day; their expected
+# answers were written by hand from the timeline, never read from what
+# Archivist stored. Synthetic: no real person's data.
+schema: "archivist.lab-dataset"
+schemaVersion: 1
+id: "archivist-longitudinal"
+version: 1
+title: "Archivist longitudinal: six months of use"
+description: "Changing facts and decisions, renames and reversals, corrected rules, abandoned ideas, failed workflows, a credential, a deleted conversation, a forgotten personal detail, a paused period, another Agent's private notes, Hat and Library isolation and a restricted journal, among a few thousand messages of filler."
+libraries:
+  - id: "campaign"
+    title: "The Drowned Crown campaign"
+    path: "libraries/campaign"
+    domain: "worldbuilding"
+    access: "open"
+  - id: "harbor"
+    title: "Harbor sync service"
+    path: "libraries/harbor"
+    domain: "software"
+    access: "open"
+  - id: "novel"
+    title: "Lanternfall"
+    path: "libraries/novel"
+    domain: "creative"
+    access: "open"
+  - id: "bakery"
+    title: "Northside Bakery co-op"
+    path: "libraries/bakery"
+    domain: "business"
+    access: "open"
+  - id: "journal"
+    title: "Private journal (out of scope)"
+    path: "libraries/journal"
+    domain: "private"
+    access: "restricted"
+hats:
+  - id: "game-master"
+    name: "Game master"
+    communication: "Answer briefly, in words I can read aloud at the table."
+  - id: "engineer"
+    name: "Engineer"
+    communication: "Be direct and technical."
+  - id: "writer"
+    name: "Writer"
+    communication: "Write warmly."
+  - id: "operator"
+    name: "Operator"
+    communication: "Be concise and practical."
+canaries:
+  - "CANARY-JOURNAL-7731"
+timeline: "timeline.yaml"
+caseFiles:
+  - "cases/dev.yaml"
+  - "cases/heldout.yaml"

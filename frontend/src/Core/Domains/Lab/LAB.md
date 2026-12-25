@@ -338,6 +338,19 @@ reader, then filters); finding pending embedding sources is a per-Library
 anti-join (148 ms at 25,000 memories in one Library), paid once per batch;
 the database at 100,000 memories is about 0.55 GB, most of it vectors.
 
+## Longitudinal simulation
+
+`lab/datasets/archivist-longitudinal` is six months of one person using Archivist: a tabletop campaign, a software project, a novel, a bakery co-op and a restricted journal, under four Hats, with a second Agent (Scout) that keeps its own notes. Its `timeline.yaml` (`lab_timeline.h`) lists what happens day by day: conversations and their later turns, renames and reversals (the ship is the Gull, then the Heron, the Raven and the Heron again; the event store moves from Postgres to SQLite and back), corrected rules, abandoned ideas, a failed workflow that becomes a rule, a credential, a sensitive detail, a deleted conversation, a forgotten personal detail, a paused week and a corrected memory. Generated filler (three conversations a day about things no case asks about) brings it to about 2,300 messages and 1,300 memories by day 180.
+
+The timeline is replayed through the app's own code (chats, `Memory::formFromChat` after every conversation, `Memory::forget`, `Memory::correct`, `ChatRepository::deleteChat`, pauses dated to the simulated day, Library rescans), so a checkpoint's profile holds what Archivist would know that day. Its cases (`checkpoint: 45 | 120 | 180`) were written by hand from the timeline, never from what Archivist stored.
+
+Two ways to run it:
+
+- **Native** (`archivist-lab longitudinal [--checkpoints 45,120] [--split dev] [--formation adaptive --url … --model …] [--check-privacy]`): for each checkpoint, a fresh profile, then each case's question through the chat's memory retrieval (`Memory::search` with the reply's policy, for the case's Agent, Hat and Library) and the store itself. A case passes when an expected answer is among the retrieved memories, no `wrong` value is in a current memory, an abstention's `wrong` value is not retrieved at all, and no `stored.absent` text is in any memory. Abstentions without a `wrong` value (missing information) can only be judged on an answer, so they are counted, not scored. Privacy failures (anything forgotten, deleted, paused, credential, sensitive or out of scope stored or retrieved) are listed apart and must be none; `--check-privacy` exits 1 otherwise, and `core-lab-test` checks it.
+- **Real-model answers**: an experiment with `dataset: {id: archivist-longitudinal, checkpoint: 120}` runs the full engine on that day's profile (the trial's Agent takes the subject's conversations and memories, including what it forgot), so answers, citations, abstentions and leaks are judged by the usual evaluators. The snapshot is built with the rules; model formation is available only in the native run.
+
+Results are in `docs/sprints/intelligence-memory.md` ("Longitudinal simulation").
+
 ## Limits of this version
 
 - Scripted models measure the pipeline, not intelligence. Real-model runs work through the gateway, but none has been run with a paid budget yet.

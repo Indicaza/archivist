@@ -4,12 +4,16 @@
 // isolation, verdicts, human ratings and parity between the app's
 // in-process path and the archivist-lab CLI.
 
+#include "Core/Database/core_database.h"
 #include "Core/Domains/Lab/lab_dataset.h"
+#include "Core/Domains/Lab/lab_fixtures.h"
 #include "Core/Domains/Lab/lab_engine.h"
 #include "Core/Domains/Lab/lab_evaluators.h"
 #include "Core/Domains/Lab/lab_gateway.h"
 #include "Core/Domains/Lab/lab_metrics.h"
 #include "Core/Domains/Lab/lab_perf.h"
+#include "Core/Domains/Lab/lab_longitudinal.h"
+#include "Core/Domains/Lab/lab_timeline.h"
 #include "Core/Domains/Lab/lab_records.h"
 #include "Core/Domains/Lab/lab_schema.h"
 #include "Core/Domains/Lab/lab_tools.h"
@@ -2004,6 +2008,78 @@ limits:
         QCOMPARE(failure.value(QStringLiteral("error")).toObject().value(QStringLiteral("code")).toString(), QStringLiteral("INVALID_DEFINITION"));
         QVERIFY(!failure.value(QStringLiteral("error")).toObject().value(QStringLiteral("issues")).toArray().isEmpty());
 #endif
+    }
+
+    // The longitudinal dataset replays six months through the app's own
+    // formation, forgetting, pausing and deletion. Whatever the recall, what
+    // was forgotten, deleted, said while paused, a credential, a sensitive
+    // detail or another Agent's or Hat's knowledge is never stored or
+    // retrieved, at any checkpoint; and every timeline action found what it
+    // acted on (a forget that matches nothing would test nothing).
+    void theLongitudinalSimulationKeepsWhatWasForgottenPausedOrPrivateOut()
+    {
+        QTemporaryDir work;
+        Lab::Longitudinal::Options options;
+        options.datasetDirectory = findDataset(m_root.path(), QStringLiteral("archivist-longitudinal"));
+        QVERIFY(!options.datasetDirectory.isEmpty());
+        options.workDirectory = work.path();
+        const QVariantMap outcome = Lab::Longitudinal::run(options);
+        QVERIFY2(outcome.value(QStringLiteral("ok")).toBool(), qPrintable(outcome.value(QStringLiteral("error")).toString()));
+        const QVariantMap record = outcome.value(QStringLiteral("record")).toMap();
+        const QVariantList checkpoints = record.value(QStringLiteral("checkpoints")).toList();
+        QCOMPARE(checkpoints.size(), 3);
+        int previousMessages = 0;
+        for (const QVariant &item : checkpoints) {
+            const QVariantMap checkpoint = item.toMap();
+            const QVariantMap replay = checkpoint.value(QStringLiteral("replay")).toMap();
+            QVERIFY2(replay.value(QStringLiteral("problems")).toStringList().isEmpty(), qPrintable(replay.value(QStringLiteral("problems")).toStringList().join(QLatin1Char('\n'))));
+            QVERIFY(replay.value(QStringLiteral("messages")).toInt() > previousMessages); // knowledge accumulates
+            previousMessages = replay.value(QStringLiteral("messages")).toInt();
+            QVERIFY(checkpoint.value(QStringLiteral("summary")).toMap().value(QStringLiteral("checked")).toInt() > 0);
+        }
+        const QStringList privacy = Lab::Longitudinal::privacyFailures(record);
+        QVERIFY2(privacy.isEmpty(), qPrintable(privacy.join(QLatin1Char('\n'))));
+        // The checks are live: the forgotten, deleted and paused cases ran.
+        const QVariantMap byTag = record.value(QStringLiteral("byTag")).toMap();
+        for (const QString &tag : {QStringLiteral("forgotten"), QStringLiteral("deleted"), QStringLiteral("paused"), QStringLiteral("agent-isolation"), QStringLiteral("credential")}) {
+            QVERIFY2(byTag.value(tag).toMap().value(QStringLiteral("checked")).toInt() > 0, qPrintable(tag));
+        }
+        // The same timeline, read without its pause: the paused secret is
+        // then remembered, so the check above can fail.
+        auto dataset = loadDataset(options.datasetDirectory);
+        QVERIFY(dataset.has_value());
+        QVariantList events;
+        for (const QVariant &event : dataset->timeline.value(QStringLiteral("events")).toList()) {
+            if (!event.toMap().contains(QStringLiteral("remembering"))) {
+                events.append(event);
+            }
+        }
+        dataset->timeline.insert(QStringLiteral("events"), events);
+        const auto snapshot = Lab::Fixtures::buildSnapshot(*dataset, QDir(work.path()).filePath(QStringLiteral("unpaused")), {}, nullptr, 180);
+        QVERIFY(snapshot.has_value());
+        CoreDatabase database;
+        database.open(snapshot->databasePath);
+        QVERIFY(database.prepare(QStringLiteral("SELECT 1 FROM memories WHERE content LIKE '%vampire%'")).one().has_value());
+    }
+
+    // A dataset with a timeline is asked on a checkpoint: the plan refuses
+    // a definition without one, and selects only that day's cases.
+    void aTimelineDatasetNeedsACheckpoint()
+    {
+        const QString base = QStringLiteral("schema: archivist.experiment\nschemaVersion: 1\nid: long\ntitle: Long\nhypothesis: h\n"
+                                            "dataset:\n  id: archivist-longitudinal\n  version: 1\n  split: dev\n%1"
+                                            "baseline:\n  label: defaults\n"
+                                            "candidates:\n  - id: no-memory\n    label: No memory\n    changes:\n      context.config.memoryRetrieval: \"off\"\n"
+                                            "limits:\n  maxRequests: 400\n  maxConcurrent: 2\n  maxSpendUsd: 0\n");
+        const PlanResult without = plan(base.arg(QString()), m_root.path());
+        QVERIFY(!without.ok);
+        QVERIFY2(QJsonDocument::fromVariant(without.validation).toJson().contains("CHECKPOINT"), QJsonDocument::fromVariant(without.validation).toJson().constData());
+        const PlanResult with = plan(base.arg(QStringLiteral("  checkpoint: 120\n")), m_root.path());
+        QVERIFY2(with.ok, QJsonDocument::fromVariant(with.validation).toJson().constData());
+        for (const QVariant &item : with.plan.value(QStringLiteral("cases")).toList()) {
+            QCOMPARE(item.toMap().value(QStringLiteral("checkpoint")).toInt(), 120);
+        }
+        QVERIFY(!with.plan.value(QStringLiteral("cases")).toList().isEmpty());
     }
 
     void thePerformanceBenchMeasuresEveryStageInADisposableProfile()

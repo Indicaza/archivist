@@ -395,4 +395,49 @@ QString describe(const QVariantMap &record)
     }
     return text;
 }
+
+void formWithModel(CoreDatabase &database, const QString &chatId, const QString &strategy, const QUrl &baseUrl, const QString &model, int timeoutMs,
+                   QVariantMap *stats)
+{
+    namespace MF = Memory::ModelFormation;
+    static QNetworkAccessManager *network = new QNetworkAccessManager();
+    AIProvider::OpenAIConfig config;
+    config.baseUrl = baseUrl;
+    config.chatCompletions = true;
+    const Memory::Batch batch = Memory::collect(database, chatId);
+    QList<QList<Memory::Candidate>> candidates;
+    const auto add = [stats](const QString &key, qint64 value) {
+        if (stats) {
+            stats->insert(key, stats->value(key).toLongLong() + value);
+        }
+    };
+    for (const Memory::Conversation &conversation : batch.owners) {
+        const QList<Memory::Candidate> rules = Memory::extract(conversation);
+        QList<Memory::Candidate> formed = strategy == MF::Strategy::local ? QList<Memory::Candidate>{} : rules;
+        const QList<int> only = strategy == MF::Strategy::adaptive ? MF::needsModel(conversation, rules) : QList<int>{};
+        const MF::Prepared prepared = strategy == MF::Strategy::adaptive && only.isEmpty()
+            ? MF::Prepared{}
+            : MF::input(conversation, false, MF::Settings{}.maxInputCharacters, only);
+        if (!prepared.isEmpty() && isLoopback(baseUrl)) {
+            const Answer answer = ask(*network, config, model, prepared.text, timeoutMs);
+            add(QStringLiteral("requests"), 1);
+            if (answer.inputTokens < 0 || answer.outputTokens < 0) {
+                add(QStringLiteral("unreportedRequests"), 1);
+            } else {
+                add(QStringLiteral("inputTokens"), answer.inputTokens);
+                add(QStringLiteral("outputTokens"), answer.outputTokens);
+            }
+            add(QStringLiteral("latencyMs"), answer.elapsedMs);
+            if (!answer.error.isEmpty()) {
+                add(QStringLiteral("failedRequests"), 1);
+            } else {
+                const MF::Parsed parsed = MF::parse(answer.text, conversation, prepared, QStringLiteral("local-ai")); // as the app records it
+                add(QStringLiteral("invalidAnswers"), parsed.error.isEmpty() ? 0 : 1);
+                formed = MF::merged(formed, parsed.candidates);
+            }
+        }
+        candidates.append(formed);
+    }
+    Memory::store(database, batch, candidates);
+}
 }
