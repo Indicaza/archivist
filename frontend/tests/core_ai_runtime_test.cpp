@@ -1620,6 +1620,55 @@ private slots:
         qunsetenv("OPENAI_API_KEY");
     }
 
+    // The planner can be another model than the reply's: here a small local
+    // model plans and the reply comes from the Agent's own provider. The
+    // manifest names the planner, and the reply's server never sees the
+    // planning request.
+    void aLocalPlannerCanServeAnotherReplyModel()
+    {
+        useContextAssembly({{QStringLiteral("strategy"), QStringLiteral("assisted")}, {QStringLiteral("plannerProvider"), QStringLiteral("local")},
+                            {QStringLiteral("plannerModel"), QStringLiteral("planner-mini")}});
+        FakeOpenAI openai;
+        FakeOpenAI local;
+        qputenv("OPENAI_API_KEY", "test-key");
+        qputenv("OPENAI_BASE_URL", openai.baseUrl().toUtf8());
+        qputenv("ARCHIVIST_LOCAL_AI_URL", local.baseUrl().toUtf8());
+        const QJsonObject chunk{
+            {QStringLiteral("id"), QStringLiteral("chatcmpl-1")},
+            {QStringLiteral("object"), QStringLiteral("chat.completion.chunk")},
+            {QStringLiteral("choices"), QJsonArray{QJsonObject{
+                {QStringLiteral("index"), 0},
+                {QStringLiteral("delta"), QJsonObject{{QStringLiteral("content"),
+                    QStringLiteral("{\"queries\": [\"harbour lights colour\"], \"needs\": [\"library\"], \"asksAboutPast\": false, \"rationale\": \"names the subject\"}")}}},
+                {QStringLiteral("finish_reason"), QStringLiteral("stop")},
+            }}},
+        };
+        local.responses.append("data: " + QJsonDocument(chunk).toJson(QJsonDocument::Compact) + "\n\ndata: [DONE]\n\n");
+        openai.responses.append(textTurn(QStringLiteral("resp_answer"), QStringLiteral("Green.")));
+        AIRuntime runtime;
+        QVERIFY(runtime.start(m_databasePath));
+
+        const QString question = QStringLiteral("Describe the maritime beacons");
+        const Turn turn = runTurn(runtime, question);
+        QVERIFY2(turn.events.contains(QStringLiteral("run.completed")), qPrintable(turn.events.join(QLatin1Char(','))));
+        QCOMPARE(local.requests.size(), 1);
+        QCOMPARE(local.requests.first().value(QStringLiteral("model")).toString(), QStringLiteral("planner-mini"));
+        QVERIFY(local.paths.contains(QStringLiteral("/v1/chat/completions")));
+        QCOMPARE(openai.requests.size(), 1);
+        QVERIFY(!QJsonDocument(openai.requests.first()).toJson().contains("You plan retrieval"));
+        const QJsonArray input = openai.requests.last().value(QStringLiteral("input")).toArray();
+        QVERIFY(input.at(input.size() - 2).toObject().value(QStringLiteral("content")).toString().contains(QStringLiteral("The harbour lights are green.")));
+        const QVariantMap strategy = contextRunFor(question).value(QStringLiteral("manifest")).toMap().value(QStringLiteral("strategy")).toMap();
+        const QVariantMap planner = strategy.value(QStringLiteral("planner")).toMap();
+        QCOMPARE(planner.value(QStringLiteral("provider")).toString(), QStringLiteral("local"));
+        QCOMPARE(planner.value(QStringLiteral("model")).toString(), QStringLiteral("planner-mini"));
+        QCOMPARE(planner.value(QStringLiteral("contract")).toInt(), 1);
+        qunsetenv("ARCHIVIST_LOCAL_AI_URL");
+        qunsetenv("OPENAI_BASE_URL");
+        qunsetenv("OPENAI_API_KEY");
+    }
+
+
     // A planner reply that isn't a valid plan falls back to the static plan:
     // the turn still answers and the Inspector says why.
     void anInvalidPlanFallsBackToStaticRetrieval()

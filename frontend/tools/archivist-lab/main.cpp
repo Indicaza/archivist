@@ -32,6 +32,7 @@
 // definition's limits.maxSpendUsd AND --allow-paid --max-spend here; the
 // key is then borrowed read-only from Archivist's vault and never written.
 #include "Core/Domains/Identity/local_profiles.h"
+#include "Core/Domains/Lab/lab_formation.h"
 #include "Core/Domains/Lab/lab_dataset.h"
 #include "Core/Domains/Lab/lab_engine.h"
 #include "Core/Domains/Lab/lab_evaluators.h"
@@ -468,7 +469,7 @@ int main(int argc, char **argv)
     parser.setApplicationDescription(QStringLiteral("Design, run and compare Archivist intelligence experiments."));
     parser.addHelpOption();
     parser.addPositionalArgument(QStringLiteral("command"), QStringLiteral("capabilities, dimensions, datasets, dataset, experiments, template, validate, plan, run, "
-                                                                            "resume, list, status, cancel, results, compare, trials, trial, export, propose, rate, feedback"));
+                                                                            "resume, list, status, cancel, results, compare, trials, trial, export, propose, rate, feedback, formation"));
     parser.addOptions({
         {QStringLiteral("json"), QStringLiteral("One JSON envelope on stdout")},
         {QStringLiteral("root"), QStringLiteral("Lab folder (default $ARCHIVIST_LAB_DIR, else <Observatory folder>/lab)"), QStringLiteral("folder")},
@@ -500,6 +501,11 @@ int main(int argc, char **argv)
         {QStringLiteral("note"), QStringLiteral("rate/feedback: a note"), QStringLiteral("text")},
         {QStringLiteral("rater"), QStringLiteral("rate: who rated"), QStringLiteral("name"), QStringLiteral("person")},
         {QStringLiteral("answer"), QStringLiteral("feedback: the answer that would have been right"), QStringLiteral("text")},
+        {QStringLiteral("dataset"), QStringLiteral("formation: a formation dataset (lab/datasets/archivist-formation/dev.json)"), QStringLiteral("file")},
+        {QStringLiteral("strategies"), QStringLiteral("formation: static, local, adaptive (comma separated)"), QStringLiteral("list"), QStringLiteral("static")},
+        {QStringLiteral("url"), QStringLiteral("formation: a model server on this computer, ending in /v1 (default $ARCHIVIST_LOCAL_AI_URL)"), QStringLiteral("url")},
+        {QStringLiteral("model"), QStringLiteral("formation: the model to ask"), QStringLiteral("id")},
+        {QStringLiteral("reps"), QStringLiteral("formation: repetitions"), QStringLiteral("n"), QStringLiteral("1")},
     });
     parser.process(app);
     g_json = parser.isSet(QStringLiteral("json"));
@@ -524,6 +530,24 @@ int main(int argc, char **argv)
         return run;
     };
     Failure failure;
+
+    if (command == QStringLiteral("formation")) {
+        Lab::Formation::Options options;
+        options.datasetPath = parser.value(QStringLiteral("dataset"));
+        options.strategies = parser.value(QStringLiteral("strategies")).split(QLatin1Char(','), Qt::SkipEmptyParts);
+        const QString url = parser.isSet(QStringLiteral("url")) ? parser.value(QStringLiteral("url")) : qEnvironmentVariable("ARCHIVIST_LOCAL_AI_URL");
+        options.baseUrl = QUrl(url);
+        options.model = parser.value(QStringLiteral("model"));
+        options.repetitions = parser.value(QStringLiteral("reps")).toInt();
+        const QVariantMap outcome = Lab::Formation::run(options);
+        if (!outcome.value(QStringLiteral("ok")).toBool()) {
+            return fail({QStringLiteral("BAD_ARGUMENT"), outcome.value(QStringLiteral("error")).toString(), {}, {}});
+        }
+        const QVariantMap record = outcome.value(QStringLiteral("record")).toMap();
+        const QString path = Lab::Formation::save(root, record);
+        return respond(QVariantMap{{QStringLiteral("path"), path}, {QStringLiteral("record"), record}},
+                       Lab::Formation::describe(record) + QStringLiteral("\nRecord: %1\n").arg(path));
+    }
 
     if (command == QStringLiteral("capabilities")) {
         const QVariantMap result = capabilities(root);

@@ -41,6 +41,9 @@ struct Plan
     QStringList dropped;      // what validation removed, and why
 };
 
+// The planner's input and output format. Bump it when either changes; the
+// manifest and the Lab record it with the planner's provider and model.
+inline constexpr int plannerContractVersion = 1;
 inline constexpr int maxPlanQueries = 3;
 inline constexpr int maxPlanQueryLength = 160;
 inline constexpr int plannerMaxOutputTokens = 300;

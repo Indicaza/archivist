@@ -1,5 +1,7 @@
 #include "context_compiler_catalog.h"
 
+#include <QRegularExpression>
+
 #include "agent_schemas.h"
 #include "Core/core_error.h"
 
@@ -26,6 +28,14 @@ struct EnumField
     bool hasDefault = false;
 };
 
+// A short identifier, such as a model id. Empty is allowed when optional.
+struct TextField
+{
+    QString key;
+    int maximumLength;
+    bool hasDefault = false;
+};
+
 enum class Refinement
 {
     ReserveBelowTotal,         // "Response token reserve must be smaller than total tokens."
@@ -40,6 +50,7 @@ struct CompilerSchema
     QList<IntegerField> integers;
     QList<EnumField> enums;
     QList<Refinement> refinements;
+    QList<TextField> texts = {};
 };
 
 const QList<CompilerSchema> &schemas()
@@ -141,8 +152,15 @@ const QList<CompilerSchema> &schemas()
              // One bounded hop to documents that name a retrieved one, for
              // dependency questions (ContextSources::linkedEvidence).
              {QStringLiteral("linkedDocuments"), {QStringLiteral("auto"), QStringLiteral("off")}, true},
+             // Which model plans retrieval (Context/context_planner.h): the
+             // reply's own ("same"), a model on this computer, or OpenAI.
+             {QStringLiteral("plannerProvider"), {QStringLiteral("same"), QStringLiteral("local"), QStringLiteral("openai")}, true},
          },
-         {Refinement::ReserveBelowTotal}},
+         {Refinement::ReserveBelowTotal},
+         {
+             // The planner's model id when plannerProvider isn't "same".
+             {QStringLiteral("plannerModel"), 120, true},
+         }},
     };
 
     return list;
@@ -273,6 +291,23 @@ void validateConfig(const QString &id, int version, const QVariantMap &config)
         }
     }
 
+    for (const TextField &field : schema->texts) {
+        const QVariant value = config.value(field.key);
+
+        if (!value.isValid() && field.hasDefault) {
+            continue;
+        }
+
+        static const QRegularExpression identifier(QStringLiteral("^[A-Za-z0-9._:/@+-]*$"));
+        if (!AgentSchemas::isString(value)) {
+            addIssue(field.key, QStringLiteral("Invalid input: expected string, received %1").arg(receivedType(value)));
+            fatal = true;
+        } else if (value.toString().size() > field.maximumLength || !identifier.match(value.toString()).hasMatch()) {
+            addIssue(field.key, QStringLiteral("Invalid identifier: letters, digits and . _ : / @ + - only, at most %1 characters").arg(field.maximumLength));
+            fatal = true;
+        }
+    }
+
     if (!fatal) {
         const double total = numbers.value(QStringLiteral("totalTokens"));
         const double reserve = numbers.value(QStringLiteral("responseTokenReserve"));
@@ -345,6 +380,14 @@ QVariantList describe()
                 {QStringLiteral("key"), field.key},
                 {QStringLiteral("type"), QStringLiteral("enum")},
                 {QStringLiteral("options"), field.options},
+                {QStringLiteral("optional"), field.hasDefault},
+            });
+        }
+        for (const TextField &field : schema.texts) {
+            fields.append(QVariantMap{
+                {QStringLiteral("key"), field.key},
+                {QStringLiteral("type"), QStringLiteral("text")},
+                {QStringLiteral("maximumLength"), field.maximumLength},
                 {QStringLiteral("optional"), field.hasDefault},
             });
         }

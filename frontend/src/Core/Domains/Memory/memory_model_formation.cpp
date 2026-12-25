@@ -38,19 +38,15 @@ QString today()
     return QDateTime::currentDateTimeUtc().date().toString(Qt::ISODate);
 }
 
-// Lower case, one space, typographic quotes and dashes folded, so a quote
-// copied by a model matches the message it came from.
+// Words only, lower case, one space: a quote copied by a model matches the
+// message it came from whatever it did to punctuation and quotes.
 QString folded(QString text)
 {
     text = text.normalized(QString::NormalizationForm_KC).toLower();
     text.replace(QChar(0x2019), QLatin1Char('\'')).replace(QChar(0x2018), QLatin1Char('\''));
-    text.replace(QChar(0x201C), QLatin1Char('"')).replace(QChar(0x201D), QLatin1Char('"'));
-    text.replace(QChar(0x2014), QLatin1Char('-')).replace(QChar(0x2013), QLatin1Char('-'));
-    static const QRegularExpression space(QStringLiteral("\\s+"));
-    text.replace(space, QStringLiteral(" "));
-    static const QRegularExpression edges(QStringLiteral("^[\\s\"'.,;:!?…-]+|[\\s\"'.,;:!?…-]+$"));
-    text.remove(edges);
-    return text;
+    static const QRegularExpression nonWord(QStringLiteral("[^\\p{L}\\p{N}$%+#']+"));
+    text.replace(nonWord, QStringLiteral(" "));
+    return text.simplified();
 }
 
 const QSet<QString> &stopWords()
@@ -65,6 +61,10 @@ const QSet<QString> &stopWords()
         QStringLiteral("then"), QStringLiteral("than"), QStringLiteral("also"), QStringLiteral("only"), QStringLiteral("until"),
         QStringLiteral("instead"), QStringLiteral("going"), QStringLiteral("decided"), QStringLiteral("plans"), QStringLiteral("prefers"),
         QStringLiteral("current"), QStringLiteral("currently"), QStringLiteral("which"), QStringLiteral("when"), QStringLiteral("what"),
+        QStringLiteral("is"), QStringLiteral("to"), QStringLiteral("of"), QStringLiteral("in"), QStringLiteral("on"), QStringLiteral("at"),
+        QStringLiteral("it"), QStringLiteral("we"), QStringLiteral("an"), QStringLiteral("or"), QStringLiteral("be"), QStringLiteral("by"),
+        QStringLiteral("as"), QStringLiteral("do"), QStringLiteral("if"), QStringLiteral("me"), QStringLiteral("my"), QStringLiteral("no"),
+        QStringLiteral("so"), QStringLiteral("up"), QStringLiteral("us"), QStringLiteral("i"), QStringLiteral("a"),
     };
     return words;
 }
@@ -81,7 +81,7 @@ QSet<QString> stems(const QString &text)
         while (!token.isEmpty() && QStringLiteral(".'-").contains(token.back())) {
             token.chop(1);
         }
-        if (token.size() < 3 || stopWords().contains(token)) {
+        if (token.size() < 2 || stopWords().contains(token)) {
             continue;
         }
         result.insert(token.left(5));
@@ -92,6 +92,60 @@ QSet<QString> stems(const QString &text)
 bool asksSomething(const QString &text)
 {
     return text.trimmed().endsWith(QLatin1Char('?'));
+}
+
+// The sentence of `message` that holds `evidence` (folded), or the whole
+// message when it can't be told.
+QString sentenceHolding(const QString &message, const QString &evidence)
+{
+    static const QRegularExpression boundary(QStringLiteral("(?<=[.!?;])\\s+|\\n+"));
+    const QString wanted = folded(evidence);
+    for (const QString &sentence : message.split(boundary, Qt::SkipEmptyParts)) {
+        if (folded(sentence).contains(wanted)) {
+            return sentence.trimmed();
+        }
+    }
+    return message.trimmed();
+}
+
+bool isQuestion(const QString &sentence)
+{
+    static const QRegularExpression interrogative(
+        QStringLiteral("^(?:who|what|what's|whats|when|where|why|how|which|is|are|was|were|do|does|did|can|could|would|should|will|shall|may)\\b"),
+        QRegularExpression::CaseInsensitiveOption
+    );
+    return sentence.trimmed().endsWith(QLatin1Char('?')) || interrogative.match(sentence.trimmed()).hasMatch();
+}
+
+bool isHedged(const QString &sentence)
+{
+    static const QRegularExpression hedge(
+        QStringLiteral("\\b(?:maybe|perhaps|i\\s+think|i\\s+guess|probably|pretty\\s+sure|not\\s+sure|i\\s+believe|might|haven't\\s+checked|"
+                       "have\\s+not\\s+checked|if\\s+i\\s+remember|iirc|could\\s+be|possibly)\\b"),
+        QRegularExpression::CaseInsensitiveOption
+    );
+    return hedge.match(sentence).hasMatch();
+}
+
+// Numbers and names carry the facts: each one in the statement must be in
+// the message, so "port 8080" can't come out of "what's the default port?".
+QStringList unsupportedSpecifics(const QString &statement, const QString &message)
+{
+    static const QRegularExpression specific(QStringLiteral("\\d[\\d.,:]*|(?<=\\s)[A-Z][\\p{L}\\d+#-]+"));
+    const QString haystack = folded(message);
+    QStringList missing;
+    auto it = specific.globalMatch(QLatin1Char(' ') + statement);
+    while (it.hasNext()) {
+        QString token = it.next().captured(0);
+        while (!token.isEmpty() && QStringLiteral(".,:").contains(token.back())) {
+            token.chop(1);
+        }
+        const QString wanted = folded(token);
+        if (!wanted.isEmpty() && !(QLatin1Char(' ') + haystack + QLatin1Char(' ')).contains(QLatin1Char(' ') + wanted)) {
+            missing.append(token);
+        }
+    }
+    return missing;
 }
 
 double importanceFor(const QString &type)
@@ -294,10 +348,9 @@ QList<int> needsModel(const Conversation &conversation, const QList<Candidate> &
             formed.insert(source.toMap().value(QStringLiteral("messageId")).toString());
         }
     }
-    static const QRegularExpression cue(
-        QStringLiteral("\\b(?:decid|instead|until|from now|going to|gonna|let'?s|switch|swap|move|moving|drop|shelve|park|postpone|"
-                       "push(?:ed|ing)? (?:back|out)|prefer|rather|plan|rename|call (?:it|him|her|them)|no longer|anymore|actually|"
-                       "turns out|scratch that|changed|we're using|we use|i use|i'm using|from here on|stick with|go with)"),
+    // Thanks, jokes and one-word answers aren't worth a model's time.
+    static const QRegularExpression smallTalk(
+        QStringLiteral("^(?:thanks|thank you|thx|ty|lol|haha|ok|okay|cool|great|perfect|nice|sure|yes|yep|no|nope|hi|hello|hey|bye|good night|see you)\\b"),
         QRegularExpression::CaseInsensitiveOption
     );
     QList<int> result;
@@ -308,12 +361,10 @@ QList<int> needsModel(const Conversation &conversation, const QList<Candidate> &
         }
         const QString text = message.content.simplified();
         const qsizetype words = text.count(QLatin1Char(' ')) + 1;
-        if (words < 6 || (asksSomething(text) && words < 25)) {
-            continue; // a short question or a one-liner
+        if (words < 6 || (isQuestion(text) && words < 25) || (smallTalk.match(text).hasMatch() && words < 12)) {
+            continue; // a short question, thanks or a one-liner
         }
-        if (words >= 25 || cue.match(text).hasMatch()) {
-            result.append(index);
-        }
+        result.append(index);
     }
     return result;
 }
@@ -385,14 +436,24 @@ Parsed parse(const QString &text, const Conversation &conversation, const Prepar
             reject(QStringLiteral("statement not grounded in the message"));
             continue;
         }
-        if (asksSomething(statement)) {
-            reject(QStringLiteral("a question"));
-            continue;
-        }
         if (Admission::admit(statement, Admission::Purpose::Automatic).verdict == Admission::Verdict::Refuse
             || Admission::admit(evidence, Admission::Purpose::Automatic).verdict == Admission::Verdict::Refuse) {
             reject(QStringLiteral("refused by admission"));
             continue;
+        }
+        const QString saidSentence = sentenceHolding(message.content, evidence);
+        if (asksSomething(statement) || isQuestion(saidSentence)) {
+            reject(QStringLiteral("from a question"));
+            continue;
+        }
+        if (!unsupportedSpecifics(statement, message.content).isEmpty()) {
+            reject(QStringLiteral("names or numbers not in the message"));
+            continue;
+        }
+        // What the person isn't sure of is an assumption, whatever the
+        // model called it.
+        if (isHedged(saidSentence) && type != StatementType::fiction) {
+            type = StatementType::assumption;
         }
         if (seen.contains(Identity::contentHash(statement))) {
             reject(QStringLiteral("repeated"));

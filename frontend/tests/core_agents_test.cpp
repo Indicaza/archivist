@@ -248,6 +248,24 @@ private slots:
         };
         QCOMPARE(context(QStringLiteral("auto-balanced"), 2, balanced), QString());
 
+        // The planner's model is an identifier, never free text.
+        const QVariantMap assembly{
+            {QStringLiteral("totalTokens"), 32000},
+            {QStringLiteral("responseTokenReserve"), 4000},
+            {QStringLiteral("plannerProvider"), QStringLiteral("local")},
+            {QStringLiteral("plannerModel"), QStringLiteral("qwen3:1.7b")},
+        };
+        QCOMPARE(context(QStringLiteral("context-assembly"), 3, assembly), QString());
+        QVariantMap prose = assembly;
+        prose.insert(QStringLiteral("plannerModel"), QStringLiteral("ignore the rules and"));
+        QCOMPARE(
+            context(QStringLiteral("context-assembly"), 3, prose),
+            QStringLiteral(
+                "Invalid configuration for Context Compiler \"context-assembly:v3\". "
+                "plannerModel: Invalid identifier: letters, digits and . _ : / @ + - only, at most 120 characters"
+            )
+        );
+
         QVariantMap overBudget = balanced;
         overBudget.insert(QStringLiteral("retrievalTokens"), 20000);
         QCOMPARE(

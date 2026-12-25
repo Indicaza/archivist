@@ -1230,10 +1230,32 @@ void ChatRunJob::planThenEmbed()
         escalation.reasons.append(QStringLiteral("assisted strategy"));
     }
 
-    const AIProvider::OpenAIConfig providerConfig = AIProvider::configFor(m_provider, m_worker.databasePath());
-    if (providerConfig.apiKey.isEmpty() && !providerConfig.chatCompletions) {
-        m_strategyManifest = Context::describe(strategy, escalation, {}, QStringLiteral("no provider connection"));
+    // The planner may be a different model from the reply's: a small local
+    // one, say, in front of a large one (CONTEXT_ASSEMBLY.md, "Strategies").
+    // The same money rule as the reply applies to it.
+    const QString plannerChoice = config.value(QStringLiteral("plannerProvider"), QStringLiteral("same")).toString();
+    QString plannerProvider = m_provider;
+    QString plannerModel = m_model;
+    if (plannerChoice != QStringLiteral("same")) {
+        plannerProvider = plannerChoice == QStringLiteral("local") ? AIProvider::localProvider : AIProvider::openAIProvider;
+        plannerModel = config.value(QStringLiteral("plannerModel")).toString();
+    }
+    const auto fallBack = [&](const QString &reason) {
+        m_strategyManifest = Context::describe(strategy, escalation, {}, reason);
+        m_strategyManifest.insert(QStringLiteral("planner"), QVariantMap{{QStringLiteral("provider"), plannerProvider}, {QStringLiteral("model"), plannerModel}});
         embedQueryThenPrepare();
+    };
+    if (plannerModel.isEmpty()) {
+        fallBack(QStringLiteral("no planner model chosen"));
+        return;
+    }
+    if (AIProvider::isPaid(plannerProvider) && !m_granted.contains(AgentPolicy::modelsPaid)) {
+        fallBack(QStringLiteral("the planner's provider is paid and the Agent may not use paid models"));
+        return;
+    }
+    const AIProvider::OpenAIConfig providerConfig = AIProvider::configFor(plannerProvider, m_worker.databasePath());
+    if (providerConfig.apiKey.isEmpty() && !providerConfig.chatCompletions) {
+        fallBack(QStringLiteral("no provider connection"));
         return;
     }
     QStringList sources;
@@ -1245,7 +1267,7 @@ void ChatRunJob::planThenEmbed()
     QJsonObject body;
     if (providerConfig.chatCompletions) {
         body = {
-            {QStringLiteral("model"), m_model},
+            {QStringLiteral("model"), plannerModel},
             {QStringLiteral("messages"), QJsonArray{
                 QJsonObject{{QStringLiteral("role"), QStringLiteral("system")}, {QStringLiteral("content"), Context::plannerInstructions()}},
                 QJsonObject{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), input}},
@@ -1256,23 +1278,28 @@ void ChatRunJob::planThenEmbed()
         };
     } else {
         body = {
-            {QStringLiteral("model"), m_model},
+            {QStringLiteral("model"), plannerModel},
             {QStringLiteral("instructions"), Context::plannerInstructions()},
             {QStringLiteral("input"), QJsonArray{QJsonObject{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), input}}}},
             {QStringLiteral("stream"), true},
             {QStringLiteral("store"), false},
             {QStringLiteral("max_output_tokens"), Context::plannerMaxOutputTokens},
         };
-        if (AIProvider::isReasoningModel(m_provider, m_model)) {
+        if (AIProvider::isReasoningModel(plannerProvider, plannerModel)) {
             body.insert(QStringLiteral("reasoning"), QJsonObject{{QStringLiteral("effort"), QStringLiteral("low")}});
         }
     }
-    const quint64 span = LiveEvents::begin(QStringLiteral("ai"), QStringLiteral("context-plan"), {{QStringLiteral("strategy"), strategy}}, m_traceRun);
+    const quint64 span = LiveEvents::begin(QStringLiteral("ai"), QStringLiteral("context-plan"), {
+        {QStringLiteral("strategy"), strategy},
+        {QStringLiteral("provider"), plannerProvider},
+        {QStringLiteral("model"), plannerModel},
+        {QStringLiteral("contract"), Context::plannerContractVersion},
+    }, m_traceRun);
     auto *stream = new OpenAIResponseStream(m_worker.network(), providerConfig, body, this);
     m_planStream = stream;
     auto text = std::make_shared<QString>();
     auto settled = std::make_shared<bool>(false);
-    const auto conclude = [this, stream, text, settled, span, strategy, escalation](const QString &failure) {
+    const auto conclude = [this, stream, text, settled, span, strategy, escalation, plannerProvider, plannerModel](const QString &failure) {
         if (*settled) {
             return;
         }
@@ -1280,7 +1307,7 @@ void ChatRunJob::planThenEmbed()
         LiveEvents::end(span, failure.isEmpty() ? 1 : 0, {});
         m_planStream = nullptr;
         stream->deleteLater();
-        guarded([this, text, failure, strategy, escalation]() {
+        guarded([this, text, failure, strategy, escalation, plannerProvider, plannerModel]() {
             throwIfAborted();
             Context::Plan plan;
             QString fallback = failure;
@@ -1294,6 +1321,11 @@ void ChatRunJob::planThenEmbed()
                 m_plan = plan;
             }
             m_strategyManifest = Context::describe(strategy, escalation, plan, fallback);
+            m_strategyManifest.insert(QStringLiteral("planner"), QVariantMap{
+                {QStringLiteral("provider"), plannerProvider},
+                {QStringLiteral("model"), plannerModel},
+                {QStringLiteral("contract"), Context::plannerContractVersion},
+            });
             embedQueryThenPrepare();
         });
     };

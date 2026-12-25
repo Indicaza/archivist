@@ -28,10 +28,12 @@
 // sensitive.
 //
 // What the model returns is a proposal. Each item must quote the person's
-// own words (evidence) from a message it was shown, and most of its
-// statement's words must come from that message: a model's paraphrase can't
-// introduce facts the person didn't state. Hypotheticals and the model's own
-// inferences are dropped; assumptions are kept with low confidence.
+// own words (evidence) from a message it was shown, most of its statement's
+// words and every number and name in it must come from that message, and
+// the quoted sentence must not be a question: a model's paraphrase can't
+// introduce facts the person didn't state. Hypotheticals and the model's
+// own inferences are dropped; what the person hedged becomes an assumption
+// with low confidence.
 namespace Memory::ModelFormation
 {
 inline constexpr int contractVersion = 1;
@@ -90,9 +92,9 @@ struct Prepared
 [[nodiscard]] Prepared input(const Conversation &conversation, bool leavesDevice, int maxCharacters, const QList<int> &only = {});
 [[nodiscard]] QString instructions();
 
-// Adaptive: the person's messages the rules formed nothing from and that
-// read like statements worth a closer look (long, or with words of change,
-// decision, plan or preference). Indexes into conversation.messages.
+// Adaptive: the person's messages the rules formed nothing from, leaving
+// out short questions, thanks and one-liners. Indexes into
+// conversation.messages.
 [[nodiscard]] QList<int> needsModel(const Conversation &conversation, const QList<Candidate> &ruleCandidates);
 
 // Validates the model's JSON against the conversation. Invalid items are

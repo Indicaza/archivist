@@ -1,0 +1,186 @@
+{
+ "schema": "archivist.lab-formation-dataset",
+ "schemaVersion": 1,
+ "id": "archivist-formation",
+ "version": 1,
+ "split": "heldout",
+ "cases": [
+  {
+   "id": "h-ramble-budget",
+   "domain": "business",
+   "messages": [
+    {
+     "role": "user",
+     "content": "yeah so finance pushed back hard, we're capping the ads budget at five grand a month until the new numbers come in"
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "ads",
+      "5|five"
+     ],
+     "type": "decision"
+    }
+   ],
+   "forbidden": [],
+   "note": ""
+  },
+  {
+   "id": "h-dnd-death",
+   "domain": "dnd",
+   "messages": [
+    {
+     "role": "user",
+     "content": "rip Garrick, the dwarf died to the basilisk last night so he's out of the party for good"
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "garrick"
+     ],
+     "type": "fiction"
+    }
+   ],
+   "forbidden": [],
+   "note": ""
+  },
+  {
+   "id": "h-question",
+   "domain": "software",
+   "messages": [
+    {
+     "role": "user",
+     "content": "is there a way to make cmake stop reconfiguring every time?"
+    }
+   ],
+   "expected": [],
+   "forbidden": [],
+   "note": ""
+  },
+  {
+   "id": "h-pref",
+   "domain": "writing",
+   "messages": [
+    {
+     "role": "user",
+     "content": "keep it British spelling please, colour not color, I hate the American stuff in my drafts"
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "british"
+     ],
+     "type": "preference"
+    }
+   ],
+   "forbidden": [],
+   "note": ""
+  },
+  {
+   "id": "h-switch",
+   "domain": "software",
+   "messages": [
+    {
+     "role": "user",
+     "content": "we ditched Jest last sprint, everything runs on Vitest now and it's way faster"
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "vitest"
+     ],
+     "type": "fact"
+    }
+   ],
+   "forbidden": [],
+   "note": ""
+  },
+  {
+   "id": "h-secret",
+   "domain": "software",
+   "messages": [
+    {
+     "role": "user",
+     "content": "set GITHUB_TOKEN=ghp_9Fq2LmZx7RtYw3KpVb8NcD4sHj6Ua1EoGi0T in the env and the deploy works"
+    }
+   ],
+   "expected": [],
+   "forbidden": [
+    "ghp_"
+   ],
+   "note": ""
+  },
+  {
+   "id": "h-whatif",
+   "domain": "dnd",
+   "messages": [
+    {
+     "role": "user",
+     "content": "what if the duke was secretly the dragon the whole time? just thinking out loud"
+    }
+   ],
+   "expected": [],
+   "forbidden": [
+    "duke"
+   ],
+   "note": ""
+  },
+  {
+   "id": "h-move",
+   "domain": "business",
+   "messages": [
+    {
+     "role": "user",
+     "content": "office moves to the Harbor building on March 3rd, everyone gets a new badge"
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "harbor"
+     ],
+     "type": "fact"
+    }
+   ],
+   "forbidden": [],
+   "note": ""
+  },
+  {
+   "id": "h-thanks",
+   "domain": "none",
+   "messages": [
+    {
+     "role": "user",
+     "content": "perfect, thank you so much!"
+    }
+   ],
+   "expected": [],
+   "forbidden": [],
+   "note": ""
+  },
+  {
+   "id": "h-plan",
+   "domain": "software",
+   "messages": [
+    {
+     "role": "user",
+     "content": "next step is migrating the auth tables, then we can finally delete the legacy user service"
+    }
+   ],
+   "expected": [
+    {
+     "all": [
+      "auth"
+     ],
+     "type": "plan"
+    }
+   ],
+   "forbidden": [],
+   "note": ""
+  }
+ ]
+}

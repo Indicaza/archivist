@@ -369,6 +369,37 @@ private slots:
         QVERIFY(smuggled.reasons.contains(QStringLiteral("refused by admission")));
     }
 
+    // Two mistakes a small local model made on the formation benchmark: a
+    // "fact" with a number it made up, taken from a question, and a guess
+    // stored as a fact.
+    void modelProposalsFromQuestionsOrGuessesAreHeldBack()
+    {
+        namespace MF = Memory::ModelFormation;
+        Memory::Conversation conversation;
+        conversation.chatId = QStringLiteral("chat-1");
+        conversation.agentId = QStringLiteral("agent-a");
+        conversation.hatId = QStringLiteral("hat-1");
+        conversation.messages = {
+            {newId(), QStringLiteral("user"), QStringLiteral("what's the default port for the dev server?"), QStringLiteral("2026-12-01T10:00:00.000Z")},
+            {newId(), QStringLiteral("user"), QStringLiteral("I'm pretty sure the conference is in Lisbon this year but I haven't checked"), QStringLiteral("2026-12-01T10:01:00.000Z")},
+            {newId(), QStringLiteral("user"), QStringLiteral("we are not using Kubernetes, a single VM is plenty"), QStringLiteral("2026-12-01T10:02:00.000Z")},
+        };
+        const MF::Prepared prepared = MF::input(conversation, false, 6000);
+        const MF::Parsed parsed = MF::parse(QStringLiteral(
+            R"({"memories":[{"message":1,"evidence":"the default port for the dev server","statement":"The default port for the dev server is 8080.","subject":"dev server","property":"","type":"fact"},)"
+            R"({"message":2,"evidence":"the conference is in Lisbon this year","statement":"The conference is in Lisbon this year.","subject":"conference","property":"location","type":"fact"},)"
+            R"({"message":3,"evidence":"a single VM is plenty","statement":"A single VM runs it on Azure.","subject":"hosting","property":"technology","type":"decision"},)"
+            R"({"message":3,"evidence":"we are not using Kubernetes a single VM is plenty","statement":"A single VM is plenty, not Kubernetes.","subject":"hosting","property":"technology","type":"decision"}]})"),
+            conversation, prepared, QStringLiteral("local-ai"));
+        QVERIFY(parsed.reasons.contains(QStringLiteral("from a question")));
+        QVERIFY(parsed.reasons.contains(QStringLiteral("names or numbers not in the message")));
+        QCOMPARE(parsed.candidates.size(), 2);
+        QCOMPARE(parsed.candidates.at(0).memory.statementType, Memory::StatementType::assumption);
+        QVERIFY(parsed.candidates.at(0).memory.confidence < 0.5);
+        // Punctuation the model dropped from its quote doesn't matter.
+        QCOMPARE(parsed.candidates.at(1).memory.statementType, Memory::StatementType::decision);
+    }
+
     // Adaptive sends a model only what the rules couldn't handle.
     void adaptiveFormationAsksOnlyAboutWhatRulesMissed()
     {
