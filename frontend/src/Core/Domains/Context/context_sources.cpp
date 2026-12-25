@@ -395,8 +395,8 @@ Retrieval wikiKnowledge(
 
     const QString libraryName = library->value(QStringLiteral("name")).toString();
     KnowledgeRetrieval::Result search = KnowledgeRetrieval::search(database, libraryId, query, queryVector, limit, policy);
-    // One step along typed relations: what a hit depends on, what replaced
-    // it, what contradicts it (KNOWLEDGE.md, "Aliases and relations").
+    // Along typed relations, at most two steps: what a hit depends on, what
+    // replaced it, what contradicts it (KNOWLEDGE.md, "Aliases and relations").
     KnowledgeRetrieval::addRelated(database, libraryId, search, 3);
     const bool hybrid = search.diagnostics.value(QStringLiteral("mode")).toString() == QStringLiteral("hybrid");
 
@@ -434,6 +434,11 @@ Retrieval wikiKnowledge(
         }
         if (!hit.foundBy.isEmpty()) {
             item.ref.attributes.insert(QStringLiteral("found-by"), hit.foundBy);
+        }
+        if (!hit.relationOrigin.isEmpty()) {
+            // Wording and provenance of the link, e.g. "implements (authored)".
+            item.ref.attributes.insert(QStringLiteral("relation"),
+                                       (hit.relationPredicate.isEmpty() ? hit.foundBy : hit.relationPredicate) + QStringLiteral(" (") + hit.relationOrigin + QLatin1Char(')'));
         }
         result.candidates.append(item);
     }

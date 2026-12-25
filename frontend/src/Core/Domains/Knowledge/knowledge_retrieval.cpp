@@ -330,19 +330,41 @@ Result search(
     return result;
 }
 
-void addRelated(CoreDatabase &database, const QString &libraryId, Result &result, int maxAdded, int fromHits)
+void addRelated(CoreDatabase &database, const QString &libraryId, Result &result, int maxAdded, int fromHits, int maxDepth)
 {
     QSet<QString> seen;
+    double top = 0;
     for (const Hit &hit : std::as_const(result.hits)) {
         seen.insert(key(hit.entryType, hit.entryId));
+        top = std::max(top, hit.score);
     }
+    // Relevance bound: a record this far below the best hit isn't expanded.
+    const double floor = top * 0.25;
     QList<Hit> added;
     bool reordered = false;
-    const qsizetype sources = std::min<qsizetype>(fromHits, result.hits.size());
-    for (qsizetype index = 0; index < sources && added.size() < maxAdded; ++index) {
-        Hit &from = result.hits[index];
-        const QString label = from.entryType == QStringLiteral("claim") ? QStringLiteral("“%1”").arg(from.text.left(80)) : QStringLiteral("page “%1”").arg(from.pageTitle);
-        const QVariantList relations = KnowledgeRepository::relations(database, from.entryType, from.entryId);
+
+    // Breadth first from the first hits; `frontier` indexes into a list
+    // that holds the hits and everything added.
+    struct Node
+    {
+        bool original;
+        qsizetype index;
+        int depth;
+    };
+    QList<Node> frontier;
+    for (qsizetype index = 0; index < std::min<qsizetype>(fromHits, result.hits.size()); ++index) {
+        frontier.append({true, index, 0});
+    }
+    for (qsizetype next = 0; next < frontier.size() && added.size() < maxAdded; ++next) {
+        const Node node = frontier.at(next);
+        // Looked up again on each use: `added` grows (and may move) below.
+        const auto fromRef = [&]() -> Hit & { return node.original ? result.hits[node.index] : added[node.index]; };
+        if (node.depth >= maxDepth || fromRef().score < floor) {
+            continue;
+        }
+        const Hit origin = fromRef();
+        const QString label = origin.entryType == QStringLiteral("claim") ? QStringLiteral("“%1”").arg(origin.text.left(80)) : QStringLiteral("page “%1”").arg(origin.pageTitle);
+        const QVariantList relations = KnowledgeRepository::relations(database, origin.entryType, origin.entryId);
         // Fixed order, so two runs add the same records.
         for (const QString &type : {Knowledge::Relation::supersedes, Knowledge::Relation::contradicts, Knowledge::Relation::dependsOn,
                                     Knowledge::Relation::partOf, Knowledge::Relation::derivedFrom}) {
@@ -362,7 +384,7 @@ void addRelated(CoreDatabase &database, const QString &libraryId, Result &result
                         continue;
                     }
                     // Weighed down once, however many records supersede it.
-                    if (!from.superseded) {
+                    if (Hit &from = fromRef(); !from.superseded) {
                         from.superseded = true;
                         from.score = std::round(from.score * 0.5 * 1e9) / 1e9;
                         from.reason += QStringLiteral("; superseded");
@@ -373,6 +395,7 @@ void addRelated(CoreDatabase &database, const QString &libraryId, Result &result
                 }
                 const QString otherType = relation.value(QStringLiteral("otherType")).toString();
                 const QString otherId = relation.value(QStringLiteral("otherId")).toString();
+                // Each record once: no cycles, no second path to the same one.
                 if (seen.contains(key(otherType, otherId))) {
                     continue;
                 }
@@ -382,12 +405,26 @@ void addRelated(CoreDatabase &database, const QString &libraryId, Result &result
                 }
                 seen.insert(key(otherType, otherId));
                 other->foundBy = type;
-                other->via = from.entryId;
-                // Just under what it was reached from; a newer record above it.
-                other->score = std::round(from.score * (type == Knowledge::Relation::supersedes ? 2.0 * 1.01 : 0.9) * 1e9) / 1e9;
-                other->reason = (type == Knowledge::Relation::supersedes ? QStringLiteral("Wiki %1: supersedes %2") : QStringLiteral("Wiki %1: %3 %2"))
-                                    .arg(other->entryType, label, type == Knowledge::Relation::contradicts ? QStringLiteral("contradicts") : QStringLiteral("linked (%1) from").arg(type));
+                other->via = origin.entryId;
+                other->depth = node.depth + 1;
+                other->relationPredicate = relation.value(QStringLiteral("predicate")).toString();
+                // Who stands behind the link: a person wrote it, or a person
+                // approved a generated proposal. Nothing else is stored.
+                other->relationOrigin = relation.value(QStringLiteral("origin")).toString() == Knowledge::Origin::manual ? QStringLiteral("authored")
+                                                                                                                         : QStringLiteral("reviewed");
+                // Just under what it was reached from, less each hop; a newer
+                // record above the one it replaces.
+                const double hop = type == Knowledge::Relation::supersedes ? 2.0 * 1.01 : 0.9;
+                other->score = std::round(fromRef().score * hop * 1e9) / 1e9;
+                const QString wording = other->relationPredicate.isEmpty() ? type : other->relationPredicate;
+                other->reason = type == Knowledge::Relation::supersedes ? QStringLiteral("Wiki %1: supersedes %2").arg(other->entryType, label)
+                    : type == Knowledge::Relation::contradicts        ? QStringLiteral("Wiki %1: contradicts %2").arg(other->entryType, label)
+                                                                       : QStringLiteral("Wiki %1: %2 %3 (%4)").arg(other->entryType, label, wording, other->relationOrigin);
+                if (node.depth + 1 > 1) {
+                    other->reason += QStringLiteral(", %1 steps away").arg(node.depth + 1);
+                }
                 added.append(*other);
+                frontier.append({false, added.size() - 1, node.depth + 1});
             }
         }
     }

@@ -10,6 +10,7 @@
 #include "Core/Support/transactions.h"
 #include "Core/core_error.h"
 
+#include <QRegularExpression>
 #include <QSet>
 
 #include <algorithm>
@@ -710,7 +711,8 @@ bool addRelation(
     const QString &toId,
     const QString &origin,
     const QString &explanation,
-    const QString &proposalId
+    const QString &proposalId,
+    const QString &predicate
 )
 {
     if (!Relation::all().contains(relationType)) {
@@ -728,8 +730,8 @@ bool addRelation(
 
     database
         .prepare(QStringLiteral(
-            "INSERT INTO knowledge_relations (id, library_id, from_type, from_id, relation_type, to_type, to_id, origin, explanation, proposal_id) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(from_type, from_id, relation_type, to_type, to_id) DO NOTHING"
+            "INSERT INTO knowledge_relations (id, library_id, from_type, from_id, relation_type, to_type, to_id, origin, explanation, proposal_id, predicate) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(from_type, from_id, relation_type, to_type, to_id) DO NOTHING"
         ))
         .bind(1, newId())
         .bind(2, libraryId)
@@ -741,6 +743,7 @@ bool addRelation(
         .bind(8, origin)
         .bind(9, optionalText(explanation))
         .bind(10, optionalText(proposalId))
+        .bind(11, optionalText(normalizedPredicate(predicate)))
         .run();
     const bool added = database.changes() == 1;
 
@@ -760,16 +763,23 @@ bool addRelation(
     return added;
 }
 
+QString normalizedPredicate(const QString &text)
+{
+    static const QRegularExpression valid(QStringLiteral("^[a-z][a-z -]{0,39}$"));
+    const QString predicate = text.simplified().toLower();
+    return valid.match(predicate).hasMatch() ? predicate : QString();
+}
+
 QVariantList relations(CoreDatabase &database, const QString &type, const QString &id)
 {
     QVariantList result;
     const auto rows = database
                           .prepare(QStringLiteral(
-                              "SELECT id, 'out' AS direction, relation_type AS relationType, to_type AS otherType, to_id AS otherId, "
-                              "origin, explanation, created_at AS createdAt FROM knowledge_relations WHERE from_type = ?1 AND from_id = ?2 "
+                              "SELECT id, 'out' AS direction, relation_type AS relationType, predicate, to_type AS otherType, to_id AS otherId, "
+                              "origin, proposal_id AS proposalId, explanation, created_at AS createdAt FROM knowledge_relations WHERE from_type = ?1 AND from_id = ?2 "
                               "UNION ALL "
-                              "SELECT id, 'in' AS direction, relation_type AS relationType, from_type AS otherType, from_id AS otherId, "
-                              "origin, explanation, created_at AS createdAt FROM knowledge_relations WHERE to_type = ?1 AND to_id = ?2 "
+                              "SELECT id, 'in' AS direction, relation_type AS relationType, predicate, from_type AS otherType, from_id AS otherId, "
+                              "origin, proposal_id AS proposalId, explanation, created_at AS createdAt FROM knowledge_relations WHERE to_type = ?1 AND to_id = ?2 "
                               "ORDER BY relationType, direction, id"
                           ))
                           .bind(1, type)

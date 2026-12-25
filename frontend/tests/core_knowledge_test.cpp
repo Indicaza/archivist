@@ -1253,6 +1253,45 @@ private slots:
         QCOMPARE(wiki.candidates.at(1).ref.attributes.value(QStringLiteral("document-status")).toString(), QStringLiteral("superseded"));
         QVERIFY(wiki.candidates.at(1).content.contains(QStringLiteral("Superseded by a newer Wiki record")));
 
+        // Two steps at most, each record once, with the link's wording and
+        // who stands behind it.
+        const auto claimOn = [&](const QString &statement, int position) {
+            KnowledgeRepository::ClaimDraft draft;
+            draft.type = ClaimType::fact;
+            draft.statement = statement;
+            draft.origin = Origin::manual;
+            draft.position = position;
+            return KnowledgeRepository::upsertClaim(fixture.database, libraryId, deployId, draft).claimId;
+        };
+        const QString granary = claimOn(QStringLiteral("Granary keeps every cached artifact under its digest."), 2);
+        const QString contract = claimOn(QStringLiteral("The cache contract is a 32-byte digest per input."), 3);
+        const QString hasher = claimOn(QStringLiteral("The hashing service uses BLAKE3."), 4);
+        const QString scheduler = claimOn(QStringLiteral("Workers pull jobs in dependency order."), 5);
+        QVERIFY(KnowledgeRepository::addRelation(fixture.database, libraryId, QStringLiteral("claim"), granary, Relation::dependsOn, QStringLiteral("claim"), contract,
+                                                 Origin::manual, {}, {}, QStringLiteral("Implements")));
+        QVERIFY(KnowledgeRepository::addRelation(fixture.database, libraryId, QStringLiteral("claim"), contract, Relation::dependsOn, QStringLiteral("claim"), hasher, Origin::manual));
+        QVERIFY(KnowledgeRepository::addRelation(fixture.database, libraryId, QStringLiteral("claim"), hasher, Relation::dependsOn, QStringLiteral("claim"), scheduler, Origin::manual));
+        // A cycle back to the start.
+        QVERIFY(KnowledgeRepository::addRelation(fixture.database, libraryId, QStringLiteral("claim"), contract, Relation::partOf, QStringLiteral("claim"), granary, Origin::manual));
+        QCOMPARE(KnowledgeRepository::relations(fixture.database, QStringLiteral("claim"), granary).first().toMap().value(QStringLiteral("predicate")).toString(), QStringLiteral("implements"));
+        const ContextSources::Retrieval chain = ContextSources::wikiKnowledge(fixture.database, libraryId, QStringLiteral("Granary cached artifact"), {}, Retrieval::HybridPolicy{}, 1);
+        QStringList reached;
+        for (const Context::SearchCandidate &candidate : chain.candidates) {
+            reached.append(candidate.ref.sourceId);
+        }
+        QCOMPARE(reached.first(), granary);
+        QVERIFY(reached.contains(contract));
+        QVERIFY(reached.contains(hasher));    // two steps
+        QVERIFY(!reached.contains(scheduler)); // three steps: too far
+        QCOMPARE(reached.count(granary), 1);   // the cycle adds nothing
+        const auto contractItem = std::find_if(chain.candidates.cbegin(), chain.candidates.cend(), [&](const auto &c) { return c.ref.sourceId == contract; });
+        QCOMPARE(contractItem->ref.attributes.value(QStringLiteral("relation")).toString(), QStringLiteral("implements (authored)"));
+        // One step when asked for one.
+        KnowledgeRetrieval::Result shallow = KnowledgeRetrieval::search(fixture.database, libraryId, QStringLiteral("Granary cached artifact"), {}, 1);
+        KnowledgeRetrieval::addRelated(fixture.database, libraryId, shallow, 3, 4, 1);
+        QVERIFY(std::none_of(shallow.hits.cbegin(), shallow.hits.cend(), [&](const KnowledgeRetrieval::Hit &hit) { return hit.entryId == hasher; }));
+        QVERIFY(KnowledgeRepository::normalizedPredicate(QStringLiteral("drop table; --")).isEmpty());
+
         // Another Library's aliases never resolve here.
         const QString otherId = fixture.standardLibrary(QStringLiteral("other"));
         const QString otherPage = fixture.approvedReleasePage(otherId);

@@ -112,7 +112,7 @@ QString sourceBlock(const ContextItem &item, int index)
         add("wiki-record", ref.sourceType);
         add("record-id", ref.sourceId);
 
-        for (const char *name : {"claim-type", "status", "confidence", "freshness", "original-sources", "document-status", "found-by"}) {
+        for (const char *name : {"claim-type", "status", "confidence", "freshness", "original-sources", "document-status", "found-by", "relation"}) {
             add(name, ref.attributes.value(QLatin1String(name)).toString());
         }
     } else if (item.kind == Kind::Memory && ref.sourceType == QStringLiteral("memory")) {

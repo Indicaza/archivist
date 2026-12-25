@@ -51,6 +51,13 @@ struct Hit
     QString via;
     // A newer record supersedes this one (it is kept for history).
     bool superseded = false;
+    // For records reached along a relation: how many steps from a search
+    // hit, the relation's wording ("implements") and who stands behind it
+    // ("authored" by a person, or "reviewed": a generated proposal a person
+    // approved).
+    int depth = 0;
+    QString relationPredicate;
+    QString relationOrigin;
 };
 
 struct Result
@@ -71,13 +78,15 @@ struct Result
     const Retrieval::VectorStore &store = Retrieval::defaultVectorStore()
 );
 
-// Follows typed relations one step from the first hits (KNOWLEDGE.md,
-// "Aliases and relations"), adding at most `maxAdded` records:
+// Follows typed relations from the first hits, breadth first and at most
+// `maxDepth` steps (KNOWLEDGE.md, "Aliases and relations"), adding at most
+// `maxAdded` records, each once (no cycles), and never expanding a record
+// scored under a quarter of the best hit:
 // what a hit depends on, is part of or was derived from; the record that
 // supersedes a hit (the hit is then marked superseded and weighed down);
 // and the claim that contradicts a hit, so both sides are seen. Loose
 // "related-to" links are not followed. Bounded and deterministic.
-void addRelated(CoreDatabase &database, const QString &libraryId, Result &result, int maxAdded = 3, int fromHits = 4);
+void addRelated(CoreDatabase &database, const QString &libraryId, Result &result, int maxAdded = 3, int fromHits = 4, int maxDepth = 2);
 
 // True when the Library has at least one active Wiki page.
 [[nodiscard]] bool hasKnowledge(CoreDatabase &database, const QString &libraryId);
