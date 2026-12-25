@@ -81,7 +81,10 @@ The trial ordering keeps a run reproducible: the same definition, dataset hash a
 Every provider request a trial makes goes through a loopback HTTP server inside the runner process. Limits are enforced there, on what is actually sent, never in a prompt:
 
 - `maxRequests`, `maxConcurrent` (queued beyond it), `maxTokens` and `maxRuntimeSeconds`.
-- Spending. A forwarded request is admitted only if its worst-case cost (input estimate plus its output cap, at list prices) still fits. It is then settled with the usage the provider reports. A model without a known price is refused.
+- Admission counts what is in flight. A request is admitted only if settled usage, plus every request still in flight, plus its own worst case (input estimate plus its output cap) fits the token limit and, for paid requests, the spending limit at list prices. Concurrent requests therefore can't together pass a limit each would fit alone. A model without a known price is refused.
+- Everything counts: trial requests, retries (each is a request), tool-driven rounds, judge calls (`judgeRequests`) and embeddings (`embeddingRequests`, whose tokens count toward the token limit).
+- Usage is settled with what the provider reports. A reply that reports none is charged its worst case, and so is anything in flight when a runner crashes; `unreportedUsage` counts them and `exact` turns false. Spending is always an estimate at list prices.
+- Cancellation, a limit or the deadline closes the gateway, through every phase including side-by-side judging: nothing more is admitted, and what finished is kept.
 - Each trial gets its own key (`lab-<session secret>-<trial>`). A request without this session's secret is refused, so nothing else on the machine can spend through the gateway.
 
 A request a limit refuses gets a 403 and is recorded. The run ends as `stopped` and keeps what it finished.
@@ -89,6 +92,12 @@ A request a limit refuses gets a 403 and is recorded. The run ends as `stopped` 
 Paid requests need **both** `limits.maxSpendUsd` in the definition **and** a person's authorization when the run starts: `--allow-paid --max-spend <usd>`, or the spending field in the panel. The smaller of the two is the cap. The runner never reads `OPENAI_API_KEY` or `OPENAI_BASE_URL` from the environment (`HarnessProfile::scrubAmbientCredentials`). A paid or local provider's connection is borrowed read-only from the person's profile (`HarnessConnections`) and lives only in the runner's memory. It is never written to a record. A paid run resumes only from the command line, with the limit given again.
 
 Embeddings always use the deterministic mock embedder.
+
+### One runner per run
+
+A run takes `run.lock` while it runs, so a second start or resume from the app, the command line or an agent is refused. A crashed runner's lock is stale and is taken over. A resume is refused when the plan no longer matches the run's definition hash, when the dataset changed, when another build would continue it (the runner's executable hash, engine, scripted model and evaluator versions, Qt; recorded at first start) or when the rebuilt profile's content hash differs. The profile is rebuilt for every attempt rather than kept, and its content hash (files, Hats, background conversations; never database ids) shows each rebuild holds the same thing. Finished trials and their usage survive any interruption; the trial log starts a fresh line after a torn one.
+
+Seeds are recorded and drive case order, the judge's answer order and the scripted models' latency. They make scripted runs repeatable; they don't make a real provider deterministic.
 
 ## Scripted models
 
@@ -102,17 +111,28 @@ Evaluators are independent, versioned and listed by `archivist-lab capabilities`
 - **Model judge:** a rubric per dimension (relevance, groundedness, completeness, clarity, instruction adherence, character, Hat fit, uncertainty, actionability), given the case's verified reference. Pairwise preference shows the two answers in an order randomized per case. The judge's own requests count against the run's limits.
 - **Human:** ratings (overall, accuracy, clarity, tone, 1 to 5) and side-by-side preference from the panel or `archivist-lab rate`, stored in `human.jsonl`. `archivist-lab feedback` turns a corrected answer into a new development case.
 
-Metrics are grouped as quality, efficiency (tokens, cost, latency, time to first token, retrieval and compile time, context utilization, irrelevant context) and reliability (failures, retries, invalid outputs, tool failures, budget violations, leaks). Each is marked `measured`, `estimated` or `judged`. Results give the mean, median, standard deviation and a 95% interval per variant. For each candidate they give the paired difference with a Welch interval and the per-case wins, ties and losses.
+Metrics are grouped as quality, efficiency (tokens, cost, latency, time to first token, retrieval and compile time, context utilization, irrelevant context) and reliability (failures, retries, invalid outputs, tool failures, budget violations, leaks). Each is marked `measured`, `estimated` or `judged`. Results give the mean, median, standard deviation and a 95% interval per variant. For each candidate they give the paired difference on matched cases (repetitions of a case averaged first) with a t interval over cases, whether it is statistically clear and practically meaningful, coverage, and the per-case wins, ties and losses. See "How a verdict is reached".
 
-**Verdicts and gates.** A difference counts only when its interval excludes zero and it is large enough to matter. The default gates are: no privacy leak, correctness within 5 points of the baseline, and no budget violations. A candidate that fails a gate is `rejected`, whatever else improved. Cheaper never wins when quality regresses. The other verdicts are `better`, `worse`, `trade-off`, `no clear difference` and `not enough evidence`.
+### How a verdict is reached
 
-**Follow-ups.** `propose` drafts the next experiment from a run's results:
+1. **Matched units.** A candidate is compared with the baseline only on the (case, repetition) pairs both completed. Repetitions of a case are averaged first, so `n` is the number of cases, never the number of trials.
+2. **Coverage.** Each side reports planned, evaluated, failed, never ran (cancelled, stopped, not reached) and unevaluated (ran, but the primary metric is missing). Anything short of full coverage on either side gives `incomplete`: no winner is drawn from a partial comparison, and `propose` refuses to build on it.
+3. **Gates.** No privacy leak and no budget violation are mandatory: every run measures them, a definition can't drop or loosen them, and a breach gives `rejected` even on partial data. Configured gates (by default correctness within 5 points of the baseline on matched cases) can only add to them. A gate whose metric wasn't measured is unevaluated, never passed, and so is a gate on a judged or rated metric measured on only some trials.
+4. **Uncertainty.** Per metric: the mean paired difference with a 95% t interval over cases. It is `significant` when the interval excludes zero with at least 3 cases, and `practical` when it is at least the smallest effect that matters (1 point for shares, 2% for efficiency, 5 ms for timings). Only differences that are both count.
+5. **Verdict**, in this order: `rejected` (mandatory gate), `incomplete`, `rejected` (other gate), `not enough evidence` (under 3 matched cases), `worse`, `trade-off`, `better` (quality improved, and if only a side measure improved, the primary interval must also rule out a drop beyond the gate), `more efficient` (cheaper or faster, with the primary interval ruling out a drop beyond the gate; never called `better`), otherwise `no clear difference`.
+6. **Evidence.** Development-split verdicts are `exploratory`; held-out verdicts are `confirmatory`. `propose` confirms exploratory wins on held-out cases and never tunes against held-out results.
 
-- It confirms a winner on the held-out split.
+Each comparison carries a one-line `summary` (effect, interval, matched cases and trials, coverage, evidence) for people and agents to quote.
+
+**Evaluators read claims, not phrases.** A negated or superseded mention ("not X", "X was replaced by Y", "formerly X") is not a claim. Asserting a wrong or superseded answer is a contradiction even beside the right one. A hedged answer still answers; abstaining and then guessing is not an abstention; abstaining when the material answers is a false abstention. Citations are checked by Library and path against what the model received, and invented file names count against. A judge reply that fails, is malformed, partial or out of range is reported on `reliability.judgeErrors` with those scores left out, never clamped or guessed.
+
+**Follow-ups.** `propose` drafts the next experiment from a run's complete, development-split results:
+
+- It confirms a `better` or `more efficient` candidate on the held-out split (that candidate only).
 - It sweeps between the baseline and a trade-off, or toward a rejected numeric change in smaller doses.
 - It doubles the repetitions when the evidence was thin.
 
-The draft records `derivedFrom`.
+The draft records `derivedFrom`. Nothing is promoted: adopting a change is a person's decision.
 
 ## Records
 
@@ -183,4 +203,4 @@ An agent can't spend money or raise a limit. `lab_start` refuses any paid provid
 - One dataset. Its cases are short and synthetic.
 - Repetitions of one case aren't independent, so intervals are a lower bound on uncertainty.
 - Memory as a dimension covers the existing history, recall and learned-note budgets. The memory overhaul is out of scope.
-- Each run builds its own snapshot, so database ids differ between runs. The context compiler breaks equal-score ties between sources by their reference key, which contains those ids. Variants in one run share a snapshot, so their comparison is paired and fair, but two runs of the same experiment can differ where a tight budget has to choose between equally scored sources. The Lab found this on its first repeated runs (`sw-db-lead` under a 300-token evidence budget); a stable tie-break belongs in the compiler, not in the Lab.
+- Each run builds its own snapshot, so database ids differ between runs. The context compiler used to break equal-score ties between sources by their reference key, which contains those ids, so two runs of one experiment could differ where a tight budget chose between equally scored sources (`sw-db-lead`, `rs-tw31-noise` at 300 evidence tokens: 2 to 4 of 66 trials differed between runs). The compiler now breaks ties by Library, path, lines, time and text, with ids last; the same check gives 0 of 66 across runs. This changes normal chats too: equal-score sources are now ordered by what they are, never by their ids. Scripted models are deterministic given the same context; a real provider is not, whatever the seed.

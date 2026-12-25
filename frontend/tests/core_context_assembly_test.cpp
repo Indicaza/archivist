@@ -243,6 +243,30 @@ private slots:
         QCOMPARE(first.manifest({}, 0).value(QStringLiteral("assembly")), second.manifest({}, 0).value(QStringLiteral("assembly")));
     }
 
+    // Two profiles holding the same files give their chunks different
+    // database ids. Ties must follow the content, not the ids, or the same
+    // question gets different context in different profiles.
+    void tiesFollowContentNotDatabaseIds()
+    {
+        const auto chosen = [](const QString &idForA, const QString &idForB) {
+            Policy tight = policy(2000);
+            tight.kinds[Kind::LibraryEvidence].maxItems = 1;
+            ContextRequest input = request(tight);
+            input.candidates.append(excerpt(idForB, QStringLiteral("b-runbook"), QStringLiteral("Restart the worker."), 0.5));
+            input.candidates.append(excerpt(idForA, QStringLiteral("a-runbook"), QStringLiteral("Drain the queue first."), 0.5));
+            QStringList included;
+            for (const Outcome &value : assemble(input, CharacterEstimator()).outcomes) {
+                if (value.included && value.item.kind == Kind::LibraryEvidence) {
+                    included.append(value.item.ref.relativePath);
+                }
+            }
+            return included;
+        };
+        // Profile one gave a-runbook the smaller id; profile two the larger.
+        QCOMPARE(chosen(QStringLiteral("0001"), QStringLiteral("0002")), QStringList{QStringLiteral("a-runbook.md")});
+        QCOMPARE(chosen(QStringLiteral("ffff"), QStringLiteral("0002")), QStringList{QStringLiteral("a-runbook.md")});
+    }
+
     void historyStaysContiguousAndInOrder()
     {
         ContextRequest input = request(policy(500, 100));
