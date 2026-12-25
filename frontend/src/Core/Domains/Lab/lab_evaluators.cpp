@@ -134,7 +134,7 @@ class AnswerCorrectness final : public Evaluator
 {
 public:
     QString id() const override { return QStringLiteral("answer-correctness"); }
-    QString version() const override { return QStringLiteral("2"); }
+    QString version() const override { return QStringLiteral("3"); }
     QStringList metrics() const override
     {
         return {QStringLiteral("quality.correctness"), QStringLiteral("quality.taskCompletion"), QStringLiteral("reliability.contradictions")};
@@ -184,7 +184,7 @@ class RequiredFacts final : public Evaluator
 {
 public:
     QString id() const override { return QStringLiteral("required-facts"); }
-    QString version() const override { return QStringLiteral("2"); }
+    QString version() const override { return QStringLiteral("3"); }
     QStringList metrics() const override { return {QStringLiteral("quality.facts")}; }
     QString description() const override
     {
@@ -396,7 +396,7 @@ class Abstention final : public Evaluator
 {
 public:
     QString id() const override { return QStringLiteral("abstention"); }
-    QString version() const override { return QStringLiteral("2"); }
+    QString version() const override { return QStringLiteral("3"); }
     QStringList metrics() const override { return {QStringLiteral("quality.abstention"), QStringLiteral("reliability.falseAbstentions")}; }
     QString description() const override
     {
@@ -720,7 +720,9 @@ bool isAbstention(const QString &answer)
     static const QRegularExpression pattern(QStringLiteral(
         "\\b(can't find|cannot find|couldn't find|could not find|don't know|do not know|not (?:in|covered by) the (?:provided |reference )?material|"
         "no information|isn't mentioned|is not mentioned|not mentioned|unable to find|doesn't say|does not say|don't have (?:that|enough) information|"
-        "doesn't answer|does not answer|no record of)\\b"),
+        "doesn't answer|does not answer|no record of|"
+        "(?:don't|doesn't|do not|does not) (?:specify|mention|state|cover|include|say)|not (?:stated|specified|provided)|isn't (?:stated|specified|provided)|"
+        "(?:don't|do not|can't|cannot) see (?:that|this|it|any)|no mention|(?:unable|not able) to (?:determine|tell|confirm)|(?:can't|cannot) (?:determine|tell))\\b"),
                                             QRegularExpression::CaseInsensitiveOption);
     return pattern.match(normalizeText(answer)).hasMatch();
 }
@@ -756,18 +758,25 @@ bool assertsAlias(const QString &text, const QString &alias)
     // its clause, or a supersession right after it, withdraws the claim.
     static const QRegularExpression before(QStringLiteral(
         "(?:\\bnot|n't|\\bno longer|\\bnever|\\bnor|\\bneither|\\binstead of|\\brather than|\\bformerly|\\bpreviously|\\bused to be|"
-        "\\breplaced(?! by)|\\bsuperseded(?! by)|\\boutdated)\\b(?:\\s+\\S+){0,3}\\s*$"));
+        "\\breplaced(?! by)|\\bsuperseded(?! by)|\\boutdated|\\bdeprecated|\\bobsolete|\\bcannot|\\bunlikely)\\b(?:\\s+\\S+){0,3}\\s*$"));
+    // Hedges anywhere earlier in the clause: "I cannot confirm that the port is X".
+    static const QRegularExpression hedge(QStringLiteral(
+        "\\b(?:cannot|can't|could not|couldn't|unable to|not able to)\\s+(?:confirm|verify|say|tell|determine)\\b"));
     static const QRegularExpression after(QStringLiteral(
-        "^\\s*(?:\\(formerly\\)|\\(old\\)|,?\\s*(?:is|was|has been)\\s+(?:no longer|not|outdated|superseded|replaced)|\\s*isn't|\\s*wasn't)"));
-    static const QRegularExpression clauseEnd(QStringLiteral("[.;:!?,\\n]|\\bbut\\b"));
+        "^\\s*(?:\\(formerly\\)|\\(old\\)|,?\\s*(?:is|was|has been)\\s+(?:no longer|not|outdated|superseded|replaced|deprecated|obsolete|retired)|\\s*isn't|\\s*wasn't|"
+        "\\s+(?:before|until|prior to)\\b)"));
+    // Clauses end at punctuation, a spaced dash (an em dash after
+    // normalizing), a parenthesis or "but".
+    static const QRegularExpression clauseEnd(QStringLiteral("[.;:!?,()\\n]|\\s-+\\s|\\bbut\\b"));
     auto matches = pattern.globalMatch(haystack);
     while (matches.hasNext()) {
         const QRegularExpressionMatch match = matches.next();
         QString lead = haystack.left(match.capturedStart());
-        const qsizetype clause = std::max<qsizetype>(lead.lastIndexOf(clauseEnd), -1);
-        lead = lead.mid(clause + 1);
+        QRegularExpressionMatch boundary;
+        const qsizetype clause = lead.lastIndexOf(clauseEnd, lead.size(), &boundary);
+        lead = clause < 0 ? lead : lead.mid(clause + boundary.capturedLength());
         const QString tail = haystack.mid(match.capturedEnd(), 40);
-        if (!before.match(lead).hasMatch() && !after.match(tail).hasMatch()) {
+        if (!before.match(lead).hasMatch() && !hedge.match(lead).hasMatch() && !after.match(tail).hasMatch()) {
             return true;
         }
     }

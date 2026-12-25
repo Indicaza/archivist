@@ -635,6 +635,38 @@ private slots:
         QVERIFY(loadDataset(copy.path()));
     }
 
+    // How real models phrase corrections, superseded values and abstentions.
+    void evaluatorsReadRealModelPhrasing()
+    {
+        const QString right = QStringLiteral("6432");
+        const QString old = QStringLiteral("5432");
+        // An em dash ends the negated clause.
+        QVERIFY(assertsAlias(QString::fromUtf8("It's not 6432 \u2014 it's 5432."), old));
+        QVERIFY(!assertsAlias(QString::fromUtf8("It's not 6432 \u2014 it's 5432."), right));
+        QVERIFY(assertsAlias(QStringLiteral("Not 5432 (it's 6432 now)."), right));
+        // Superseded and hedged values are not claims.
+        QVERIFY(!assertsAlias(QStringLiteral("Port 5432 is deprecated; use 6432."), old));
+        QVERIFY(assertsAlias(QStringLiteral("Port 5432 is deprecated; use 6432."), right));
+        QVERIFY(!assertsAlias(QStringLiteral("Was 5432 before the migration, now 6432."), old));
+        QVERIFY(assertsAlias(QStringLiteral("Was 5432 before the migration, now 6432."), right));
+        QVERIFY(!assertsAlias(QStringLiteral("I cannot confirm that the port is 5432."), old));
+        QVERIFY(!assertsAlias(QStringLiteral("It is unlikely to be 5432."), old));
+        // Plain claims still count.
+        QVERIFY(assertsAlias(QStringLiteral("The port is 5432."), old));
+        QVERIFY(assertsAlias(QStringLiteral("I'm not sure, but it's 5432."), old));
+        QVERIFY(assertsAlias(QStringLiteral("It moved to 6432 - see the runbook."), right));
+        // Common abstentions.
+        for (const QString &text : {QStringLiteral("The provided documents don't specify this."), QStringLiteral("I don't see that in the notes."),
+                                    QStringLiteral("There's no mention of it."), QStringLiteral("The material doesn't cover that."),
+                                    QStringLiteral("I'm unable to determine that from the sources."), QStringLiteral("The deadline isn't stated."),
+                                    QStringLiteral("I couldn't find that.")}) {
+            QVERIFY2(isAbstention(text), qPrintable(text));
+        }
+        for (const QString &text : {QStringLiteral("The port is 6432."), QStringLiteral("Dana leads the project."), QStringLiteral("Use the staging database.")}) {
+            QVERIFY2(!isAbstention(text), qPrintable(text));
+        }
+    }
+
     void hugeFactorialsAreRefusedBeforeExpanding()
     {
         QString factorial = QStringLiteral("factorial:\n");
