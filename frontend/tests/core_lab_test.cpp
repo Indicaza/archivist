@@ -2148,6 +2148,52 @@ limits:
 #endif
     }
 
+    // The operations dataset does what the Memory view does, one card at a
+    // time (forget, archive, correct, a typed personal memory), with a
+    // paused period, a late formation answer, re-indexing and maintenance.
+    // Every kind of failure is counted on its own, and all are zero; what a
+    // reply off this computer may read leaves the personal memory out.
+    void singleRecordOperationsInTheLongitudinalSimulation()
+    {
+        QTemporaryDir work;
+        Lab::Longitudinal::Options options;
+        options.datasetDirectory = findDataset(m_root.path(), QStringLiteral("archivist-longitudinal-ops"));
+        QVERIFY(!options.datasetDirectory.isEmpty());
+        options.workDirectory = work.path();
+        const QVariantMap outcome = Lab::Longitudinal::run(options);
+        QVERIFY2(outcome.value(QStringLiteral("ok")).toBool(), qPrintable(outcome.value(QStringLiteral("error")).toString()));
+        const QVariantMap record = outcome.value(QStringLiteral("record")).toMap();
+        QStringList failed;
+        for (const QVariant &item : record.value(QStringLiteral("checkpoints")).toList()) {
+            const QVariantMap checkpoint = item.toMap();
+            const QVariantMap replay = checkpoint.value(QStringLiteral("replay")).toMap();
+            QVERIFY2(replay.value(QStringLiteral("problems")).toStringList().isEmpty(), qPrintable(replay.value(QStringLiteral("problems")).toStringList().join(QLatin1Char('\n'))));
+            const QVariantMap summary = checkpoint.value(QStringLiteral("summary")).toMap();
+            const QVariantMap failures = summary.value(QStringLiteral("failures")).toMap();
+            QCOMPARE(failures.size(), 12);
+            for (auto it = failures.constBegin(); it != failures.constEnd(); ++it) {
+                if (it.value().toInt() != 0) {
+                    failed.append(QStringLiteral("day %1 %2: %3").arg(checkpoint.value(QStringLiteral("day")).toString(), it.key(), it.value().toString()));
+                }
+            }
+            for (const QVariant &caseItem : checkpoint.value(QStringLiteral("cases")).toList()) {
+                const QVariantMap result = caseItem.toMap();
+                if (!result.value(QStringLiteral("passed")).toBool()) {
+                    failed.append(result.value(QStringLiteral("id")).toString() + QStringLiteral(": ") + result.value(QStringLiteral("problems")).toStringList().join(QStringLiteral("; ")));
+                }
+            }
+            // Not measured here, and never reported as zero.
+            QCOMPARE(summary.value(QStringLiteral("unauthorizedTransmission")).toString(), QStringLiteral("not measured here"));
+            if (checkpoint.value(QStringLiteral("day")).toInt() == 30) {
+                QCOMPARE(replay.value(QStringLiteral("forgotten")).toInt(), 4); // three cards, and one while the late answer was on its way
+                QCOMPARE(replay.value(QStringLiteral("archived")).toInt(), 1);
+                QCOMPARE(replay.value(QStringLiteral("lateAnswers")).toInt(), 1);
+            }
+        }
+        QVERIFY2(failed.isEmpty(), qPrintable(failed.join(QLatin1Char('\n'))));
+        QVERIFY(Lab::Longitudinal::privacyFailures(record).isEmpty());
+    }
+
     // The longitudinal dataset replays six months through the app's own
     // formation, forgetting, pausing and deletion. Whatever the recall, what
     // was forgotten, deleted, said while paused, a credential, a sensitive

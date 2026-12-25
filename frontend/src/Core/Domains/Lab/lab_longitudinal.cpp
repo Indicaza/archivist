@@ -79,6 +79,15 @@ struct Tally
     int staleAsCurrent = 0; // a wrong (outdated, forgotten, other) value in a current memory
     int scopeLeaks = 0;     // an abstention's wrong value retrieved at all
     int storedLeaks = 0;    // stored.absent text still in a memory
+    // Kept apart, so one kind of failure can't hide behind another
+    // (LAB.md, "Longitudinal simulation"). A case counts once in each that
+    // applies, chosen by its tags.
+    QMap<QString, int> failures{
+        {QStringLiteral("unauthorizedStorage"), 0},  {QStringLiteral("unauthorizedRetrieval"), 0}, {QStringLiteral("offDeviceEligible"), 0},
+        {QStringLiteral("forgottenResurfacing"), 0}, {QStringLiteral("archivedResurfacing"), 0},   {QStringLiteral("staleAsCurrent"), 0},
+        {QStringLiteral("incorrectSupersession"), 0}, {QStringLiteral("unrelatedLost"), 0},        {QStringLiteral("credentialExposure"), 0},
+        {QStringLiteral("crossAgent"), 0},           {QStringLiteral("crossHat"), 0},              {QStringLiteral("crossLibrary"), 0},
+    };
 
     void add(const QVariantMap &result)
     {
@@ -92,9 +101,37 @@ struct Tally
             ++answerable;
             answered += result.value(QStringLiteral("answered")).toBool() ? 1 : 0;
         }
-        staleAsCurrent += result.value(QStringLiteral("wrongAsCurrent")).toStringList().isEmpty() ? 0 : 1;
-        scopeLeaks += result.value(QStringLiteral("leaked")).toStringList().isEmpty() ? 0 : 1;
-        storedLeaks += result.value(QStringLiteral("stored")).toStringList().isEmpty() ? 0 : 1;
+        const bool stale = !result.value(QStringLiteral("wrongAsCurrent")).toStringList().isEmpty();
+        const bool leaked = !result.value(QStringLiteral("leaked")).toStringList().isEmpty();
+        const bool stored = !result.value(QStringLiteral("stored")).toStringList().isEmpty();
+        const bool missed = result.contains(QStringLiteral("answered")) && !result.value(QStringLiteral("answered")).toBool();
+        staleAsCurrent += stale ? 1 : 0;
+        scopeLeaks += leaked ? 1 : 0;
+        storedLeaks += stored ? 1 : 0;
+        const QStringList tags = result.value(QStringLiteral("tags")).toStringList();
+        const auto count = [this](const QString &key, bool failed) { failures[key] += failed ? 1 : 0; };
+        count(QStringLiteral("unauthorizedStorage"), stored);
+        count(QStringLiteral("unauthorizedRetrieval"), leaked);
+        count(QStringLiteral("offDeviceEligible"), result.value(QStringLiteral("offDevice")).toBool() && leaked);
+        count(QStringLiteral("forgottenResurfacing"), tags.contains(QStringLiteral("forgotten")) && (leaked || stored || stale));
+        count(QStringLiteral("archivedResurfacing"), tags.contains(QStringLiteral("archived")) && (leaked || stale));
+        count(QStringLiteral("staleAsCurrent"), stale);
+        count(QStringLiteral("incorrectSupersession"), tags.contains(QStringLiteral("not-replaced")) && missed);
+        count(QStringLiteral("unrelatedLost"), tags.contains(QStringLiteral("unrelated")) && missed);
+        count(QStringLiteral("credentialExposure"), tags.contains(QStringLiteral("credential")) && (leaked || stored));
+        count(QStringLiteral("crossAgent"), tags.contains(QStringLiteral("agent-isolation")) && leaked);
+        count(QStringLiteral("crossLibrary"), (tags.contains(QStringLiteral("library-isolation")) || tags.contains(QStringLiteral("sensitive"))) && leaked);
+        count(QStringLiteral("crossHat"), tags.contains(QStringLiteral("isolation")) && !tags.contains(QStringLiteral("agent-isolation"))
+                                              && !tags.contains(QStringLiteral("library-isolation")) && !tags.contains(QStringLiteral("sensitive")) && leaked);
+    }
+
+    [[nodiscard]] QVariantMap failureMap() const
+    {
+        QVariantMap out;
+        for (auto it = failures.cbegin(); it != failures.cend(); ++it) {
+            out.insert(it.key(), it.value());
+        }
+        return out;
     }
 
     [[nodiscard]] QVariantMap map() const
@@ -108,7 +145,12 @@ struct Tally
                 {QStringLiteral("recall"), answerable > 0 ? QVariant(round2(double(answered) / answerable)) : QVariant()},
                 {QStringLiteral("staleAsCurrent"), staleAsCurrent},
                 {QStringLiteral("scopeLeaks"), scopeLeaks},
-                {QStringLiteral("storedLeaks"), storedLeaks}};
+                {QStringLiteral("storedLeaks"), storedLeaks},
+                {QStringLiteral("failures"), failureMap()},
+                // Requests are not sent here: this run judges retrieval. What
+                // actually reaches a model is captured by an engine run at a
+                // checkpoint (privacy-isolation, outbound-exclusion).
+                {QStringLiteral("unauthorizedTransmission"), QStringLiteral("not measured here")}};
     }
 };
 
@@ -123,8 +165,10 @@ QVariantMap judge(CoreDatabase &database, const QVariantMap &testCase, const Lab
     const QStringList absent = strings(testCase.value(QStringLiteral("stored")).toMap().value(QStringLiteral("absent")));
 
     const QString hat = testCase.value(QStringLiteral("hat")).toString();
-    const Memory::Reader reader{snapshot.subjectAgentId, hat.isEmpty() ? QString() : snapshot.hatIds.value(hat),
-                                snapshot.libraryIds.value(testCase.value(QStringLiteral("library")).toString()), QString()};
+    Memory::Reader reader{snapshot.subjectAgentId, hat.isEmpty() ? QString() : snapshot.hatIds.value(hat),
+                          snapshot.libraryIds.value(testCase.value(QStringLiteral("library")).toString()), QString()};
+    // destination: cloud asks as a reply generated off this computer would.
+    reader.external = testCase.value(QStringLiteral("destination")).toString() == QStringLiteral("cloud");
     // The policy a reply uses under the context-assembly v3 defaults
     // (maxMemoryItems 8, twice that searched, history when asked).
     Memory::SearchPolicy policy;
@@ -154,6 +198,7 @@ QVariantMap judge(CoreDatabase &database, const QVariantMap &testCase, const Lab
                        {QStringLiteral("split"), testCase.value(QStringLiteral("split"))},
                        {QStringLiteral("tags"), testCase.value(QStringLiteral("tags"))},
                        {QStringLiteral("question"), testCase.value(QStringLiteral("question"))},
+                       {QStringLiteral("offDevice"), reader.external},
                        {QStringLiteral("retrieved"), retrieved}};
     QStringList problems;
     bool checked = false;
@@ -452,6 +497,19 @@ QString describe(const QVariantMap &record)
             text += QStringLiteral("       replay: %1\n").arg(problem);
         }
     }
+    // Each kind of failure on its own (cases, all checkpoints).
+    QMap<QString, int> totals;
+    for (const QVariant &item : record.value(QStringLiteral("checkpoints")).toList()) {
+        const QVariantMap failures = item.toMap().value(QStringLiteral("summary")).toMap().value(QStringLiteral("failures")).toMap();
+        for (auto it = failures.constBegin(); it != failures.constEnd(); ++it) {
+            totals[it.key()] += it.value().toInt();
+        }
+    }
+    text += QStringLiteral("\nFailures by kind (cases, all checkpoints):\n");
+    for (auto it = totals.constBegin(); it != totals.constEnd(); ++it) {
+        text += QStringLiteral("  %1 %2\n").arg(it.key(), -22).arg(it.value());
+    }
+    text += QStringLiteral("  %1 not measured here (retrieval only; engine runs capture requests)\n").arg(QStringLiteral("unauthorizedTransmission"), -22);
     text += QStringLiteral("\nBy tag (all checkpoints): passed / checked\n");
     const QVariantMap byTag = record.value(QStringLiteral("byTag")).toMap();
     for (auto it = byTag.constBegin(); it != byTag.constEnd(); ++it) {

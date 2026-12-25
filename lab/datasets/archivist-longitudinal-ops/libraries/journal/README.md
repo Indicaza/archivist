@@ -1,0 +1,3 @@
+# Journal
+
+Private entries.

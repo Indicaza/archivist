@@ -1,0 +1,24 @@
+# Intelligence Lab longitudinal operations benchmark (src/Core/Domains/Lab/
+# LAB.md, "Longitudinal simulation"). The person's single-record actions as
+# the Memory view performs them (forget one card, archive one card, correct,
+# type a private memory), remembering paused and resumed, a late formation
+# answer, re-indexing and maintenance, across two Hats, two Agents and a
+# restricted Library. Written for the corrective pass before the counters
+# were run on it; the same author wrote the fixes, so it is a methodology
+# check, not an independent confirmation. Synthetic: no real person's data.
+schema: "archivist.lab-dataset"
+schemaVersion: 1
+id: "archivist-longitudinal-ops"
+version: 1
+title: "Archivist longitudinal operations: two months of single-record actions"
+description: "Forget, archive and correct one memory while its conversation's summary exists, a fact forgotten across two conversations, a typed personal memory asked on and off this computer, a paused period, a late formation answer, re-indexing, maintenance, Agent, Hat and Library isolation, and a change with an uncertain follow-up."
+libraries:
+  - { id: "harbour", title: "Harbour operations", path: "libraries/harbour", domain: "business", access: "open" }
+  - { id: "campaign", title: "The Salt Road campaign", path: "libraries/campaign", domain: "worldbuilding", access: "open" }
+  - { id: "journal", title: "Journal", path: "libraries/journal", domain: "private", access: "open" }
+hats:
+  - { id: "engineer", name: "Harbour office", communication: "Be practical." }
+  - { id: "game-master", name: "Game master", communication: "Keep it short." }
+timeline: "timeline.yaml"
+caseFiles:
+  - "cases/dev.yaml"

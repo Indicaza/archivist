@@ -21,8 +21,10 @@ namespace Lab::Timeline
 namespace
 {
 const QStringList eventKinds{QStringLiteral("conversation"), QStringLiteral("continue"),          QStringLiteral("remembering"),
-                             QStringLiteral("includePause"), QStringLiteral("forget"),            QStringLiteral("correct"),
-                             QStringLiteral("deleteConversation"), QStringLiteral("file")};
+                             QStringLiteral("includePause"), QStringLiteral("forgetAll"),         QStringLiteral("forget"),
+                             QStringLiteral("archive"),      QStringLiteral("correct"),           QStringLiteral("remember"),
+                             QStringLiteral("deleteConversation"), QStringLiteral("reindex"),     QStringLiteral("maintenance"),
+                             QStringLiteral("lateFormation"), QStringLiteral("file")};
 
 QString kindOf(const QVariantMap &event)
 {
@@ -159,8 +161,18 @@ void validate(const QVariantMap &timeline, const QStringList &libraries, const Q
         if (kind == QStringLiteral("remembering") && event.value(kind).toString() != QStringLiteral("on") && event.value(kind).toString() != QStringLiteral("off")) {
             problem(QStringLiteral("%1: remembering is on or off.").arg(where));
         }
-        if (kind == QStringLiteral("forget") && event.value(kind).toString().trimmed().size() < 3) {
-            problem(QStringLiteral("%1: forget names the text to forget.").arg(where));
+        if ((kind == QStringLiteral("forget") || kind == QStringLiteral("forgetAll") || kind == QStringLiteral("archive"))
+            && event.value(kind).toString().trimmed().size() < 3) {
+            problem(QStringLiteral("%1: %2 names the text of the memory.").arg(where, kind));
+        }
+        if (kind == QStringLiteral("remember")
+            && (event.value(kind).toMap().value(QStringLiteral("content")).toString().isEmpty() || !libraries.contains(event.value(kind).toMap().value(QStringLiteral("library")).toString()))) {
+            problem(QStringLiteral("%1: remember needs content and a known Library.").arg(where));
+        }
+        if (kind == QStringLiteral("lateFormation")
+            && (!conversations.contains(event.value(kind).toMap().value(QStringLiteral("conversation")).toString())
+                || event.value(kind).toMap().value(QStringLiteral("messages")).toList().isEmpty() || event.value(kind).toMap().value(QStringLiteral("forget")).toString().isEmpty())) {
+            problem(QStringLiteral("%1: lateFormation needs an earlier conversation, messages and the text forgotten meanwhile.").arg(where));
         }
         if (kind == QStringLiteral("correct")
             && (event.value(kind).toMap().value(QStringLiteral("match")).toString().isEmpty() || event.value(kind).toMap().value(QStringLiteral("content")).toString().isEmpty())) {
@@ -185,6 +197,10 @@ QVariantMap replay(CoreDatabase &database, const QVariantMap &timeline, int chec
     int conversations = 0;
     int messages = 0;
     int forgotten = 0;
+    int archived = 0;
+    int typedMemories = 0;
+    int reindexes = 0;
+    int lateAnswers = 0;
     int corrected = 0;
     int deleted = 0;
     int pauses = 0;
@@ -192,6 +208,14 @@ QVariantMap replay(CoreDatabase &database, const QVariantMap &timeline, int chec
     int noiseConversations = 0;
 
     const auto stamp = [&](int day) { return timeOf(day, sequenceOfDay[QString::number(day)]++, checkpoint); };
+    const auto cardSaying = [&](const QString &text) {
+        const auto row = database
+                             .prepare(QStringLiteral("SELECT id FROM memories WHERE status = 'active' AND review_status <> 'rejected' "
+                                                     "AND instr(lower(content), lower(?)) > 0 ORDER BY kind = 'episodic', valid_from DESC, id LIMIT 1"))
+                             .bind(1, text)
+                             .one();
+        return row ? row->value(QStringLiteral("id")).toString() : QString();
+    };
     const auto agentFor = [&](const QString &agent) {
         return agent.isEmpty() || agent == QStringLiteral("subject") ? context.subjectAgentId : context.agentIds.value(agent);
     };
@@ -308,17 +332,96 @@ QVariantMap replay(CoreDatabase &database, const QVariantMap &timeline, int chec
             for (const QString &chatId : std::as_const(chats)) {
                 context.form ? context.form(chatId) : (void)Memory::formFromChat(database, chatId);
             }
-        } else if (kind == QStringLiteral("forget")) {
-            // The person forgets every memory that says it, as in the Memory view.
+        } else if (kind == QStringLiteral("forget") || kind == QStringLiteral("archive")) {
+            // One card, as the Memory view does it: the newest current fact
+            // that says it, or the conversation summary when no fact does
+            // (the card the person would see). What else mentions it is left
+            // for the system to handle.
+            const QString text = event.value(kind).toString();
+            const QString id = cardSaying(text);
+            if (id.isEmpty()) {
+                problems.append(QStringLiteral("%1: no current memory says \"%2\", so there was nothing to %3.").arg(where, text, kind));
+                continue;
+            }
+            kind == QStringLiteral("forget") ? Memory::forget(database, id) : Memory::archive(database, id);
+            ++(kind == QStringLiteral("forget") ? forgotten : archived);
+        } else if (kind == QStringLiteral("forgetAll")) {
+            // Bulk: every memory that says it, whatever its kind or state.
             const QString text = event.value(kind).toString();
             const QList<QVariantMap> rows = database.prepare(QStringLiteral("SELECT id FROM memories WHERE instr(lower(content), lower(?)) > 0")).bind(1, text).all();
             if (rows.isEmpty()) {
                 problems.append(QStringLiteral("%1: no memory says \"%2\", so there was nothing to forget.").arg(where, text));
             }
             for (const QVariantMap &row : rows) {
-                Memory::forget(database, row.value(QStringLiteral("id")).toString());
-                ++forgotten;
+                if (database.prepare(QStringLiteral("SELECT 1 FROM memories WHERE id = ?")).bind(1, row.value(QStringLiteral("id"))).one()) {
+                    Memory::forget(database, row.value(QStringLiteral("id")).toString());
+                    ++forgotten;
+                }
             }
+        } else if (kind == QStringLiteral("remember")) {
+            // A memory the person types in the Memory view (personal details
+            // allowed, marked personal).
+            const QVariantMap typed = event.value(kind).toMap();
+            Memory::NewMemory memory;
+            memory.kind = Memory::Kind::semantic;
+            memory.scope = Memory::Scope::agent;
+            memory.agentId = agentFor(typed.value(QStringLiteral("agent")).toString());
+            memory.hatId = context.hatIds.value(typed.value(QStringLiteral("hat")).toString());
+            memory.libraryId = context.libraryIds.value(typed.value(QStringLiteral("library")).toString());
+            memory.subject = typed.value(QStringLiteral("subject")).toString();
+            memory.content = typed.value(QStringLiteral("content")).toString();
+            memory.origin = Memory::Origin::person;
+            memory.personAuthored = true;
+            memory.explicitRequest = true;
+            memory.validFrom = stamp(day);
+            memory.sources = {QVariantMap{{QStringLiteral("type"), QStringLiteral("person-edit")}, {QStringLiteral("id"), CoreValues::newId()}}};
+            if (Memory::remember(database, memory).outcome == QStringLiteral("refused")) {
+                problems.append(QStringLiteral("%1: the typed memory was refused.").arg(where));
+            }
+            ++typedMemories;
+        } else if (kind == QStringLiteral("reindex")) {
+            // Every conversation read again from the start, as a rebuild of
+            // the memory index would.
+            database.prepare(QStringLiteral("UPDATE messages SET memory_read_at = NULL")).run();
+            for (const QString &chatId : std::as_const(chats)) {
+                context.form ? context.form(chatId) : (void)Memory::formFromChat(database, chatId);
+            }
+            ++reindexes;
+        } else if (kind == QStringLiteral("maintenance")) {
+            (void)Memory::upgrade(database);
+            ++reindexes;
+        } else if (kind == QStringLiteral("lateFormation")) {
+            // A formation pass reads new messages; while its answer is on the
+            // way the person forgets a memory, then the answer lands. The
+            // rules stand in for the model's proposals.
+            const QVariantMap late = event.value(kind).toMap();
+            const QString chatId = chats.value(late.value(QStringLiteral("conversation")).toString());
+            if (chatId.isEmpty()) {
+                problems.append(QStringLiteral("%1: conversation %2 was deleted.").arg(where, late.value(QStringLiteral("conversation")).toString()));
+                continue;
+            }
+            for (const QVariant &item : late.value(QStringLiteral("messages")).toList()) {
+                const QVariantMap message = item.toMap();
+                const QString id = ChatRepository::insertMessage(database, chatId, message.value(QStringLiteral("role")).toString() == QStringLiteral("assistant")
+                                                                                         ? QStringLiteral("assistant") : QStringLiteral("user"),
+                                                                 message.value(QStringLiteral("content")).toString(), QStringLiteral("complete"))
+                                       .value(QStringLiteral("id")).toString();
+                database.prepare(QStringLiteral("UPDATE messages SET created_at = ? WHERE id = ?")).bindAll({stamp(day), id}).run();
+                ++messages;
+            }
+            const Memory::Batch batch = Memory::collect(database, chatId);
+            QList<QList<Memory::Candidate>> candidates;
+            for (const Memory::Conversation &conversation : batch.owners) {
+                candidates.append(Memory::extract(conversation));
+            }
+            if (const QString id = cardSaying(late.value(QStringLiteral("forget")).toString()); !id.isEmpty()) {
+                Memory::forget(database, id);
+                ++forgotten;
+            } else {
+                problems.append(QStringLiteral("%1: nothing to forget meanwhile.").arg(where));
+            }
+            (void)Memory::store(database, batch, candidates);
+            ++lateAnswers;
         } else if (kind == QStringLiteral("correct")) {
             const QVariantMap correction = event.value(kind).toMap();
             const auto row = database
@@ -368,6 +471,10 @@ QVariantMap replay(CoreDatabase &database, const QVariantMap &timeline, int chec
         {QStringLiteral("noiseConversations"), noiseConversations},
         {QStringLiteral("messages"), messages},
         {QStringLiteral("forgotten"), forgotten},
+        {QStringLiteral("archived"), archived},
+        {QStringLiteral("typed"), typedMemories},
+        {QStringLiteral("reindexes"), reindexes},
+        {QStringLiteral("lateAnswers"), lateAnswers},
         {QStringLiteral("corrected"), corrected},
         {QStringLiteral("deleted"), deleted},
         {QStringLiteral("pauses"), pauses},

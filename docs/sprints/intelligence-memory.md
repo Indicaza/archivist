@@ -599,3 +599,49 @@ agent tool refuses too; scripted results say they measure no model's
 intelligence; incomplete and unmeasured runs are covered by the existing
 tests). With `proposeFollowUp` reading the label again (the audited code) it
 fails: a mixed run gets a proposal. core-lab 51/51.
+
+### Conversation titles and paused periods: concern not reproduced for generated titles
+
+Checked in the source: Archivist never generates a title from messages.
+A chat is created as "New Chat" or with a title the person types
+(ChatEditor.qml -> ChatRepository::updateChat), and Lab fixtures set their
+own. So a title can't carry a paused, deleted or other-Hat message into
+memory. Remaining real cases, handled: a typed title naming forgotten
+material is left out of summaries and formation input (`usableTitle`, tested
+by `aTitleNamingWhatWasForgottenIsLeftOut`); titles with credentials or
+personal details are redacted as before (`formationNeverStoresSecretsOrPrivateOpenings`);
+the "New Chat" placeholder is no longer quoted. A title typed during a pause
+is treated as the person's label (titles carry no timestamp of their own).
+
+### Longitudinal simulation: corrected methodology
+
+`forget` and `archive` in a timeline now act on one card, as the Memory view
+does (the newest current fact that says it, or the summary when no fact
+does); the old bulk behaviour is `forgetAll`. New events: `remember` (a
+typed memory), `reindex`, `maintenance`, `lateFormation` (a formation answer
+that lands after the person forgot something). Cases may set
+`destination: cloud` to ask as an off-device reply would. Twelve failure
+counters are kept apart (unauthorized storage and retrieval, off-device
+eligibility, forgotten and archived resurfacing, stale as current, incorrect
+supersession, unrelated knowledge lost, credential exposure, cross-Agent,
+cross-Hat, cross-Library). Transmission is reported "not measured here":
+this command judges retrieval; real requests are captured by engine runs
+(privacy-isolation evaluator).
+
+New dataset `archivist-longitudinal-ops` (17 cases, written by the same
+author as the fixes, so a methodology check, not independent confirmation).
+It exposed one formation gap: "The ferry leaves at nine" / "now leaves at
+ten" were not formed at all, so added schedule verbs (leaves, departs,
+arrives, opens, closes, starts, begins, ends + at/on) to the statement rule
+and subject parser. Result 17/17, every counter 0. With no message withheld
+(the audited behaviour) it fails: forgotten resurfacing 4 at day 30
+(evidence/longitudinal-ops-before-fix.txt). core-lab
+`singleRecordOperationsInTheLongitudinalSimulation`.
+
+Six-month dataset re-run with the corrected method (static rules, Linux):
+dev 26/29 (unchanged from the last recorded run), held-out 18/19
+(unchanged), privacy failures 0. The first re-run showed the method change
+matters: the "Lisbon" fact is never formed as a fact (only the summary
+quotes it), so a single-card forget that skipped summaries left it stored;
+the timeline now picks the summary card when no fact says it, as the person
+would. Records: memory-corrective/evidence/longitudinal/.

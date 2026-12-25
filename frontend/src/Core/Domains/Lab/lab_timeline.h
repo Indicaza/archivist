@@ -23,7 +23,14 @@ class CoreDatabase;
 //     continue: <conversation id>, messages        later turns of one conversation
 //     remembering: off | on                         the person's switch (a pause)
 //     includePause: <day it started>                the person includes a paused period
-//     forget: <text>                                the person forgets every memory containing it
+//     forget: <text>                                the person forgets one card: the newest current fact containing it (a summary if no fact does)
+//     archive: <text>                               the person archives one card, chosen the same way
+//     forgetAll: <text>                             bulk: every memory containing it, whatever its kind or state
+//     remember: {content, subject, library, hat, agent}  a memory the person types (personal allowed)
+//     reindex: true                                 every conversation read again from the start
+//     maintenance: true                             Memory::upgrade, as at start
+//     lateFormation: {conversation, messages, forget}  new messages are read, the person forgets
+//                                                   a card before the answer lands, then it lands
 //     correct: {match, content}                     the person corrects a current memory
 //     deleteConversation: <conversation id>         the person deletes a conversation
 //     file: {library, path, content}                a Library file written or changed
@@ -58,7 +65,8 @@ struct Context
 
 // Replays every event up to and including `checkpoint` into `database`.
 // -> {checkpoint, events, conversations, messages, noiseConversations,
-//     forgotten, corrected, deleted, pauses, files, problems[]}
+//     forgotten, archived, typed, reindexes, lateAnswers, corrected, deleted,
+//     pauses, files, problems[]}
 // A problem (a forget that matched nothing, a correction with no current
 // memory) is recorded, not thrown: it is a finding about the system.
 [[nodiscard]] QVariantMap replay(CoreDatabase &database, const QVariantMap &timeline, int checkpoint, const Context &context);
