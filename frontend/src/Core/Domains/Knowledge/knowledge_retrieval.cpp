@@ -1,5 +1,9 @@
 #include "knowledge_retrieval.h"
 
+#include "knowledge_aliases.h"
+#include "knowledge_repository.h"
+#include "knowledge_types.h"
+
 #include "knowledge_text.h"
 #include "knowledge_types.h"
 
@@ -171,8 +175,16 @@ Result search(
     QHash<QString, double> similarity;
     QStringList order;
 
+    // 0. Pages the question names by an alias: found directly, and their
+    // titles join the keyword search so their claims match too.
+    const QList<KnowledgeAliases::Match> aliases = KnowledgeAliases::resolve(database, libraryId, query);
+    QString expanded = query;
+    for (const KnowledgeAliases::Match &match : aliases) {
+        expanded += QLatin1Char(' ') + match.pageTitle;
+    }
+
     // 1. Keywords.
-    const QString fts = ftsQuery(query);
+    const QString fts = ftsQuery(expanded);
 
     if (!fts.isEmpty()) {
         const auto rows = database
@@ -278,6 +290,27 @@ Result search(
         hits.append(*hit);
     }
 
+    // Alias pages lead: the person named them.
+    double top = 0;
+    for (const Hit &hit : std::as_const(hits)) {
+        top = std::max(top, hit.score);
+    }
+    for (const KnowledgeAliases::Match &match : aliases) {
+        auto found = std::find_if(hits.begin(), hits.end(), [&match](const Hit &hit) { return hit.entryType == QStringLiteral("page") && hit.entryId == match.pageId; });
+        if (found == hits.end()) {
+            auto page = load(database, libraryId, QStringLiteral("page"), match.pageId);
+            if (!page) {
+                continue;
+            }
+            hits.append(*page);
+            found = hits.end() - 1;
+        }
+        found->score = std::round((std::max(top, 0.01) + 1e-6) * 1e9) / 1e9;
+        found->foundBy = QStringLiteral("alias");
+        found->via = match.alias;
+        found->reason = QStringLiteral("Wiki page: the question calls it “%1”").arg(match.alias) + (found->reason.isEmpty() ? QString() : QStringLiteral("; ") + found->reason);
+    }
+
     std::stable_sort(hits.begin(), hits.end(), [](const Hit &a, const Hit &b) {
         if (a.score != b.score) {
             return a.score > b.score;
@@ -297,12 +330,89 @@ Result search(
     return result;
 }
 
+void addRelated(CoreDatabase &database, const QString &libraryId, Result &result, int maxAdded, int fromHits)
+{
+    QSet<QString> seen;
+    for (const Hit &hit : std::as_const(result.hits)) {
+        seen.insert(key(hit.entryType, hit.entryId));
+    }
+    QList<Hit> added;
+    bool reordered = false;
+    const qsizetype sources = std::min<qsizetype>(fromHits, result.hits.size());
+    for (qsizetype index = 0; index < sources && added.size() < maxAdded; ++index) {
+        Hit &from = result.hits[index];
+        const QString label = from.entryType == QStringLiteral("claim") ? QStringLiteral("“%1”").arg(from.text.left(80)) : QStringLiteral("page “%1”").arg(from.pageTitle);
+        const QVariantList relations = KnowledgeRepository::relations(database, from.entryType, from.entryId);
+        // Fixed order, so two runs add the same records.
+        for (const QString &type : {Knowledge::Relation::supersedes, Knowledge::Relation::contradicts, Knowledge::Relation::dependsOn,
+                                    Knowledge::Relation::partOf, Knowledge::Relation::derivedFrom}) {
+            for (const QVariant &value : relations) {
+                if (added.size() >= maxAdded) {
+                    break;
+                }
+                const QVariantMap relation = value.toMap();
+                if (relation.value(QStringLiteral("relationType")).toString() != type) {
+                    continue;
+                }
+                const bool outgoing = relation.value(QStringLiteral("direction")).toString() == QStringLiteral("out");
+                // Supersession is followed to the newer record only; the
+                // others in their own direction, contradiction either way.
+                if (type == Knowledge::Relation::supersedes) {
+                    if (outgoing) {
+                        continue;
+                    }
+                    // Weighed down once, however many records supersede it.
+                    if (!from.superseded) {
+                        from.superseded = true;
+                        from.score = std::round(from.score * 0.5 * 1e9) / 1e9;
+                        from.reason += QStringLiteral("; superseded");
+                        reordered = true;
+                    }
+                } else if (type != Knowledge::Relation::contradicts && !outgoing) {
+                    continue;
+                }
+                const QString otherType = relation.value(QStringLiteral("otherType")).toString();
+                const QString otherId = relation.value(QStringLiteral("otherId")).toString();
+                if (seen.contains(key(otherType, otherId))) {
+                    continue;
+                }
+                auto other = load(database, libraryId, otherType, otherId);
+                if (!other) {
+                    continue;
+                }
+                seen.insert(key(otherType, otherId));
+                other->foundBy = type;
+                other->via = from.entryId;
+                // Just under what it was reached from; a newer record above it.
+                other->score = std::round(from.score * (type == Knowledge::Relation::supersedes ? 2.0 * 1.01 : 0.9) * 1e9) / 1e9;
+                other->reason = (type == Knowledge::Relation::supersedes ? QStringLiteral("Wiki %1: supersedes %2") : QStringLiteral("Wiki %1: %3 %2"))
+                                    .arg(other->entryType, label, type == Knowledge::Relation::contradicts ? QStringLiteral("contradicts") : QStringLiteral("linked (%1) from").arg(type));
+                added.append(*other);
+            }
+        }
+    }
+    if (added.isEmpty() && !reordered) {
+        return;
+    }
+    result.hits.append(added);
+    std::stable_sort(result.hits.begin(), result.hits.end(), [](const Hit &a, const Hit &b) {
+        if (a.score != b.score) {
+            return a.score > b.score;
+        }
+        return key(a.entryType, a.entryId) < key(b.entryType, b.entryId);
+    });
+    result.diagnostics.insert(QStringLiteral("related"), added.size());
+}
+
 QString contextText(const Hit &hit)
 {
     if (hit.entryType == QStringLiteral("claim")) {
         QString text = QStringLiteral("Wiki claim on “%1” (%2, %3, confidence %4). ")
                            .arg(hit.pageTitle, hit.claimType, hit.verificationStatus)
                            .arg(hit.confidence, 0, 'f', 2);
+        if (hit.superseded) {
+            text += QStringLiteral("Superseded by a newer Wiki record; kept for history. ");
+        }
         text += hit.text;
 
         if (!hit.sourceLabels.isEmpty()) {

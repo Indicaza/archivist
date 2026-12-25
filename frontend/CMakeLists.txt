@@ -175,6 +175,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Knowledge/knowledge_proposals.h
     src/Core/Domains/Knowledge/knowledge_repository.cpp
     src/Core/Domains/Knowledge/knowledge_repository.h
+    src/Core/Domains/Knowledge/knowledge_aliases.cpp
+    src/Core/Domains/Knowledge/knowledge_aliases.h
     src/Core/Domains/Knowledge/knowledge_retrieval.cpp
     src/Core/Domains/Knowledge/knowledge_retrieval.h
     src/Core/Domains/Knowledge/knowledge_service.cpp

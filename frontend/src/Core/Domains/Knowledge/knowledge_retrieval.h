@@ -43,6 +43,14 @@ struct Hit
     int semanticRank = 0;
     double similarity = 0;
     QString reason;
+    // How it was found besides the search itself: "alias" (the question
+    // named the page by an alias) or a typed relation from another hit
+    // ("depends-on", "part-of", "derived-from", "supersedes",
+    // "contradicts"), with `via` naming the hit it was reached from.
+    QString foundBy;
+    QString via;
+    // A newer record supersedes this one (it is kept for history).
+    bool superseded = false;
 };
 
 struct Result
@@ -62,6 +70,14 @@ struct Result
     const Retrieval::EmbeddingConfig &config = Retrieval::currentEmbeddingConfig(),
     const Retrieval::VectorStore &store = Retrieval::defaultVectorStore()
 );
+
+// Follows typed relations one step from the first hits (KNOWLEDGE.md,
+// "Aliases and relations"), adding at most `maxAdded` records:
+// what a hit depends on, is part of or was derived from; the record that
+// supersedes a hit (the hit is then marked superseded and weighed down);
+// and the claim that contradicts a hit, so both sides are seen. Loose
+// "related-to" links are not followed. Bounded and deterministic.
+void addRelated(CoreDatabase &database, const QString &libraryId, Result &result, int maxAdded = 3, int fromHits = 4);
 
 // True when the Library has at least one active Wiki page.
 [[nodiscard]] bool hasKnowledge(CoreDatabase &database, const QString &libraryId);

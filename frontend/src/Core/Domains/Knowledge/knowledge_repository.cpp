@@ -1,5 +1,7 @@
 #include "knowledge_repository.h"
 
+#include "knowledge_aliases.h"
+
 #include "knowledge_text.h"
 #include "knowledge_types.h"
 
@@ -157,6 +159,7 @@ std::optional<QVariantMap> pageDetail(CoreDatabase &database, const QString &pag
     page->insert(QStringLiteral("claims"), claimList);
     page->insert(QStringLiteral("relations"), relations(database, QStringLiteral("page"), pageId));
     page->insert(QStringLiteral("revisions"), revisions(database, pageId));
+    page->insert(QStringLiteral("aliases"), KnowledgeAliases::list(database, pageId));
     return page;
 }
 

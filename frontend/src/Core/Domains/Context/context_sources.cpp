@@ -394,7 +394,10 @@ Retrieval wikiKnowledge(
     }
 
     const QString libraryName = library->value(QStringLiteral("name")).toString();
-    const KnowledgeRetrieval::Result search = KnowledgeRetrieval::search(database, libraryId, query, queryVector, limit, policy);
+    KnowledgeRetrieval::Result search = KnowledgeRetrieval::search(database, libraryId, query, queryVector, limit, policy);
+    // One step along typed relations: what a hit depends on, what replaced
+    // it, what contradicts it (KNOWLEDGE.md, "Aliases and relations").
+    KnowledgeRetrieval::addRelated(database, libraryId, search, 3);
     const bool hybrid = search.diagnostics.value(QStringLiteral("mode")).toString() == QStringLiteral("hybrid");
 
     for (const KnowledgeRetrieval::Hit &hit : search.hits) {
@@ -410,7 +413,9 @@ Retrieval wikiKnowledge(
         // The virtual Wiki path: no file id, so it never counts against (or
         // is covered by) a real Library file.
         item.ref.relativePath = QStringLiteral("Wiki/%1.md").arg(hit.pageSlug);
-        item.ref.producer = !hybrid                           ? QStringLiteral("wiki-fts")
+        item.ref.producer = hit.foundBy == QStringLiteral("alias") ? QStringLiteral("wiki-alias")
+            : !hit.foundBy.isEmpty()                          ? QStringLiteral("wiki-linked")
+            : !hybrid                                         ? QStringLiteral("wiki-fts")
             : hit.lexicalRank > 0 && hit.semanticRank > 0     ? QStringLiteral("wiki-hybrid")
             : hit.semanticRank > 0                            ? QStringLiteral("wiki-semantic")
                                                               : QStringLiteral("wiki-fts");
@@ -424,6 +429,12 @@ Retrieval wikiKnowledge(
             {QStringLiteral("pageId"), hit.pageId},
             {QStringLiteral("reconciledAt"), hit.reconciledAt},
         };
+        if (hit.superseded) {
+            item.ref.attributes.insert(QStringLiteral("document-status"), QStringLiteral("superseded"));
+        }
+        if (!hit.foundBy.isEmpty()) {
+            item.ref.attributes.insert(QStringLiteral("found-by"), hit.foundBy);
+        }
         result.candidates.append(item);
     }
 

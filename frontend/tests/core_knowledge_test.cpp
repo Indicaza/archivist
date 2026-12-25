@@ -2,6 +2,7 @@
 #include "Core/Domains/AI/context_compilers.h"
 #include "Core/Domains/Context/context_assembler.h"
 #include "Core/Domains/Context/context_sources.h"
+#include "Core/Domains/Knowledge/knowledge_aliases.h"
 #include "Core/Domains/Knowledge/knowledge_generation.h"
 #include "Core/Domains/Knowledge/knowledge_jobs.h"
 #include "Core/Domains/Knowledge/knowledge_model.h"
@@ -1174,6 +1175,89 @@ private slots:
         QCOMPARE(fixture.count(QStringLiteral("SELECT COUNT(*) FROM embedding_sources WHERE source_type = 'wiki-claim'")), 2);
         // The page text was re-embedded? No: page text did not change.
         QCOMPARE(fixture.count(QStringLiteral("SELECT COUNT(*) FROM embedding_sources WHERE source_type = 'wiki-page'")), 1);
+    }
+
+    // Aliases name pages; typed relations are followed one step.
+    void aliasesAndTypedRelationsReachTheRightRecords()
+    {
+        Fixture fixture;
+        const QString libraryId = fixture.standardLibrary();
+        const QString releaseId = fixture.approvedReleasePage(libraryId);
+        const QString tuesday = fixture.claimByStatement(releaseId, QStringLiteral("Releases ship every second Tuesday.")).value(QStringLiteral("id")).toString();
+        const QString rollback = fixture.claimByStatement(releaseId, QStringLiteral("A rollback takes at most ten minutes.")).value(QStringLiteral("id")).toString();
+        QVERIFY(!tuesday.isEmpty() && !rollback.isEmpty());
+
+        KnowledgeRepository::PageDraft draft;
+        draft.libraryId = libraryId;
+        draft.title = QStringLiteral("Deploy pipeline");
+        draft.pageType = PageType::topic;
+        draft.content = QStringLiteral("How builds reach production.");
+        draft.origin = Origin::manual;
+        const QString deployId = KnowledgeRepository::createPage(fixture.database, draft);
+        KnowledgeRepository::ClaimDraft smoke;
+        smoke.type = ClaimType::fact;
+        smoke.statement = QStringLiteral("The pipeline runs the smoke suite before each deploy.");
+        smoke.origin = Origin::manual;
+        const QString smokeId = KnowledgeRepository::upsertClaim(fixture.database, libraryId, deployId, smoke).claimId;
+        KnowledgeRepository::ClaimDraft wednesday;
+        wednesday.type = ClaimType::fact;
+        wednesday.statement = QStringLiteral("From May, deploys go out every Wednesday.");
+        wednesday.origin = Origin::manual;
+        wednesday.position = 1;
+        const QString wednesdayId = KnowledgeRepository::upsertClaim(fixture.database, libraryId, deployId, wednesday).claimId;
+        KnowledgeRepository::commitRevision(fixture.database, deployId, QStringLiteral("create"), {Actor::user, QStringLiteral("tester")});
+
+        // An alias: one meaning per name.
+        QVERIFY(KnowledgeAliases::add(fixture.database, releaseId, QStringLiteral("the Train")).value(QStringLiteral("ok")).toBool());
+        QVERIFY(!KnowledgeAliases::add(fixture.database, deployId, QStringLiteral("the train")).value(QStringLiteral("ok")).toBool());
+        QVERIFY(!KnowledgeAliases::add(fixture.database, releaseId, QStringLiteral("Deploy pipeline")).value(QStringLiteral("ok")).toBool());
+        QVERIFY(!KnowledgeAliases::add(fixture.database, releaseId, QStringLiteral("!")).value(QStringLiteral("ok")).toBool());
+        QCOMPARE(KnowledgeAliases::list(fixture.database, releaseId).size(), 1);
+        // Whole words only: "trainee" doesn't name it.
+        QVERIFY(KnowledgeAliases::resolve(fixture.database, libraryId, QStringLiteral("Who trains the trainee?")).isEmpty());
+
+        // A question that uses only the alias finds the page first.
+        const auto named = KnowledgeRetrieval::search(fixture.database, libraryId, QStringLiteral("When does the train leave?"), {}, 5);
+        QVERIFY(!named.hits.isEmpty());
+        QCOMPARE(named.hits.first().entryId, releaseId);
+        QCOMPARE(named.hits.first().foundBy, QStringLiteral("alias"));
+        // Without the alias the question finds nothing about releases.
+        QVERIFY(KnowledgeAliases::remove(fixture.database, releaseId, QStringLiteral("THE train")));
+        const auto unnamed = KnowledgeRetrieval::search(fixture.database, libraryId, QStringLiteral("When does the train leave?"), {}, 5);
+        QVERIFY(std::none_of(unnamed.hits.cbegin(), unnamed.hits.cend(), [&](const KnowledgeRetrieval::Hit &hit) { return hit.pageId == releaseId; }));
+
+        // depends-on: the smoke-suite claim brings the rollback rule along.
+        QVERIFY(KnowledgeRepository::addRelation(fixture.database, libraryId, QStringLiteral("claim"), smokeId, Relation::dependsOn, QStringLiteral("claim"), rollback, Origin::manual));
+        KnowledgeRetrieval::Result smokeSearch = KnowledgeRetrieval::search(fixture.database, libraryId, QStringLiteral("smoke suite"), {}, 1);
+        QCOMPARE(smokeSearch.hits.size(), 1);
+        KnowledgeRetrieval::addRelated(fixture.database, libraryId, smokeSearch);
+        QCOMPARE(smokeSearch.hits.size(), 2);
+        QCOMPARE(smokeSearch.hits.at(1).entryId, rollback);
+        QCOMPARE(smokeSearch.hits.at(1).foundBy, Relation::dependsOn);
+        QCOMPARE(smokeSearch.hits.at(1).via, smokeId);
+        // Not followed backwards: the rollback rule doesn't pull in its dependents.
+        KnowledgeRetrieval::Result rollbackSearch = KnowledgeRetrieval::search(fixture.database, libraryId, QStringLiteral("rollback minutes"), {}, 1);
+        QCOMPARE(rollbackSearch.hits.first().entryId, rollback);
+        KnowledgeRetrieval::addRelated(fixture.database, libraryId, rollbackSearch);
+        QVERIFY(std::none_of(rollbackSearch.hits.cbegin(), rollbackSearch.hits.cend(), [&](const KnowledgeRetrieval::Hit &hit) { return hit.entryId == smokeId; }));
+
+        // supersedes: the newer claim comes along and ranks above the old one,
+        // which is marked superseded.
+        QVERIFY(KnowledgeRepository::addRelation(fixture.database, libraryId, QStringLiteral("claim"), wednesdayId, Relation::supersedes, QStringLiteral("claim"), tuesday, Origin::manual));
+        const ContextSources::Retrieval wiki = ContextSources::wikiKnowledge(fixture.database, libraryId, QStringLiteral("every second Tuesday"), {}, Retrieval::HybridPolicy{}, 1);
+        QCOMPARE(wiki.candidates.size(), 2);
+        QCOMPARE(wiki.candidates.at(0).ref.sourceId, wednesdayId);
+        QCOMPARE(wiki.candidates.at(0).ref.producer, QStringLiteral("wiki-linked"));
+        QCOMPARE(wiki.candidates.at(0).ref.attributes.value(QStringLiteral("found-by")).toString(), Relation::supersedes);
+        QCOMPARE(wiki.candidates.at(1).ref.sourceId, tuesday);
+        QCOMPARE(wiki.candidates.at(1).ref.attributes.value(QStringLiteral("document-status")).toString(), QStringLiteral("superseded"));
+        QVERIFY(wiki.candidates.at(1).content.contains(QStringLiteral("Superseded by a newer Wiki record")));
+
+        // Another Library's aliases never resolve here.
+        const QString otherId = fixture.standardLibrary(QStringLiteral("other"));
+        const QString otherPage = fixture.approvedReleasePage(otherId);
+        QVERIFY(KnowledgeAliases::add(fixture.database, otherPage, QStringLiteral("the train")).value(QStringLiteral("ok")).toBool());
+        QVERIFY(KnowledgeAliases::resolve(fixture.database, libraryId, QStringLiteral("the train")).isEmpty());
     }
 
     // The app's handle: reads and review actions on its own connection,
