@@ -1014,6 +1014,13 @@ private:
     // Ambient Library evidence (retrieval, Wiki, query embeddings) needs the
     // same permission as reading the Library with a tool.
     [[nodiscard]] bool mayReadLibrary() const { return m_granted.contains(AgentPolicy::libraryRead); }
+    // Who reads memories this turn. Without "Read the Library" the Agent
+    // reads none restricted to the Library, even ones formed while it had
+    // the permission: revoking it takes effect at once (Memory/MEMORY.md).
+    [[nodiscard]] Memory::Reader memoryReader() const
+    {
+        return {m_agent.value(QStringLiteral("id")).toString(), m_hatId, mayReadLibrary() ? m_libraryId : QString(), m_chatId};
+    }
     bool m_workspaceRequested = false;   // the message asked for a workspace change
     bool m_workspaceToolsOffered = false; // the tools are there either way
     bool m_studioToolsOffered = false;    // a draft is open, or the message asks for a team
@@ -1197,7 +1204,7 @@ void ChatRunJob::planThenEmbed()
             }
         }
         if (config.value(QStringLiteral("memoryRetrieval")).toString() != QStringLiteral("off")) {
-            const Memory::Reader reader{m_agent.value(QStringLiteral("id")).toString(), m_hatId, m_libraryId, m_chatId};
+            const Memory::Reader reader = memoryReader();
             strategySignals.memoryCandidates = static_cast<int>(Memory::search(db(), userContent, reader).hits.size());
         }
         escalation = Context::shouldEscalate(strategySignals);
@@ -1891,7 +1898,7 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
             memoryPolicy.embeddingDimensions = embedding.dimensions;
             memoryPolicy.embeddingInputVersion = embedding.inputVersion;
         }
-        const Memory::Reader reader{m_agent.value(QStringLiteral("id")).toString(), m_hatId, m_libraryId, m_chatId};
+        const Memory::Reader reader = memoryReader();
         memories = ContextSources::memories(db(), userContent, reader, memoryPolicy, m_queryVector);
         // The plan's standalone queries find what the request's own words
         // miss (a pronoun, one part of several).
@@ -2163,7 +2170,7 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
             }
         }
         if (!omittedMessages.isEmpty()) {
-            const Memory::Reader reader{m_agent.value(QStringLiteral("id")).toString(), m_hatId, m_libraryId, m_chatId};
+            const Memory::Reader reader = memoryReader();
             const ContextSources::Retrieval rescued = ContextSources::conversationMemories(
                 db(), omittedMessages, includedMessages, reader, std::max(1, config.value(QStringLiteral("maxMemoryItems"), 8).toInt())
             );

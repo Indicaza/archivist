@@ -1653,6 +1653,65 @@ private slots:
         qunsetenv("OPENAI_API_KEY");
     }
 
+    // Revoking "Read the Library" after memories were formed in it takes
+    // effect on the next turn: memories restricted to the Library stay out,
+    // memories with no Library restriction still come back.
+    void revokingLibraryAccessHidesItsMemories()
+    {
+        useContextAssembly();
+        QString agentId;
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            const QVariantMap chat = ChatRepository::chatById(database, m_chatId).value();
+            agentId = chat.value(QStringLiteral("agentId")).toString();
+            const QString hatId = UserHats::defaultHatId(database);
+            Memory::NewMemory inLibrary;
+            inLibrary.scope = Memory::Scope::library;
+            inLibrary.agentId = agentId;
+            inLibrary.hatId = hatId;
+            inLibrary.libraryId = chat.value(QStringLiteral("libraryId")).toString();
+            inLibrary.subject = QStringLiteral("harbour vault");
+            inLibrary.content = QStringLiteral("The harbour vault ledger is kept behind the kelp map.");
+            inLibrary.personAuthored = true;
+            QVERIFY(!Memory::remember(database, inLibrary).memory.isEmpty());
+            Memory::NewMemory everywhere = inLibrary;
+            everywhere.scope = Memory::Scope::agent;
+            everywhere.libraryId.clear();
+            everywhere.subject = QStringLiteral("harbour boat");
+            everywhere.content = QStringLiteral("The harbour boat is painted kelp green.");
+            QVERIFY(!Memory::remember(database, everywhere).memory.isEmpty());
+        }
+        const auto setPermissions = [this, agentId](const QStringList &permissions) {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            AgentRepository::updateAgent(database, agentId, {{QStringLiteral("policy"), QVariantMap{{QStringLiteral("permissions"), QVariant(permissions)}}}});
+        };
+        FakeOpenAI openai;
+        qputenv("OPENAI_API_KEY", "test-key");
+        qputenv("OPENAI_BASE_URL", openai.baseUrl().toUtf8());
+        openai.responses.append(textTurn(QStringLiteral("resp_1"), QStringLiteral("Behind the map.")));
+        openai.responses.append(textTurn(QStringLiteral("resp_2"), QStringLiteral("Green.")));
+        AIRuntime runtime;
+        QVERIFY(runtime.start(m_databasePath));
+
+        setPermissions({QStringLiteral("library.read"), QStringLiteral("models.paid")});
+        Turn turn = runTurn(runtime, QStringLiteral("What about the harbour kelp vault and boat?"));
+        QVERIFY2(turn.events.contains(QStringLiteral("run.completed")), qPrintable(turn.events.join(QLatin1Char(','))));
+        QString sent = QString::fromUtf8(QJsonDocument(openai.requests.last()).toJson());
+        QVERIFY2(sent.contains(QStringLiteral("ledger is kept behind")), qPrintable(sent.left(600)));
+        QVERIFY(sent.contains(QStringLiteral("painted kelp green")));
+
+        setPermissions({QStringLiteral("models.paid")});
+        turn = runTurn(runtime, QStringLiteral("Once more: the harbour kelp vault and boat?"));
+        QVERIFY2(turn.events.contains(QStringLiteral("run.completed")), qPrintable(turn.events.join(QLatin1Char(','))));
+        sent = QString::fromUtf8(QJsonDocument(openai.requests.last()).toJson());
+        QVERIFY2(!sent.contains(QStringLiteral("ledger is kept behind")), qPrintable(sent.left(600)));
+        QVERIFY(sent.contains(QStringLiteral("painted kelp green")));
+        qunsetenv("OPENAI_BASE_URL");
+        qunsetenv("OPENAI_API_KEY");
+    }
+
     // A document kept for history only (an archive folder, or one that says
     // it is outdated) stays out of the context unless the request asks about
     // the past, and the Inspector says why.
