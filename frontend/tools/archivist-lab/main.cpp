@@ -210,8 +210,13 @@ QString describeRun(const QVariantMap &run)
                        .arg(progress.value(QStringLiteral("total")).toInt())
                        .arg(progress.value(QStringLiteral("failed")).toInt());
     if (!usage.isEmpty()) {
-        text += QStringLiteral(", %1 requests, %2 tokens, $%3 spent").arg(usage.value(QStringLiteral("requests")).toInt())
-                    .arg(usage.value(QStringLiteral("inputTokens")).toLongLong() + usage.value(QStringLiteral("outputTokens")).toLongLong())
+        const qint64 tokens = usage.value(QStringLiteral("inputTokens")).toLongLong() + usage.value(QStringLiteral("outputTokens")).toLongLong();
+        const int unreported = usage.value(QStringLiteral("unreportedUsage")).toInt();
+        // A request that reported no usage counts at its reservation for the
+        // limits; the total is then not a measurement.
+        text += QStringLiteral(", %1 requests, %2, $%3 spent").arg(usage.value(QStringLiteral("requests")).toInt())
+                    .arg(unreported > 0 ? QStringLiteral("tokens unknown (%1 requests reported no usage; %2 reserved against the limit)").arg(unreported).arg(tokens)
+                                        : QStringLiteral("%1 tokens").arg(tokens))
                     .arg(usage.value(QStringLiteral("spentMicros")).toDouble() / 1e6, 0, 'f', 4);
         // Spent is the provider's reported usage plus, for requests that
         // reported none (failed, aborted, lost in a crash), their worst case.

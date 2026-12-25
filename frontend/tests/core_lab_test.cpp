@@ -462,6 +462,13 @@ private slots:
             QVERIFY2(!deltas.contains(QStringLiteral("efficiency.inputTokens")), "no case has both sides measured");
             QVERIFY(!item.toMap().value(QStringLiteral("efficiencyImproved")).toStringList().contains(QStringLiteral("efficiency.inputTokens")));
         }
+        // The report's run total says unknown too, not "0 output tokens"
+        // (the budget's reservation charge is named as such).
+        QFile report(QDir(Records::runDirectory(m_root.path(), runId)).filePath(QStringLiteral("report.md")));
+        QVERIFY(report.open(QIODevice::ReadOnly));
+        const QString reportText = QString::fromUtf8(report.readAll());
+        QVERIFY2(reportText.contains(QStringLiteral("tokens unknown")), qPrintable(reportText.right(800)));
+        QVERIFY(!reportText.contains(QStringLiteral(" 0 output tokens")));
     }
 
     // Cancelling a run whose provider never answers ends it at once: the

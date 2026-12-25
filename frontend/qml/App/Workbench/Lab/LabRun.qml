@@ -237,6 +237,8 @@ Item {
                         value: Number(root.usage.inputTokens || 0) + Number(root.usage.outputTokens || 0)
                         maximum: Number(root.limits.maxTokens || 0)
                         format: "tokens"
+                        // Unreported usage counts at its reservation: right for the limit, not a count.
+                        detail: Number(root.usage.unreportedUsage || 0) > 0 ? "Unknown: " + Number(root.usage.unreportedUsage) + " reported no usage, counted at their reservation" : ""
                     }
                     LabMeter {
                         theme: root.theme

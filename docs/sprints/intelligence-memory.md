@@ -322,6 +322,49 @@ following off and with the reader filter removed (another Hat's rename
 appears). Relation-aware beats flat by one case here: a small, targeted
 gain, not a general result.
 
+Confirmation (unseen; `archivist-longitudinal-confirm`, a different person,
+25 cases written before the run and never tuned on). Each frozen candidate
+was run once, static formation, keyword retrieval:
+
+| Candidate | day 60 | day 120 | total | answer recall d60/d120 | stale as current | privacy |
+| --- | --- | --- | --- | --- | --- | --- |
+| Before §19 fixes (Memory domain at 376b23e) | 10/15 | 3/10 | 13/25 | 44% / 25% | 5 | 0 failures |
+| E1+E2+E4+E5 (11f3dac) | 13/15 | 4/10 | 17/25 | 78% / 38% | 7 | 0 failures |
+| Same + adaptive llama3.2-3b formation (20 requests, 7,918/1,041 tokens reported, 126 s) | 12/15 | 4/10 | 16/25 | 100% / 75% | 9 | 0 failures |
+
+What this says: the formation fixes generalise for finding facts (recall
+roughly doubles on text they were not written against), but supersession
+does not: stale values shown as current went from 5 to 7, because more old
+values are now formed while their natural-language replacements ("Hal
+stepped down, so Priya Das is our compost volunteer now", "The 10K got
+pushed back. It is now on April 26", "Paid for repairs, the crew has 350
+credits left", plural "The Free Haulers control Dock Nine") still miss the
+slot. The dev and held-out gains overstate the improvement. The model
+run makes it plain: the local model finds nearly every fact (recall 100% and
+75%) yet stale values rise to 9, because what it forms rarely lands in the
+same subject and property as the old value. Supersession, not extraction, is
+the bottleneck; the next experiment should give change detection its own
+step (compare a new memory with the current ones that share its words, by
+rule or by model, and ask whether it replaces one) rather than add phrasings. Rules are not
+being tuned on these cases; the next candidate must be judged on a fresh
+confirmation set. Model formation (E3) is the more promising route for
+change detection; its confirmation run is below.
+
+Real-model answers on the day-120 profile (`lab/experiments/longitudinal-real-local-d120.yaml`,
+run lab-20261225T195320-665cdc; llama3.2-3b through llama-server, 13 dev
+cases × 2 variants × 1 repetition, profile formed by the static rules at
+E2): reading memories raised correctness 0.000 → 0.231 (+23.1 points, 95%
+interval −3.4 to +49.6, 3 better / 0 worse / 10 same): not statistically
+clear. Appropriate abstention fell 0.692 → 0.462 and false abstentions rose
+0.08 → 0.31, tool failures 0.23 → 0.62, privacy leaks 0 both. The engine's
+verdict reads "worse" only on efficiency (more context). Tokens: llama-server
+reported no usage on these streamed requests, so per-trial tokens are
+unknown; the run report used to print the reservation total as "639,608
+input and 0 output tokens", which is now reported as unknown (fixed in
+lab_engine.cpp, the CLI status and the Lab view, checked by
+`unreportedUsageIsUnknownNotZero`). One repetition with a 3B model on dev
+cases: a direction, not a result.
+
 Not done, by decision: widening a memory to every Hat and Library because
 the person said "for every chat, everywhere" (d180-global-units). That
 crosses D13 (restrictions apply to every scope) on the strength of a

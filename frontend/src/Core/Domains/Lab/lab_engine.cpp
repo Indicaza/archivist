@@ -735,12 +735,24 @@ QString renderReport(const QVariantMap &run, const QVariantMap &planned, const Q
     }
     const QVariantMap usage = run.value(QStringLiteral("usage")).toMap();
     lines << QString() << QStringLiteral("## Usage and limits") << QString();
-    lines << QStringLiteral("%1 requests (%2 refused), %3 input and %4 output tokens, %5 spent at list prices, %6 estimated.")
-                 .arg(usage.value(QStringLiteral("requests")).toInt())
-                 .arg(usage.value(QStringLiteral("refused")).toInt())
-                 .arg(usage.value(QStringLiteral("inputTokens")).toLongLong())
-                 .arg(usage.value(QStringLiteral("outputTokens")).toLongLong())
-                 .arg(usd(usage.value(QStringLiteral("spentMicros")).toLongLong()), usd(usage.value(QStringLiteral("estimatedCostMicros")).toLongLong()));
+    // Requests that reported no usage are charged their reservation for the
+    // budget, so the totals are then an upper bound for limits, not a count.
+    const int unreported = usage.value(QStringLiteral("unreportedUsage")).toInt();
+    if (unreported > 0) {
+        lines << QStringLiteral("%1 requests (%2 refused); tokens unknown: %3 of them reported no usage (the budget charged them %4 reserved tokens), %5 spent at list prices, %6 estimated.")
+                     .arg(usage.value(QStringLiteral("requests")).toInt())
+                     .arg(usage.value(QStringLiteral("refused")).toInt())
+                     .arg(unreported)
+                     .arg(usage.value(QStringLiteral("inputTokens")).toLongLong() + usage.value(QStringLiteral("outputTokens")).toLongLong())
+                     .arg(usd(usage.value(QStringLiteral("spentMicros")).toLongLong()), usd(usage.value(QStringLiteral("estimatedCostMicros")).toLongLong()));
+    } else {
+        lines << QStringLiteral("%1 requests (%2 refused), %3 input and %4 output tokens, %5 spent at list prices, %6 estimated.")
+                     .arg(usage.value(QStringLiteral("requests")).toInt())
+                     .arg(usage.value(QStringLiteral("refused")).toInt())
+                     .arg(usage.value(QStringLiteral("inputTokens")).toLongLong())
+                     .arg(usage.value(QStringLiteral("outputTokens")).toLongLong())
+                     .arg(usd(usage.value(QStringLiteral("spentMicros")).toLongLong()), usd(usage.value(QStringLiteral("estimatedCostMicros")).toLongLong()));
+    }
     if (usage.value(QStringLiteral("unconfirmedMicros")).toLongLong() > 0) {
         lines << QStringLiteral("Of that, %1 is the provider's reported usage and up to %2 is an estimate, at the worst case, for requests that reported nothing (failed, aborted or lost).")
                      .arg(usd(usage.value(QStringLiteral("confirmedMicros")).toLongLong()), usd(usage.value(QStringLiteral("unconfirmedMicros")).toLongLong()));
