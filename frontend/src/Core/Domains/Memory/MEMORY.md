@@ -81,6 +81,15 @@ the conversation already sends is skipped. When older messages don't fit,
 `formedFrom` brings back the memories formed from them (compaction without
 forgetting).
 
+## Curation
+
+The Maintenance librarian (see [LIBRARIAN.md](../Knowledge/LIBRARIAN.md))
+calls `Memory::duplicates` on each pass: current, non-episodic memories of
+the Library with the same kind and reader whose words overlap by 80% or more.
+It records a `duplicate-memory` finding and changes nothing. Supersession by
+subject stays the only automatic change, and it happens when a memory is
+formed, not later.
+
 ## The person's controls
 
 The Hat editor's **Remembered** section (`qml/App/Hats/HatMemories.qml`)

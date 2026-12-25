@@ -7,6 +7,7 @@
 #include "librarian_types.h"
 
 #include "Core/Domains/Context/context_sources.h"
+#include "Core/Domains/Memory/memory_store.h"
 #include "Core/Domains/Retrieval/embedding_config.h"
 #include "Core/Domains/Retrieval/embedding_index.h"
 #include "Core/Domains/Retrieval/hybrid_retrieval.h"
@@ -375,6 +376,28 @@ Maintenance maintain(CoreDatabase &database, const Context &context)
                 }
             } else if (anyModifiedSource && !hasPendingContentProposal(database, pageId)) {
                 result.refreshPageIds.append(pageId);
+            }
+        }
+
+        // Remembered notes that repeat each other: a finding for the person,
+        // never a change (they choose which to keep in the Hat's memories).
+        for (const Memory::DuplicateGroup &group : Memory::duplicates(database, libraryId)) {
+            LibrarianStore::FindingDraft finding;
+            finding.libraryId = libraryId;
+            finding.librarian = Kind::maintenance;
+            finding.kind = FindingKind::duplicateMemory;
+            finding.title = QStringLiteral("Remembered %1 times: “%2”").arg(group.memoryIds.size()).arg(shortText(group.content));
+            finding.detail = QStringLiteral("These memories say nearly the same thing. Keep one and set the others aside in the Agent's Remembered list.");
+            for (const QString &memoryId : group.memoryIds) {
+                finding.evidence.append(QVariantMap{{QStringLiteral("memoryId"), memoryId}});
+            }
+            finding.runId = context.runId;
+            finding.jobId = context.jobId;
+            QStringList identity = group.memoryIds;
+            identity.sort();
+            finding.identity = identity;
+            if (LibrarianStore::recordFinding(database, finding).created) {
+                ++result.findings;
             }
         }
 

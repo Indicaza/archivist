@@ -113,6 +113,19 @@ Remembered remember(CoreDatabase &database, const NewMemory &memory);
 // The chain of revisions and supersessions around a memory, oldest first.
 [[nodiscard]] QVariantList history(CoreDatabase &database, const QString &id);
 
+// Curation: groups of current memories of one Library that say nearly the
+// same thing under different subjects (so supersession did not join them):
+// same kind, same reader (scope, agent, Hat), word overlap >= `threshold`.
+// Read-only; the person decides which to keep. Each group lists the newest
+// first. Bounded: the newest `limit` memories are compared.
+struct DuplicateGroup
+{
+    QStringList memoryIds;
+    QString content; // the newest one's text
+    double overlap = 0;
+};
+[[nodiscard]] QList<DuplicateGroup> duplicates(CoreDatabase &database, const QString &libraryId, double threshold = 0.8, int limit = 400);
+
 // The person corrects a memory: a new revision (origin "person", approved)
 // supersedes it; the old one stays in history.
 QVariantMap correct(CoreDatabase &database, const QString &id, const QString &content);

@@ -259,6 +259,79 @@ QString normalizeSubject(const QString &subject)
     return words.mid(0, 8).join(QLatin1Char(' '));
 }
 
+QSet<QString> contentWords(const QString &content)
+{
+    static const QRegularExpression separators(QStringLiteral("[^\\p{L}\\p{N}$.]+"));
+    QSet<QString> words;
+    for (QString word : content.toLower().split(separators, Qt::SkipEmptyParts)) {
+        while (word.endsWith(QLatin1Char('.'))) {
+            word.chop(1);
+        }
+        if (word.size() > 2 || word.front().isDigit() || word.startsWith(QLatin1Char('$'))) {
+            words.insert(word);
+        }
+    }
+    return words;
+}
+
+QList<DuplicateGroup> duplicates(CoreDatabase &database, const QString &libraryId, double threshold, int limit)
+{
+    QList<DuplicateGroup> groups;
+    if (libraryId.isEmpty()) {
+        return groups;
+    }
+    const QList<QVariantMap> rows = database
+                                        .prepare(QStringLiteral(
+                                            "SELECT id, kind, scope, COALESCE(agent_id, '') AS agent, COALESCE(hat_id, '') AS hat, content FROM memories "
+                                            "WHERE library_id = ? AND status = 'active' AND review_status != 'rejected' AND kind != 'episodic' "
+                                            "ORDER BY created_at DESC, id LIMIT ?"
+                                        ))
+                                        .bind(1, libraryId)
+                                        .bind(2, limit)
+                                        .all();
+    QList<QSet<QString>> words;
+    words.reserve(rows.size());
+    for (const QVariantMap &row : rows) {
+        words.append(contentWords(row.value(QStringLiteral("content")).toString()));
+    }
+    QSet<int> grouped;
+    for (int i = 0; i < rows.size(); ++i) {
+        if (grouped.contains(i) || words[i].size() < 3) {
+            continue;
+        }
+        const auto sameReader = [&](int j) {
+            for (const char *key : {"kind", "scope", "agent", "hat"}) {
+                if (rows[i].value(QLatin1String(key)) != rows[j].value(QLatin1String(key))) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        DuplicateGroup group;
+        for (int j = i + 1; j < rows.size(); ++j) {
+            if (grouped.contains(j) || !sameReader(j) || words[j].isEmpty()) {
+                continue;
+            }
+            const qsizetype shared = QSet<QString>(words[i]).intersect(words[j]).size();
+            const double overlap = double(shared) / double(QSet<QString>(words[i]).unite(words[j]).size());
+            if (overlap >= threshold) {
+                if (group.memoryIds.isEmpty()) {
+                    group.memoryIds.append(rows[i].value(QStringLiteral("id")).toString());
+                    group.content = rows[i].value(QStringLiteral("content")).toString();
+                }
+                group.memoryIds.append(rows[j].value(QStringLiteral("id")).toString());
+                group.overlap = std::max(group.overlap, overlap);
+                grouped.insert(j);
+            }
+        }
+        if (!group.memoryIds.isEmpty()) {
+            grouped.insert(i);
+            groups.append(group);
+        }
+    }
+    return groups;
+}
+
 QString contentHash(const QString &content)
 {
     static const QRegularExpression punctuation(QStringLiteral("[^\\w ]+"));

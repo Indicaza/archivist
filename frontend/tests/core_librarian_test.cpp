@@ -1,3 +1,4 @@
+#include "Core/Domains/Memory/memory_store.h"
 #include "Core/Database/core_database.h"
 #include "Core/Domains/Knowledge/knowledge_jobs.h"
 #include "Core/Domains/Knowledge/knowledge_model.h"
@@ -707,6 +708,46 @@ private slots:
         fixture.run(libraryId, Kind::maintenance);
         QCOMPARE(fixture.findings(libraryId, FindingKind::deprecationCandidate, FindingStatus::dismissed), 1);
         QCOMPARE(fixture.findings(libraryId, FindingKind::deprecationCandidate, FindingStatus::open), 0);
+    }
+
+    // Maintenance notices remembered notes that repeat each other under
+    // different subjects and asks the person; it changes no memory.
+    void maintenanceFindsDuplicateMemoriesWithoutChangingThem()
+    {
+        Fixture fixture;
+        const QString libraryId = fixture.standardLibrary();
+        fixture.enable(libraryId, false);
+        const auto note = [&](const QString &subject, const QString &content, const QString &agent = QStringLiteral("agent-a")) {
+            Memory::NewMemory memory;
+            memory.agentId = agent;
+            memory.libraryId = libraryId;
+            memory.subject = subject;
+            memory.content = content;
+            return Memory::remember(fixture.database, memory).memory.value(QStringLiteral("id")).toString();
+        };
+        const QString first = note(QStringLiteral("ferry"), QStringLiteral("The ferry to the island leaves at 7:40 from pier 3."));
+        const QString second = note(QStringLiteral("island ferry time"), QStringLiteral("The island ferry leaves at 7:40 from pier 3."));
+        note(QStringLiteral("other agent ferry"), QStringLiteral("The ferry to the island leaves at 7:40 from pier 3."), QStringLiteral("agent-b"));
+        note(QStringLiteral("market"), QStringLiteral("The market stall sells coffee for $6."));
+        QCOMPARE(Memory::duplicates(fixture.database, libraryId).size(), 1);
+
+        const QVariantMap run = fixture.run(libraryId, Kind::maintenance);
+        QVERIFY2(run.value(QStringLiteral("status")).toString() == RunStatus::completed, qPrintable(QString::fromUtf8(QJsonDocument::fromVariant(run).toJson(QJsonDocument::Compact))));
+        QCOMPARE(fixture.findings(libraryId, FindingKind::duplicateMemory), 1);
+        const QVariantMap finding = LibrarianStore::findings(fixture.database, libraryId).constFirst().toMap();
+        QStringList ids;
+        for (const QVariant &item : finding.value(QStringLiteral("evidence")).toList()) {
+            ids.append(item.toMap().value(QStringLiteral("memoryId")).toString());
+        }
+        ids.sort();
+        QStringList expected{first, second};
+        expected.sort();
+        QCOMPARE(ids, expected);
+        QCOMPARE(fixture.count(QStringLiteral("SELECT COUNT(*) FROM memories WHERE status = 'active'")), 4);
+
+        // Again: not a second finding.
+        fixture.run(libraryId, Kind::maintenance);
+        QCOMPARE(fixture.findings(libraryId, FindingKind::duplicateMemory), 1);
     }
 
     void researchDiscoversGapsAndRemembersWhatItInvestigated()

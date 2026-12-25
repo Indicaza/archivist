@@ -61,6 +61,7 @@ Dialog {
         case "suspicious-assumption": return "Assumption"
         case "coverage-gap": return "Coverage gap"
         case "deprecation-candidate": return "Sources gone"
+        case "duplicate-memory": return "Repeated memory"
         default: return String(kind)
         }
     }

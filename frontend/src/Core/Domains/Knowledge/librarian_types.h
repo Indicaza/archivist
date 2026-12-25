@@ -64,6 +64,8 @@ inline const QString contradiction = QStringLiteral("contradiction");
 inline const QString suspiciousAssumption = QStringLiteral("suspicious-assumption");
 inline const QString coverageGap = QStringLiteral("coverage-gap");
 inline const QString deprecationCandidate = QStringLiteral("deprecation-candidate");
+// Remembered notes on this Library that say the same thing twice.
+inline const QString duplicateMemory = QStringLiteral("duplicate-memory");
 }
 
 namespace FindingStatus
