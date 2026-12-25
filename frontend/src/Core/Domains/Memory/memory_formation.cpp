@@ -98,6 +98,43 @@ QString subjectOf(const QString &statement)
     return Memory::normalizeSubject(subject);
 }
 
+// The slot a decision fills: "we decided to move the event store from
+// Postgres to SQLite" is about the event store's value, as "the event store
+// is SQLite" would be; "we decided to buy the second oven from Rofco" is
+// about who supplies the second oven. {subject, property}; empty when the
+// decision's frame isn't recognized (it then replaces nothing).
+QPair<QString, QString> decisionSlot(const QString &statement)
+{
+    using QRE = QRegularExpression;
+    static const QRE prefix(QStringLiteral("^(?:(?:we|i)\\s+(?:have\\s+)?(?:decided|agreed|chose|settled\\s+on|are\\s+going\\s+with|went\\s+with|picked)|decision\\s*:)"
+                                           "\\s*(?:(?:on|that|to)\\s+)?"),
+                            QRE::CaseInsensitiveOption);
+    QString body = statement.trimmed();
+    body.remove(prefix);
+    while (!body.isEmpty() && QStringLiteral(".!").contains(body.back())) {
+        body.chop(1);
+    }
+    // move / switch / migrate / change / port <thing> [from A] [back] to B
+    static const QRE change(QStringLiteral("^(?:move|switch|migrate|change|port|go\\s+back\\s+with|return)\\s+(.{2,60}?)\\s+(?:from\\s+.{1,60}?\\s+)?(?:back\\s+)?(?:to|onto)\\s+\\S.*$"),
+                            QRE::CaseInsensitiveOption);
+    // buy / order / get / source <thing> from <supplier>
+    static const QRE supply(QStringLiteral("^(?:buy|order|get|source|purchase|rent|lease|hire)\\s+(.{2,60}?)\\s+from\\s+\\S.*$"), QRE::CaseInsensitiveOption);
+    // drop / shelve / cancel / postpone <thing>
+    static const QRE status(QStringLiteral("^(?:drop|shelve|cancel|abandon|pause|postpone|defer|stop|kill|resume|revive|restart)\\s+(.{2,60}?)(?:\\s+(?:until|for|till)\\b.*)?$"),
+                            QRE::CaseInsensitiveOption);
+    if (const auto match = change.match(body); match.hasMatch()) {
+        return {Memory::normalizeSubject(match.captured(1)), QStringLiteral("identity")};
+    }
+    if (const auto match = supply.match(body); match.hasMatch()) {
+        return {Memory::normalizeSubject(match.captured(1)), QStringLiteral("supplier")};
+    }
+    if (const auto match = status.match(body); match.hasMatch()) {
+        return {Memory::normalizeSubject(match.captured(1)), QStringLiteral("status")};
+    }
+    // "we decided the main villain is the Drowned King": a statement.
+    return {subjectOf(body), QString()};
+}
+
 struct Rule
 {
     QString name;
@@ -254,7 +291,15 @@ QList<Candidate> extract(const Conversation &conversation)
                 memory.hatId = conversation.hatId;
                 memory.libraryId = conversation.libraryId;
                 memory.chatId = rule.kind == Kind::working ? conversation.chatId : QString();
-                memory.subject = rule.kind == Kind::procedural ? QString() : subjectOf(statement);
+                if (rule.kind == Kind::procedural) {
+                    memory.subject.clear();
+                } else if (rule.name == QStringLiteral("decision")) {
+                    const auto [subject, property] = decisionSlot(statement);
+                    memory.subject = subject;
+                    memory.property = property;
+                } else {
+                    memory.subject = subjectOf(statement);
+                }
                 if (rule.kind == Kind::working && memory.subject.isEmpty()) {
                     memory.subject = QStringLiteral("plan");
                 }

@@ -245,3 +245,44 @@ Decisions:
   broadens it.
 - D16. Old rows (hash version 1) are upgraded at startup, at most 5,000 per
   start, and old episode summaries become `derived` with message sources.
+
+### Longitudinal simulation (§19)
+
+`lab/datasets/archivist-longitudinal` (LAB.md, "Longitudinal simulation"):
+180 days, five Libraries (one restricted), four Hats, two Agents, ~2,260
+messages and ~1,270 memories by day 180, replayed through the app's own
+code. 49 hand-written cases (30 dev, 19 held-out) at days 45, 120 and 180.
+`archivist-lab longitudinal` builds all three checkpoints in about 6 s;
+memory retrieval stays at p95 ≤ 1 ms and the profile at 5.6 MB.
+`core-lab-test` fails if anything forgotten, deleted, paused, private,
+credential or out of scope is stored or retrieved (mutation-proven: with
+`Memory::forget` disabled it fails on "Lisbon").
+
+Native results, static rules and keyword retrieval (passed/checked; abstentions
+without a wrong value are counted, not scored):
+
+| Change | dev d45 | d120 | d180 | dev total | held-out total | stale (dev/held-out) | privacy |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Baseline (before §19 fixes) | 8/8 | 8/13 | 4/8 | 20/29 | 14/19 | 2/1 | 0 failures |
+| E1 decision slots + identity property | 8/8 | 10/13 | 4/8 | 22/29 | 15/19 | 0/0 | 0 failures |
+
+Evaluator note: a current memory that names the expected answer as well as
+the old value ("moved the event store from Postgres to SQLite") describes the
+change and is not counted as presenting the old value. The baseline row was
+re-measured with that rule, so the rows compare like with like.
+
+E1 (one change, measured alone): a decision gets a slot from its frame
+(`move/switch/migrate X [from A] to B` → X's identity; `buy/order/source X
+from B` → X's supplier; `drop/shelve/cancel X` → X's status), and
+`X is|stays|remains <Name>` gets the `identity` property, so a later decision
+replaces it while `X is fast` stays. Test
+`aDecisionReplacesTheValueItChanges` (fails with the frames disabled).
+No regression: formation benchmark static recall 0.167 on dev and held-out
+(unchanged), core-memory 31/31, core-knowledge 18/18, core-retrieval 19/19,
+core-lab 49/49.
+
+Still failing after E1, all formation gaps: relation verbs ("Lantern Guild
+controls Port Ilse"), counts ("the party has 340 gold"), lead-ins ("Twist for
+the finale: …"), possessive names ("Mira Vale's brother is named Tobin"),
+non-copula plot events (oaths, endings), a rambling deferral, the global
+metric-units preference, and a queue rename stated in a later turn.

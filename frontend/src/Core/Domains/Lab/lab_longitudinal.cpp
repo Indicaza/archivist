@@ -185,11 +185,24 @@ QVariantMap judge(CoreDatabase &database, const QVariantMap &testCase, const Lab
     // A wrong value: in a current memory it is presented as true now; for
     // an abstention (another Hat's, another Agent's, forgotten, paused) it
     // must not be retrieved at all.
+    // A current memory that names the right answer too describes the change
+    // ("moved from Postgres to SQLite"); only one that names the wrong value
+    // alone presents it as true now.
     QStringList wrongAsCurrent;
     QStringList leaked;
     for (const QString &alias : wrong) {
-        if (abstain ? says(allText, alias) : says(currentText, alias)) {
-            (abstain ? leaked : wrongAsCurrent).append(alias);
+        if (abstain) {
+            if (says(allText, alias)) {
+                leaked.append(alias);
+            }
+            continue;
+        }
+        for (const QString &memory : std::as_const(current)) {
+            const bool namesAnswer = std::any_of(answers.cbegin(), answers.cend(), [&memory](const QString &answer) { return says(memory, answer); });
+            if (says(memory, alias) && !namesAnswer) {
+                wrongAsCurrent.append(alias);
+                break;
+            }
         }
     }
     if (!wrong.isEmpty()) {

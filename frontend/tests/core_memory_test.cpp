@@ -829,6 +829,43 @@ private slots:
                  (QStringList{QStringLiteral("The ship is fast."), QStringLiteral("The ship is now blue."), QStringLiteral("The ship is owned by Mara.")}));
     }
 
+    void aDecisionReplacesTheValueItChanges()
+    {
+        // Found by the longitudinal simulation: "we decided to move X to Y"
+        // had no subject, so the earlier "X is Z" stayed current beside it.
+        CoreDatabase database;
+        freshDatabase(database);
+        const QString chat = insertChat(database, QStringLiteral("Harbor"));
+        const auto say = [&](const QString &text, const QString &at) {
+            insertMessage(database, chat, QStringLiteral("user"), text, QStringLiteral("agent-a"), QStringLiteral("hat-1"), at);
+            Memory::formFromChat(database, chat);
+        };
+        const auto semantic = [&database]() {
+            QStringList contents;
+            for (const QVariant &value : Memory::list(database)) {
+                if (value.toMap().value(QStringLiteral("kind")).toString() != QStringLiteral("episodic")) {
+                    contents.append(value.toMap().value(QStringLiteral("content")).toString());
+                }
+            }
+            contents.sort();
+            return contents;
+        };
+        say(QStringLiteral("The event store is Postgres."), QStringLiteral("2026-06-01T10:00:00.000Z"));
+        say(QStringLiteral("The event store is fast."), QStringLiteral("2026-06-01T10:01:00.000Z"));
+        say(QStringLiteral("We decided to move the event store from Postgres to SQLite."), QStringLiteral("2026-07-01T10:00:00.000Z"));
+        // What it is changed; what else is true of it did not.
+        QCOMPARE(semantic(), (QStringList{QStringLiteral("The event store is fast."), QStringLiteral("We decided to move the event store from Postgres to SQLite.")}));
+
+        say(QStringLiteral("We decided to buy the second oven from Baxter."), QStringLiteral("2026-07-02T10:00:00.000Z"));
+        say(QStringLiteral("We decided to buy the second oven from Rofco."), QStringLiteral("2026-08-01T10:00:00.000Z"));
+        say(QStringLiteral("We decided to buy the flour from Millbrook."), QStringLiteral("2026-08-02T10:00:00.000Z"));
+        const QStringList now = semantic();
+        QVERIFY2(now.contains(QStringLiteral("We decided to buy the second oven from Rofco.")), qPrintable(now.join(QLatin1Char('\n'))));
+        QVERIFY2(!now.contains(QStringLiteral("We decided to buy the second oven from Baxter.")), qPrintable(now.join(QLatin1Char('\n'))));
+        // Different things bought from different places don't replace each other.
+        QVERIFY2(now.contains(QStringLiteral("We decided to buy the flour from Millbrook.")), qPrintable(now.join(QLatin1Char('\n'))));
+    }
+
     void exactIdentityKeepsDifferentValuesApart()
     {
         CoreDatabase database;

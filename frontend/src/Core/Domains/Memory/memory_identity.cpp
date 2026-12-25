@@ -75,6 +75,14 @@ QString inferProperty(const QString &subject, const QString &content)
             return name;
         }
     }
+    // "The event store is Postgres", "the API stays REST": what the thing
+    // is, by name. A lower-case value ("is fast", "is red") says something
+    // else about it, and complementary facts never replace each other.
+    static const QRE identity(QStringLiteral("^\\s*(?:is|are|stays|remains)\\s+(?:now\\s+|still\\s+|again\\s+)?(?:the\\s+|an?\\s+)?\\p{Lu}"),
+                              QRE::UseUnicodePropertiesOption);
+    if (identity.match(predicate).hasMatch()) {
+        return QStringLiteral("identity");
+    }
     static const QRE change(QStringLiteral("\\b(?:is|are)\\s+now\\b|\\b(?:changed|switched)\\s+to\\b|\\bno\\s+longer\\b"), QRE::CaseInsensitiveOption);
     return change.match(predicate).hasMatch() ? QStringLiteral("state") : QString();
 }
