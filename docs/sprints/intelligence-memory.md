@@ -106,6 +106,9 @@ Evidence-based weaknesses (from the Lab's memory baseline on Dec 25 and code rea
   superseded / replaced) are taken out *before* keyword ranking when a current
   document matches, not after: subject balancing otherwise lets the archived copy
   crowd out the current one (seen in a test: filename matches won).
+- D9. Default strategy stays `static` (evidence: real-cont-v2). Defaults
+  that change: `memoryRetrieval` auto (absent = on), `historicalDocuments`
+  auto.
 - D8. The assisted planner sees the request and the last four turns as quoted
   data, returns JSON only, is validated (≤3 queries, ≤160 chars), and can only
   add queries and narrow sources. 300 output tokens, 20 s timeout, any failure
@@ -123,10 +126,11 @@ Lab's scripted reader (pipeline facts, not model intelligence).
 | mem-v1 (archivist-memory) | mock | 0.667 | memory 0.867, memory+recall 0.933 | leaks 0 |
 | cont-v2 (archivist-continuity) | mock | 0.381 | memory+aside 0.667 (+28.6, CI +3.1..+54.1) | exclusion 0 → 1.0, precision 0.56 → 0.72, leaks 0 |
 | real-cont-dev | llama3.2-3b local | 0.421 | memory 0.650 (+26.3) | incomplete (59/63 trials, run time limit); leaks 0 |
+| real-cont-v2 | llama3.2-3b local | 0.278 | memory+aside 0.579 (+33.3, CI +9.2..+57.5); +assisted 0.579 | incomplete (56/63, CPU contention); assisted: TTFT +3.6 s, 2.6 requests/turn, more tool failures; leaks 0 |
 
 Run ids: memory-baseline lab-20261225T045201-26a413, evidence lab-20261225T045210-f1a3f2,
 mem-v1 lab-20261225T050634-e6c085, cont-v2 lab-20261225T053747-73f7d4 (labroot2),
-real lab-20261225T051613-7b7ae6. Experiment files: `lab/experiments/memory-v1.yaml`, `continuity-v2.yaml`,
+real lab-20261225T051613-7b7ae6, real v2 lab-20261225T054248-566155. Experiment files: `lab/experiments/memory-v1.yaml`, `continuity-v2.yaml`,
 `continuity-real-local.yaml`, `continuity-real-local-v2.yaml` (the real ones
 need a local OpenAI-compatible server at `ARCHIVIST_LOCAL_AI_URL`).
 
@@ -135,8 +139,10 @@ need a local OpenAI-compatible server at `ARCHIVIST_LOCAL_AI_URL`).
 - H1 memory answers cross-conversation questions: supported (mock and real).
 - H2 setting aside historical documents removes outdated facts: supported on
   mock (exclusion 0 → 1). Real-model run real-continuity-v2 in progress.
-- H3 the assisted strategy helps reference and multi-part questions: tests
-  pass; real-model measurement in real-continuity-v2.
+- H3 the assisted strategy helps reference and multi-part questions: not
+  supported with a 3B local planner (same correctness, +3.6 s to first token,
+  more tool failures). Default stays `static`; `adaptive` escalates only on
+  signals and is the one to try with a stronger model.
 - Known trade-off: ct-price-now gets worse with memory (a "$6 at the market
   stall" decision memory outranks the shop price document for the mock and
   for llama3.2-3b). Candidate fix: memories rank below a current Library
