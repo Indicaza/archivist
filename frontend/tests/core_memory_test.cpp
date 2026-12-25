@@ -257,7 +257,7 @@ private slots:
         QCOMPARE(past.hits.size(), 2);
         QVERIFY(past.hits.first().memory.value(QStringLiteral("content")).toString().contains(QStringLiteral("Heron")));
         QVERIFY(past.hits.last().historical);
-        QVERIFY(Memory::render(past.hits.last()).contains(QStringLiteral("Superseded on 2026-03-01 by: The ship is now called the Heron.")));
+        QVERIFY(Memory::render(past.hits.last()).contains(QStringLiteral("superseded on 2026-03-01 by: The ship is now called the Heron.")));
 
         // Another Hat reads nothing of agent-a's Hat 1 memories.
         QVERIFY(Memory::search(database, QStringLiteral("ship"), {QStringLiteral("agent-a"), QStringLiteral("hat-2"), {}, {}}).hits.isEmpty());
@@ -288,6 +288,7 @@ private slots:
         add(QStringLiteral("user"), QStringLiteral("What is the duke's name?"));
         add(QStringLiteral("user"), QStringLiteral("The ship was renamed to the Heron."));
         add(QStringLiteral("user"), QStringLiteral("The plan is to finish chapter two first."));
+        add(QStringLiteral("user"), QStringLiteral("Big news from tonight: after the refit, the party's ship is now called the Swift."));
 
         const QList<Memory::Candidate> kept = Memory::extract(conversation);
         QStringList contents;
@@ -312,6 +313,10 @@ private slots:
         for (const auto &candidate : kept) {
             if (candidate.memory.content.contains(QStringLiteral("Heron"))) {
                 QCOMPARE(candidate.memory.subject, QStringLiteral("ship"));
+            }
+            // A clause before the subject is not part of it.
+            if (candidate.memory.content.contains(QStringLiteral("Swift"))) {
+                QCOMPARE(candidate.memory.subject, QStringLiteral("party ship"));
             }
             if (candidate.memory.content.startsWith(QStringLiteral("From now on"))) {
                 QCOMPARE(candidate.memory.kind, Memory::Kind::procedural);

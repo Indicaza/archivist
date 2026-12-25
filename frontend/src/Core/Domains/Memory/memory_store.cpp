@@ -247,8 +247,11 @@ QString normalizeSubject(const QString &subject)
         QStringLiteral("your"), QStringLiteral("their"), QStringLiteral("his"), QStringLiteral("her"), QStringLiteral("its"),
         QStringLiteral("this"), QStringLiteral("that"), QStringLiteral("current"), QStringLiteral("new"), QStringLiteral("old"),
     };
+    static const QRegularExpression possessive(QStringLiteral("['’]s\\b"));
+    QString text = subject.toLower();
+    text.remove(possessive);
     QStringList words;
-    for (const QString &word : subject.toLower().replace(punctuation, QStringLiteral(" ")).split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+    for (const QString &word : text.replace(punctuation, QStringLiteral(" ")).split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
         if (!dropped.contains(word)) {
             words.append(word);
         }

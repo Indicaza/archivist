@@ -8,6 +8,8 @@
 #include <QRegularExpression>
 #include <QSet>
 
+#include <algorithm>
+
 namespace
 {
 QString nowIso()
@@ -74,6 +76,13 @@ QString subjectOf(const QString &statement)
         return {};
     }
     QString subject = match.captured(1);
+    // "Big news: after the refit, the ship is now ...": the subject is the
+    // phrase after the last clause break.
+    const qsizetype lastBreak = std::max({subject.lastIndexOf(QLatin1Char(':')), subject.lastIndexOf(QLatin1Char(',')), subject.lastIndexOf(QLatin1Char(';')),
+                                          subject.lastIndexOf(QStringLiteral(" - ")), subject.lastIndexOf(QStringLiteral("—"))});
+    if (lastBreak >= 0) {
+        subject = subject.mid(lastBreak + 1);
+    }
     // "We think the X" / "So the X": drop leading filler.
     static const QRegularExpression filler(QStringLiteral("^(?:so|and|but|also|ok(?:ay)?|well|now|today|currently|btw|by\\s+the\\s+way)[,\\s]+"),
                                            QRegularExpression::CaseInsensitiveOption);

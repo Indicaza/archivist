@@ -158,7 +158,11 @@ SearchResult search(CoreDatabase &database, const QString &query, const Reader &
     }
 
     QString kindFilter;
-    if (!policy.kinds.isEmpty()) {
+    if (policy.kinds.isEmpty() && !asksAboutEpisodes(query)) {
+        // A conversation's summary repeats the facts formed from it; it
+        // earns its place only when the request is about what happened.
+        kindFilter = QStringLiteral(" AND m.kind <> 'episodic'");
+    } else if (!policy.kinds.isEmpty()) {
         QStringList quoted;
         for (const QString &kind : policy.kinds) {
             if (kinds().contains(kind)) {
@@ -343,24 +347,24 @@ SearchResult search(CoreDatabase &database, const QString &query, const Reader &
 
 QString render(const Hit &hit)
 {
-    const QString kind = hit.memory.value(QStringLiteral("kind")).toString();
-    const QString origin = hit.memory.value(QStringLiteral("origin")).toString();
-    const QString from = hit.memory.value(QStringLiteral("validFrom")).toString().left(10);
-    QString source;
-    if (origin == Origin::person) {
-        source = QStringLiteral("the person said");
-    } else if (origin == Origin::observed) {
-        source = QStringLiteral("observed");
-    } else if (origin == Origin::inferred) {
-        source = QStringLiteral("an AI's unverified inference");
-    } else {
-        source = QStringLiteral("a generated summary");
-    }
-    QString text = QStringLiteral("[%1 memory · %2 · %3] %4").arg(kind, source, from, hit.memory.value(QStringLiteral("content")).toString());
+    // What the memory says. Its kind, origin and dates travel as attributes
+    // of the <source> block (ContextSources::memories), so the model reads
+    // them as provenance, not as part of the fact.
+    QString text = hit.memory.value(QStringLiteral("content")).toString();
     if (hit.historical) {
-        text += QStringLiteral("\n(Superseded on %1%2.)")
+        text += QStringLiteral("\n(No longer current: superseded on %1%2.)")
                     .arg(hit.replacedAt.left(10), hit.replacedBy.isEmpty() ? QString() : QStringLiteral(" by: ") + hit.replacedBy);
     }
     return text;
+}
+
+bool asksAboutEpisodes(const QString &text)
+{
+    static const QRegularExpression cue(
+        QStringLiteral("\\b(?:when\\s+did|last\\s+time|what\\s+did\\s+(?:we|i|you)\\s+(?:discuss|talk|decide|say)|talked\\s+about|discussed|conversation|"
+                       "session|recap|yesterday|last\\s+(?:week|month)|ago|earlier\\s+today|catch\\s+me\\s+up|summar(?:y|ize|ise))\\b"),
+        QRegularExpression::CaseInsensitiveOption
+    );
+    return cue.match(text).hasMatch();
 }
 }

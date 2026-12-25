@@ -58,6 +58,9 @@ struct SearchResult
 [[nodiscard]] QStringList queryTerms(const QString &text);
 // "used to", "before", "originally", "what was", "history of" ...
 [[nodiscard]] bool asksAboutThePast(const QString &text);
+// "when did we", "last time", "what did we discuss" ...: the request is about
+// episodes, so episodic memories are searched too.
+[[nodiscard]] bool asksAboutEpisodes(const QString &text);
 
 [[nodiscard]] SearchResult search(
     CoreDatabase &database,
