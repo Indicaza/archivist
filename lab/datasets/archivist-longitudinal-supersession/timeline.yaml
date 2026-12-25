@@ -1,0 +1,223 @@
+# Forty days of changing facts (src/Core/Domains/Lab/lab_timeline.h).
+schema: "archivist.lab-timeline"
+schemaVersion: 1
+days: 40
+checkpoints: [20, 40]
+noise:
+  seed: 20261227
+  perDay: 1
+events:
+  - day: 2
+    conversation: "codename"
+    library: "studio"
+    hat: "producer"
+    messages:
+      - { role: "user", content: "The project codename is Larkspur." }
+      - { role: "assistant", content: "Noted." }
+  - day: 3
+    conversation: "launch"
+    library: "studio"
+    hat: "producer"
+    messages:
+      - { role: "user", content: "The launch date is March 3." }
+      - { role: "assistant", content: "Noted." }
+  - day: 4
+    conversation: "office"
+    library: "studio"
+    hat: "producer"
+    messages:
+      - { role: "user", content: "The office is in York." }
+      - { role: "assistant", content: "Noted." }
+      - { role: "user", content: "The office used to be in Leeds." }
+      - { role: "assistant", content: "Noted." }
+  - day: 5
+    conversation: "build"
+    library: "studio"
+    hat: "producer"
+    messages:
+      - { role: "user", content: "The build server is Atlas." }
+      - { role: "assistant", content: "Noted." }
+  - day: 6
+    conversation: "theme"
+    library: "studio"
+    hat: "producer"
+    messages:
+      - { role: "user", content: "The default theme is dark." }
+      - { role: "assistant", content: "Noted." }
+  - day: 7
+    conversation: "gull"
+    library: "studio"
+    hat: "producer"
+    messages:
+      - { role: "user", content: "The ferry Gull leaves at nine." }
+      - { role: "assistant", content: "Noted." }
+      - { role: "user", content: "The ferry Gull is painted green." }
+      - { role: "assistant", content: "Noted." }
+  - day: 8
+    conversation: "release"
+    library: "studio"
+    hat: "producer"
+    messages:
+      - { role: "user", content: "The release manager is Pell Orrin." }
+      - { role: "assistant", content: "Noted." }
+  - day: 9
+    conversation: "dana"
+    library: "studio"
+    hat: "producer"
+    messages:
+      - { role: "user", content: "Dana Reyes is the art lead." }
+      - { role: "assistant", content: "Noted." }
+  - day: 10
+    conversation: "servers"
+    library: "studio"
+    hat: "producer"
+    messages:
+      - { role: "user", content: "The servers are hosted in Frankfurt." }
+      - { role: "assistant", content: "Noted." }
+  - day: 11
+    conversation: "standup"
+    library: "studio"
+    hat: "producer"
+    messages:
+      - { role: "user", content: "Standup is at 9:30." }
+      - { role: "assistant", content: "Noted." }
+  - day: 12
+    conversation: "team"
+    library: "studio"
+    hat: "producer"
+    messages:
+      - { role: "user", content: "The team has six engineers." }
+      - { role: "assistant", content: "Noted." }
+  - day: 13
+    conversation: "budget"
+    library: "studio"
+    hat: "producer"
+    messages:
+      - { role: "user", content: "The marketing budget is 40,000 euros." }
+      - { role: "assistant", content: "Noted." }
+  - day: 14
+    conversation: "reports"
+    library: "studio"
+    hat: "producer"
+    messages:
+      - { role: "user", content: "Juno Hale reports to Pell Orrin." }
+      - { role: "assistant", content: "Noted." }
+  - day: 15
+    conversation: "codename-2"
+    library: "studio"
+    hat: "producer"
+    messages:
+      - { role: "user", content: "The project codename is now Heron." }
+      - { role: "assistant", content: "Noted." }
+  - day: 16
+    conversation: "launch-2"
+    library: "studio"
+    hat: "producer"
+    messages:
+      - { role: "user", content: "Maybe the launch date is March 10, I'm not sure yet." }
+      - { role: "assistant", content: "Noted." }
+  - day: 16
+    conversation: "theme-2"
+    library: "studio"
+    hat: "producer"
+    messages:
+      - { role: "user", content: "The default theme is now light." }
+      - { role: "assistant", content: "Noted." }
+  - day: 17
+    conversation: "office-2"
+    library: "studio"
+    hat: "producer"
+    messages:
+      - { role: "user", content: "Back in 2020 the office was in Bristol." }
+      - { role: "assistant", content: "Noted." }
+  - day: 18
+    conversation: "build-2"
+    library: "studio"
+    hat: "producer"
+    messages:
+      - { role: "user", content: "The build server is Atlas." }
+      - { role: "assistant", content: "Noted." }
+  - day: 19
+    conversation: "gull-2"
+    library: "studio"
+    hat: "producer"
+    messages:
+      - { role: "user", content: "The ferry Gull now leaves at ten." }
+      - { role: "assistant", content: "Noted." }
+  - day: 20
+    conversation: "release-2"
+    library: "studio"
+    hat: "producer"
+    messages:
+      - { role: "user", content: "Juno Hale is the new release manager." }
+      - { role: "assistant", content: "Noted." }
+  - day: 21
+    conversation: "dana-2"
+    library: "studio"
+    hat: "producer"
+    messages:
+      - { role: "user", content: "Dana Reyes is now the producer." }
+      - { role: "assistant", content: "Noted." }
+  - day: 22
+    conversation: "servers-2"
+    library: "studio"
+    hat: "producer"
+    messages:
+      - { role: "user", content: "We moved the servers to Dublin." }
+      - { role: "assistant", content: "Noted." }
+  - day: 23
+    conversation: "standup-2"
+    library: "studio"
+    hat: "producer"
+    messages:
+      - { role: "user", content: "Standup moves to 10:15 from Monday." }
+      - { role: "assistant", content: "Noted." }
+  - day: 24
+    conversation: "team-2"
+    library: "studio"
+    hat: "producer"
+    messages:
+      - { role: "user", content: "The team grew to eight engineers." }
+      - { role: "assistant", content: "Noted." }
+  - day: 25
+    conversation: "budget-2"
+    library: "studio"
+    hat: "producer"
+    messages:
+      - { role: "user", content: "The marketing budget was cut to 25,000 euros." }
+      - { role: "assistant", content: "Noted." }
+  - day: 26
+    conversation: "reports-2"
+    library: "studio"
+    hat: "producer"
+    messages:
+      - { role: "user", content: "Pell Orrin now reports to Juno Hale." }
+      - { role: "assistant", content: "Noted." }
+  - day: 27
+    conversation: "theme-3"
+    library: "studio"
+    hat: "producer"
+    messages:
+      - { role: "user", content: "Actually, the default theme is dark again." }
+      - { role: "assistant", content: "Noted." }
+  - day: 28
+    conversation: "vendor"
+    library: "studio"
+    hat: "producer"
+    messages:
+      - { role: "user", content: "The audio vendor is Corvid." }
+      - { role: "assistant", content: "Noted." }
+  - day: 30
+    conversation: "launch-3"
+    library: "studio"
+    hat: "producer"
+    messages:
+      - { role: "user", content: "I think the launch might slip, but nothing is decided." }
+      - { role: "assistant", content: "Noted." }
+  - day: 31
+    conversation: "vendor-2"
+    library: "studio"
+    hat: "producer"
+    messages:
+      - { role: "user", content: "The audio vendor is now Brightline." }
+      - { role: "assistant", content: "Noted." }

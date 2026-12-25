@@ -669,7 +669,7 @@ const QStringList &knownProperties()
         QStringLiteral("name"), QStringLiteral("owner"), QStringLiteral("lead"), QStringLiteral("price"), QStringLiteral("time"),
         QStringLiteral("date"), QStringLiteral("version"), QStringLiteral("status"), QStringLiteral("technology"),
         QStringLiteral("location"), QStringLiteral("colour"), QStringLiteral("contact"), QStringLiteral("state"),
-        QStringLiteral("schedule"), QStringLiteral("priority"),
+        QStringLiteral("schedule"), QStringLiteral("priority"), QStringLiteral("manager"),
     };
     return properties;
 }

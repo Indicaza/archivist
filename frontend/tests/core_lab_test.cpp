@@ -2180,6 +2180,41 @@ limits:
         }
     }
 
+    // Forty days of one studio's facts changing (a newer value, an uncertain
+    // or historical statement that must not replace one, a reversal,
+    // several properties of one subject, roles, a location, a schedule,
+    // quantities, a reporting line turned round): no stale value is
+    // presented as current and nothing that shouldn't be replaced is.
+    // A development set, tuned on (see its dataset.yaml).
+    void theSupersessionTimelineKeepsOnlyCurrentValuesCurrent()
+    {
+        QTemporaryDir work;
+        Lab::Longitudinal::Options options;
+        options.datasetDirectory = findDataset(m_root.path(), QStringLiteral("archivist-longitudinal-supersession"));
+        QVERIFY(!options.datasetDirectory.isEmpty());
+        options.workDirectory = work.path();
+        const QVariantMap outcome = Lab::Longitudinal::run(options);
+        QVERIFY2(outcome.value(QStringLiteral("ok")).toBool(), qPrintable(outcome.value(QStringLiteral("error")).toString()));
+        QStringList failed;
+        int checked = 0;
+        for (const QVariant &item : outcome.value(QStringLiteral("record")).toMap().value(QStringLiteral("checkpoints")).toList()) {
+            const QVariantMap checkpoint = item.toMap();
+            QVERIFY(checkpoint.value(QStringLiteral("replay")).toMap().value(QStringLiteral("problems")).toStringList().isEmpty());
+            const QVariantMap failures = checkpoint.value(QStringLiteral("summary")).toMap().value(QStringLiteral("failures")).toMap();
+            QCOMPARE(failures.value(QStringLiteral("staleAsCurrent")).toInt(), 0);
+            QCOMPARE(failures.value(QStringLiteral("incorrectSupersession")).toInt(), 0);
+            for (const QVariant &caseItem : checkpoint.value(QStringLiteral("cases")).toList()) {
+                const QVariantMap result = caseItem.toMap();
+                ++checked;
+                if (!result.value(QStringLiteral("passed")).toBool()) {
+                    failed.append(result.value(QStringLiteral("id")).toString() + QStringLiteral(": ") + result.value(QStringLiteral("problems")).toStringList().join(QStringLiteral("; ")));
+                }
+            }
+        }
+        QCOMPARE(checked, 16);
+        QVERIFY2(failed.isEmpty(), qPrintable(failed.join(QLatin1Char('\n'))));
+    }
+
     // The operations dataset does what the Memory view does, one card at a
     // time (forget, archive, correct, a typed personal memory), with a
     // paused period, a late formation answer, re-indexing and maintenance.

@@ -50,6 +50,12 @@ struct Hit
     bool historical = false;      // superseded, included because the request asks about the past
     QString replacedBy;           // content of what superseded it, when historical
     QString replacedAt;           // when it stopped holding
+    // A current memory a newer, explicit change may have overtaken without
+    // replacing it (another slot: "is dark" then "is now light"; a role's
+    // holder who "is now the producer"; a relation turned round). Kept
+    // current, quoted with the change, so neither reads as certain.
+    QString mayHaveChangedBy;
+    QString mayHaveChangedAt;
 };
 
 struct SearchResult

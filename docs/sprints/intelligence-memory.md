@@ -722,3 +722,38 @@ Tests: core-memory `modelProposalsThatInvertWhatWasSaidAreRefused`,
 refusal), core-lab `theGroundingBenchmarkRefusesInversionsAndKeepsFaithfulStatements`.
 Limits: word patterns, not understanding (MEMORY.md, "Grounding a model's
 proposals").
+
+### Temporal supersession (audit section 9)
+
+New development set `lab/datasets/archivist-longitudinal-supersession`
+(40 days, 16 cases in the order the brief lists them), written before the
+baseline ran, by the author of the fixes, and tuned on.
+
+| Run (static rules, Linux) | supersession dev | stale | six-month dev | six-month held-out | ops | confirm (spent) | confirm2 (spent) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| before (97674c0) | 8/16 | 5 | 26/29 | 18/19 | 17/17 | 18/25, stale 6 | 8/10, stale 2 |
+| after | 16/16 | 0 | 26/29 | 18/19 | 17/17 | 18/25, stale 6 | 8/10, stale 2 |
+
+Diagnosis: of the 8 failures, 6 were changes the rules never formed
+("We moved the servers to Dublin", "Standup is at 9:30", "has six
+engineers", "was cut to 25,000 euros", "reports to"), 1 a reversal that
+wasn't formed ("Actually, ... again") and 2 changes that land in another
+slot than the value they change (theme "is dark" vs "is now light"; "Dana
+Reyes is the art lead" vs "is now the producer"). Decision D19: a change
+that can't be placed is not guessed into a replacement; the older fact
+stays current and is quoted with the newer change ("May have changed
+since ..."), so neither reads as certain (MEMORY.md, "When a change can't
+be placed"). The uncertain and historical cases already passed (hedged and
+"used to" sentences form nothing that replaces).
+
+What this does not show: the spent confirmation sets didn't move, so there
+is no evidence yet that the gain generalizes beyond the development set;
+their remaining failures are other phrasings (credits 800 to 350, a race
+date, a watering schedule, "Mac mini"). Fresh frozen cases (section 15)
+are the test. Model-formed statements still supersede like rule-formed
+ones; a model statement replacing a person's own is covered only by the
+grounding checks (section 8), not by a supersession rule.
+
+Tests: core-memory `aChangeThatMayHaveOvertakenAFactIsQuotedWithIt`,
+core-lab `theSupersessionTimelineKeepsOnlyCurrentValuesCurrent`; both fail
+on 97674c0 (evidence/supersession-before-fix.txt).

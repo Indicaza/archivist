@@ -28,6 +28,7 @@ QString inferProperty(const QString &subject, const QString &content)
              QRE::CaseInsensitiveOption)},
         {QStringLiteral("owner"),
          QRE(QStringLiteral("\\b(?:owned\\s+by|belongs?\\s+to|owner\\s+(?:is|was)|now\\s+owns|bought\\s+by|acquired\\s+by)\\b"), QRE::CaseInsensitiveOption)},
+        {QStringLiteral("manager"), QRE(QStringLiteral("\\b(?:reports?\\s+to|answers?\\s+to|works\\s+(?:for|under))\\b"), QRE::CaseInsensitiveOption)},
         {QStringLiteral("lead"),
          QRE(QStringLiteral("\\b(?:led\\s+by|lead\\s+(?:is|was)|run\\s+by|managed\\s+by|in\\s+charge\\s+of|maintained\\s+by|maintainer\\s+(?:is|was)|captain\\s+(?:is|was)|leader\\s+(?:is|was))\\b"),
              QRE::CaseInsensitiveOption)},
@@ -88,7 +89,8 @@ QString inferProperty(const QString &subject, const QString &content)
     if (planned.match(predicate).hasMatch()) {
         return QStringLiteral("plan");
     }
-    static const QRE change(QStringLiteral("\\b(?:is|are)\\s+now\\b|\\b(?:changed|switched)\\s+to\\b|\\bno\\s+longer\\b"), QRE::CaseInsensitiveOption);
+    // A stated change ("is now", "again") replaces what the slot held.
+    static const QRE change(QStringLiteral("\\b(?:is|are)\\s+now\\b|\\b(?:changed|switched)\\s+to\\b|\\bno\\s+longer\\b|\\bagain\\b"), QRE::CaseInsensitiveOption);
     return change.match(predicate).hasMatch() ? QStringLiteral("state") : QString();
 }
 }

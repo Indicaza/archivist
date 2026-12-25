@@ -327,6 +327,85 @@ private slots:
         QVERIFY(!afterReject.hits.first().memory.value(QStringLiteral("content")).toString().contains(QStringLiteral("Heron")));
     }
 
+    // Changes the rules can place (a quantity, a move, a time) replace the
+    // old value. A stated change the slots can't match to the old value
+    // ("is dark", then "is now light"; "Dana Reyes is the art lead", then
+    // "Dana Reyes is now the producer"; a reporting line turned round)
+    // leaves the old fact current but quoted with the change, so neither is
+    // presented as certain. Only a change this reader may read is quoted,
+    // and a personal one never to a model off this computer.
+    void aChangeThatMayHaveOvertakenAFactIsQuotedWithIt()
+    {
+        CoreDatabase database;
+        freshDatabase(database);
+        Memory::Conversation conversation;
+        conversation.chatId = QStringLiteral("chat-1");
+        conversation.agentId = QStringLiteral("agent-a");
+        conversation.hatId = QStringLiteral("hat-1");
+        const auto say = [&](const QString &content, const QString &day) {
+            conversation.messages.append({newId(), QStringLiteral("user"), content, QStringLiteral("2026-11-%1T10:00:00.000Z").arg(day)});
+        };
+        say(QStringLiteral("The default theme is dark."), QStringLiteral("01"));
+        say(QStringLiteral("Dana Reyes is the art lead."), QStringLiteral("01"));
+        say(QStringLiteral("Juno Hale reports to Pell Orrin."), QStringLiteral("01"));
+        say(QStringLiteral("The team has six engineers."), QStringLiteral("01"));
+        say(QStringLiteral("The servers are hosted in Frankfurt."), QStringLiteral("01"));
+        say(QStringLiteral("Standup is at 9:30."), QStringLiteral("01"));
+        say(QStringLiteral("The default theme is now light."), QStringLiteral("10"));
+        say(QStringLiteral("Dana Reyes is now the producer."), QStringLiteral("10"));
+        say(QStringLiteral("Pell Orrin now reports to Juno Hale."), QStringLiteral("10"));
+        say(QStringLiteral("The team grew to eight engineers."), QStringLiteral("10"));
+        say(QStringLiteral("We moved the servers to Dublin."), QStringLiteral("10"));
+        say(QStringLiteral("Standup moves to 10:15 from Monday."), QStringLiteral("10"));
+        const QList<Memory::Candidate> formed = Memory::extract(conversation);
+        QCOMPARE(formed.size(), 12);
+        for (const Memory::Candidate &candidate : formed) {
+            Memory::remember(database, candidate.memory);
+        }
+        // Another Hat's later change is not this Hat's to quote.
+        Memory::remember(database, fact(QStringLiteral("The default theme is now blue."), QStringLiteral("default theme"), QStringLiteral("2026-11-12T10:00:00.000Z"),
+                                        QStringLiteral("agent-a"), QStringLiteral("hat-2")));
+
+        const Memory::Reader reader{QStringLiteral("agent-a"), QStringLiteral("hat-1"), QString(), QString()};
+        const auto current = [&](const QString &question) {
+            QStringList texts;
+            for (const Memory::Hit &hit : Memory::search(database, question, reader).hits) {
+                if (!hit.historical) {
+                    texts.append(Memory::render(hit));
+                }
+            }
+            return texts.join(QLatin1Char('\n'));
+        };
+        const QString theme = current(QStringLiteral("What is the default theme?"));
+        QVERIFY2(theme.contains(QStringLiteral("The default theme is dark.\n(May have changed since 2026-11-10: The default theme is now light.)")), qPrintable(theme));
+        QVERIFY(!theme.contains(QStringLiteral("blue")));
+        const QString dana = current(QStringLiteral("What is Dana Reyes's role?"));
+        QVERIFY2(dana.contains(QStringLiteral("Dana Reyes is the art lead.\n(May have changed since 2026-11-10: Dana Reyes is now the producer.)")), qPrintable(dana));
+        const QString reporting = current(QStringLiteral("Who does Pell Orrin report to?"));
+        QVERIFY2(reporting.contains(QStringLiteral("Juno Hale reports to Pell Orrin.\n(May have changed since 2026-11-10: Pell Orrin now reports to Juno Hale.)")),
+                 qPrintable(reporting));
+        // Replaced outright: the old value is history, not current.
+        const QString team = current(QStringLiteral("How many engineers are on the team?"));
+        QVERIFY2(team.contains(QStringLiteral("eight")) && !team.contains(QStringLiteral("six")), qPrintable(team));
+        const QString servers = current(QStringLiteral("Where are the servers hosted?"));
+        QVERIFY2(servers.contains(QStringLiteral("Dublin")) && !servers.contains(QStringLiteral("Frankfurt")), qPrintable(servers));
+        const QString standup = current(QStringLiteral("What time is standup?"));
+        QVERIFY2(standup.contains(QStringLiteral("10:15")) && !standup.contains(QStringLiteral("9:30")), qPrintable(standup));
+
+        // A personal change is quoted on this computer, never off it.
+        Memory::remember(database, fact(QStringLiteral("The weekly appointment is early."), QStringLiteral("weekly appointment"), QStringLiteral("2026-11-01T10:00:00.000Z")));
+        Memory::NewMemory personal = fact(QStringLiteral("The weekly appointment is now my therapy session for depression."), QStringLiteral("weekly appointment"),
+                                          QStringLiteral("2026-11-10T10:00:00.000Z"));
+        personal.personAuthored = true;
+        QCOMPARE(Memory::remember(database, personal).memory.value(QStringLiteral("sensitivity")).toString(), QStringLiteral("personal"));
+        QVERIFY(current(QStringLiteral("When is the weekly appointment?")).contains(QStringLiteral("May have changed since")));
+        Memory::Reader offDevice = reader;
+        offDevice.external = true;
+        for (const Memory::Hit &hit : Memory::search(database, QStringLiteral("When is the weekly appointment?"), offDevice).hits) {
+            QVERIFY2(!Memory::render(hit).contains(QStringLiteral("therapy")), qPrintable(Memory::render(hit)));
+        }
+    }
+
     // A model's answer is a proposal: every item must quote the person's
     // own words and say nothing the message doesn't. Rambling speech is
     // understood by the model; what it makes up is dropped here.

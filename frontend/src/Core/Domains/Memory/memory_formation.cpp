@@ -150,7 +150,7 @@ QPair<QString, QString> relationSlot(const QString &statement)
 QPair<QString, QString> countSlot(const QString &statement)
 {
     static const QRegularExpression pattern(
-        QStringLiteral("^(.{2,60}?)\\s+(?:has|have|holds|owns)\\s+(?:about\\s+|roughly\\s+|exactly\\s+)?[$€£]?\\d[\\d,.]*\\s*([\\w-]+)"),
+        QStringLiteral("^(.{2,60}?)\\s+(?:has|have|holds|owns)\\s+(?:about\\s+|roughly\\s+|exactly\\s+)?(?:[$€£]?\\d[\\d,.]*|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|a\\s+dozen|a\\s+hundred)\\s*([\\w-]+)"),
         QRegularExpression::CaseInsensitiveOption);
     const auto match = pattern.match(statement);
     if (!match.hasMatch()) {
@@ -172,6 +172,12 @@ QString withoutLeadIn(const QString &sentence)
         return sentence.mid(match.capturedLength());
     }
     if (const auto match = framed.match(sentence); match.hasMatch()) {
+        return sentence.mid(match.capturedLength());
+    }
+    // "Actually, the default theme is dark again."
+    static const QRegularExpression spoken(QStringLiteral("^(?:actually|honestly|correction|update|ok(?:ay)?\\s+so|so)[,:]?\\s+(?=(?:the|our|my|their)\\s)"),
+                                           QRegularExpression::CaseInsensitiveOption);
+    if (const auto match = spoken.match(sentence); match.hasMatch()) {
         return sentence.mid(match.capturedLength());
     }
     return {};
@@ -206,6 +212,62 @@ QPair<QString, QString> roleSlot(const QString &statement)
                                             QRegularExpression::UseUnicodePropertiesOption);
     const auto match = pattern.match(statement);
     return match.hasMatch() ? QPair<QString, QString>{Memory::normalizeSubject(match.captured(1)), QStringLiteral("identity")} : QPair<QString, QString>{};
+}
+
+// "The team grew to eight engineers", "The marketing budget was cut to
+// 25,000 euros": the same slot as "The team has six engineers" (the team's
+// engineers, an amount) or "The marketing budget is 40,000 euros" (the
+// budget). Empty when the frame isn't recognized.
+QPair<QString, QString> quantitySlot(const QString &statement)
+{
+    static const QRegularExpression pattern(
+        QStringLiteral("^(.{2,60}?)\\s+(?:grew|rose|fell|dropped|shrank|increased|decreased|went\\s+(?:up|down)|"
+                       "(?:was|were|got|has\\s+been|have\\s+been)\\s+(?:cut|raised|increased|reduced|lowered|bumped|doubled|halved))\\s+to\\s+"
+                       "(?:about\\s+|roughly\\s+)?(?:[$€£]?\\d[\\d,.]*|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|"
+                       "thirty|forty|fifty|a\\s+dozen|a\\s+hundred)\\s*([\\w-]+)?"),
+        QRegularExpression::CaseInsensitiveOption);
+    const auto match = pattern.match(statement);
+    if (!match.hasMatch()) {
+        return {};
+    }
+    static const QRegularExpression unit(QStringLiteral("^(?:euros?|dollars?|pounds?|usd|eur|gbp|bucks|percent|k|m|thousand|million|per\\s*cent)$"),
+                                         QRegularExpression::CaseInsensitiveOption);
+    const QString noun = match.captured(2);
+    if (noun.isEmpty() || unit.match(noun).hasMatch()) {
+        return {Memory::normalizeSubject(match.captured(1)), QString()}; // property inferred from the value
+    }
+    return {Memory::normalizeSubject(match.captured(1) + QLatin1Char(' ') + noun), QStringLiteral("amount")};
+}
+
+// "We moved the servers to Dublin": where the servers are.
+QPair<QString, QString> movedSlot(const QString &statement)
+{
+    static const QRegularExpression pattern(QStringLiteral("^(?:we|i)\\s+(?:have\\s+)?(moved|relocated|switched|migrated)\\s+(.{2,60}?)\\s+to\\s+\\S"),
+                                            QRegularExpression::CaseInsensitiveOption);
+    const auto match = pattern.match(statement);
+    if (!match.hasMatch()) {
+        return {};
+    }
+    const bool place = match.captured(1).compare(QStringLiteral("moved"), Qt::CaseInsensitive) == 0
+        || match.captured(1).compare(QStringLiteral("relocated"), Qt::CaseInsensitive) == 0;
+    return {Memory::normalizeSubject(match.captured(2)), place ? QStringLiteral("location") : QStringLiteral("technology")};
+}
+
+// "Standup is at 9:30", "Standup moves to 10:15 from Monday": its time.
+QPair<QString, QString> scheduleSlot(const QString &statement)
+{
+    static const QRegularExpression pattern(QStringLiteral("^(.{2,40}?)\\s+(?:is\\s+(?:now\\s+)?at|(?:now\\s+)?moves\\s+to|moved\\s+to|is\\s+moving\\s+to)\\s+\\d"),
+                                            QRegularExpression::CaseInsensitiveOption);
+    const auto match = pattern.match(statement);
+    return match.hasMatch() ? QPair<QString, QString>{Memory::normalizeSubject(match.captured(1)), QStringLiteral("time")} : QPair<QString, QString>{};
+}
+
+// "Juno Hale reports to Pell Orrin": Juno Hale's manager.
+QPair<QString, QString> managerSlot(const QString &statement)
+{
+    static const QRegularExpression pattern(QStringLiteral("^(.{2,40}?)\\s+(?:now\\s+)?(?:reports|answers)\\s+to\\s+\\S"), QRegularExpression::CaseInsensitiveOption);
+    const auto match = pattern.match(statement);
+    return match.hasMatch() ? QPair<QString, QString>{Memory::normalizeSubject(match.captured(1)), QStringLiteral("manager")} : QPair<QString, QString>{};
 }
 
 struct Rule
@@ -272,8 +334,34 @@ const QList<Rule> &rules()
          0.5},
         // A count: "The party has 340 gold."
         {QStringLiteral("count"),
-         QRE(QStringLiteral("^((?:the|our|my|their)\\s+.{2,60}?\\s+(?:has|have|holds|owns)\\s+(?:about\\s+|roughly\\s+|exactly\\s+)?[$€£]?\\d[\\d,.]*\\s*\\w.{0,60})$"),
+         QRE(QStringLiteral("^((?:the|our|my|their)\\s+.{2,60}?\\s+(?:has|have|holds|owns)\\s+(?:about\\s+|roughly\\s+|exactly\\s+)?(?:[$€£]?\\d[\\d,.]*|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|a\\s+dozen|a\\s+hundred)\\s*\\w.{0,60})$"),
              QRE::CaseInsensitiveOption),
+         Memory::Kind::semantic,
+         0.5},
+        // A quantity changing: "The team grew to eight engineers."
+        {QStringLiteral("quantity"),
+         QRE(QStringLiteral("^((?:the|our|my|their)\\s+.{2,60}?\\s+(?:grew|rose|fell|dropped|shrank|increased|decreased|went\\s+(?:up|down)|"
+                            "(?:was|were|got|has\\s+been|have\\s+been)\\s+(?:cut|raised|increased|reduced|lowered|bumped|doubled|halved))\\s+to\\s+.{1,60})$"),
+             QRE::CaseInsensitiveOption),
+         Memory::Kind::semantic,
+         0.5},
+        // Something moved: "We moved the servers to Dublin."
+        {QStringLiteral("moved"),
+         QRE(QStringLiteral("^((?:we|i)\\s+(?:have\\s+)?(?:moved|relocated|switched|migrated)\\s+(?:the|our|my)\\s+.{2,60}?\\s+to\\s+\\S.{1,60})$"),
+             QRE::CaseInsensitiveOption),
+         Memory::Kind::semantic,
+         0.55},
+        // A time: "Standup is at 9:30.", "Standup moves to 10:15 from Monday."
+        {QStringLiteral("schedule"),
+         QRE(QStringLiteral("^((?!(?:it|this|that|there|here|he|she|they|we|i|you)\\b)[\\w-]+(?:\\s+[\\w-]+){0,2}\\s+(?:is\\s+(?:now\\s+)?at|(?:now\\s+)?moves\\s+to|moved\\s+to|is\\s+moving\\s+to)\\s+"
+                            "\\d{1,2}(?::\\d{2})?\\s*(?:am|pm)?\\b.{0,40})$"),
+             QRE::CaseInsensitiveOption),
+         Memory::Kind::semantic,
+         0.5},
+        // Who reports to whom: "Juno Hale reports to Pell Orrin."
+        {QStringLiteral("manager"),
+         QRE(QStringLiteral("^((?!(?:It|This|That|There|Here|He|She|They|We|I|You)\\b)\\p{Lu}[\\w'’.-]*(?:\\s+\\p{Lu}[\\w'’.-]*){0,2}\\s+(?:now\\s+)?(?:reports|answers)\\s+to\\s+\\p{Lu}.{1,60})$"),
+             QRE::UseUnicodePropertiesOption),
          Memory::Kind::semantic,
          0.5},
         // A plain short statement of fact: "The staging bridge number is 4471.",
@@ -424,6 +512,14 @@ QList<Candidate> extract(const Conversation &conversation)
                     memory.property = property;
                 } else if (rule.name == QStringLiteral("count")) {
                     const auto [subject, property] = countSlot(core);
+                    memory.subject = subject;
+                    memory.property = property;
+                } else if (rule.name == QStringLiteral("quantity") || rule.name == QStringLiteral("moved") || rule.name == QStringLiteral("schedule")
+                           || rule.name == QStringLiteral("manager")) {
+                    const auto [subject, property] = rule.name == QStringLiteral("quantity") ? quantitySlot(core)
+                        : rule.name == QStringLiteral("moved")                              ? movedSlot(core)
+                        : rule.name == QStringLiteral("schedule")                           ? scheduleSlot(core)
+                                                                                            : managerSlot(core);
                     memory.subject = subject;
                     memory.property = property;
                 } else {

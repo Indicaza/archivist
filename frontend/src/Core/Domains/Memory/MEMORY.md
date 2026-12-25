@@ -104,6 +104,34 @@ subject, scope, owner and kind, ordered by `valid_from`, so a memory formed
 out of order never replaces a newer one. The same content in the same scope
 merges sources and never raises confidence by repetition.
 
+### When a change can't be placed
+
+A change replaces only what shares its slot (subject, property, scope,
+owner). Some stated changes land in another slot than the value they
+change: "The default theme is dark" has no property (a lower-case value
+says something unlabelled about it) while "is now light" is a `state`
+change; "Dana Reyes is the art lead" is the art lead's identity while
+"Dana Reyes is now the producer" is about Dana; "Juno reports to Pell" and
+"Pell now reports to Juno" have different subjects. Guessing a replacement
+would be wrong as often as right ("The API is fast", then "The API is now
+public"), so nothing is superseded. Instead, retrieval quotes the newer
+change with the older fact (`Hit::mayHaveChangedBy`, rendered as "(May have
+changed since <date>: <change>)"), so a model reads both and presents
+neither as certain. Only a change the reader may read is quoted, and a
+personal one never to a model off this computer (the same rule as a
+historical result's replacement).
+
+Rules for changes the slots can place: a quantity ("grew to eight
+engineers", "was cut to 25,000 euros"; the same slot as "has six
+engineers" or "is 40,000 euros"), a move ("We moved the servers to
+Dublin": location; switched/migrated: technology), a time ("Standup is at
+9:30", "moves to 10:15"), who reports to whom (`manager`), "again" as a
+stated change, and spoken lead-ins ("Actually, ..."). Hedged sentences
+still form nothing, so "Maybe the launch is March 10" replaces nothing;
+"used to" and "back in 2020" sentences don't replace the current value. A
+correction that arrives out of order never replaces a newer value
+(`valid_from` orders the slot).
+
 ### Grounding a model's proposals
 
 A model's answer (`Memory::ModelFormation::parse`) is only a proposal. Each

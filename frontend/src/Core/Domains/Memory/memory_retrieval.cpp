@@ -209,6 +209,51 @@ void followRenames(CoreDatabase &database, const Reader &reader, SearchResult &r
 }
 } // namespace
 
+namespace
+{
+// For each current fact, a newer explicit change that may have overtaken it
+// from another slot (see Hit::mayHaveChangedBy). Only what this reader may
+// read, and for a model off this computer only what may leave it.
+void noteLaterChanges(CoreDatabase &database, const Reader &reader, SearchResult &result)
+{
+    for (Hit &hit : result.hits) {
+        const QVariantMap &memory = hit.memory;
+        const QString subject = memory.value(QStringLiteral("subject")).toString();
+        const QString property = memory.value(QStringLiteral("property")).toString();
+        if (hit.historical || subject.isEmpty() || memory.value(QStringLiteral("kind")).toString() == Kind::episodic) {
+            continue;
+        }
+        // 1. the same subject, an unlabelled value, then a stated change;
+        // 2. "Dana Reyes is the art lead", then Dana Reyes changed;
+        // 3. "Juno reports to Pell", then "Pell now reports to Juno".
+        auto lookup = database.prepare(QStringLiteral(
+            "SELECT m.content, m.valid_from, m.sensitivity FROM memories m WHERE m.status = 'active' AND m.kind <> 'episodic' AND m.id <> :self "
+            "AND m.valid_from > :from AND m.scope = :scope AND IFNULL(m.agent_id, '') = :owner_agent AND IFNULL(m.hat_id, '') = :owner_hat "
+            "AND IFNULL(m.library_id, '') = :owner_library AND ("
+            "(m.subject = :subject AND :property = '' AND m.property = 'state') "
+            "OR (:property = 'identity' AND m.property IN ('state', 'identity') AND m.subject <> :subject AND length(m.subject) > 3 "
+            "AND instr(lower(:content), m.subject) > 0 AND instr(lower(m.content), :subject) = 0) "
+            "OR (:property = 'manager' AND m.property = 'manager' AND m.subject <> :subject AND instr(lower(:content), m.subject) > 0 "
+            "AND instr(lower(m.content), :subject) > 0)) AND %1 ORDER BY m.valid_from DESC LIMIT 1").arg(readableSql()));
+        lookup.bind(QStringLiteral(":self"), memory.value(QStringLiteral("id")));
+        lookup.bind(QStringLiteral(":from"), memory.value(QStringLiteral("validFrom")));
+        lookup.bind(QStringLiteral(":scope"), memory.value(QStringLiteral("scope")));
+        lookup.bind(QStringLiteral(":owner_agent"), memory.value(QStringLiteral("agentId")).toString());
+        lookup.bind(QStringLiteral(":owner_hat"), memory.value(QStringLiteral("hatId")).toString());
+        lookup.bind(QStringLiteral(":owner_library"), memory.value(QStringLiteral("libraryId")).toString());
+        lookup.bind(QStringLiteral(":subject"), subject);
+        lookup.bind(QStringLiteral(":property"), property);
+        lookup.bind(QStringLiteral(":content"), memory.value(QStringLiteral("content")));
+        bindReader(lookup, reader);
+        const auto row = lookup.one();
+        if (row && (!reader.external || Admission::mayLeaveDevice(row->value(QStringLiteral("content")).toString(), row->value(QStringLiteral("sensitivity")).toString()))) {
+            hit.mayHaveChangedBy = row->value(QStringLiteral("content")).toString();
+            hit.mayHaveChangedAt = row->value(QStringLiteral("valid_from")).toString();
+        }
+    }
+}
+}
+
 SearchResult search(CoreDatabase &database, const QString &query, const Reader &reader, const SearchPolicy &policy, const QVector<float> &queryVector)
 {
     QElapsedTimer timer;
@@ -458,6 +503,7 @@ SearchResult search(CoreDatabase &database, const QString &query, const Reader &
     if (policy.followRenames && !result.hits.isEmpty()) {
         followRenames(database, reader, result);
     }
+    noteLaterChanges(database, reader, result);
     result.diagnostics.insert(QStringLiteral("ms"), timer.elapsed());
     return result;
 }
@@ -533,6 +579,8 @@ QString render(const Hit &hit)
     if (hit.historical) {
         text += QStringLiteral("\n(No longer current: superseded on %1%2.)")
                     .arg(hit.replacedAt.left(10), hit.replacedBy.isEmpty() ? QString() : QStringLiteral(" by: ") + hit.replacedBy);
+    } else if (!hit.mayHaveChangedBy.isEmpty()) {
+        text += QStringLiteral("\n(May have changed since %1: %2)").arg(hit.mayHaveChangedAt.left(10), hit.mayHaveChangedBy);
     }
     return text;
 }
