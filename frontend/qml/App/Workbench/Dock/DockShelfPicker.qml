@@ -347,6 +347,17 @@ Popup {
 
         Row_ {
             visible: !root.addingItems
+            iconName: "flask"
+            label: "Intelligence Lab Here"
+            dim: true
+            onActivated: {
+                root.close()
+                root.workspace.openLab(root.anchorId)
+            }
+        }
+
+        Row_ {
+            visible: !root.addingItems
             iconName: ""
             label: "Show as Tabs"
             dim: true

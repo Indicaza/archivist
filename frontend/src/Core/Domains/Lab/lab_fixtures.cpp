@@ -1,0 +1,387 @@
+#include "Core/Domains/Lab/lab_fixtures.h"
+
+#include "Core/Database/core_database.h"
+#include "Core/Domains/Agents/agent_defaults.h"
+#include "Core/Domains/Agents/agent_policy.h"
+#include "Core/Domains/Agents/agent_repository.h"
+#include "Core/Domains/Chats/chat_repository.h"
+#include "Core/Domains/Knowledge/knowledge_repository.h"
+#include "Core/Domains/Knowledge/knowledge_types.h"
+#include "Core/Domains/Lab/lab_mock_models.h"
+#include "Core/Domains/Libraries/library_files.h"
+#include "Core/Domains/Libraries/library_repository.h"
+#include "Core/Domains/Models/model_catalog_cache.h"
+#include "Core/Domains/Orchestration/harness_profile.h"
+#include "Core/Domains/Retrieval/embedding_config.h"
+#include "Core/Domains/Retrieval/embedding_index.h"
+#include "Core/Domains/UserIntelligence/user_hats.h"
+#include "Core/Domains/UserIntelligence/user_observations.h"
+#include "Core/core_error.h"
+
+#include <QCryptographicHash>
+#include <QDir>
+#include <QDirIterator>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+
+#include <algorithm>
+
+namespace Lab::Fixtures
+{
+namespace
+{
+bool copyTree(const QString &from, const QString &to, QString *error)
+{
+    QDir().mkpath(to);
+    // Only what is really inside the Library folder is copied: a link that
+    // leads elsewhere is refused (the dataset check refuses it first).
+    const QString root = QFileInfo(from).canonicalFilePath();
+    QDirIterator it(from, QDir::Files | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString source = it.next();
+        const QString real = QFileInfo(source).canonicalFilePath();
+        if (root.isEmpty() || real.isEmpty() || !real.startsWith(root + QLatin1Char('/'))) {
+            if (error) {
+                *error = QStringLiteral("%1 leads out of its Library folder; nothing was copied from outside.").arg(source);
+            }
+            return false;
+        }
+        const QString target = QDir(to).filePath(QDir(from).relativeFilePath(source));
+        QDir().mkpath(QFileInfo(target).absolutePath());
+        if (!QFile::copy(source, target)) {
+            if (error) {
+                *error = QStringLiteral("Can't copy %1 into the experiment profile.").arg(source);
+            }
+            return false;
+        }
+        // Read-only: trials share these files, and none may change them for the others.
+        QFile::setPermissions(target, QFile::ReadOwner | QFile::ReadGroup | QFile::ReadOther);
+    }
+    return true;
+}
+
+void indexSemantically(CoreDatabase &database, const QString &libraryId)
+{
+    // The scripted embedding model, written straight into the index the
+    // production retriever reads (the same rows EmbeddingIndexer writes).
+    const Retrieval::EmbeddingConfig config = Retrieval::currentEmbeddingConfig();
+    EmbeddingIndex::setLibraryEnabled(database, libraryId, true);
+    for (const EmbeddingIndex::SourceText &source : EmbeddingIndex::pendingLibrarySources(database, libraryId, config, 100000)) {
+        EmbeddingIndex::storeVector(database, source.contentHash, config, Mock::embed(source.content, config.dimensions), Mock::estimateTokens(source.content));
+        EmbeddingIndex::upsertSource(database, source);
+    }
+}
+
+void seed(CoreDatabase &database, const QString &chatId, const QVariantList &messages, int *count)
+{
+    for (const QVariant &item : messages) {
+        const QVariantMap message = item.toMap();
+        const QString role = message.value(QStringLiteral("role")).toString() == QStringLiteral("assistant") ? QStringLiteral("assistant") : QStringLiteral("user");
+        ChatRepository::insertMessage(database, chatId, role, message.value(QStringLiteral("content")).toString(), QStringLiteral("complete"));
+        if (count) {
+            ++*count;
+        }
+    }
+}
+
+QSet<QString> conversationsUsedByCases(const Dataset &dataset)
+{
+    QSet<QString> used;
+    for (const QVariant &item : dataset.cases) {
+        const QString id = item.toMap().value(QStringLiteral("conversation")).toString();
+        if (!id.isEmpty()) {
+            used.insert(id);
+        }
+    }
+    return used;
+}
+} // namespace
+
+QVariantMap Snapshot::describe() const
+{
+    QVariantMap libraries;
+    for (auto it = libraryIds.constBegin(); it != libraryIds.constEnd(); ++it) {
+        libraries.insert(it.key(), it.value());
+    }
+    QVariantMap hats;
+    for (auto it = hatIds.constBegin(); it != hatIds.constEnd(); ++it) {
+        hats.insert(it.key(), it.value());
+    }
+    return {{QStringLiteral("directory"), directory}, {QStringLiteral("libraries"), libraries}, {QStringLiteral("hats"), hats},
+            {QStringLiteral("contentHash"), contentHash}};
+}
+
+std::optional<Snapshot> buildSnapshot(const Dataset &dataset, const QString &directory, const QHash<QString, QStringList> &models, QString *error)
+{
+    QString profileError;
+    const auto prepared = HarnessProfile::prepare(directory, &profileError);
+    if (!prepared) {
+        if (error) {
+            *error = profileError;
+        }
+        return std::nullopt;
+    }
+    Snapshot snapshot;
+    snapshot.directory = *prepared;
+    snapshot.librariesDirectory = QDir(snapshot.directory).filePath(QStringLiteral("libraries"));
+    const QString workingPath = QDir(snapshot.directory).filePath(QStringLiteral("build.db"));
+    snapshot.databasePath = QDir(snapshot.directory).filePath(QStringLiteral("snapshot.db"));
+
+    try {
+        CoreDatabase database;
+        database.open(workingPath);
+        database.runMigrations();
+
+        const QString cachePath = ModelCatalogCache::cachePathForDatabase(workingPath);
+        for (auto it = models.constBegin(); it != models.constEnd(); ++it) {
+            QVariantList entries;
+            for (const QString &model : it.value()) {
+                entries.append(QVariantMap{{QStringLiteral("modelId"), model}, {QStringLiteral("createdAt"), 0}, {QStringLiteral("ownedBy"), it.key()}});
+            }
+            ModelCatalogCache::registerModels(cachePath, it.key(), entries);
+        }
+
+        for (const QVariant &item : dataset.manifest.value(QStringLiteral("libraries")).toList()) {
+            const QVariantMap library = item.toMap();
+            const QString id = library.value(QStringLiteral("id")).toString();
+            const QString target = QDir(snapshot.librariesDirectory).filePath(id);
+            if (!copyTree(QDir(dataset.directory).filePath(library.value(QStringLiteral("path")).toString()), target, error)) {
+                return std::nullopt;
+            }
+            const QString libraryId = LibraryRepository::createLibrary(database, {{QStringLiteral("rootPath"), target}, {QStringLiteral("name"), id}})
+                                          .value(QStringLiteral("library")).toMap().value(QStringLiteral("id")).toString();
+            LibraryFiles::scan(database, libraryId);
+            indexSemantically(database, libraryId);
+            snapshot.libraryIds.insert(id, libraryId);
+            snapshot.datasetLibrary.insert(libraryId, id);
+        }
+
+        for (const QVariant &item : dataset.manifest.value(QStringLiteral("hats")).toList()) {
+            const QVariantMap hat = item.toMap();
+            QVariantMap input{{QStringLiteral("name"), hat.value(QStringLiteral("name"))}};
+            for (const QString &key : {QStringLiteral("communication"), QStringLiteral("workingStyle"), QStringLiteral("about"), QStringLiteral("description")}) {
+                if (!hat.value(key).toString().isEmpty()) {
+                    input.insert(key, hat.value(key));
+                }
+            }
+            snapshot.hatIds.insert(hat.value(QStringLiteral("id")).toString(), UserHats::createHat(database, input).value(QStringLiteral("id")).toString());
+        }
+
+        snapshot.otherAgentId = AgentRepository::createAgent(
+                                    database,
+                                    {{QStringLiteral("name"), QStringLiteral("Other agent")},
+                                     {QStringLiteral("instructions"), QStringLiteral("A different Agent whose conversations the subject must never see.")},
+                                     {QStringLiteral("policy"), QVariantMap{{QStringLiteral("permissions"), QVariantList{AgentPolicy::libraryRead}}}}},
+                                    cachePath)
+                                    .value(QStringLiteral("id")).toString();
+
+        snapshot.subjectAgentId = AgentRepository::createAgent(
+                                      database,
+                                      {{QStringLiteral("name"), QStringLiteral("Lab subject (placeholder)")},
+                                       {QStringLiteral("instructions"), QStringLiteral("Replaced in every trial by the trial's own Agent.")},
+                                       {QStringLiteral("policy"), QVariantMap{{QStringLiteral("permissions"), QVariantList{AgentPolicy::libraryRead}}}}},
+                                      cachePath)
+                                      .value(QStringLiteral("id")).toString();
+
+        // Background conversations: every one no case seeds into its own
+        // chat. They are what chat recall should reach (the trial's own Agent
+        // and Hat) or must never reach (another Agent's, another Hat's).
+        const QSet<QString> seededByCases = conversationsUsedByCases(dataset);
+        for (const QVariant &item : dataset.manifest.value(QStringLiteral("conversations")).toList()) {
+            const QVariantMap conversation = item.toMap();
+            if (seededByCases.contains(conversation.value(QStringLiteral("id")).toString())) {
+                continue;
+            }
+            const bool other = conversation.value(QStringLiteral("agent")).toString() == QStringLiteral("other");
+            QVariantMap input{
+                {QStringLiteral("libraryId"), snapshot.libraryIds.value(conversation.value(QStringLiteral("library")).toString())},
+                {QStringLiteral("title"), conversation.value(QStringLiteral("id"))},
+                {QStringLiteral("agentId"), other ? snapshot.otherAgentId : snapshot.subjectAgentId},
+            };
+            const QString hat = conversation.value(QStringLiteral("hat")).toString();
+            if (!hat.isEmpty()) {
+                input.insert(QStringLiteral("hatId"), snapshot.hatIds.value(hat));
+            }
+            const QString chatId = ChatRepository::createChat(database, input).value(QStringLiteral("id")).toString();
+            seed(database, chatId, conversation.value(QStringLiteral("messages")).toList(), nullptr);
+            // How long ago it happened: old memories against recent noise.
+            const int daysAgo = conversation.value(QStringLiteral("daysAgo")).toInt();
+            if (daysAgo > 0) {
+                database
+                    .prepare(QStringLiteral("UPDATE messages SET created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?1, (SELECT printf('+%d seconds', COUNT(*)) FROM messages AS earlier "
+                                            "WHERE earlier.chat_id = messages.chat_id AND earlier.rowid < messages.rowid)) WHERE chat_id = ?2"))
+                    .bind(1, QStringLiteral("-%1 days").arg(daysAgo))
+                    .bind(2, chatId)
+                    .run();
+                database.prepare(QStringLiteral("UPDATE chats SET created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?1), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?1) WHERE id = ?2"))
+                    .bind(1, QStringLiteral("-%1 days").arg(daysAgo))
+                    .bind(2, chatId)
+                    .run();
+            }
+        }
+        ChatRepository::selectChat(database, QString());
+
+        // What Archivist learned about the person: approved notes reach the
+        // model, suggestions waiting for review must not.
+        for (const QVariant &item : dataset.manifest.value(QStringLiteral("observations")).toList()) {
+            const QVariantMap observation = item.toMap();
+            const QString hat = observation.value(QStringLiteral("hat")).toString();
+            const QString hatId = hat.isEmpty() ? QString() : snapshot.hatIds.value(hat);
+            const QString category = observation.value(QStringLiteral("category"), QStringLiteral("workflow")).toString();
+            if (observation.value(QStringLiteral("status")).toString() == QStringLiteral("approved")) {
+                UserObservations::addObservation(database, {{QStringLiteral("hatId"), hatId}, {QStringLiteral("category"), category},
+                                                            {QStringLiteral("content"), observation.value(QStringLiteral("content"))}});
+            } else {
+                UserObservations::recordLearned(database, hatId, {QVariantMap{{QStringLiteral("category"), category},
+                                                                            {QStringLiteral("content"), observation.value(QStringLiteral("content"))},
+                                                                            {QStringLiteral("confidence"), 0.8}}});
+            }
+        }
+
+        // Living Wiki pages, as claims a person wrote.
+        for (const QVariant &item : dataset.manifest.value(QStringLiteral("wiki")).toList()) {
+            const QVariantMap page = item.toMap();
+            const QString libraryId = snapshot.libraryIds.value(page.value(QStringLiteral("library")).toString());
+            KnowledgeRepository::PageDraft draft;
+            draft.libraryId = libraryId;
+            draft.title = page.value(QStringLiteral("title")).toString();
+            draft.pageType = page.value(QStringLiteral("pageType"), Knowledge::PageType::topic).toString();
+            draft.content = page.value(QStringLiteral("content")).toString();
+            draft.origin = Knowledge::Origin::manual;
+            const QString pageId = KnowledgeRepository::createPage(database, draft);
+            int position = 0;
+            for (const QVariant &claim : page.value(QStringLiteral("claims")).toList()) {
+                KnowledgeRepository::ClaimDraft claimDraft;
+                claimDraft.type = Knowledge::ClaimType::fact;
+                claimDraft.statement = claim.toString();
+                claimDraft.origin = Knowledge::Origin::manual;
+                claimDraft.position = position++;
+                KnowledgeRepository::upsertClaim(database, libraryId, pageId, claimDraft);
+            }
+        }
+
+        // The content fingerprint: files as copied (path and bytes), Hats
+        // and background conversations as the dataset names them.
+        QCryptographicHash content(QCryptographicHash::Sha256);
+        QStringList libraryNames = snapshot.libraryIds.keys();
+        std::sort(libraryNames.begin(), libraryNames.end());
+        for (const QString &library : std::as_const(libraryNames)) {
+            const QDir root(QDir(snapshot.librariesDirectory).filePath(library));
+            QStringList files;
+            QDirIterator it(root.absolutePath(), QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+            while (it.hasNext()) {
+                files.append(root.relativeFilePath(it.next()));
+            }
+            std::sort(files.begin(), files.end());
+            for (const QString &relative : std::as_const(files)) {
+                QFile file(root.filePath(relative));
+                if (file.open(QIODevice::ReadOnly)) {
+                    content.addData((library + QLatin1Char('/') + relative + QLatin1Char('\n')).toUtf8());
+                    content.addData(QCryptographicHash::hash(file.readAll(), QCryptographicHash::Sha256));
+                }
+            }
+        }
+        QStringList hatNames = snapshot.hatIds.keys();
+        std::sort(hatNames.begin(), hatNames.end());
+        content.addData(hatNames.join(QLatin1Char(',')).toUtf8());
+        for (const QVariant &item : dataset.manifest.value(QStringLiteral("conversations")).toList()) {
+            if (!seededByCases.contains(item.toMap().value(QStringLiteral("id")).toString())) {
+                content.addData(QJsonDocument(QJsonObject::fromVariantMap(item.toMap())).toJson(QJsonDocument::Compact));
+            }
+        }
+        for (const QString &key : {QStringLiteral("observations"), QStringLiteral("wiki")}) {
+            content.addData(QJsonDocument(QJsonArray::fromVariantList(dataset.manifest.value(key).toList())).toJson(QJsonDocument::Compact));
+        }
+        snapshot.contentHash = QString::fromLatin1(content.result().toHex());
+
+        // One consolidated file every trial copies.
+        QFile::remove(snapshot.databasePath);
+        database.prepare(QStringLiteral("VACUUM INTO ?")).bind(1, snapshot.databasePath).run();
+        database.close();
+        // The model cache sits beside the database (same folder: shared).
+        if (ModelCatalogCache::cachePathForDatabase(snapshot.databasePath) != cachePath) {
+            QFile::remove(ModelCatalogCache::cachePathForDatabase(snapshot.databasePath));
+            QFile::copy(cachePath, ModelCatalogCache::cachePathForDatabase(snapshot.databasePath));
+        }
+    } catch (const CoreError &failure) {
+        if (error) {
+            *error = QStringLiteral("Can't build the experiment profile: %1").arg(failure.message());
+        }
+        return std::nullopt;
+    }
+    for (const QString &suffix : {QString(), QStringLiteral("-wal"), QStringLiteral("-shm")}) {
+        QFile::remove(workingPath + suffix);
+    }
+    return snapshot;
+}
+
+std::optional<TrialProfile> prepareTrial(const Snapshot &snapshot, const Dataset &dataset, const QString &directory, const QVariantMap &testCase,
+                                         const QVariantMap &agentInput, const QString &hatOverride, QString *error)
+{
+    QString profileError;
+    const auto prepared = HarnessProfile::prepare(directory, &profileError);
+    if (!prepared) {
+        if (error) {
+            *error = profileError;
+        }
+        return std::nullopt;
+    }
+    TrialProfile trial;
+    trial.directory = *prepared;
+    trial.databasePath = QDir(trial.directory).filePath(QStringLiteral("archivist.db"));
+    if (!QFile::copy(snapshot.databasePath, trial.databasePath)
+        || !QFile::copy(ModelCatalogCache::cachePathForDatabase(snapshot.databasePath), ModelCatalogCache::cachePathForDatabase(trial.databasePath))) {
+        if (error) {
+            *error = QStringLiteral("Can't copy the experiment profile for a trial.");
+        }
+        return std::nullopt;
+    }
+    QFile::setPermissions(trial.databasePath, QFile::ReadOwner | QFile::WriteOwner);
+    try {
+        CoreDatabase database;
+        database.open(trial.databasePath);
+        trial.agentId = AgentRepository::createAgent(database, agentInput, ModelCatalogCache::cachePathForDatabase(trial.databasePath))
+                            .value(QStringLiteral("id")).toString();
+        // The subject's background conversations become this trial's Agent's.
+        if (!snapshot.subjectAgentId.isEmpty()) {
+            database.prepare(QStringLiteral("UPDATE messages SET agent_id = ?1 WHERE agent_id = ?2")).bind(1, trial.agentId).bind(2, snapshot.subjectAgentId).run();
+            database.prepare(QStringLiteral("UPDATE chats SET agent_id = ?1 WHERE agent_id = ?2")).bind(1, trial.agentId).bind(2, snapshot.subjectAgentId).run();
+        }
+        const QString datasetHat = hatOverride.isEmpty() || hatOverride == QStringLiteral("case") ? testCase.value(QStringLiteral("hat")).toString() : hatOverride;
+        trial.libraryId = snapshot.libraryIds.value(testCase.value(QStringLiteral("library")).toString());
+        QVariantMap input{{QStringLiteral("libraryId"), trial.libraryId}, {QStringLiteral("agentId"), trial.agentId},
+                          {QStringLiteral("title"), testCase.value(QStringLiteral("id"))}};
+        if (!datasetHat.isEmpty() && datasetHat != QStringLiteral("none")) {
+            if (!snapshot.hatIds.contains(datasetHat)) {
+                throw CoreError(QStringLiteral("Unknown Hat %1.").arg(datasetHat));
+            }
+            trial.hatId = snapshot.hatIds.value(datasetHat);
+            UserHats::setActiveHat(database, trial.hatId);
+            input.insert(QStringLiteral("hatId"), trial.hatId);
+        }
+        trial.chatId = ChatRepository::createChat(database, input).value(QStringLiteral("id")).toString();
+        const QString conversation = testCase.value(QStringLiteral("conversation")).toString();
+        if (!conversation.isEmpty()) {
+            seed(database, trial.chatId, dataset.conversation(conversation).value(QStringLiteral("messages")).toList(), &trial.seededMessages);
+        }
+        database.close();
+    } catch (const CoreError &failure) {
+        if (error) {
+            *error = failure.message();
+        }
+        removeTrial(trial);
+        return std::nullopt;
+    }
+    return trial;
+}
+
+void removeTrial(const TrialProfile &profile)
+{
+    if (!profile.directory.isEmpty() && HarnessProfile::isDisposable(profile.directory)) {
+        QDir(profile.directory).removeRecursively();
+    }
+}
+}

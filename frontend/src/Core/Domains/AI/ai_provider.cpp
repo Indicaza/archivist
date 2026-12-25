@@ -224,8 +224,27 @@ QUrl openAIBaseUrl(const QString &databasePath)
     return QUrl(baseUrl.isEmpty() ? QStringLiteral("https://api.openai.com/v1") : baseUrl);
 }
 
+namespace
+{
+ConnectionOverride &connectionOverride()
+{
+    static ConnectionOverride resolver;
+    return resolver;
+}
+}
+
+void setConnectionOverride(ConnectionOverride resolver)
+{
+    connectionOverride() = std::move(resolver);
+}
+
 OpenAIConfig openAIConfig(const QString &databasePath)
 {
+    if (connectionOverride()) {
+        if (const auto overridden = connectionOverride()(openAIProvider, databasePath)) {
+            return *overridden;
+        }
+    }
     OpenAIConfig config;
     config.apiKey = testProfileKey();
 
@@ -272,6 +291,11 @@ OpenAIConfig localConfig()
 
 OpenAIConfig configFor(const QString &provider, const QString &databasePath)
 {
+    if (connectionOverride()) {
+        if (const auto overridden = connectionOverride()(provider, databasePath)) {
+            return *overridden;
+        }
+    }
     return provider == localProvider ? localConfig() : openAIConfig(databasePath);
 }
 
@@ -604,6 +628,11 @@ void OpenAIResponseStream::handleBlock(const QByteArray &block)
             }
             if (out.isDouble()) {
                 m_stats.outputTokens = out.toInt();
+            }
+            const QJsonValue cached = usage.value(m_config.chatCompletions ? QStringLiteral("prompt_tokens_details") : QStringLiteral("input_tokens_details"))
+                                          .toObject().value(QStringLiteral("cached_tokens"));
+            if (cached.isDouble()) {
+                m_stats.cachedTokens = cached.toInt();
             }
         }
     }

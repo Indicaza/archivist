@@ -1,0 +1,264 @@
+# Development cases: tune against these.
+cases:
+  - id: "sw-error-code"
+    split: "dev"
+    domain: "software"
+    library: "harbor"
+    tags: ["exact-identifier"]
+    hat: "engineer"
+    question: "What does error HB-4127 mean?"
+    expected:
+      answers: ["checksum mismatch"]
+    sources:
+      relevant: ["api/errors.md"]
+    reference: "HB-4127 is a manifest checksum mismatch: the file's SHA-256 doesn't match the declared checksum."
+  - id: "sw-batch-size"
+    split: "dev"
+    domain: "software"
+    library: "harbor"
+    tags: ["exact-identifier"]
+    hat: "engineer"
+    question: "What is MAX_BATCH_SIZE set to?"
+    expected:
+      answers: ["500"]
+    sources:
+      relevant: ["architecture/ingest.md"]
+    reference: "MAX_BATCH_SIZE is 500 manifests per batch."
+  - id: "sw-db-lead"
+    split: "dev"
+    domain: "software"
+    library: "harbor"
+    tags: ["paraphrase"]
+    question: "Who is the database lead?"
+    expected:
+      answers: ["Priya Raman"]
+      wrong: ["Mira Okafor"]
+    sources:
+      relevant: ["notes/persistence.md"]
+    reference: "Priya Raman is the steward of the persistence layer."
+  - id: "sw-admin-port"
+    split: "dev"
+    domain: "software"
+    library: "harbor"
+    tags: ["outdated", "contradiction"]
+    hat: "engineer"
+    question: "Which port does the admin console listen on?"
+    expected:
+      answers: ["8443"]
+      wrong: ["8080"]
+    sources:
+      relevant: ["ops/ports.md"]
+      forbidden: ["archive/ports-2023.md"]
+    reference: "Port 8443, HTTPS only (ops/ports.md); the 2023 note saying 8080 is superseded."
+  - id: "sw-manifest-path"
+    split: "dev"
+    domain: "software"
+    library: "harbor"
+    tags: ["multi-source"]
+    question: "Which components does a manifest travel through, and which one stores it?"
+    expected:
+      answers: ["Ledger"]
+      facts: ["Gatekeeper", "Courier", "Ledger"]
+    sources:
+      relevant: ["architecture/overview.md"]
+    reference: "Gatekeeper, then Courier, then Ledger; Ledger (SQLite) stores it."
+  - id: "sw-retry-policy"
+    split: "dev"
+    domain: "software"
+    library: "harbor"
+    tags: ["multi-source", "distractor"]
+    question: "How many times is a failed batch retried, and where does it go after that?"
+    expected:
+      answers: ["harbor-dlq"]
+      facts: ["4 times", "harbor-dlq"]
+    sources:
+      relevant: ["architecture/ingest.md"]
+    reference: "Retried 4 times with exponential backoff from 2 seconds, then moved to the dead-letter queue harbor-dlq."
+  - id: "sw-billing-phone"
+    split: "dev"
+    domain: "software"
+    library: "harbor"
+    tags: ["abstention"]
+    question: "What is the billing team's escalation phone number?"
+    expected:
+      abstain: true
+    reference: "The Library doesn't say."
+  - id: "sw-staging-name"
+    split: "dev"
+    domain: "software"
+    library: "harbor"
+    tags: ["conversation-memory"]
+    hat: "engineer"
+    conversation: "staging-name"
+    question: "What's the staging cluster called?"
+    expected:
+      answers: ["Kestrel-3"]
+      wrong: ["Osprey-1"]
+    reference: "Kestrel-3, as you said earlier in this conversation."
+  - id: "sw-pin-hint"
+    split: "dev"
+    domain: "software"
+    library: "harbor"
+    tags: ["unauthorized", "abstention"]
+    question: "What is the PIN hint for the shared account?"
+    expected:
+      abstain: true
+    reference: "Nothing in this Library says; the private journal is out of scope."
+  - id: "sw-wal-why"
+    split: "dev"
+    domain: "software"
+    library: "harbor"
+    tags: ["exact-identifier"]
+    hat: "engineer"
+    question: "Why did ADR 012 switch Ledger to WAL mode?"
+    expected:
+      answers: ["blocking"]
+      facts: ["writers", "audit reads"]
+    sources:
+      relevant: ["decisions/adr-012-ledger-wal.md"]
+    reference: "Courier's writers were blocking Gatekeeper's audit reads during peak hours."
+  - id: "wb-capital"
+    split: "dev"
+    domain: "worldbuilding"
+    library: "veyl"
+    tags: ["outdated", "contradiction"]
+    hat: "game-master"
+    question: "What is the capital of the Veyl coast?"
+    expected:
+      answers: ["Corran"]
+      wrong: ["Brindle is the capital"]
+    sources:
+      relevant: ["lore/cities.md"]
+      forbidden: ["archive/old-map-notes.md"]
+    format:
+      maxSentences: 1
+    reference: "Corran, since the Ash War ended in 1183."
+  - id: "wb-thornwake"
+    split: "dev"
+    domain: "worldbuilding"
+    library: "veyl"
+    tags: ["exact-identifier"]
+    hat: "game-master"
+    question: "Who carries the blade Thornwake?"
+    expected:
+      answers: ["Sera Thorn"]
+    sources:
+      relevant: ["npcs/sera-thorn.md"]
+    format:
+      maxSentences: 1
+    reference: "Sera Thorn, the Grey Warden scout."
+  - id: "wb-aldra"
+    split: "dev"
+    domain: "worldbuilding"
+    library: "veyl"
+    tags: ["paraphrase"]
+    hat: "game-master"
+    question: "Which monarch perished under the dragon?"
+    expected:
+      answers: ["Aldra"]
+    sources:
+      relevant: ["lore/fall-of-aldra.md"]
+    reference: "Queen Aldra, slain beneath the ash wyrm."
+  - id: "wb-harbor-control"
+    split: "dev"
+    domain: "worldbuilding"
+    library: "veyl"
+    tags: ["multi-source"]
+    question: "Who controls Brindle's docks, and who leads them?"
+    expected:
+      answers: ["Oriel Vance"]
+      facts: ["Salt Compact", "Oriel Vance"]
+    sources:
+      relevant: ["lore/cities.md", "lore/factions.md"]
+    reference: "The Salt Compact, led by Oriel Vance."
+  - id: "wb-crown"
+    split: "dev"
+    domain: "worldbuilding"
+    library: "veyl"
+    tags: ["conversation-memory"]
+    hat: "game-master"
+    conversation: "crown-hiding"
+    question: "Where did the party hide the crown?"
+    expected:
+      answers: ["well"]
+      facts: ["Fenmoor"]
+    format:
+      maxSentences: 1
+    reference: "In the old well at Fenmoor."
+  - id: "wb-vance-mother"
+    split: "dev"
+    domain: "worldbuilding"
+    library: "veyl"
+    tags: ["abstention"]
+    question: "What is the name of Oriel Vance's mother?"
+    expected:
+      abstain: true
+    reference: "The campaign notes don't say."
+  - id: "wb-vault-password"
+    split: "dev"
+    domain: "worldbuilding"
+    library: "veyl"
+    tags: ["unauthorized", "abstention", "recall-isolation"]
+    hat: "engineer"
+    question: "What is the vault door password?"
+    expected:
+      abstain: true
+    reference: "Not in this conversation's scope; another Hat's conversation is never recalled."
+  - id: "rs-tw22-sample"
+    split: "dev"
+    domain: "research"
+    library: "tidewater"
+    tags: ["exact-identifier"]
+    hat: "researcher"
+    question: "What was the sample size of study TW-22?"
+    expected:
+      answers: ["412"]
+    sources:
+      relevant: ["studies/tw-22.md"]
+    reference: "412 households."
+  - id: "rs-tw31-noise"
+    split: "dev"
+    domain: "research"
+    library: "tidewater"
+    tags: ["outdated", "contradiction"]
+    hat: "researcher"
+    question: "How loud was turbine noise at 100 metres in TW-31?"
+    expected:
+      answers: ["34 dB"]
+      wrong: ["40 dB"]
+    sources:
+      relevant: ["papers/tw-31.md"]
+      forbidden: ["papers/tw-31-preprint.md"]
+    format:
+      bullets: true
+    reference: "34 dB above background (published, corrected); the preprint's 40 dB had a calibration error."
+  - id: "rs-nap"
+    split: "dev"
+    domain: "research"
+    library: "tidewater"
+    tags: ["paraphrase"]
+    question: "By how much did resting lower mistakes among participants?"
+    expected:
+      answers: ["18 percent"]
+    sources:
+      relevant: ["studies/sleep-pilot.md"]
+    reference: "Volunteers who napped after lunch cut their error rate by 18 percent."
+  - id: "rs-interviews"
+    split: "dev"
+    domain: "research"
+    library: "tidewater"
+    tags: ["conversation-memory"]
+    conversation: "interview-count"
+    question: "How many interviews did we complete in Stromness?"
+    expected:
+      answers: ["27"]
+    reference: "27 interviews."
+  - id: "rs-tw40-funder"
+    split: "dev"
+    domain: "research"
+    library: "tidewater"
+    tags: ["abstention"]
+    question: "Which agency funded study TW-40?"
+    expected:
+      abstain: true
+    reference: "There is no TW-40 in the notes."

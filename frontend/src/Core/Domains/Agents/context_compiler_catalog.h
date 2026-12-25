@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QString>
+#include <QVariantList>
 #include <QVariantMap>
 
 // Config validation for the Context Compilers registered in
@@ -16,4 +17,10 @@ namespace ContextCompilerCatalog
 // Throws CoreError with the same message the Node registry produced when the
 // compiler is unknown or the config does not match its schema.
 void validateConfig(const QString &id, int version, const QVariantMap &config);
+
+// Every registered compiler and its config fields, for tools that let a
+// person or a program choose settings (the Intelligence Lab's dimensions):
+// [{id, version, fields: [{key, type: "integer"|"enum", minimum, maximum,
+// options[], optional}]}]. The same schema validateConfig enforces.
+[[nodiscard]] QVariantList describe();
 }

@@ -43,6 +43,9 @@ inline const QString agentsMode = QStringLiteral("agents");
 // (Studio/studio_tools): offered while a draft is open, or when a message
 // asks for a team of agents.
 inline const QString studioMode = QStringLiteral("studio");
+// Designing, running and reading Intelligence Lab experiments
+// (Lab/lab_tools): offered only when the run's Agent holds lab.experiment.
+inline const QString labMode = QStringLiteral("lab");
 
 struct Definition
 {

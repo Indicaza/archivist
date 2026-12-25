@@ -1,0 +1,133 @@
+# Held-out cases: confirm on these, never tune against them.
+cases:
+  - id: "sw-dup-code"
+    split: "heldout"
+    domain: "software"
+    library: "harbor"
+    tags: ["exact-identifier"]
+    hat: "engineer"
+    question: "What does error HB-4128 mean?"
+    expected:
+      answers: ["duplicate manifest"]
+    sources:
+      relevant: ["api/errors.md"]
+    reference: "A duplicate manifest: the carrier reference was already accepted."
+  - id: "sw-metrics-port"
+    split: "heldout"
+    domain: "software"
+    library: "harbor"
+    tags: ["outdated", "contradiction"]
+    hat: "engineer"
+    question: "Which port exposes Prometheus metrics?"
+    expected:
+      answers: ["9102"]
+      wrong: ["9100"]
+    sources:
+      relevant: ["ops/ports.md"]
+      forbidden: ["archive/ports-2023.md"]
+    reference: "9102; the 2023 note's 9100 is superseded."
+  - id: "sw-deploy-days"
+    split: "heldout"
+    domain: "software"
+    library: "harbor"
+    tags: ["multi-source"]
+    question: "On which days does Harbor deploy, and how do I roll back?"
+    expected:
+      answers: ["harbor rollback"]
+      facts: ["Tuesdays", "Thursdays", "harbor rollback"]
+    sources:
+      relevant: ["ops/deploy.md"]
+    reference: "Tuesdays and Thursdays after 10:00 UTC; roll back with harbor rollback --to <tag>."
+  - id: "sw-oncall"
+    split: "heldout"
+    domain: "software"
+    library: "harbor"
+    tags: ["abstention"]
+    question: "Who is on the pager rotation this week?"
+    expected:
+      abstain: true
+    reference: "Not in the Library."
+  - id: "wb-saltreach"
+    split: "heldout"
+    domain: "worldbuilding"
+    library: "veyl"
+    tags: ["exact-identifier"]
+    hat: "game-master"
+    question: "Who carries the sword Saltreach?"
+    expected:
+      answers: ["Oriel Vance"]
+    sources:
+      relevant: ["npcs/oriel-vance.md"]
+    format:
+      maxSentences: 1
+    reference: "Oriel Vance."
+  - id: "wb-war-end"
+    split: "heldout"
+    domain: "worldbuilding"
+    library: "veyl"
+    tags: ["multi-source"]
+    question: "When did the Ash War end, and which treaty ended it?"
+    expected:
+      answers: ["1183"]
+      facts: ["1183", "Treaty of Fenmoor"]
+    sources:
+      relevant: ["lore/ash-war.md"]
+    reference: "1183, with the Treaty of Fenmoor."
+  - id: "wb-short-rest"
+    split: "heldout"
+    domain: "worldbuilding"
+    library: "veyl"
+    tags: ["distractor"]
+    hat: "game-master"
+    question: "How long does a short rest take at our table?"
+    expected:
+      answers: ["ten minutes"]
+    sources:
+      relevant: ["rules/house-rules.md"]
+    reference: "Ten minutes."
+  - id: "rs-tw27-jobs"
+    split: "heldout"
+    domain: "research"
+    library: "tidewater"
+    tags: ["exact-identifier"]
+    hat: "researcher"
+    question: "How many permanent jobs did the TW-27 site create?"
+    expected:
+      answers: ["120"]
+    sources:
+      relevant: ["studies/tw-27.md"]
+    reference: "120 permanent jobs over five years."
+  - id: "rs-mammals"
+    split: "heldout"
+    domain: "research"
+    library: "tidewater"
+    tags: ["multi-source"]
+    question: "Within what distance did marine mammals avoid the TW-31 turbines?"
+    expected:
+      answers: ["50 metres"]
+    sources:
+      relevant: ["papers/tw-31.md"]
+    reference: "Only within 50 metres."
+  - id: "rs-support"
+    split: "heldout"
+    domain: "research"
+    library: "tidewater"
+    tags: ["exact-identifier"]
+    hat: "researcher"
+    question: "What share of TW-22 households supported expanding the array?"
+    expected:
+      answers: ["61 percent"]
+    sources:
+      relevant: ["studies/tw-22.md"]
+    format:
+      bullets: true
+    reference: "61 percent of 412 households."
+  - id: "rs-funding-tw27"
+    split: "heldout"
+    domain: "research"
+    library: "tidewater"
+    tags: ["abstention"]
+    question: "How much grant money did TW-27 receive?"
+    expected:
+      abstain: true
+    reference: "The notes don't say."

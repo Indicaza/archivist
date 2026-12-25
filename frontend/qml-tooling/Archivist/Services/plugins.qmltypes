@@ -2742,6 +2742,141 @@ Module {
     }
 
     Component {
+        name: "LabStore"
+        prototype: "QObject"
+        exports: ["Archivist.Services/Lab 1.0"]
+        exportMetaObjectRevisions: [256]
+        isSingleton: true
+        isCreatable: false
+        Property { name: "labRoot"; type: "QString"; isReadonly: true }
+        Property { name: "capabilities"; type: "QVariantMap"; isReadonly: true }
+        Property { name: "runnerAvailable"; type: "bool"; isReadonly: true }
+        Property { name: "experiments"; type: "QVariantList"; isReadonly: true; notify: "libraryChanged" }
+        Property { name: "datasets"; type: "QVariantList"; isReadonly: true; notify: "libraryChanged" }
+        Property { name: "runs"; type: "QVariantList"; isReadonly: true; notify: "runsChanged" }
+        Property { name: "selectedRunId"; type: "QString"; isReadonly: true; notify: "selectionChanged" }
+        Property { name: "selectedRun"; type: "QVariantMap"; isReadonly: true; notify: "selectionChanged" }
+        Property { name: "selectedPlan"; type: "QVariantMap"; isReadonly: true; notify: "selectionChanged" }
+        Property { name: "results"; type: "QVariantMap"; isReadonly: true; notify: "selectionChanged" }
+        Property { name: "trials"; type: "QVariantList"; isReadonly: true; notify: "selectionChanged" }
+        Property { name: "errorMessage"; type: "QString"; isReadonly: true; notify: "errorMessageChanged" }
+        Signal {
+            name: "libraryChanged"
+        }
+        Signal {
+            name: "runsChanged"
+        }
+        Signal {
+            name: "selectionChanged"
+        }
+        Signal {
+            name: "errorMessageChanged"
+        }
+        Signal {
+            name: "runStarted"
+            Parameter { name: "runId"; type: "QString" }
+        }
+        Method {
+            name: "refresh"
+        }
+        Method {
+            name: "newDefinition"
+            type: "QVariantMap"
+            Parameter { name: "id"; type: "QString" }
+        }
+        Method {
+            name: "loadExperiment"
+            type: "QVariantMap"
+            Parameter { name: "path"; type: "QString" }
+        }
+        Method {
+            name: "parse"
+            type: "QVariantMap"
+            Parameter { name: "text"; type: "QString" }
+        }
+        Method {
+            name: "toYaml"
+            type: "QString"
+            Parameter { name: "definition"; type: "QVariantMap" }
+        }
+        Method {
+            name: "check"
+            type: "QVariantMap"
+            Parameter { name: "text"; type: "QString" }
+        }
+        Method {
+            name: "save"
+            type: "QString"
+            Parameter { name: "text"; type: "QString" }
+        }
+        Method {
+            name: "start"
+            type: "QString"
+            Parameter { name: "text"; type: "QString" }
+            Parameter { name: "maxSpendUsd"; type: "double" }
+        }
+        Method {
+            name: "start"
+            type: "QString"
+            isCloned: true
+            Parameter { name: "text"; type: "QString" }
+        }
+        Method {
+            name: "cancel"
+            Parameter { name: "runId"; type: "QString" }
+        }
+        Method {
+            name: "resume"
+            Parameter { name: "runId"; type: "QString" }
+        }
+        Method {
+            name: "selectRun"
+            Parameter { name: "runId"; type: "QString" }
+        }
+        Method {
+            name: "runFolder"
+            type: "QString"
+            Parameter { name: "runId"; type: "QString" }
+        }
+        Method {
+            name: "definitionText"
+            type: "QString"
+            Parameter { name: "runId"; type: "QString" }
+        }
+        Method {
+            name: "trial"
+            type: "QVariantMap"
+            Parameter { name: "runId"; type: "QString" }
+            Parameter { name: "trialId"; type: "QString" }
+        }
+        Method {
+            name: "pairedTrialId"
+            type: "QString"
+            Parameter { name: "trialId"; type: "QString" }
+            Parameter { name: "variantId"; type: "QString" }
+        }
+        Method {
+            name: "rate"
+            Parameter { name: "runId"; type: "QString" }
+            Parameter { name: "rating"; type: "QVariantMap" }
+        }
+        Method {
+            name: "propose"
+            type: "QVariantMap"
+            Parameter { name: "runId"; type: "QString" }
+        }
+        Method {
+            name: "exportRun"
+            type: "QString"
+            Parameter { name: "runId"; type: "QString" }
+            Parameter { name: "format"; type: "QString" }
+        }
+        Method {
+            name: "clearError"
+        }
+    }
+
+    Component {
         name: "LibraryStore"
         prototype: "QObject"
         exports: ["Archivist.Services/LibraryStore 1.0"]

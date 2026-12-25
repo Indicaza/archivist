@@ -9,13 +9,11 @@
 //   native          the Ubuntu native build, tests and smoke. False only when
 //                   every changed file is documentation or a portable script
 //                   test, so an unknown file always builds.
-//   cross_platform  the macOS and Windows jobs. True for anything that is not
-//                   a pull request (pushes to main, the nightly run, manual
-//                   runs), for a pull request labelled `full-ci`, and for any
-//                   change to platform code, build and CI files, migrations
-//                   and the database, permissions, secrets, processes and
-//                   paths. Everything else is verified on Ubuntu before merge
-//                   and on all three systems after it.
+//   cross_platform  the macOS and Windows jobs. Only for a manual run
+//                   (workflow_dispatch): Mac and Windows are verified on real
+//                   machines with `npm run verify`, not on hosted runners.
+//                   `reasons` still lists what makes a change platform-
+//                   sensitive, so the PR author knows to verify it there.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -54,12 +52,6 @@ const platformCode = /\bQ_OS_[A-Z]+|\b_WIN32\b|\b_MSC_VER\b|\b__APPLE__\b|\b__li
 
 export function classify({ event, labels = [], files, contents = () => "" }) {
   const reasons = [];
-  if (event !== "pull_request") {
-    reasons.push(`${event || "manual"} run`);
-  }
-  if (labels.includes("full-ci")) {
-    reasons.push("full-ci label");
-  }
   for (const file of files) {
     const match = platformPaths.find(([pattern]) => pattern.test(file));
     if (match) {
@@ -70,7 +62,8 @@ export function classify({ event, labels = [], files, contents = () => "" }) {
   }
   const native = event !== "pull_request" || labels.includes("full-ci")
     || files.length === 0 || files.some((file) => !portableOnly.some((pattern) => pattern.test(file)));
-  return { native, cross_platform: reasons.length > 0, reasons };
+  // Hosted macOS and Windows runners only when a person starts a run.
+  return { native, cross_platform: event === "workflow_dispatch", platform_sensitive: reasons.length > 0, reasons };
 }
 
 function git(args) {

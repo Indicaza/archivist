@@ -111,6 +111,7 @@ risky it is in `ai_tool_executions`; it grants nothing.
 | `tasks_*` | `tasks.delegate` (Assign tasks) |
 | `studio_*` | `studio.edit` (Edit drafts), and only from the Studio's own conversation (`Context::studio`) |
 | `agents_edit` | `studio.edit` (Edit drafts), the same permission: it changes the unsaved draft open in the agent editor beside the chat (in the Workbench, or a saved Agent selected in the Studio), never permissions or budgets; the person saves |
+| `lab_*` | `lab.experiment` (Run experiments), off by default: Intelligence Lab experiments with scripted models within the default limits; paid runs and higher limits stay with a person (see the Lab's [LAB.md](../Lab/LAB.md#for-agents-inside-archivist)) |
 | `help_*`, `agents_draft` | none: they read Archivist itself or save nothing (`agents_draft` proposes a new Agent the person creates) |
 | a chat reply on a paid provider | `models.paid` (Use paid models) |
 

@@ -99,6 +99,28 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Studio/studio_document.h
     src/Core/Domains/Studio/studio_gateway.cpp
     src/Core/Domains/Studio/studio_gateway.h
+    src/Core/Domains/Lab/lab_schema.cpp
+    src/Core/Domains/Lab/lab_schema.h
+    src/Core/Domains/Lab/lab_metrics.cpp
+    src/Core/Domains/Lab/lab_metrics.h
+    src/Core/Domains/Lab/lab_dataset.cpp
+    src/Core/Domains/Lab/lab_dataset.h
+    src/Core/Domains/Lab/lab_evaluators.cpp
+    src/Core/Domains/Lab/lab_evaluators.h
+    src/Core/Domains/Lab/lab_mock_models.cpp
+    src/Core/Domains/Lab/lab_mock_models.h
+    src/Core/Domains/Lab/lab_gateway.cpp
+    src/Core/Domains/Lab/lab_gateway.h
+    src/Core/Domains/Lab/lab_records.cpp
+    src/Core/Domains/Lab/lab_records.h
+    src/Core/Domains/Lab/lab_fixtures.cpp
+    src/Core/Domains/Lab/lab_fixtures.h
+    src/Core/Domains/Lab/lab_trial.cpp
+    src/Core/Domains/Lab/lab_trial.h
+    src/Core/Domains/Lab/lab_engine.cpp
+    src/Core/Domains/Lab/lab_engine.h
+    src/Core/Domains/Lab/lab_tools.cpp
+    src/Core/Domains/Lab/lab_tools.h
     src/Core/Domains/Studio/studio_lab.cpp
     src/Core/Domains/Studio/studio_lab.h
     src/Core/Domains/Studio/studio_repository.cpp
@@ -557,6 +579,8 @@ qt_add_executable(archivist-qt
     src/App/Domains/Account/account_store.h
     src/App/Domains/Account/hat_store.cpp
     src/App/Domains/Account/hat_store.h
+    src/App/Domains/Lab/lab_store.cpp
+    src/App/Domains/Lab/lab_store.h
     src/App/Domains/Capabilities/capability_store.cpp
     src/App/Domains/Capabilities/capability_store.h
     src/App/Domains/Tutorials/tutorial_store.cpp
@@ -608,6 +632,7 @@ qt_add_qml_module(archivist-qt
         qml/App/Icons/LanguageRegistry.js
         qml/App/Icons/GeneratedSetiRegistry.js
         qml/App/Files/FileIdentity.js
+        qml/App/Workbench/Lab/LabFormat.js
         qml/App/Files/RendererRegistry.js
         qml/App/Files/Renderers/PlainTextRenderer.qml
         qml/App/Files/Renderers/MarkdownRenderer.qml
@@ -714,6 +739,18 @@ qt_add_qml_module(archivist-qt
         qml/App/Workbench/Studio/StudioSelect.qml
         qml/App/Workbench/Studio/StudioInspector.qml
         qml/App/Workbench/Studio/StudioMemberModel.qml
+        qml/App/Workbench/Lab/LabView.qml
+        qml/App/Workbench/Lab/LabStart.qml
+        qml/App/Workbench/Lab/LabDesigner.qml
+        qml/App/Workbench/Lab/LabRun.qml
+        qml/App/Workbench/Lab/LabTrial.qml
+        qml/App/Workbench/Lab/LabTrialColumn.qml
+        qml/App/Workbench/Lab/LabCaseGrid.qml
+        qml/App/Workbench/Lab/LabMetricChart.qml
+        qml/App/Workbench/Lab/LabMeter.qml
+        qml/App/Workbench/Lab/LabRailRow.qml
+        qml/App/Workbench/Lab/LabEyebrow.qml
+        qml/App/Workbench/Lab/LabTag.qml
         qml/App/Agents/AgentEditorSheet.qml
         qml/App/Agents/AgentDefinitionEditor.qml
         qml/App/Agents/AgentDisclosure.qml
@@ -822,6 +859,16 @@ set_target_properties(archivist-qt PROPERTIES
     MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
     WIN32_EXECUTABLE TRUE
 )
+
+# The Intelligence Lab's runner (src/Core/Domains/Lab/LAB.md): one program
+# for people, coding agents and the app, which starts it for every run so
+# a run outlives the window and the CLI and the UI run exactly the same
+# engine. Built with the app; dev builds find it at its build path.
+qt_add_executable(archivist-lab tools/archivist-lab/main.cpp)
+target_link_libraries(archivist-lab PRIVATE archivist-core)
+set_target_properties(archivist-lab PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)
+add_dependencies(archivist-qt archivist-lab)
+target_compile_definitions(archivist-qt PRIVATE ARCHIVIST_LAB_BINARY="$<TARGET_FILE:archivist-lab>")
 
 # Web folders the app serves: the IDE bundle (built by npm run build:ide)
 # and the Observatory page. Dev builds read them from this repository. A
@@ -1211,6 +1258,14 @@ if(ARCHIVIST_BUILD_TESTS)
     set_target_properties(core-context-assembly-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-context-assembly-test COMMAND core-context-assembly-test)
 
+    qt_add_executable(core-lab-test tests/core_lab_test.cpp)
+    target_link_libraries(core-lab-test PRIVATE archivist-core Qt6::Test Qt6::Network)
+    set_target_properties(core-lab-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_dependencies(core-lab-test archivist-lab)
+    target_compile_definitions(core-lab-test PRIVATE ARCHIVIST_LAB_BINARY="$<TARGET_FILE:archivist-lab>")
+    add_test(NAME core-lab-test COMMAND core-lab-test)
+    set_tests_properties(core-lab-test PROPERTIES TIMEOUT 300)
+
     qt_add_executable(core-retrieval-test tests/core_retrieval_test.cpp)
     target_link_libraries(core-retrieval-test PRIVATE archivist-core Qt6::Network Qt6::Test)
     set_target_properties(core-retrieval-test PROPERTIES MACOSX_BUNDLE FALSE)
@@ -1425,11 +1480,12 @@ if(ARCHIVIST_BUILD_TESTS)
             set_target_properties(${archivist_target} PROPERTIES WIN32_EXECUTABLE FALSE)
             # Every test that can reach the core runs in a disposable
             # profile: never the person's Keychain, settings or AI key.
-            # archivist-harness is a tool, not a test: a person runs it with
+            # archivist-harness and archivist-lab are tools, not tests: a person runs them with
             # their own connections (harness_connections.h), and CTest gives
             # it a profile and a scripted key.
             get_target_property(archivist_target_links ${archivist_target} LINK_LIBRARIES)
-            if("archivist-core" IN_LIST archivist_target_links AND NOT archivist_target STREQUAL "archivist-harness")
+            if("archivist-core" IN_LIST archivist_target_links AND NOT archivist_target STREQUAL "archivist-harness"
+               AND NOT archivist_target STREQUAL "archivist-lab")
                 target_sources(${archivist_target} PRIVATE tests/support/test_profile_guard.cpp)
             endif()
         endif()

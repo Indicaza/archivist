@@ -898,6 +898,15 @@ Rectangle {
         onActivated: root.workspaceItem.openObservatory("")
     }
 
+    // The Intelligence Lab: experiments, runs and comparisons, in a panel.
+    Shortcut {
+        objectName: "lab.open"
+        sequences: ["Ctrl+Alt+Shift+L"]
+        context: Qt.ApplicationShortcut
+        enabled: !Shell.homeActive && root.workspaceItem !== null && typeof root.workspaceItem.openLab === "function"
+        onActivated: root.workspaceItem.openLab("")
+    }
+
     Shortcut {
         sequences: ["Ctrl+Shift+H"]
         context: Qt.ApplicationShortcut

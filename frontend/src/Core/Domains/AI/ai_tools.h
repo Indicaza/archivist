@@ -145,6 +145,9 @@ struct Availability
     // studio_*: build and edit the open Studio draft (registered by Studio;
     // empty until it registers).
     bool studio = false;
+    // lab_*: Intelligence Lab experiments with scripted models (registered by
+    // Lab; empty until it registers).
+    bool lab = false;
 };
 
 // listModelAvailableAITools: [{name, description, parameters}], sorted by id.

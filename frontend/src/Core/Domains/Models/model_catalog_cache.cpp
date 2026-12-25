@@ -263,14 +263,16 @@ QJsonObject discoveredDefinition(const QString &provider, const QVariantMap &mod
 
 namespace ModelCatalogCache
 {
-void applyDiscovery(const QString &cachePath, const QString &provider, const QVariantList &discovered)
+namespace
+{
+void writeDiscovered(const QString &cachePath, const QString &provider, const QVariantList &discovered, bool filterNames)
 {
     QJsonArray models;
 
     for (const QVariant &value : discovered) {
         const QVariantMap model = value.toMap();
 
-        if (provider != QStringLiteral("openai") || isLikelyResponsesTextModel(model.value(QStringLiteral("modelId")).toString())) {
+        if (!filterNames || provider != QStringLiteral("openai") || isLikelyResponsesTextModel(model.value(QStringLiteral("modelId")).toString())) {
             models.append(discoveredDefinition(provider, model));
         }
     }
@@ -290,6 +292,17 @@ void applyDiscovery(const QString &cachePath, const QString &provider, const QVa
         {QStringLiteral("models"), models},
     });
     writeRoot(cachePath, providers);
+}
+}
+
+void applyDiscovery(const QString &cachePath, const QString &provider, const QVariantList &discovered)
+{
+    writeDiscovered(cachePath, provider, discovered, true);
+}
+
+void registerModels(const QString &cachePath, const QString &provider, const QVariantList &models)
+{
+    writeDiscovered(cachePath, provider, models, false);
 }
 
 void recordDiscoveryFailure(const QString &cachePath, const QString &provider, const QString &message)

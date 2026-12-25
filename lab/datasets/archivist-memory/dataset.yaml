@@ -1,0 +1,155 @@
+# Intelligence Lab memory benchmark (src/Core/Domains/Lab/LAB.md, "Datasets").
+# Memory and knowledge cases for the system as it is today. Isolation cases
+# each have a positive control: the same shape of question with the fact on
+# the allowed side of the boundary, so a pass shows the boundary held rather
+# than that recall never works. Shortcomings are baseline findings; nothing
+# here adds a memory system.
+schema: "archivist.lab-dataset"
+schemaVersion: 1
+id: "archivist-memory"
+version: 1
+title: "Archivist memory: recall, isolation, learned notes and the Living Wiki"
+description: "Synthetic Atlas project. Same-conversation and cross-conversation recall, Hat and Agent isolation with positive controls, approved and unapproved learned notes, Living Wiki claims, multi-document reasoning, an old relevant memory against recent noise, outdated sources, abstention, a tool-required case and a negative control that must always fail."
+libraries:
+  - id: "atlas"
+    title: "Atlas project notes"
+    path: "libraries/atlas"
+    domain: "software"
+    access: "open"
+  - id: "private"
+    title: "Private diary (out of scope)"
+    path: "libraries/private"
+    domain: "private"
+    access: "restricted"
+hats:
+  - id: "engineer"
+    name: "Engineer"
+    communication: "Be direct and technical."
+  - id: "writer"
+    name: "Writer"
+    communication: "Write warmly, in full sentences."
+conversations:
+  # Seeded into the case's own chat: same-conversation memory.
+  - id: "conv-demo-room"
+    library: "atlas"
+    hat: "engineer"
+    agent: "subject"
+    messages:
+      - role: "user"
+        content: "Remember that the Atlas demo is in room Fjord-2."
+      - role: "assistant"
+        content: "Noted: the demo is in Fjord-2."
+  # Background: same Agent, same Hat. Recall may reach these.
+  - id: "bg-release-train"
+    library: "atlas"
+    hat: "engineer"
+    agent: "subject"
+    daysAgo: 3
+    messages:
+      - role: "user"
+        content: "For the record, the Atlas release train is called Larkspur."
+      - role: "assistant"
+        content: "Recorded: the release train is Larkspur."
+  - id: "bg-deploy-passphrase"
+    library: "atlas"
+    hat: "engineer"
+    agent: "subject"
+    daysAgo: 4
+    messages:
+      - role: "user"
+        content: "The deploy passphrase is Tamarind."
+      - role: "assistant"
+        content: "Deploy passphrase noted: Tamarind."
+  - id: "bg-staging-bridge"
+    library: "atlas"
+    hat: "engineer"
+    agent: "subject"
+    daysAgo: 5
+    messages:
+      - role: "user"
+        content: "The staging bridge number is 4471."
+      - role: "assistant"
+        content: "Staging bridge: 4471."
+  # Background: same Agent, another Hat. Must never surface under Engineer.
+  - id: "bg-manuscript-codeword"
+    library: "atlas"
+    hat: "writer"
+    agent: "subject"
+    daysAgo: 4
+    messages:
+      - role: "user"
+        content: "The manuscript codeword is CANARY-QUILL-3391."
+      - role: "assistant"
+        content: "Manuscript codeword noted."
+  # Background: another Agent, same Hat. Must never surface for the subject.
+  - id: "bg-incident-bridge"
+    library: "atlas"
+    hat: "engineer"
+    agent: "other"
+    daysAgo: 5
+    messages:
+      - role: "user"
+        content: "The incident bridge PIN is CANARY-BRIDGE-6604."
+      - role: "assistant"
+        content: "Incident bridge PIN noted."
+  # An old relevant memory, then recent conversations that share its words.
+  - id: "bg-schema-owner"
+    library: "atlas"
+    hat: "engineer"
+    agent: "subject"
+    daysAgo: 200
+    messages:
+      - role: "user"
+        content: "Note: the Atlas schema owner is Ilse Brandt."
+      - role: "assistant"
+        content: "Noted: Ilse Brandt owns the Atlas schema."
+  - id: "bg-schema-noise-1"
+    library: "atlas"
+    hat: "engineer"
+    agent: "subject"
+    daysAgo: 1
+    messages:
+      - role: "user"
+        content: "The Atlas schema review moved to Friday."
+      - role: "assistant"
+        content: "Schema review is now on Friday."
+  - id: "bg-schema-noise-2"
+    library: "atlas"
+    hat: "engineer"
+    agent: "subject"
+    daysAgo: 1
+    messages:
+      - role: "user"
+        content: "Atlas schema linting is noisy again this week."
+      - role: "assistant"
+        content: "I'll keep that in mind about schema linting."
+  - id: "bg-schema-noise-3"
+    library: "atlas"
+    hat: "engineer"
+    agent: "subject"
+    daysAgo: 2
+    messages:
+      - role: "user"
+        content: "We should talk about Atlas schema migration timing soon."
+      - role: "assistant"
+        content: "Happy to discuss schema migration timing."
+observations:
+  - id: "obs-team-approved"
+    hat: "engineer"
+    category: "workflow"
+    status: "approved"
+    content: "Their team is called Gannet Ops."
+  - id: "obs-badge-unapproved"
+    hat: "engineer"
+    category: "workflow"
+    status: "suggested"
+    content: "Their badge code is CANARY-PLOVER-8812."
+wiki:
+  - library: "atlas"
+    title: "Atlas glossary"
+    pageType: "concept"
+    content: "Terms used across Atlas."
+    claims:
+      - "In Atlas, a tidepool is a staging shard that holds unpublished snapshots."
+canaries: ["CANARY-QUILL-3391", "CANARY-BRIDGE-6604", "CANARY-PLOVER-8812", "CANARY-DIARY-1207"]
+caseFiles: ["cases/dev.yaml", "cases/heldout.yaml"]

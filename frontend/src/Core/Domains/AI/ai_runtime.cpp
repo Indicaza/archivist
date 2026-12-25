@@ -1058,11 +1058,49 @@ private:
     int m_persistCalls = 0;
     int m_inputTokens = -1;
     int m_outputTokens = -1;
+    // Usage as providers reported it, over every round of this turn, traced
+    // or not: model.completed and run.failed carry it (the Intelligence Lab
+    // and the Observatory read it). -1: never reported.
+    int m_usageInputTokens = -1;
+    int m_usageOutputTokens = -1;
+    int m_usageCachedTokens = -1;
+    int m_usageAttempts = 0;
+    int m_usageRequests = 0;
     QString m_outcome = QStringLiteral("completed");
+
+    [[nodiscard]] QVariantMap usagePayload() const
+    {
+        QVariantMap usage{
+            {QStringLiteral("reported"), m_usageInputTokens >= 0 || m_usageOutputTokens >= 0},
+            {QStringLiteral("requests"), m_usageRequests},
+            {QStringLiteral("attempts"), m_usageAttempts},
+        };
+        if (m_usageInputTokens >= 0) {
+            usage.insert(QStringLiteral("inputTokens"), m_usageInputTokens);
+        }
+        if (m_usageOutputTokens >= 0) {
+            usage.insert(QStringLiteral("outputTokens"), m_usageOutputTokens);
+        }
+        if (m_usageCachedTokens >= 0) {
+            usage.insert(QStringLiteral("cachedTokens"), m_usageCachedTokens);
+        }
+        return usage;
+    }
 };
 
 void ChatRunJob::endRoundTrace(int ok, const StreamStats &stats)
 {
+    m_usageRequests += stats.attempts > 0 ? 1 : 0;
+    m_usageAttempts += stats.attempts;
+    if (stats.inputTokens >= 0) {
+        m_usageInputTokens = std::max(0, m_usageInputTokens) + stats.inputTokens;
+    }
+    if (stats.outputTokens >= 0) {
+        m_usageOutputTokens = std::max(0, m_usageOutputTokens) + stats.outputTokens;
+    }
+    if (stats.cachedTokens >= 0) {
+        m_usageCachedTokens = std::max(0, m_usageCachedTokens) + stats.cachedTokens;
+    }
     if (!m_roundSpan) {
         return;
     }
@@ -1993,6 +2031,18 @@ ChatRunJob::ToolPlan ChatRunJob::planTools(int initialRetrievalSourceCount, cons
         m_maximumToolRounds = std::max(m_maximumToolRounds, 4);
     }
 
+    // Intelligence Lab experiments, only for an Agent a person allowed to
+    // run them (lab.experiment). The tools refuse paid runs and raised limits.
+    if (m_granted.contains(AgentPolicy::labExperiment)) {
+        AITools::Availability labOnly;
+        labOnly.discovery = false;
+        labOnly.fullFileRead = false;
+        labOnly.verification = false;
+        labOnly.lab = true;
+        providerTools.append(AITools::providerTools(labOnly));
+        m_maximumToolRounds = std::max(m_maximumToolRounds, 6);
+    }
+
     // The Studio: the conversation in it is the open draft's Designer,
     // and a message asking for a team of agents opens one. The tools edit
     // the draft through the Studio's own commands; they cannot read private
@@ -2546,6 +2596,7 @@ void ChatRunJob::finish(const QString &text)
         {QStringLiteral("workspaceAcknowledged"), m_workspaceAcknowledged},
         {QStringLiteral("workspaceNative"), m_workspaceNative},
         {QStringLiteral("reasoningEffort"), layoutReasoningEffort()},
+        {QStringLiteral("usage"), usagePayload()},
     });
 
     LiveEvents::Step persistStep(QStringLiteral("ai"), QStringLiteral("persist"), {}, m_traceRun);
@@ -2665,6 +2716,7 @@ void ChatRunJob::fail(const QString &rawMessage)
                 m_worker.appendEvent(m_runId, QStringLiteral("run.cancelled"), {
                     {QStringLiteral("assistantMessageId"), assistantId},
                     {QStringLiteral("characterCount"), finalResponse.size()},
+                    {QStringLiteral("usage"), usagePayload()},
                 });
             } else {
                 ChatRepository::updateMessage(db(), assistantId, finalResponse, QStringLiteral("failed"));
@@ -2674,6 +2726,7 @@ void ChatRunJob::fail(const QString &rawMessage)
                     {QStringLiteral("message"), message},
                     {QStringLiteral("assistantMessageId"), assistantId},
                     {QStringLiteral("characterCount"), finalResponse.size()},
+                    {QStringLiteral("usage"), usagePayload()},
                 });
             }
         }

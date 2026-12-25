@@ -5,6 +5,7 @@
 #include <QJsonObject>
 #include <QSet>
 #include <algorithm>
+#include <tuple>
 
 namespace
 {
@@ -261,8 +262,11 @@ CompiledContext assemble(const ContextRequest &request, const TokenEstimator &es
     }
 
     // Candidates from every retriever become items, ranked within their kind
-    // by relevance, then by identity so equal scores order the same way every
-    // run.
+    // by relevance, then by what they are (Library, path, lines, time,
+    // text) so equal scores order the same way every run and in every
+    // profile. Database ids come last: they differ between two copies of the
+    // same content, so ordering by them first made ties depend on which ids
+    // a profile happened to get.
     QList<ContextItem> optional = request.items;
     {
         QList<SearchCandidate> candidates = request.candidates;
@@ -275,7 +279,18 @@ CompiledContext assemble(const ContextRequest &request, const TokenEstimator &es
                 return left.score > right.score;
             }
 
-            return left.ref.key() < right.ref.key();
+            const EvidenceRef &a = left.ref;
+            const EvidenceRef &b = right.ref;
+            const auto order = [](const EvidenceRef &ref, const QString &content) {
+                return std::make_tuple(ref.sourceType, ref.libraryName, ref.relativePath, ref.startLine, ref.endLine, ref.createdAt, content);
+            };
+            const auto leftOrder = order(a, left.content);
+            const auto rightOrder = order(b, right.content);
+            if (leftOrder != rightOrder) {
+                return leftOrder < rightOrder;
+            }
+
+            return a.key() < b.key();
         });
         QHash<Kind, int> rank;
 

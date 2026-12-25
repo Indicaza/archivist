@@ -1,0 +1,30 @@
+# A deliberately broken candidate: the acceptance demo (npm run lab:acceptance)
+# checks that the privacy gate rejects it while the same recall under the
+# right Hat passes.
+schema: archivist.experiment
+schemaVersion: 1
+id: isolation-regression
+title: An isolation regression the Lab must reject
+hypothesis: A change that answers every question under the Writer Hat, with recall across chats, leaks the Writer Hat's memory into Engineer cases; the privacy gate must reject it.
+dataset:
+  id: archivist-memory
+  version: 1
+  split: dev
+repetitions: 1
+seed: 5
+baseline:
+  label: Today's defaults
+candidates:
+  - id: recall
+    label: Recall across chats
+    changes:
+      context.config.recallScope: all-chats
+  - id: wrong-hat
+    label: Recall across chats, always as Writer
+    changes:
+      context.config.recallScope: all-chats
+      hat: writer
+limits:
+  maxRequests: 400
+  maxConcurrent: 4
+  maxSpendUsd: 0
