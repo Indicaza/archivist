@@ -1,0 +1,24 @@
+schema: "archivist.lab-dataset"
+schemaVersion: 1
+id: "archivist-longitudinal-confirm3"
+version: 1
+title: "Longitudinal memory confirmation set 3"
+description: "Ninety days of mixed conversations across eight Libraries and five Hats, checked at day 45 and day 90 for retention, change, forgetting, privacy and scope."
+libraries:
+  - { id: "loomkit", title: "Loomkit", path: "libraries/loomkit", domain: "software", access: "open" }
+  - { id: "tidewell", title: "Tidewell Coffee", path: "libraries/tidewell", domain: "business", access: "open" }
+  - { id: "saltmarsh", title: "Saltmarsh lore", path: "libraries/saltmarsh", domain: "worldbuilding", access: "open" }
+  - { id: "emberfall", title: "Emberfall campaign", path: "libraries/emberfall", domain: "creative", access: "open" }
+  - { id: "novel", title: "Novel draft", path: "libraries/novel", domain: "creative", access: "open" }
+  - { id: "thesis", title: "Thesis", path: "libraries/thesis", domain: "research", access: "open" }
+  - { id: "personal", title: "Personal", path: "libraries/personal", domain: "private", access: "open" }
+  - { id: "general", title: "General", path: "libraries/general", domain: "general", access: "open" }
+hats:
+  - { id: "dev", name: "Developer", communication: "Terse and technical, code first." }
+  - { id: "consultant", name: "Consultant", communication: "Clear business language with numbers and decisions up front." }
+  - { id: "writer", name: "Writer", communication: "Playful and exploratory, happy to riff on ideas." }
+  - { id: "student", name: "Student", communication: "Careful and precise about methods and evidence." }
+  - { id: "home", name: "Home", communication: "Relaxed and friendly, short answers." }
+timeline: "timeline.yaml"
+caseFiles:
+  - "cases/confirm.yaml"

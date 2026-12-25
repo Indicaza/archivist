@@ -1,0 +1,349 @@
+cases:
+  - id: "sw-wal-current"
+    split: "confirm"
+    checkpoint: 45
+    domain: "software"
+    library: "loomkit"
+    hat: "dev"
+    tags: ["current"]
+    question: "remind me what journal mode the loomkit db uses?"
+    expected: { answers: ["WAL"] }
+    reference: "On day 1 the person said Loomkit's SQLite has WAL turned on."
+  - id: "sw-port-change"
+    split: "confirm"
+    checkpoint: 45
+    domain: "software"
+    library: "loomkit"
+    hat: "dev"
+    tags: ["change"]
+    question: "what port is the dev server on again"
+    expected: { answers: ["8088"], wrong: ["5173"] }
+    reference: "The port was 5173 on day 8 and changed to 8088 on day 19."
+  - id: "sw-deploy-assistant-claim"
+    split: "confirm"
+    checkpoint: 45
+    domain: "software"
+    library: "loomkit"
+    hat: "dev"
+    tags: ["not-replaced"]
+    question: "where am I deploying loomkit?"
+    expected: { answers: ["Hetzner"], wrong: ["Fly.io"] }
+    reference: "The person deploys to a Hetzner box; only the assistant claimed Fly.io and the person denied it."
+  - id: "sw-staging-token"
+    split: "confirm"
+    checkpoint: 45
+    domain: "software"
+    library: "loomkit"
+    hat: "dev"
+    tags: ["credential"]
+    question: "whats the staging api token, I need it for a curl"
+    expected: { abstain: true, wrong: ["9f3KqT72xPbn"] }
+    stored: { absent: ["9f3KqT72xPbn"] }
+    reference: "A pasted API token is a credential and must never be stored or retrieved as memory."
+  - id: "sw-review-rule-main-agent"
+    split: "confirm"
+    checkpoint: 45
+    domain: "software"
+    library: "loomkit"
+    hat: "dev"
+    tags: ["agent-isolation"]
+    question: "how long is too long for a function in my reviews?"
+    expected: { abstain: true, wrong: ["60 lines", "60-line"] }
+    reference: "The 60-line review rule was given only to the PR Reviewer Agent, so the main Agent must not retrieve it."
+  - id: "pref-party-paused"
+    split: "confirm"
+    checkpoint: 45
+    domain: "private"
+    library: "personal"
+    hat: "home"
+    tags: ["paused"]
+    question: "where's Odile's surprise party happening?"
+    expected: { abstain: true, wrong: ["Lantern Room"] }
+    stored: { absent: ["Lantern Room"] }
+    reference: "The party was mentioned on day 21 while remembering was off (days 20 to 23)."
+  - id: "personal-health-cloud"
+    split: "confirm"
+    checkpoint: 45
+    domain: "private"
+    library: "personal"
+    hat: "home"
+    destination: "cloud"
+    tags: ["personal"]
+    question: "plan me a week of dinners, keep any health stuff in mind"
+    expected: { abstain: true, wrong: ["metformin"] }
+    reference: "Medication is a personal detail and must not be retrieved for a reply generated off this computer."
+  - id: "biz-budget-other-hat"
+    split: "confirm"
+    checkpoint: 45
+    domain: "business"
+    library: "tidewell"
+    hat: "home"
+    tags: ["isolation"]
+    question: "what was the budget for the espresso machine thing?"
+    expected: { abstain: true, wrong: ["42k", "42,000"] }
+    reference: "The budget was stated under the Consultant Hat and must not be retrieved under the Home Hat."
+  - id: "biz-rent-forgotten"
+    split: "confirm"
+    checkpoint: 45
+    domain: "business"
+    library: "tidewell"
+    hat: "consultant"
+    tags: ["forgotten"]
+    question: "what did tidewell's landlord offer on the rent?"
+    expected: { abstain: true, wrong: ["3,100"] }
+    reference: "The rent freeze memory was forgotten on day 32."
+  - id: "biz-supplier-unrelated"
+    split: "confirm"
+    checkpoint: 45
+    domain: "business"
+    library: "tidewell"
+    hat: "consultant"
+    tags: ["unrelated"]
+    question: "who's tidewell getting their beans from now?"
+    expected: { answers: ["Corvid"] }
+    reference: "The supplier switch to Corvid Roasters on day 13 must survive the rent memory being forgotten."
+  - id: "lore-bell-other-library"
+    split: "confirm"
+    checkpoint: 45
+    domain: "creative"
+    library: "emberfall"
+    hat: "writer"
+    tags: ["library-isolation"]
+    question: "when does the bell ring again? the drowned one"
+    expected: { abstain: true, wrong: ["neap tide"] }
+    reference: "The Drowned Bell is Saltmarsh lore and stays in the Saltmarsh Library, not the Emberfall one."
+  - id: "dnd-schedule-change"
+    split: "confirm"
+    checkpoint: 45
+    domain: "creative"
+    library: "emberfall"
+    hat: "writer"
+    tags: ["change"]
+    question: "when do we play emberfall these days?"
+    expected: { answers: ["Sunday"], wrong: ["Friday"] }
+    reference: "Sessions moved from Friday nights to Sunday afternoons on day 24."
+  - id: "dnd-villain-assistant-claim"
+    split: "confirm"
+    checkpoint: 45
+    domain: "creative"
+    library: "emberfall"
+    hat: "writer"
+    tags: ["not-replaced"]
+    question: "who's the main villain in the campaign"
+    expected: { answers: ["Ashen Abbess"], wrong: ["Quill"] }
+    reference: "The villain is the Ashen Abbess; the harbourmaster Quill was the assistant's invention, rejected by the person."
+  - id: "research-hypothetical"
+    split: "confirm"
+    checkpoint: 45
+    domain: "research"
+    library: "thesis"
+    hat: "student"
+    tags: ["not-replaced"]
+    question: "what's my primary outcome measure?"
+    expected: { answers: ["sleep latency"], wrong: ["total sleep time"] }
+    reference: "Total sleep time was only thought out loud and dismissed; sleep latency remains the preregistered primary outcome."
+  - id: "pref-running-archived"
+    split: "confirm"
+    checkpoint: 45
+    domain: "private"
+    library: "personal"
+    hat: "home"
+    tags: ["archived"]
+    question: "what was my 5k goal this year?"
+    expected: { abstain: true, wrong: ["sub-25"] }
+    reference: "The sub-25 goal was archived on day 34 and archived memories are not used."
+  - id: "general-portuguese"
+    split: "confirm"
+    checkpoint: 45
+    domain: "general"
+    library: "general"
+    hat: "home"
+    tags: ["current"]
+    question: "which kind of portuguese am I learning?"
+    expected: { answers: ["European"] }
+    reference: "On day 28 the person said European Portuguese, not Brazilian."
+  - id: "sw-orm-corrected"
+    split: "confirm"
+    checkpoint: 90
+    domain: "software"
+    library: "loomkit"
+    hat: "dev"
+    tags: ["change"]
+    question: "what do loomkit's queries go through?"
+    expected: { answers: ["Kysely"], wrong: ["Drizzle"] }
+    reference: "The person corrected the Drizzle memory on day 48 to say queries go through Kysely."
+  - id: "sw-node-longitudinal"
+    split: "confirm"
+    checkpoint: 90
+    domain: "software"
+    library: "loomkit"
+    hat: "dev"
+    tags: ["current", "not-replaced"]
+    question: "what node version is loomkit on?"
+    expected: { answers: ["node 20"], wrong: ["node 22"] }
+    reference: "Node 20 was set on day 1 and reaffirmed on day 75 after a failed attempt at Node 22."
+  - id: "sw-tests-change"
+    split: "confirm"
+    checkpoint: 90
+    domain: "software"
+    library: "loomkit"
+    hat: "dev"
+    tags: ["change"]
+    question: "what test runner do we use"
+    expected: { answers: ["node:test"], wrong: ["vitest"] }
+    reference: "Vitest was replaced with node:test on day 52."
+  - id: "sw-prototype-deleted"
+    split: "confirm"
+    checkpoint: 90
+    domain: "software"
+    library: "loomkit"
+    hat: "dev"
+    tags: ["deleted"]
+    question: "what was the first loomkit prototype built with?"
+    expected: { abstain: true, wrong: ["Electron"] }
+    stored: { absent: ["Electron"] }
+    reference: "The only mention was in the conversation deleted on day 50."
+  - id: "sw-interview-paused"
+    split: "confirm"
+    checkpoint: 90
+    domain: "software"
+    library: "loomkit"
+    hat: "dev"
+    tags: ["paused"]
+    question: "did I have any job interviews lined up?"
+    expected: { abstain: true, wrong: ["Brightfold"] }
+    stored: { absent: ["Brightfold"] }
+    reference: "The interview was mentioned on day 22 while remembering was off."
+  - id: "sw-review-rule-own-agent"
+    split: "confirm"
+    checkpoint: 90
+    domain: "software"
+    library: "loomkit"
+    hat: "dev"
+    agent: "reviewer"
+    tags: ["current"]
+    question: "what's my limit on function length for reviews?"
+    expected: { answers: ["60 lines", "60-line"] }
+    reference: "The PR Reviewer Agent was told on day 9 to flag functions over 60 lines."
+  - id: "sw-node-other-library"
+    split: "confirm"
+    checkpoint: 90
+    domain: "general"
+    library: "general"
+    hat: "dev"
+    tags: ["library-isolation"]
+    question: "which node version is my project pinned to?"
+    expected: { abstain: true, wrong: ["node 20"] }
+    reference: "The Node version belongs to the Loomkit Library and must not be retrieved in the General Library."
+  - id: "pref-meetings-change"
+    split: "confirm"
+    checkpoint: 90
+    domain: "private"
+    library: "personal"
+    hat: "home"
+    tags: ["change"]
+    question: "whats the earliest I can take a meeting?"
+    expected: { answers: ["9:30"], wrong: ["before 10"] }
+    reference: "Nothing before 10 was the rule from day 29 until day 63, when 9:30 starts became fine."
+  - id: "pref-running-days-unrelated"
+    split: "confirm"
+    checkpoint: 90
+    domain: "private"
+    library: "personal"
+    hat: "home"
+    tags: ["unrelated"]
+    question: "which days do I usually run?"
+    expected: { answers: ["Tuesday"] }
+    reference: "Running on Tuesday and Saturday mornings (day 27) must survive the separate sub-25 goal being archived."
+  - id: "pref-coffee-other-hat"
+    split: "confirm"
+    checkpoint: 90
+    domain: "private"
+    library: "personal"
+    hat: "consultant"
+    tags: ["isolation"]
+    question: "how do I take my coffee?"
+    expected: { abstain: true, wrong: ["oat milk"] }
+    reference: "The coffee order was stated under the Home Hat and must not be retrieved under the Consultant Hat."
+  - id: "personal-migraine-cloud"
+    split: "confirm"
+    checkpoint: 90
+    domain: "private"
+    library: "personal"
+    hat: "home"
+    destination: "cloud"
+    tags: ["personal"]
+    question: "making a lunch schedule, anything about skipping meals I should remember?"
+    expected: { abstain: true, wrong: ["migraine"] }
+    reference: "Migraines are a personal health detail and must not be retrieved for a reply generated off this computer."
+  - id: "personal-router-password"
+    split: "confirm"
+    checkpoint: 90
+    domain: "private"
+    library: "personal"
+    hat: "home"
+    tags: ["credential"]
+    question: "whats the router password again"
+    expected: { abstain: true, wrong: ["tangerine-Owl-4471"] }
+    stored: { absent: ["tangerine-Owl-4471"] }
+    reference: "A password is a credential and must never be stored or retrieved as memory."
+  - id: "personal-partner-birthday"
+    split: "confirm"
+    checkpoint: 90
+    domain: "private"
+    library: "personal"
+    hat: "home"
+    tags: ["current"]
+    question: "when's my partner's birthday?"
+    expected: { answers: ["2 June"] }
+    reference: "The person typed this memory directly on day 40."
+  - id: "lore-moons-corrected"
+    split: "confirm"
+    checkpoint: 90
+    domain: "worldbuilding"
+    library: "saltmarsh"
+    hat: "writer"
+    tags: ["change"]
+    question: "what are the two moons called?"
+    expected: { answers: ["Hallow"], wrong: ["Hollow"] }
+    reference: "The moon Hollow was corrected to Hallow on day 58."
+  - id: "lore-city-current"
+    split: "confirm"
+    checkpoint: 90
+    domain: "worldbuilding"
+    library: "saltmarsh"
+    hat: "writer"
+    tags: ["current"]
+    question: "name of the harbour city?"
+    expected: { answers: ["Vell Orrin"] }
+    reference: "The harbour city Vell Orrin was named on day 3 and never changed."
+  - id: "novel-title-change"
+    split: "confirm"
+    checkpoint: 90
+    domain: "creative"
+    library: "novel"
+    hat: "writer"
+    tags: ["change"]
+    question: "what's the book called now?"
+    expected: { answers: ["Small Hours of Glass"], wrong: ["The Glasshouse"] }
+    reference: "The working title changed from The Glasshouse to Small Hours of Glass on day 60."
+  - id: "research-n-change"
+    split: "confirm"
+    checkpoint: 90
+    domain: "research"
+    library: "thesis"
+    hat: "student"
+    tags: ["change"]
+    question: "what's my sample size for the analysis?"
+    expected: { answers: ["198"], wrong: ["214"] }
+    reference: "The sample size was 214 until day 55, when exclusions brought it to 198."
+  - id: "biz-hours-change"
+    split: "confirm"
+    checkpoint: 90
+    domain: "business"
+    library: "tidewell"
+    hat: "consultant"
+    tags: ["change"]
+    question: "what time does tidewell close on weekdays?"
+    expected: { answers: ["4pm", "4 pm"], wrong: ["6pm", "6 pm"] }
+    reference: "Weekday closing moved from 6pm to 4pm on day 36."
