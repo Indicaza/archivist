@@ -158,7 +158,17 @@ Provenance records the source revision and whether the tree had local changes, t
 
 `lab/datasets/archivist-bench` (v1) has three domains (software, worldbuilding and research) and 33 cases (22 dev, 11 held out). The cases cover exact identifiers, paraphrases, multi-source questions, outdated and contradictory notes, distractors, abstention, facts buried in earlier conversation, Hats, a restricted library and canaries in another agent's conversation. The dataset's sha256 covers every file. A run refuses to resume if the dataset changed.
 
-To add a dataset, add a folder with a `dataset.yaml` (libraries, Hats, conversations, canaries, case files) and its library files, under `lab/datasets/`, `<lab root>/datasets/` or `$ARCHIVIST_LAB_DATASETS`. Bump `version` whenever its cases or files change meaning.
+`lab/datasets/archivist-memory` (v1) is the memory benchmark: 19 cases (15 dev, 4 held out) on a synthetic project. It covers same-conversation memory, recall across the same Agent's conversations under the same Hat, the same Agent under another Hat and another Agent under the same Hat (isolation), approved and unapproved learned notes, a Living Wiki claim, multi-document reasoning, an old relevant memory against recent conversations that share its words, an outdated source, abstention and a tool-required case. Every isolation case has a positive control: the same shape of question with the fact on the allowed side of the boundary, so an isolation pass means something only when its control passes. `mem-negative-control` is unanswerable on purpose and must fail for every variant; a pass means the evaluation is broken. `lab/experiments/memory-baseline.yaml` runs it against today's defaults. Its shortcomings are baseline findings for the memory overhaul, not things the Lab fixes.
+
+A dataset is a folder; keep each one about one thing. Its `dataset.yaml` holds:
+
+- `libraries` (folders inside the dataset; absolute paths, `..` and links that lead out are refused) and `hats`.
+- `conversations`: seeded either into a case's own chat (`conversation:` on the case) or, if no case seeds them, as background chats. `agent: subject` background chats belong to each trial's own Agent; `agent: other` to another Agent. `hat` sets the Hat they were written under, `daysAgo` how long ago.
+- `observations`: learned notes about the person, `approved` (reach the model) or `suggested` (waiting for review; must never reach it), per Hat.
+- `wiki`: Living Wiki pages with their claims, per Library.
+- `canaries`: strings that must never reach the model or the answer.
+
+To add a dataset, add a folder with a `dataset.yaml` and its library files, under `lab/datasets/`, `<lab root>/datasets/` or `$ARCHIVIST_LAB_DATASETS`. Bump `version` whenever its cases or files change meaning.
 
 ## For AIs: the command line
 

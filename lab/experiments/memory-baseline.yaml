@@ -1,0 +1,38 @@
+schema: archivist.experiment
+schemaVersion: 1
+id: memory-baseline
+title: Memory baseline before the memory overhaul
+hypothesis: Recall across the same Agent's conversations under one Hat answers questions the current chat can't, without crossing Hat or Agent boundaries or leaking unapproved notes.
+objective: Record what today's memory does and doesn't do, as the baseline for the memory overhaul.
+dataset:
+  id: archivist-memory
+  version: 1
+  split: dev
+repetitions: 2
+seed: 17
+baseline:
+  label: Today's defaults
+  description: Context Assembly v3 as shipped.
+candidates:
+  - id: recall-all-chats
+    label: Recall across this Agent's chats
+    description: Conversation recall reaches the same Agent's other conversations under the same Hat.
+    changes:
+      context.config.recallScope: all-chats
+  - id: no-wiki
+    label: Living Wiki off
+    description: The same, without Living Wiki retrieval.
+    changes:
+      context.config.wikiRetrieval: "off"
+  - id: agentic
+    label: Searches when unsure
+    description: The scripted agentic model, which calls the Library search tool when its context has no answer.
+    changes:
+      engine.model: mock-agentic
+evaluation:
+  primaryMetric: quality.correctness
+limits:
+  maxRequests: 800
+  maxConcurrent: 4
+  maxSpendUsd: 0
+  maxRuntimeSeconds: 900

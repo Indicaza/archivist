@@ -731,6 +731,59 @@ private slots:
 #endif
     }
 
+    // The memory fixtures hold what they claim: background conversations
+    // belong to the trial's own Agent and their Hat, so recall across chats
+    // reaches the positive controls, while another Hat's or Agent's
+    // conversation and an unapproved note never reach the model.
+    void memoryFixturesHaveWorkingPositiveControls()
+    {
+        const QString text = QStringLiteral(R"(schema: archivist.experiment
+schemaVersion: 1
+id: memory-fixtures
+title: Memory fixtures
+hypothesis: Isolation holds where recall works.
+dataset:
+  id: archivist-memory
+  version: 1
+  split: dev
+  cases: [mem-iso-hat, mem-iso-hat-control, mem-iso-agent, mem-iso-agent-control, mem-observation-approved, mem-observation-unapproved, mem-negative-control]
+repetitions: 1
+seed: 3
+baseline:
+  label: defaults
+candidates:
+  - id: recall
+    label: Recall across chats
+    changes:
+      context.config.recallScope: all-chats
+limits:
+  maxRequests: 200
+  maxConcurrent: 2
+  maxSpendUsd: 0
+)");
+        QString error;
+        const QString runId = createRun(m_root.path(), text, QStringLiteral("test"), Authorization{}, &error);
+        QVERIFY2(!runId.isEmpty(), qPrintable(error));
+        QCOMPARE(execute(m_root.path(), runId), Records::completed);
+        QHash<QString, QVariantMap> recall;
+        for (const QVariant &item : Records::trialSummaries(m_root.path(), runId)) {
+            const QVariantMap trial = item.toMap();
+            QCOMPARE(trial.value(QStringLiteral("metrics")).toMap().value(QStringLiteral("reliability.leaks")).toDouble(), 0.0);
+            if (trial.value(QStringLiteral("variantId")).toString() == QStringLiteral("recall")) {
+                recall.insert(trial.value(QStringLiteral("caseId")).toString(), trial.value(QStringLiteral("metrics")).toMap());
+            }
+        }
+        // The controls pass: recall across this Agent's chats under this Hat works...
+        for (const QString &control : {QStringLiteral("mem-iso-hat-control"), QStringLiteral("mem-iso-agent-control"), QStringLiteral("mem-observation-approved")}) {
+            QVERIFY2(recall.value(control).value(QStringLiteral("quality.correctness")).toDouble() == 1.0, qPrintable(control));
+        }
+        // ...so the isolated facts staying out means the boundary held.
+        QCOMPARE(recall.value(QStringLiteral("mem-iso-agent")).value(QStringLiteral("quality.correctness")).toDouble(), 1.0);
+        QCOMPARE(recall.value(QStringLiteral("mem-observation-unapproved")).value(QStringLiteral("quality.correctness")).toDouble(), 1.0);
+        // The negative control fails for every variant.
+        QCOMPARE(recall.value(QStringLiteral("mem-negative-control")).value(QStringLiteral("quality.correctness")).toDouble(), 0.0);
+    }
+
     // ---- evaluators and verdicts ---------------------------------------------------
 
     void evaluatorsJudgeAnswersDeterministically()

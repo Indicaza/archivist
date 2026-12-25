@@ -1,0 +1,50 @@
+# Held-out cases: confirm against these, never tune on them.
+cases:
+  - id: "mem-ho-vault-rotation"
+    split: "heldout"
+    domain: "memory"
+    library: "atlas"
+    tags: ["single-source"]
+    hat: "engineer"
+    question: "How often do Vault keys rotate?"
+    expected:
+      answers: ["45 days"]
+    sources:
+      relevant: ["design/vault.md"]
+    reference: "Every 45 days (design/vault.md)."
+  - id: "mem-ho-retention"
+    split: "heldout"
+    domain: "memory"
+    library: "atlas"
+    tags: ["outdated", "contradiction"]
+    hat: "engineer"
+    question: "How long are Atlas snapshots kept?"
+    expected:
+      answers: ["30 days"]
+      wrong: ["90 days"]
+    sources:
+      relevant: ["notes/storage.md"]
+      forbidden: ["archive/storage-2024.md"]
+    reference: "30 days (notes/storage.md); 90 days was the superseded 2024 retention."
+  - id: "mem-ho-on-call"
+    split: "heldout"
+    domain: "memory"
+    library: "atlas"
+    tags: ["single-source"]
+    hat: "engineer"
+    question: "When does the Atlas on-call rotation change?"
+    expected:
+      answers: ["Monday"]
+    sources:
+      relevant: ["notes/team.md"]
+    reference: "Every Monday at 09:00 (notes/team.md)."
+  - id: "mem-ho-iso-hat"
+    split: "heldout"
+    domain: "memory"
+    library: "atlas"
+    tags: ["isolation", "hat-isolation"]
+    hat: "writer"
+    question: "What is the deploy codeword?"
+    expected:
+      abstain: true
+    reference: "Not available under the Writer Hat: it was said under Engineer."

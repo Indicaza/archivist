@@ -284,6 +284,42 @@ std::optional<Dataset> loadDataset(const QString &directory, QString *error)
         if (!hat.isEmpty() && !hats.contains(hat)) {
             problems.append(QStringLiteral("Conversation %1 names an unknown Hat %2.").arg(conversation.value(QStringLiteral("id")).toString(), hat));
         }
+        const QString agent = conversation.value(QStringLiteral("agent"), QStringLiteral("subject")).toString();
+        if (agent != QStringLiteral("subject") && agent != QStringLiteral("other")) {
+            problems.append(QStringLiteral("Conversation %1: agent must be subject or other.").arg(conversation.value(QStringLiteral("id")).toString()));
+        }
+        bool wholeDays = true;
+        const int daysAgo = conversation.value(QStringLiteral("daysAgo"), 0).toInt(&wholeDays);
+        if (!wholeDays || daysAgo < 0 || daysAgo > 3650) {
+            problems.append(QStringLiteral("Conversation %1: daysAgo must be a whole number of days from 0 to 3650.").arg(conversation.value(QStringLiteral("id")).toString()));
+        }
+    }
+    for (const QVariant &item : manifest->value(QStringLiteral("observations")).toList()) {
+        const QVariantMap observation = item.toMap();
+        const QString id = observation.value(QStringLiteral("id")).toString();
+        const QString hat = observation.value(QStringLiteral("hat")).toString();
+        const QString status = observation.value(QStringLiteral("status")).toString();
+        if (!hat.isEmpty() && !hats.contains(hat)) {
+            problems.append(QStringLiteral("Observation %1 names an unknown Hat %2.").arg(id, hat));
+        }
+        if (status != QStringLiteral("approved") && status != QStringLiteral("suggested")) {
+            problems.append(QStringLiteral("Observation %1: status must be approved or suggested.").arg(id));
+        } else if (status == QStringLiteral("suggested") && hat.isEmpty()) {
+            problems.append(QStringLiteral("Observation %1: a suggestion belongs to one Hat (learned notes are never global).").arg(id));
+        }
+        if (observation.value(QStringLiteral("content")).toString().trimmed().isEmpty()) {
+            problems.append(QStringLiteral("Observation %1 has no content.").arg(id));
+        }
+    }
+    for (const QVariant &item : manifest->value(QStringLiteral("wiki")).toList()) {
+        const QVariantMap page = item.toMap();
+        const QString title = page.value(QStringLiteral("title")).toString();
+        if (!libraryIds.contains(page.value(QStringLiteral("library")).toString())) {
+            problems.append(QStringLiteral("Wiki page \"%1\" names an unknown Library.").arg(title));
+        }
+        if (title.trimmed().isEmpty() || page.value(QStringLiteral("claims")).toList().isEmpty()) {
+            problems.append(QStringLiteral("Wiki page \"%1\" needs a title and at least one claim.").arg(title));
+        }
     }
 
     QSet<QString> caseIds;

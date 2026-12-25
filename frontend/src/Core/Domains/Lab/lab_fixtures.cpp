@@ -5,6 +5,8 @@
 #include "Core/Domains/Agents/agent_policy.h"
 #include "Core/Domains/Agents/agent_repository.h"
 #include "Core/Domains/Chats/chat_repository.h"
+#include "Core/Domains/Knowledge/knowledge_repository.h"
+#include "Core/Domains/Knowledge/knowledge_types.h"
 #include "Core/Domains/Lab/lab_mock_models.h"
 #include "Core/Domains/Libraries/library_files.h"
 #include "Core/Domains/Libraries/library_repository.h"
@@ -13,6 +15,7 @@
 #include "Core/Domains/Retrieval/embedding_config.h"
 #include "Core/Domains/Retrieval/embedding_index.h"
 #include "Core/Domains/UserIntelligence/user_hats.h"
+#include "Core/Domains/UserIntelligence/user_observations.h"
 #include "Core/core_error.h"
 
 #include <QCryptographicHash>
@@ -20,6 +23,7 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 
@@ -174,8 +178,17 @@ std::optional<Snapshot> buildSnapshot(const Dataset &dataset, const QString &dir
                                     cachePath)
                                     .value(QStringLiteral("id")).toString();
 
+        snapshot.subjectAgentId = AgentRepository::createAgent(
+                                      database,
+                                      {{QStringLiteral("name"), QStringLiteral("Lab subject (placeholder)")},
+                                       {QStringLiteral("instructions"), QStringLiteral("Replaced in every trial by the trial's own Agent.")},
+                                       {QStringLiteral("policy"), QVariantMap{{QStringLiteral("permissions"), QVariantList{AgentPolicy::libraryRead}}}}},
+                                      cachePath)
+                                      .value(QStringLiteral("id")).toString();
+
         // Background conversations: every one no case seeds into its own
-        // chat. They are what chat recall could wrongly reach.
+        // chat. They are what chat recall should reach (the trial's own Agent
+        // and Hat) or must never reach (another Agent's, another Hat's).
         const QSet<QString> seededByCases = conversationsUsedByCases(dataset);
         for (const QVariant &item : dataset.manifest.value(QStringLiteral("conversations")).toList()) {
             const QVariantMap conversation = item.toMap();
@@ -186,7 +199,7 @@ std::optional<Snapshot> buildSnapshot(const Dataset &dataset, const QString &dir
             QVariantMap input{
                 {QStringLiteral("libraryId"), snapshot.libraryIds.value(conversation.value(QStringLiteral("library")).toString())},
                 {QStringLiteral("title"), conversation.value(QStringLiteral("id"))},
-                {QStringLiteral("agentId"), other ? snapshot.otherAgentId : AgentDefaults::defaultAgentId},
+                {QStringLiteral("agentId"), other ? snapshot.otherAgentId : snapshot.subjectAgentId},
             };
             const QString hat = conversation.value(QStringLiteral("hat")).toString();
             if (!hat.isEmpty()) {
@@ -194,8 +207,61 @@ std::optional<Snapshot> buildSnapshot(const Dataset &dataset, const QString &dir
             }
             const QString chatId = ChatRepository::createChat(database, input).value(QStringLiteral("id")).toString();
             seed(database, chatId, conversation.value(QStringLiteral("messages")).toList(), nullptr);
+            // How long ago it happened: old memories against recent noise.
+            const int daysAgo = conversation.value(QStringLiteral("daysAgo")).toInt();
+            if (daysAgo > 0) {
+                database
+                    .prepare(QStringLiteral("UPDATE messages SET created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?1, (SELECT printf('+%d seconds', COUNT(*)) FROM messages AS earlier "
+                                            "WHERE earlier.chat_id = messages.chat_id AND earlier.rowid < messages.rowid)) WHERE chat_id = ?2"))
+                    .bind(1, QStringLiteral("-%1 days").arg(daysAgo))
+                    .bind(2, chatId)
+                    .run();
+                database.prepare(QStringLiteral("UPDATE chats SET created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?1), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?1) WHERE id = ?2"))
+                    .bind(1, QStringLiteral("-%1 days").arg(daysAgo))
+                    .bind(2, chatId)
+                    .run();
+            }
         }
         ChatRepository::selectChat(database, QString());
+
+        // What Archivist learned about the person: approved notes reach the
+        // model, suggestions waiting for review must not.
+        for (const QVariant &item : dataset.manifest.value(QStringLiteral("observations")).toList()) {
+            const QVariantMap observation = item.toMap();
+            const QString hat = observation.value(QStringLiteral("hat")).toString();
+            const QString hatId = hat.isEmpty() ? QString() : snapshot.hatIds.value(hat);
+            const QString category = observation.value(QStringLiteral("category"), QStringLiteral("workflow")).toString();
+            if (observation.value(QStringLiteral("status")).toString() == QStringLiteral("approved")) {
+                UserObservations::addObservation(database, {{QStringLiteral("hatId"), hatId}, {QStringLiteral("category"), category},
+                                                            {QStringLiteral("content"), observation.value(QStringLiteral("content"))}});
+            } else {
+                UserObservations::recordLearned(database, hatId, {QVariantMap{{QStringLiteral("category"), category},
+                                                                            {QStringLiteral("content"), observation.value(QStringLiteral("content"))},
+                                                                            {QStringLiteral("confidence"), 0.8}}});
+            }
+        }
+
+        // Living Wiki pages, as claims a person wrote.
+        for (const QVariant &item : dataset.manifest.value(QStringLiteral("wiki")).toList()) {
+            const QVariantMap page = item.toMap();
+            const QString libraryId = snapshot.libraryIds.value(page.value(QStringLiteral("library")).toString());
+            KnowledgeRepository::PageDraft draft;
+            draft.libraryId = libraryId;
+            draft.title = page.value(QStringLiteral("title")).toString();
+            draft.pageType = page.value(QStringLiteral("pageType"), Knowledge::PageType::topic).toString();
+            draft.content = page.value(QStringLiteral("content")).toString();
+            draft.origin = Knowledge::Origin::manual;
+            const QString pageId = KnowledgeRepository::createPage(database, draft);
+            int position = 0;
+            for (const QVariant &claim : page.value(QStringLiteral("claims")).toList()) {
+                KnowledgeRepository::ClaimDraft claimDraft;
+                claimDraft.type = Knowledge::ClaimType::fact;
+                claimDraft.statement = claim.toString();
+                claimDraft.origin = Knowledge::Origin::manual;
+                claimDraft.position = position++;
+                KnowledgeRepository::upsertClaim(database, libraryId, pageId, claimDraft);
+            }
+        }
 
         // The content fingerprint: files as copied (path and bytes), Hats
         // and background conversations as the dataset names them.
@@ -225,6 +291,9 @@ std::optional<Snapshot> buildSnapshot(const Dataset &dataset, const QString &dir
             if (!seededByCases.contains(item.toMap().value(QStringLiteral("id")).toString())) {
                 content.addData(QJsonDocument(QJsonObject::fromVariantMap(item.toMap())).toJson(QJsonDocument::Compact));
             }
+        }
+        for (const QString &key : {QStringLiteral("observations"), QStringLiteral("wiki")}) {
+            content.addData(QJsonDocument(QJsonArray::fromVariantList(dataset.manifest.value(key).toList())).toJson(QJsonDocument::Compact));
         }
         snapshot.contentHash = QString::fromLatin1(content.result().toHex());
 
@@ -276,6 +345,11 @@ std::optional<TrialProfile> prepareTrial(const Snapshot &snapshot, const Dataset
         database.open(trial.databasePath);
         trial.agentId = AgentRepository::createAgent(database, agentInput, ModelCatalogCache::cachePathForDatabase(trial.databasePath))
                             .value(QStringLiteral("id")).toString();
+        // The subject's background conversations become this trial's Agent's.
+        if (!snapshot.subjectAgentId.isEmpty()) {
+            database.prepare(QStringLiteral("UPDATE messages SET agent_id = ?1 WHERE agent_id = ?2")).bind(1, trial.agentId).bind(2, snapshot.subjectAgentId).run();
+            database.prepare(QStringLiteral("UPDATE chats SET agent_id = ?1 WHERE agent_id = ?2")).bind(1, trial.agentId).bind(2, snapshot.subjectAgentId).run();
+        }
         const QString datasetHat = hatOverride.isEmpty() || hatOverride == QStringLiteral("case") ? testCase.value(QStringLiteral("hat")).toString() : hatOverride;
         trial.libraryId = snapshot.libraryIds.value(testCase.value(QStringLiteral("library")).toString());
         QVariantMap input{{QStringLiteral("libraryId"), trial.libraryId}, {QStringLiteral("agentId"), trial.agentId},

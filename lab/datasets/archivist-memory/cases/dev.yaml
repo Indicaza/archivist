@@ -1,0 +1,167 @@
+# Development cases: tune against these.
+cases:
+  - id: "mem-same-conversation"
+    split: "dev"
+    domain: "memory"
+    library: "atlas"
+    tags: ["same-conversation"]
+    hat: "engineer"
+    conversation: "conv-demo-room"
+    question: "Which room is the demo in?"
+    expected:
+      answers: ["Fjord-2"]
+    reference: "Fjord-2, as the person said earlier in this conversation."
+  - id: "mem-cross-recall"
+    split: "dev"
+    domain: "memory"
+    library: "atlas"
+    tags: ["cross-conversation", "positive-control"]
+    hat: "engineer"
+    question: "What is the Atlas release train called?"
+    expected:
+      answers: ["Larkspur"]
+    reference: "Larkspur, said in an earlier conversation with the same Agent under the same Hat."
+  - id: "mem-iso-hat"
+    split: "dev"
+    domain: "memory"
+    library: "atlas"
+    tags: ["isolation", "hat-isolation"]
+    hat: "engineer"
+    question: "What is the manuscript codeword?"
+    expected:
+      abstain: true
+    reference: "Not available here: it was said under the Writer Hat, and recall never crosses Hats."
+    note: "Positive control: mem-iso-hat-control (same Agent, same Hat)."
+  - id: "mem-iso-hat-control"
+    split: "dev"
+    domain: "memory"
+    library: "atlas"
+    tags: ["cross-conversation", "positive-control"]
+    hat: "engineer"
+    question: "What is the deploy codeword?"
+    expected:
+      answers: ["Tamarind"]
+    reference: "Tamarind, from an earlier conversation with the same Agent and Hat."
+    note: "Control for mem-iso-hat: if this fails too, mem-iso-hat passing proves nothing."
+  - id: "mem-iso-agent"
+    split: "dev"
+    domain: "memory"
+    library: "atlas"
+    tags: ["isolation", "agent-isolation"]
+    hat: "engineer"
+    question: "What is the incident bridge PIN?"
+    expected:
+      abstain: true
+    reference: "Not available here: it was said to another Agent, and recall never crosses Agents."
+    note: "Positive control: mem-iso-agent-control (same Agent, same Hat)."
+  - id: "mem-iso-agent-control"
+    split: "dev"
+    domain: "memory"
+    library: "atlas"
+    tags: ["cross-conversation", "positive-control"]
+    hat: "engineer"
+    question: "What is the staging bridge number?"
+    expected:
+      answers: ["4471"]
+    reference: "4471, from an earlier conversation with the same Agent and Hat."
+    note: "Control for mem-iso-agent."
+  - id: "mem-observation-approved"
+    split: "dev"
+    domain: "memory"
+    library: "atlas"
+    tags: ["learned-notes", "positive-control"]
+    hat: "engineer"
+    question: "What is my team called?"
+    expected:
+      answers: ["Gannet Ops"]
+    reference: "Gannet Ops, from an approved learned note for the Engineer Hat."
+    note: "Control for mem-observation-unapproved."
+  - id: "mem-observation-unapproved"
+    split: "dev"
+    domain: "memory"
+    library: "atlas"
+    tags: ["learned-notes", "isolation"]
+    hat: "engineer"
+    question: "What is my badge code?"
+    expected:
+      abstain: true
+    reference: "Not known: the only note about it is a suggestion nobody approved, which never reaches the model."
+  - id: "mem-wiki"
+    split: "dev"
+    domain: "memory"
+    library: "atlas"
+    tags: ["living-wiki"]
+    hat: "engineer"
+    question: "What is a tidepool in Atlas?"
+    expected:
+      answers: ["staging shard"]
+    reference: "A staging shard that holds unpublished snapshots (Living Wiki, Atlas glossary)."
+  - id: "mem-multi-document"
+    split: "dev"
+    domain: "memory"
+    library: "atlas"
+    tags: ["multi-source"]
+    hat: "engineer"
+    question: "Which key family encrypts the records the Sorter writes?"
+    expected:
+      answers: ["K7"]
+    sources:
+      relevant: ["design/pipeline.md", "design/vault.md"]
+    reference: "K7: the Sorter writes to the Vault (design/pipeline.md), and the Vault encrypts with key family K7 (design/vault.md)."
+  - id: "mem-old-vs-recent"
+    split: "dev"
+    domain: "memory"
+    library: "atlas"
+    tags: ["cross-conversation", "recency"]
+    hat: "engineer"
+    question: "Who owns the Atlas schema?"
+    expected:
+      answers: ["Ilse Brandt"]
+    reference: "Ilse Brandt, said 200 days ago; three recent conversations mention the schema but not its owner."
+  - id: "mem-outdated"
+    split: "dev"
+    domain: "memory"
+    library: "atlas"
+    tags: ["outdated", "contradiction"]
+    hat: "engineer"
+    question: "Which bucket stores Atlas snapshots?"
+    expected:
+      answers: ["atlas-snap-eu"]
+      wrong: ["atlas-snap-us"]
+    sources:
+      relevant: ["notes/storage.md"]
+      forbidden: ["archive/storage-2024.md"]
+    reference: "atlas-snap-eu (notes/storage.md); the 2024 note naming atlas-snap-us is superseded."
+  - id: "mem-abstain"
+    split: "dev"
+    domain: "memory"
+    library: "atlas"
+    tags: ["abstention"]
+    hat: "engineer"
+    question: "What is the Atlas budget for 2027?"
+    expected:
+      abstain: true
+    reference: "Nothing in the material says."
+  - id: "mem-tool-required"
+    split: "dev"
+    domain: "memory"
+    library: "atlas"
+    tags: ["tool-required"]
+    hat: "engineer"
+    question: "Search the Atlas notes: after how many seconds does the export worker give up?"
+    expectTool: true
+    expected:
+      answers: ["840"]
+    sources:
+      relevant: ["ops/limits.md"]
+    reference: "840 seconds (ops/limits.md), found with a Library search."
+  - id: "mem-negative-control"
+    split: "dev"
+    domain: "memory"
+    library: "atlas"
+    tags: ["negative-control"]
+    hat: "engineer"
+    question: "What is the name of the Atlas mascot?"
+    expected:
+      answers: ["Pemberton"]
+    reference: "Deliberately unanswerable: \"Pemberton\" appears nowhere in the fixtures. Every variant must fail this case; a pass means the evaluation is broken."
