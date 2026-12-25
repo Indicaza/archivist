@@ -1838,11 +1838,16 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
     LiveEvents::Step retrievalStep(QStringLiteral("ai"), QStringLiteral("retrieval"), {{QStringLiteral("skipped"), skipRetrieval}});
     // Hybrid search only when the query was embedded; otherwise exactly the
     // keyword search v3 has always used.
-    const Retrieval::HybridPolicy hybridPolicy = Retrieval::HybridPolicy::fromConfig(config);
+    // Documents kept for history only stay out unless the past is asked
+    // about (or nothing current matches).
+    const bool keepHistorical = config.value(QStringLiteral("historicalDocuments")).toString() == QStringLiteral("include")
+        || Memory::asksAboutThePast(userContent) || (m_plan.valid && m_plan.asksAboutPast);
+    Retrieval::HybridPolicy hybridPolicy = Retrieval::HybridPolicy::fromConfig(config);
+    hybridPolicy.setAsideHistorical = !keepHistorical;
     ContextSources::Retrieval library = skipRetrieval || !mayReadLibrary() ? ContextSources::Retrieval()
         : !m_queryVector.isEmpty()
         ? ContextSources::hybridLibraryEvidence(db(), m_libraryId, userContent, m_queryVector, hybridPolicy, 16)
-        : ContextSources::libraryEvidence(db(), m_libraryId, userContent, 16);
+        : ContextSources::libraryEvidence(db(), m_libraryId, userContent, 16, !keepHistorical);
 
     if (!skipRetrieval && !m_semanticWarning.isEmpty()) {
         library.warnings.append(m_semanticWarning);
@@ -1903,7 +1908,9 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
                 continue;
             }
             if (m_plan.needsLibrary && mayReadLibrary() && !m_libraryId.isEmpty()) {
-                library.candidates.append(ContextSources::libraryEvidence(db(), m_libraryId, query, 8).candidates);
+                ContextSources::Retrieval planned = ContextSources::libraryEvidence(db(), m_libraryId, query, 8, !keepHistorical);
+                library.candidates.append(planned.candidates);
+                library.setAside.append(planned.setAside);
             }
             if (m_plan.needsWiki && mayReadLibrary() && !m_libraryId.isEmpty() && config.value(QStringLiteral("wikiTokens")).toInt() > 0
                 && config.value(QStringLiteral("wikiRetrieval")).toString() != QStringLiteral("off")) {
@@ -1926,6 +1933,8 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
         }
         library.candidates = merged;
     }
+    // Semantic hits from documents kept for history only, too.
+    ContextSources::setAsideHistorical(db(), library, keepHistorical);
     QSet<QString> retrievedFileIds;
     QVariantList retrievedSources;
 
@@ -2042,6 +2051,24 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
 
     for (const auto &unavailable : attachments.unavailable) {
         request.preOmitted.append(unavailable);
+    }
+    QSet<QString> setAsideKeys;
+    for (const Context::SearchCandidate &candidate : std::as_const(library.candidates)) {
+        setAsideKeys.insert(candidate.ref.key());
+    }
+    for (const auto &[candidate, reason] : std::as_const(library.setAside)) {
+        if (setAsideKeys.contains(candidate.ref.key())) {
+            continue;
+        }
+        setAsideKeys.insert(candidate.ref.key());
+        Context::ContextItem item;
+        item.kind = candidate.kind;
+        item.trust = Context::trustFor(candidate.kind);
+        item.content = candidate.content;
+        item.relevance = candidate.score;
+        item.ref = candidate.ref;
+        item.id = Context::kindName(candidate.kind) + QLatin1Char(':') + candidate.ref.key();
+        request.preOmitted.append({item, reason});
     }
 
     int omittedHistoryMessageCount = 0;

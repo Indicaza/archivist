@@ -9,6 +9,7 @@
 #include "Core/Domains/Libraries/library_repository.h"
 #include "Core/core_error.h"
 
+#include <QRegularExpression>
 #include <cmath>
 
 using Context::ContextItem;
@@ -154,7 +155,39 @@ Attachments attachments(CoreDatabase &database, const QString &chatId, int perFi
     return result;
 }
 
-Retrieval libraryEvidence(CoreDatabase &database, const QString &libraryId, const QString &query, int limit)
+void setAsideHistorical(CoreDatabase &database, Retrieval &retrieval, bool keep)
+{
+    QHash<QString, bool> historical;
+    bool anyCurrent = false;
+    for (Context::SearchCandidate &candidate : retrieval.candidates) {
+        if (candidate.kind != Kind::LibraryEvidence) {
+            continue;
+        }
+        const QString key = candidate.ref.fileId.isEmpty() ? candidate.ref.relativePath : candidate.ref.fileId;
+        if (!historical.contains(key)) {
+            historical.insert(key, LibraryRetrieval::isHistoricalDocument(database, candidate.ref.fileId, candidate.ref.relativePath));
+        }
+        if (historical.value(key)) {
+            candidate.ref.attributes.insert(QStringLiteral("document-status"), QStringLiteral("historical"));
+        } else {
+            anyCurrent = true;
+        }
+    }
+    if (keep || !anyCurrent) {
+        return;
+    }
+    QList<Context::SearchCandidate> kept;
+    for (const Context::SearchCandidate &candidate : std::as_const(retrieval.candidates)) {
+        if (candidate.ref.attributes.value(QStringLiteral("document-status")).toString() == QStringLiteral("historical")) {
+            retrieval.setAside.append({candidate, Context::Omission::historical});
+        } else {
+            kept.append(candidate);
+        }
+    }
+    retrieval.candidates = kept;
+}
+
+Retrieval libraryEvidence(CoreDatabase &database, const QString &libraryId, const QString &query, int limit, bool setAsideHistorical)
 {
     Retrieval result;
 
@@ -170,7 +203,9 @@ Retrieval libraryEvidence(CoreDatabase &database, const QString &libraryId, cons
     }
 
     const QString libraryName = library->value(QStringLiteral("name")).toString();
-    const QVariantMap search = LibraryRetrieval::search(database, query, libraryId, limit);
+    LibraryRetrieval::SearchOptions options;
+    options.setAsideHistorical = setAsideHistorical;
+    const QVariantMap search = LibraryRetrieval::search(database, query, libraryId, limit, options);
     static const QSet<QString> benignWarnings{
         QStringLiteral("No indexed Library text matched the search query."),
         QStringLiteral("The query did not contain any searchable terms."),
@@ -182,7 +217,7 @@ Retrieval libraryEvidence(CoreDatabase &database, const QString &libraryId, cons
         }
     }
 
-    for (const QVariant &value : search.value(QStringLiteral("candidates")).toList()) {
+    for (const QVariant &value : search.value(QStringLiteral("candidates")).toList() + search.value(QStringLiteral("setAside")).toList()) {
         const QVariantMap candidate = value.toMap();
         SearchCandidate item;
         item.kind = Kind::LibraryEvidence;
@@ -203,6 +238,12 @@ Retrieval libraryEvidence(CoreDatabase &database, const QString &libraryId, cons
             item.ref.libraryId = libraryId;
         }
 
+        const QString setAsideReason = candidate.value(QStringLiteral("setAsideReason")).toString();
+        if (!setAsideReason.isEmpty()) {
+            item.ref.attributes.insert(QStringLiteral("document-status"), setAsideReason);
+            result.setAside.append({item, setAsideReason});
+            continue;
+        }
         result.candidates.append(item);
     }
 

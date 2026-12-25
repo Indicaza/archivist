@@ -401,7 +401,36 @@ double elapsed(const QElapsedTimer &timer)
 
 namespace LibraryRetrieval
 {
+bool isHistoricalDocument(CoreDatabase &database, const QString &fileId, const QString &relativePath)
+{
+    static const QRegularExpression folder(
+        QStringLiteral("(?:^|/)(?:archive|archived|archives|old|deprecated|obsolete|superseded|outdated)/"),
+        QRegularExpression::CaseInsensitiveOption
+    );
+    if (folder.match(relativePath).hasMatch()) {
+        return true;
+    }
+    if (fileId.isEmpty()) {
+        return false;
+    }
+    // The title or the first lines declare it: "(outdated)", "Superseded
+    // by ...", "Deprecated:", "replaced by ...", "no longer current".
+    static const QRegularExpression declared(
+        QStringLiteral("\\b(?:outdated|superseded|deprecated|obsolete|no\\s+longer\\s+(?:current|valid|in\\s+effect|applies)|replaced\\s+by|kept\\s+for\\s+history)\\b"),
+        QRegularExpression::CaseInsensitiveOption
+    );
+    const auto head = database.prepare(QStringLiteral("SELECT content FROM library_chunks WHERE library_file_id = ? ORDER BY ordinal LIMIT 1"))
+                          .bind(1, fileId)
+                          .one();
+    return head && declared.match(head->value(QStringLiteral("content")).toString().left(300)).hasMatch();
+}
+
 QVariantMap search(CoreDatabase &database, const QString &query, const QString &libraryId, int limit)
+{
+    return search(database, query, libraryId, limit, {});
+}
+
+QVariantMap search(CoreDatabase &database, const QString &query, const QString &libraryId, int limit, const SearchOptions &options)
 {
     QElapsedTimer timer;
     timer.start();
@@ -495,10 +524,35 @@ QVariantMap search(CoreDatabase &database, const QString &query, const QString &
         parsed.append(row);
     }
 
+    QVariantList setAside;
+    if (options.setAsideHistorical) {
+        QHash<QString, bool> historical;
+        QList<Row> current;
+        QList<Row> past;
+        for (const Row &row : std::as_const(parsed)) {
+            const QString fileId = row.values.value(QStringLiteral("fileId")).toString();
+            if (!historical.contains(fileId)) {
+                historical.insert(fileId, isHistoricalDocument(database, fileId, row.relativePath));
+            }
+            (historical.value(fileId) ? past : current).append(row);
+        }
+        if (!current.isEmpty() && !past.isEmpty()) {
+            parsed = current;
+            for (const Row &row : std::as_const(past).mid(0, clampedLimit)) {
+                QVariantMap candidate = mapCandidate(row);
+                candidate.insert(QStringLiteral("setAsideReason"), QStringLiteral("historical"));
+                setAside.append(candidate);
+            }
+        }
+    }
+
     QVariantList candidates;
 
     for (const Row &row : subjectBalancedRows(normalizedQuery, parsed, clampedLimit)) {
         candidates.append(mapCandidate(row));
+    }
+    if (!setAside.isEmpty()) {
+        result.insert(QStringLiteral("setAside"), setAside);
     }
 
     rankStep.done(1, {{QStringLiteral("candidates"), candidates.size()}});

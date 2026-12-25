@@ -58,6 +58,8 @@ inline const QString olderThanGap = QStringLiteral("older-than-omitted");
 inline const QString focusedHistory = QStringLiteral("focused-history");
 inline const QString unavailable = QStringLiteral("unavailable");
 inline const QString empty = QStringLiteral("empty");
+// A document kept for history only, when the request didn't ask about the past.
+inline const QString historical = QStringLiteral("historical");
 }
 
 inline size_t qHash(Kind kind, size_t seed = 0) noexcept

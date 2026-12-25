@@ -1638,6 +1638,56 @@ private slots:
         qunsetenv("OPENAI_API_KEY");
     }
 
+    // A document kept for history only (an archive folder, or one that says
+    // it is outdated) stays out of the context unless the request asks about
+    // the past, and the Inspector says why.
+    void historicalDocumentsStayOutUnlessThePastIsAsked()
+    {
+        useContextAssembly();
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            const QString libraryId = ChatRepository::chatById(database, m_chatId).value().value(QStringLiteral("libraryId")).toString();
+            const QString root = LibraryRepository::libraryById(database, libraryId)->value(QStringLiteral("rootPath")).toString();
+            QDir(root).mkpath(QStringLiteral("archive"));
+            QFile archived(QDir(root).filePath(QStringLiteral("archive/lights.txt")));
+            QVERIFY(archived.open(QIODevice::WriteOnly));
+            archived.write("The harbour lights are red, as painted in 2019.\n");
+            archived.close();
+            QFile declared(QDir(root).filePath(QStringLiteral("lights-2020.txt")));
+            QVERIFY(declared.open(QIODevice::WriteOnly));
+            declared.write("Lights 2020 (superseded by notes.txt)\nThe harbour lights are amber.\n");
+            declared.close();
+            LibraryFiles::scan(database, libraryId);
+        }
+        FakeOpenAI openai;
+        qputenv("OPENAI_API_KEY", "test-key");
+        qputenv("OPENAI_BASE_URL", openai.baseUrl().toUtf8());
+        openai.responses.append(textTurn(QStringLiteral("resp_now"), QStringLiteral("Green.")));
+        openai.responses.append(textTurn(QStringLiteral("resp_then"), QStringLiteral("Red, then amber.")));
+        AIRuntime runtime;
+        QVERIFY(runtime.start(m_databasePath));
+
+        const QString now = QStringLiteral("What colour are the harbour lights?");
+        QVERIFY(runTurn(runtime, now).events.contains(QStringLiteral("run.completed")));
+        const QString sentNow = QString::fromUtf8(QJsonDocument(openai.requests.at(0)).toJson());
+        QVERIFY2(sentNow.contains(QStringLiteral("lights are green")), qPrintable(sentNow.left(600)));
+        QVERIFY2(!sentNow.contains(QStringLiteral("lights are red")) && !sentNow.contains(QStringLiteral("lights are amber")), qPrintable(sentNow.left(600)));
+        int historical = 0;
+        for (const QVariant &item : contextRunFor(now).value(QStringLiteral("manifest")).toMap().value(QStringLiteral("assembly")).toMap().value(QStringLiteral("items")).toList()) {
+            historical += item.toMap().value(QStringLiteral("reason")).toString() == QStringLiteral("historical") ? 1 : 0;
+        }
+        QCOMPARE(historical, 2);
+
+        const QString then = QStringLiteral("What colour were the harbour lights before?");
+        QVERIFY(runTurn(runtime, then).events.contains(QStringLiteral("run.completed")));
+        const QString sentThen = QString::fromUtf8(QJsonDocument(openai.requests.at(1)).toJson());
+        QVERIFY2(sentThen.contains(QStringLiteral("lights are red")), qPrintable(sentThen.left(600)));
+        QVERIFY(sentThen.contains(QStringLiteral("document-status=\\\"historical\\\"")));
+        qunsetenv("OPENAI_BASE_URL");
+        qunsetenv("OPENAI_API_KEY");
+    }
+
     // Hybrid retrieval: the Chat's Library opted in and its chunk already has
     // a vector along the axis the fake embeddings endpoint answers with.
     void indexLibrarySemantically()

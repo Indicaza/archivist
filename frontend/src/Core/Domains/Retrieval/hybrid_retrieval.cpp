@@ -260,7 +260,9 @@ HybridResult searchLibrary(
     // 1. Keyword search: the existing FTS5 path, unchanged.
     QElapsedTimer lexicalTimer;
     lexicalTimer.start();
-    const QVariantMap lexical = LibraryRetrieval::search(database, query, libraryId, std::max(clampedLimit, policy.lexicalLimit));
+    LibraryRetrieval::SearchOptions lexicalOptions;
+    lexicalOptions.setAsideHistorical = policy.setAsideHistorical;
+    const QVariantMap lexical = LibraryRetrieval::search(database, query, libraryId, std::max(clampedLimit, policy.lexicalLimit), lexicalOptions);
     const double lexicalMs = milliseconds(lexicalTimer);
 
     for (const QVariant &warning : lexical.value(QStringLiteral("warnings")).toList()) {

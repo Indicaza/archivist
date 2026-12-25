@@ -51,10 +51,23 @@ struct Retrieval
     QStringList warnings;
     // How the retriever ran (mode, timings, counts); empty for plain FTS.
     QVariantMap diagnostics;
+    // Candidates a filter took out, with the omission reason the Context
+    // Inspector shows (see setAsideHistorical).
+    QList<QPair<Context::SearchCandidate, QString>> setAside;
 };
 
-// Library full-text search as SearchCandidates.
-[[nodiscard]] Retrieval libraryEvidence(CoreDatabase &database, const QString &libraryId, const QString &query, int limit);
+// Marks Library candidates from historical documents
+// (LibraryRetrieval::isHistoricalDocument; attribute
+// document-status="historical"). Unless `keep` (the request asks
+// about the past) or nothing current was found, they are moved to
+// `setAside` with the omission reason Context::Omission::historical, so an
+// outdated price list never sits beside the current one unasked.
+void setAsideHistorical(CoreDatabase &database, Retrieval &retrieval, bool keep);
+
+// Library full-text search as SearchCandidates. With `setAsideHistorical`,
+// documents kept for history only go to `setAside` whenever a current one
+// matches (LibraryRetrieval::SearchOptions).
+[[nodiscard]] Retrieval libraryEvidence(CoreDatabase &database, const QString &libraryId, const QString &query, int limit, bool setAsideHistorical = false);
 
 // Hybrid Library search (FTS5 + semantic vectors, fused; see
 // Core/Domains/Retrieval/RETRIEVAL.md) as SearchCandidates. Same kind, source

@@ -133,6 +133,8 @@ QString sourceBlock(const ContextItem &item, int index)
         if (ref.sourceType == QStringLiteral("library-chunk")) {
             add("chunk-id", ref.sourceId);
         }
+        // Kept for history only (ContextSources::setAsideHistorical).
+        add("document-status", ref.attributes.value(QStringLiteral("document-status")).toString());
 
         if (ref.startLine > 0) {
             add("start-line", QString::number(ref.startLine));

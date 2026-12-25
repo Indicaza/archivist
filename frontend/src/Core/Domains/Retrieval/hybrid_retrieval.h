@@ -36,6 +36,10 @@ struct HybridPolicy
     // (lexicalWeight + semanticWeight) / (rrfK + 1)), so exact matches lead.
     double exactMatchBoost = 1.0;
     int maxScannedVectors = 200000; // bound on one exact vector scan
+    // Keyword search sets documents kept for history only aside when a
+    // current one matches (LibraryRetrieval::SearchOptions). Not a config
+    // field: the runtime decides per request.
+    bool setAsideHistorical = false;
 
     [[nodiscard]] static HybridPolicy fromConfig(const QVariantMap &config);
     [[nodiscard]] QVariantMap toVariant() const;

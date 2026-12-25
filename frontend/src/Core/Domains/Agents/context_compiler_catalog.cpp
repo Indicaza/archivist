@@ -135,6 +135,9 @@ const QList<CompilerSchema> &schemas()
              // Compiler strategy (Context/context_planner.h).
              {QStringLiteral("strategy"), {QStringLiteral("static"), QStringLiteral("assisted"), QStringLiteral("adaptive")}, true},
              {QStringLiteral("memoryHistory"), {QStringLiteral("auto"), QStringLiteral("always"), QStringLiteral("never")}, true},
+             // Library documents kept for history only: "auto" sets them
+             // aside unless the request asks about the past.
+             {QStringLiteral("historicalDocuments"), {QStringLiteral("auto"), QStringLiteral("include")}, true},
          },
          {Refinement::ReserveBelowTotal}},
     };
