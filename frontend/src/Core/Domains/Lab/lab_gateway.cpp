@@ -191,6 +191,12 @@ QVariantMap Usage::toVariant() const
         {QStringLiteral("cachedTokens"), cachedTokens},
         {QStringLiteral("spentMicros"), spentMicros},
         {QStringLiteral("reservedMicros"), reservedMicros},
+        {QStringLiteral("reservedTokens"), reservedTokens},
+        {QStringLiteral("judgeRequests"), judgeRequests},
+        {QStringLiteral("embeddingRequests"), embeddingRequests},
+        {QStringLiteral("embeddingTokens"), embeddingTokens},
+        {QStringLiteral("unreportedUsage"), unreportedUsage},
+        {QStringLiteral("exact"), unreportedUsage == 0},
         {QStringLiteral("stopReason"), stopReason},
     };
 }
@@ -362,8 +368,18 @@ void Gateway::dispatch(QTcpSocket *socket, const QByteArray &method, const QStri
         serveMock(socket, trial, QStringLiteral("models"), {});
         return;
     }
-    // Embeddings are always the deterministic mock (LAB.md, "Limits").
+    // Embeddings are always the deterministic mock (LAB.md, "Limits"), but
+    // they are admitted and counted like everything else: refused after a
+    // cancellation, and their tokens count toward the token limit.
     if (endpoint == QStringLiteral("embeddings")) {
+        Reservation reservation;
+        const QString refusal = admit(route, body, &reservation, Kind::Embedding);
+        if (!refusal.isEmpty()) {
+            refuse(socket, trial, route, endpoint, body, 403, refusal);
+            return;
+        }
+        m_usage.reservedTokens = std::max<qint64>(0, m_usage.reservedTokens - reservation.tokens);
+        m_usage.embeddingTokens += reservation.tokens;
         serveMock(socket, trial, endpoint, body);
         return;
     }
@@ -372,7 +388,7 @@ void Gateway::dispatch(QTcpSocket *socket, const QByteArray &method, const QStri
         if (!guarded) {
             return;
         }
-        qint64 reservation = 0;
+        Reservation reservation;
         const QString refusal = admit(route, body, &reservation);
         if (!refusal.isEmpty()) {
             refuse(guarded, trial, route, endpoint, body, 403, refusal);
@@ -380,9 +396,11 @@ void Gateway::dispatch(QTcpSocket *socket, const QByteArray &method, const QStri
         }
         ++m_inFlight;
         if (route == QStringLiteral("mock")) {
+            guarded->setProperty("labReservedTokens", reservation.tokens);
             serveMock(guarded, trial, endpoint, body);
         } else {
-            guarded->setProperty("labReservation", reservation);
+            guarded->setProperty("labReservation", reservation.micros);
+            guarded->setProperty("labReservedTokens", reservation.tokens);
             serveForward(guarded, trial, provider, endpoint, body, rawBody);
         }
     };
@@ -393,16 +411,26 @@ void Gateway::dispatch(QTcpSocket *socket, const QByteArray &method, const QStri
     job();
 }
 
-QString Gateway::admit(const QString &route, const QJsonObject &body, qint64 *reservation)
+QString Gateway::admit(const QString &route, const QJsonObject &body, Reservation *reservation, Kind kind)
 {
-    *reservation = 0;
+    *reservation = {};
     QString reason;
+    // The worst case this request can add: its input (estimated from the
+    // body) plus the most output it may ask for. Embeddings produce none.
+    const qint64 input = Mock::estimateTokens(QString::fromUtf8(QJsonDocument(body).toJson(QJsonDocument::Compact)));
+    const qint64 worstTokens = input + (kind == Kind::Embedding ? 0 : maxOutputOf(body));
+    const qint64 committedTokens = m_usage.inputTokens + m_usage.outputTokens + m_usage.embeddingTokens + m_usage.reservedTokens;
     if (m_closed) {
         reason = m_closeReason.isEmpty() ? QStringLiteral("The experiment has stopped.") : m_closeReason;
-    } else if (m_usage.requests >= m_limits.maxRequests) {
+    } else if (kind != Kind::Embedding && m_usage.requests >= m_limits.maxRequests) {
         reason = QStringLiteral("The experiment's request limit (%1) is reached.").arg(m_limits.maxRequests);
-    } else if (m_usage.inputTokens + m_usage.outputTokens >= m_limits.maxTokens) {
-        reason = QStringLiteral("The experiment's token limit (%1) is reached.").arg(m_limits.maxTokens);
+    } else if (committedTokens + worstTokens > m_limits.maxTokens) {
+        // Counted with what is in flight, so concurrent requests can't
+        // together pass the limit that each alone would fit.
+        reason = QStringLiteral("The experiment's token limit (%1) can't fit this request (up to %2 tokens; %3 used or in flight).")
+                     .arg(m_limits.maxTokens)
+                     .arg(worstTokens)
+                     .arg(committedTokens);
     } else if (route.startsWith(QStringLiteral("forward/"))) {
         const QString provider = route.mid(8);
         const QString model = body.value(QStringLiteral("model")).toString();
@@ -411,15 +439,13 @@ QString Gateway::admit(const QString &route, const QJsonObject &body, qint64 *re
         if (!free && !price) {
             reason = QStringLiteral("No known price for %1/%2, so the request could cost anything.").arg(provider, model);
         } else if (!free) {
-            const qint64 input = Mock::estimateTokens(QString::fromUtf8(QJsonDocument(body).toJson(QJsonDocument::Compact)));
             const qint64 worst = (input * price->first + maxOutputOf(body) * price->second + 999'999) / 1'000'000;
             if (m_usage.spentMicros + m_usage.reservedMicros + worst > m_limits.maxSpendMicros) {
                 reason = QStringLiteral("The request could cost up to $%1, more than is left of the experiment's $%2 limit.")
                              .arg(double(worst) / 1e6, 0, 'f', 4)
                              .arg(double(m_limits.maxSpendMicros) / 1e6, 0, 'f', 2);
             } else {
-                *reservation = worst;
-                m_usage.reservedMicros += worst;
+                reservation->micros = worst;
             }
         }
     }
@@ -431,14 +457,31 @@ QString Gateway::admit(const QString &route, const QJsonObject &body, qint64 *re
         emit usageChanged();
         return reason;
     }
-    m_usage.requests += 1;
+    reservation->tokens = worstTokens;
+    m_usage.reservedMicros += reservation->micros;
+    m_usage.reservedTokens += reservation->tokens;
+    if (kind == Kind::Embedding) {
+        m_usage.embeddingRequests += 1;
+    } else {
+        m_usage.requests += 1;
+        m_usage.judgeRequests += kind == Kind::Judge ? 1 : 0;
+    }
     emit usageChanged();
     return {};
 }
 
-void Gateway::settle(qint64 reservation, int inputTokens, int outputTokens, int cachedTokens, const QString &route, const QString &model)
+void Gateway::settle(const Reservation &reservation, int inputTokens, int outputTokens, int cachedTokens, const QString &route, const QString &model, bool reported)
 {
-    m_usage.reservedMicros = std::max<qint64>(0, m_usage.reservedMicros - reservation);
+    m_usage.reservedMicros = std::max<qint64>(0, m_usage.reservedMicros - reservation.micros);
+    m_usage.reservedTokens = std::max<qint64>(0, m_usage.reservedTokens - reservation.tokens);
+    if (!reported) {
+        // No usage from the provider: book the worst case, and say so.
+        m_usage.unreportedUsage += 1;
+        m_usage.inputTokens += reservation.tokens;
+        m_usage.spentMicros += reservation.micros;
+        emit usageChanged();
+        return;
+    }
     m_usage.inputTokens += inputTokens;
     m_usage.outputTokens += outputTokens;
     m_usage.cachedTokens += cachedTokens;
@@ -516,14 +559,15 @@ void Gateway::serveMock(QTcpSocket *socket, const QString &trial, const QString 
     timer->start();
     const QByteArray head = httpHead(result.status, result.contentType, total);
     request.firstByteMs = firstMs;
-    auto finish = [this, guarded, trial, request, counted, timer, model = body.value(QStringLiteral("model")).toString()]() mutable {
+    const Reservation reservation{0, socket->property("labReservedTokens").toLongLong()};
+    auto finish = [this, guarded, trial, request, counted, timer, reservation, model = body.value(QStringLiteral("model")).toString()]() mutable {
         request.durationMs = timer->elapsed();
         if (guarded) {
             guarded->disconnectFromHost();
         }
         record(trial, request);
         if (counted) {
-            settle(0, request.inputTokens, request.outputTokens, 0, QStringLiteral("mock"), model);
+            settle(reservation, request.inputTokens, request.outputTokens, 0, QStringLiteral("mock"), model);
             releaseSlot();
         }
     };
@@ -552,10 +596,10 @@ void Gateway::serveMock(QTcpSocket *socket, const QString &trial, const QString 
 
 void Gateway::serveForward(QTcpSocket *socket, const QString &trial, const QString &provider, const QString &endpoint, const QJsonObject &body, const QByteArray &raw)
 {
-    const qint64 reservation = socket->property("labReservation").toLongLong();
+    const Reservation reservation{socket->property("labReservation").toLongLong(), socket->property("labReservedTokens").toLongLong()};
     const AIProvider::OpenAIConfig upstream = m_upstreams.value(provider);
     if (upstream.baseUrl.isEmpty()) {
-        m_usage.reservedMicros = std::max<qint64>(0, m_usage.reservedMicros - reservation);
+        settle(reservation, 0, 0, 0, QStringLiteral("forward/") + provider, QString());
         refuse(socket, trial, QStringLiteral("forward/") + provider, endpoint, body, 403, QStringLiteral("No connection for %1 was lent to this run.").arg(provider));
         releaseSlot();
         return;
@@ -623,13 +667,7 @@ void Gateway::serveForward(QTcpSocket *socket, const QString &trial, const QStri
         state->durationMs = timer->elapsed();
         record(trial, *state);
         // Unreported usage is charged at the reservation: the worst case.
-        if (state->inputTokens == 0 && state->outputTokens == 0) {
-            m_usage.spentMicros += reservation;
-            m_usage.reservedMicros = std::max<qint64>(0, m_usage.reservedMicros - reservation);
-            emit usageChanged();
-        } else {
-            settle(reservation, state->inputTokens, state->outputTokens, state->cachedTokens, state->route, model);
-        }
+        settle(reservation, state->inputTokens, state->outputTokens, state->cachedTokens, state->route, model, state->inputTokens > 0 || state->outputTokens > 0);
         reply->deleteLater();
         releaseSlot();
     });
@@ -642,8 +680,8 @@ void Gateway::judge(const QString &trialToken, const QString &route, const QJson
     body.insert(QStringLiteral("stream"), false);
     QPointer<QObject> guardedContext(context);
     auto job = [this, trialToken, route, body, guardedContext, done]() {
-        qint64 reservation = 0;
-        const QString refusal = admit(route, body, &reservation);
+        Reservation reservation;
+        const QString refusal = admit(route, body, &reservation, Kind::Judge);
         RecordedRequest request;
         request.route = route;
         request.endpoint = QStringLiteral("responses");
@@ -660,16 +698,28 @@ void Gateway::judge(const QString &trialToken, const QString &route, const QJson
         }
         ++m_inFlight;
         if (route == QStringLiteral("mock")) {
-            const MockResult result = mockResponse(QStringLiteral("responses"), body, ++m_requestCounter);
+            const quint64 counter = ++m_requestCounter;
+            const MockResult result = mockResponse(QStringLiteral("responses"), body, counter);
             request.status = 200;
             request.text = result.text;
             request.inputTokens = result.inputTokens;
             request.outputTokens = result.outputTokens;
-            record(trialToken, request);
-            settle(0, result.inputTokens, result.outputTokens, 0, route, body.value(QStringLiteral("model")).toString());
-            releaseSlot();
-            if (guardedContext) {
-                done(result.text, {});
+            const auto answer = [this, request, trialToken, reservation, result, route, body, guardedContext, done]() {
+                record(trialToken, request);
+                settle(reservation, result.inputTokens, result.outputTokens, 0, route, body.value(QStringLiteral("model")).toString());
+                releaseSlot();
+                if (guardedContext) {
+                    done(result.text, {});
+                }
+            };
+            // The scripted judge takes simulated time like any scripted
+            // model, so judging can be cancelled part way, as a real one can.
+            QRandomGenerator random(static_cast<quint32>((m_seed * 1000003ULL) ^ counter));
+            const int delayMs = m_latencyScale > 0 ? int(std::round(m_latencyScale * (60 + result.inputTokens * 0.02 + random.bounded(40)))) : 0;
+            if (delayMs == 0) {
+                answer();
+            } else {
+                QTimer::singleShot(delayMs, this, answer);
             }
             return;
         }
@@ -695,7 +745,8 @@ void Gateway::judge(const QString &trialToken, const QString &route, const QJson
             request.inputTokens = usage.value(QStringLiteral("input_tokens")).toInt();
             request.outputTokens = usage.value(QStringLiteral("output_tokens")).toInt();
             record(trialToken, request);
-            settle(reservation, request.inputTokens, request.outputTokens, 0, route, body.value(QStringLiteral("model")).toString());
+            settle(reservation, request.inputTokens, request.outputTokens, 0, route, body.value(QStringLiteral("model")).toString(),
+                   request.inputTokens > 0 || request.outputTokens > 0);
             const QString error = reply->error() == QNetworkReply::NoError ? QString() : reply->errorString();
             reply->deleteLater();
             releaseSlot();

@@ -42,6 +42,9 @@ QString starter(const Context &context)
     return QStringLiteral("agent in chat %1").arg(context.chatId);
 }
 
+// Experiments one conversation's agents may start in all.
+constexpr int maxRunsPerChat = 20;
+
 // The most an agent may ask for. A person raises a limit, never an agent:
 // these are the schema's own defaults.
 const QList<QPair<QString, double>> &agentCeilings()
@@ -200,6 +203,25 @@ QVariantMap start(const QVariantMap &input, Context &context)
     }
     if (!installed().launcher) {
         throw ToolError(QStringLiteral("unavailable"), QStringLiteral("The Lab runner isn't available in this build."));
+    }
+    // One run at a time per conversation, and a bounded number in all, so a
+    // looping agent can't flood the machine or the records.
+    int active = 0;
+    int started = 0;
+    for (const QVariant &item : Lab::Records::listRuns(root(), 1000)) {
+        const QVariantMap run = item.toMap();
+        if (run.value(QStringLiteral("startedBy")).toString() != starter(context)) {
+            continue;
+        }
+        ++started;
+        active += Lab::Records::isActive(run.value(QStringLiteral("status")).toString()) ? 1 : 0;
+    }
+    if (active > 0) {
+        throw ToolError(QStringLiteral("busy"), QStringLiteral("This conversation already has an experiment running. Wait for it (lab_status with wait) or cancel it first."));
+    }
+    if (started >= maxRunsPerChat) {
+        throw ToolError(QStringLiteral("refused"),
+                        QStringLiteral("This conversation has started %1 experiments, the most an agent may. The person can start more from the Intelligence Lab.").arg(started));
     }
     QString error;
     // No authorization: the gateway refuses any paid request in this run.

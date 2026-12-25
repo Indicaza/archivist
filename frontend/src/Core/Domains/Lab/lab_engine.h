@@ -121,6 +121,8 @@ private:
     void evaluateTrial(QVariantMap trial, std::function<void(QVariantMap)> done);
     void store(const QVariantMap &trial);
     void finishRun();
+    // Stops new work and closes the gateway: nothing more is admitted.
+    void stopAdmitting(const QString &reason);
     void pairwisePhase(std::function<void()> done);
     void complete();
     [[nodiscard]] QString limitReason() const;

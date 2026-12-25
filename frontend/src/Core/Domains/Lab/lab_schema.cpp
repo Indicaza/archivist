@@ -738,8 +738,31 @@ QString slug(const QString &text, int maximumLength)
     return out.left(maximumLength);
 }
 
+qint64 variantCount(const QVariantMap &normalized)
+{
+    // Counted without expanding, saturating just past the limit, so a
+    // factorial of many large factors is refused before it is built.
+    const qint64 cap = maximumVariants + 1;
+    qint64 count = 1 + normalized.value(QStringLiteral("candidates")).toList().size();
+    for (const QVariant &item : normalized.value(QStringLiteral("sweep")).toList()) {
+        count = std::min(cap, count + item.toMap().value(QStringLiteral("values")).toList().size());
+    }
+    const QVariantMap factorial = normalized.value(QStringLiteral("factorial")).toMap();
+    if (!factorial.isEmpty()) {
+        qint64 combinations = 1;
+        for (auto it = factorial.constBegin(); it != factorial.constEnd(); ++it) {
+            combinations = std::min(cap, combinations * std::max<qint64>(1, it.value().toList().size()));
+        }
+        count = std::min(cap, count + combinations);
+    }
+    return std::min(cap, count);
+}
+
 QVariantList variants(const QVariantMap &normalized)
 {
+    if (variantCount(normalized) > maximumVariants) {
+        return {}; // refused by validate(); never expanded
+    }
     QVariantList list;
     const QVariantMap baseline = normalized.value(QStringLiteral("baseline")).toMap();
     const QVariantMap baseConfig = baseline.value(QStringLiteral("config")).toMap();
@@ -1087,12 +1110,13 @@ Validation validate(const QVariantMap &definition, const QVariantList &datasetCa
     out.insert(QStringLiteral("limits"), normalizedLimits);
 
     result.normalized = out;
+    if (check.errors.isEmpty() && variantCount(out) > maximumVariants) {
+        check.error(out.value(QStringLiteral("factorial")).toMap().isEmpty() ? QStringLiteral("sweep") : QStringLiteral("factorial"), QStringLiteral("TOO_MANY_VARIANTS"),
+                    QStringLiteral("More than %1 variants (the baseline, the candidates, every sweep value and every factorial combination).").arg(maximumVariants),
+                    QStringLiteral("Narrow the sweep or the factorial: a factorial's size is the product of its factors' value counts."));
+    }
     if (check.errors.isEmpty()) {
         const QVariantList all = variants(out);
-        if (all.size() > maximumVariants) {
-            check.error(QStringLiteral("candidates"), QStringLiteral("TOO_MANY_VARIANTS"),
-                        QStringLiteral("%1 variants; at most %2.").arg(all.size()).arg(maximumVariants), QStringLiteral("Narrow the sweep or the factorial."));
-        }
         if (all.size() < 2) {
             check.warn(QStringLiteral("candidates"), QStringLiteral("NO_CANDIDATES"), QStringLiteral("Only the baseline: the run measures it but compares nothing."));
         }

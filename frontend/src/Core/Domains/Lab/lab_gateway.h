@@ -56,6 +56,13 @@ struct Usage
     qint64 cachedTokens = 0;
     qint64 spentMicros = 0;     // settled at list prices
     qint64 reservedMicros = 0;  // in flight, worst case
+    qint64 reservedTokens = 0;  // in flight, worst case (input estimate + max output)
+    int judgeRequests = 0;      // of `requests`, sent by the judge
+    int embeddingRequests = 0;  // embedding calls (scripted, free; their tokens count)
+    qint64 embeddingTokens = 0;
+    // Requests whose provider reported no usage: charged at their worst
+    // case, so the totals are an upper bound, not exact.
+    int unreportedUsage = 0;
     QString stopReason;         // the first limit that refused a request
 
     [[nodiscard]] QVariantMap toVariant() const;
@@ -134,9 +141,20 @@ private:
                       const QByteArray &raw);
     void refuse(QTcpSocket *socket, const QString &trial, const QString &route, const QString &endpoint, const QJsonObject &body, int status,
                 const QString &message);
-    // Checks the limits and reserves a slot; returns a refusal reason or empty.
-    QString admit(const QString &route, const QJsonObject &body, qint64 *reservation);
-    void settle(qint64 reservation, int inputTokens, int outputTokens, int cachedTokens, const QString &route, const QString &model);
+    // What admission set aside for one request until it settles.
+    struct Reservation
+    {
+        qint64 micros = 0;
+        qint64 tokens = 0;
+    };
+    enum class Kind { Model, Judge, Embedding };
+    // Checks the limits against settled usage plus everything in flight and
+    // reserves this request's worst case; returns a refusal reason or empty.
+    QString admit(const QString &route, const QJsonObject &body, Reservation *reservation, Kind kind = Kind::Model);
+    // Releases the reservation and books the reported usage; when the
+    // provider reported none, books the reservation itself (worst case).
+    void settle(const Reservation &reservation, int inputTokens, int outputTokens, int cachedTokens, const QString &route, const QString &model,
+                bool reported = true);
     void record(const QString &trial, const RecordedRequest &request);
     void releaseSlot();
     void runQueued();

@@ -92,6 +92,9 @@ struct Validation
 // The variants of a normalized definition, baseline first:
 // [{id, label, role: baseline|candidate, origin: written|sweep|factorial,
 //   changes {path: value}, config, hash}].
+// How many variants `normalized` describes, computed without expanding the
+// factorial; anything above maximumVariants reads as maximumVariants + 1.
+[[nodiscard]] qint64 variantCount(const QVariantMap &normalized);
 [[nodiscard]] QVariantList variants(const QVariantMap &normalized);
 
 // What applying `changes` (dotted path -> value) to `base` gives.

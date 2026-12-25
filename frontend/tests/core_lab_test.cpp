@@ -17,12 +17,15 @@
 
 #include <QDir>
 #include <functional>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QProcess>
 #include <QSignalSpy>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -148,6 +151,24 @@ private slots:
         for (const QVariant &issue : planned.validation.value(QStringLiteral("errors")).toList()) {
             QVERIFY(!issue.toMap().value(QStringLiteral("path")).toString().isEmpty());
         }
+    }
+
+    // A factorial's size is checked before it is built: 10^8 combinations
+    // are refused at once, not expanded.
+    void hugeFactorialsAreRefusedBeforeExpanding()
+    {
+        QString factorial = QStringLiteral("factorial:\n");
+        const QStringList factors{QStringLiteral("historyPriority"), QStringLiteral("memoryPriority"), QStringLiteral("recallPriority"), QStringLiteral("keywordWeight"),
+                                  QStringLiteral("recencyWeight"), QStringLiteral("lexicalWeight"), QStringLiteral("libraryEvidencePriority"), QStringLiteral("attachmentPriority")};
+        for (const QString &factor : factors) {
+            factorial += QStringLiteral("  context.config.%1: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]\n").arg(factor);
+        }
+        QElapsedTimer timer;
+        timer.start();
+        const PlanResult planned = plan(definition(factorial), m_root.path());
+        QVERIFY(timer.elapsed() < 5000);
+        QVERIFY(!planned.ok);
+        QVERIFY(codes(planned.validation.value(QStringLiteral("errors")).toList()).contains(QStringLiteral("TOO_MANY_VARIANTS")));
     }
 
     void candidatesCannotChangeTheEvaluation()
@@ -340,6 +361,176 @@ private slots:
         AIProvider::OpenAIConfig stranger = mock;
         stranger.apiKey = QStringLiteral("lab-someone-else-t0001");
         QCOMPARE(send(stranger, QStringLiteral("responses")), 401);
+    }
+
+    // Many requests in flight at once can't together pass a limit that each
+    // alone would fit: admission counts what is in flight.
+    void concurrentRequestsNeverOverspend()
+    {
+        Gateway gateway;
+        QVERIFY(gateway.start());
+        Limits limits;
+        limits.maxRequests = 100;
+        limits.maxConcurrent = 8;
+        limits.maxTokens = 400;
+        gateway.setLimits(limits);
+        gateway.setMockLatency(1.0); // every request stays in flight a while
+
+        QNetworkAccessManager network;
+        const AIProvider::OpenAIConfig mock = gateway.connectionFor(QStringLiteral("t0001"), QStringLiteral("mock"));
+        QList<QNetworkReply *> replies;
+        for (int i = 0; i < 8; ++i) {
+            QNetworkRequest request(QUrl(mock.baseUrl.toString() + QStringLiteral("/responses")));
+            request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+            request.setRawHeader("Authorization", "Bearer " + mock.apiKey.toUtf8());
+            const QJsonObject body{{QStringLiteral("model"), QStringLiteral("mock-extractive")}, {QStringLiteral("max_output_tokens"), 100},
+                                   {QStringLiteral("input"), QStringLiteral("What is HB-4127? (%1)").arg(i)}};
+            replies.append(network.post(request, QJsonDocument(body).toJson()));
+        }
+        int ok = 0;
+        int refused = 0;
+        for (QNetworkReply *reply : std::as_const(replies)) {
+            if (!reply->isFinished()) {
+                QSignalSpy done(reply, &QNetworkReply::finished);
+                QVERIFY(done.wait(10000));
+            }
+            const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            ok += status == 200 ? 1 : 0;
+            refused += status == 403 ? 1 : 0;
+            reply->deleteLater();
+        }
+        const Usage usage = gateway.usage();
+        QVERIFY2(ok >= 1 && refused >= 1, qPrintable(QStringLiteral("%1 ok, %2 refused").arg(ok).arg(refused)));
+        QCOMPARE(ok + refused, 8);
+        QVERIFY2(usage.inputTokens + usage.outputTokens <= limits.maxTokens, qPrintable(QString::number(usage.inputTokens + usage.outputTokens)));
+        QCOMPARE(usage.reservedTokens, 0);
+
+        // Embeddings are counted, and refused once the run is closed.
+        Gateway open;
+        QVERIFY(open.start());
+        open.setMockLatency(0);
+        const AIProvider::OpenAIConfig other = open.connectionFor(QStringLiteral("t0002"), QStringLiteral("mock"));
+        const auto embed = [&]() {
+            QNetworkRequest request(QUrl(other.baseUrl.toString() + QStringLiteral("/embeddings")));
+            request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+            request.setRawHeader("Authorization", "Bearer " + other.apiKey.toUtf8());
+            QNetworkReply *reply = network.post(request, QJsonDocument(QJsonObject{{QStringLiteral("model"), QStringLiteral("mock-embed")},
+                                                                                    {QStringLiteral("input"), QJsonArray{QStringLiteral("a short text")}}}).toJson());
+            QSignalSpy done(reply, &QNetworkReply::finished);
+            done.wait(10000);
+            const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            reply->deleteLater();
+            return status;
+        };
+        QCOMPARE(embed(), 200);
+        QCOMPARE(open.usage().embeddingRequests, 1);
+        QVERIFY(open.usage().embeddingTokens > 0);
+        open.close(QStringLiteral("Cancelled."));
+        QCOMPARE(embed(), 403);
+    }
+
+    // A provider that reports no usage is charged its worst case, and the
+    // totals say they are not exact.
+    void missingUsageIsChargedConservatively()
+    {
+        QTcpServer upstreamServer;
+        QVERIFY(upstreamServer.listen(QHostAddress::LocalHost, 0));
+        connect(&upstreamServer, &QTcpServer::newConnection, &upstreamServer, [&upstreamServer]() {
+            QTcpSocket *socket = upstreamServer.nextPendingConnection();
+            connect(socket, &QTcpSocket::readyRead, socket, [socket]() {
+                socket->readAll();
+                if (socket->property("answered").toBool()) {
+                    return;
+                }
+                socket->setProperty("answered", true);
+                const QByteArray body = R"({"output_text": "Blue.", "output": []})";
+                socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+                socket->disconnectFromHost();
+            });
+        });
+        Gateway gateway;
+        QVERIFY(gateway.start());
+        Limits limits;
+        limits.maxSpendMicros = 1'000'000;
+        gateway.setLimits(limits);
+        AIProvider::OpenAIConfig upstream;
+        upstream.baseUrl = QUrl(QStringLiteral("http://127.0.0.1:%1/v1").arg(upstreamServer.serverPort()));
+        upstream.apiKey = QStringLiteral("sk-test");
+        gateway.setUpstream(QStringLiteral("openai"), upstream);
+        gateway.setPriceLookup([](const QString &, const QString &) { return std::optional<std::pair<qint64, qint64>>(std::pair<qint64, qint64>{1'000'000, 4'000'000}); });
+        QString text;
+        QString failure;
+        bool finished = false;
+        gateway.judge(QStringLiteral("j1"), QStringLiteral("forward/openai"),
+                      QJsonObject{{QStringLiteral("model"), QStringLiteral("gpt-test")}, {QStringLiteral("max_output_tokens"), 100}, {QStringLiteral("input"), QStringLiteral("Rate this.")}},
+                      this, [&](const QString &reply, const QString &error) {
+                          text = reply;
+                          failure = error;
+                          finished = true;
+                      });
+        QTRY_VERIFY_WITH_TIMEOUT(finished, 10000);
+        QCOMPARE(text, QStringLiteral("Blue."));
+        const Usage usage = gateway.usage();
+        QCOMPARE(usage.unreportedUsage, 1);
+        QCOMPARE(usage.judgeRequests, 1);
+        QVERIFY(usage.inputTokens >= 100); // the reservation: input estimate + max output
+        QVERIFY(usage.spentMicros > 0);    // not $0 because nothing was reported
+        QCOMPARE(usage.reservedMicros, 0);
+        QVERIFY(!usage.toVariant().value(QStringLiteral("exact")).toBool());
+    }
+
+    // Cancelling while answers are being judged side by side stops the
+    // judging: queued comparisons are refused, nothing is booked as a judge
+    // error, and a resume judges only what was left.
+    void cancellingDuringJudgingStopsIt()
+    {
+        const QString text = definition(QStringLiteral("evaluation:\n  judge:\n    enabled: true\n    pairwise: true\n"),
+                                        QStringLiteral("[sw-error-code, sw-billing-phone, wb-capital]"), 2)
+                                 .replace(QStringLiteral("maxConcurrent: 2"), QStringLiteral("maxConcurrent: 1"));
+        QString error;
+        const QString runId = createRun(m_root.path(), text, QStringLiteral("test"), Authorization{}, &error);
+        QVERIFY2(!runId.isEmpty(), qPrintable(error));
+        QString final;
+        int judgeRequestsAtCancel = -1;
+        {
+            EngineOptions options;
+            options.mockLatencyScale = 1.0;
+            Engine engine(m_root.path(), runId, options);
+            QSignalSpy finished(&engine, &Engine::finished);
+            QObject::connect(&engine, &Engine::progress, &engine, [&](const QVariantMap &run) {
+                if (run.value(QStringLiteral("status")).toString() == Records::evaluating && judgeRequestsAtCancel < 0) {
+                    judgeRequestsAtCancel = run.value(QStringLiteral("usage")).toMap().value(QStringLiteral("judgeRequests")).toInt();
+                    Records::requestCancel(m_root.path(), runId);
+                }
+            });
+            QVERIFY2(engine.start(&error), qPrintable(error));
+            QVERIFY(finished.wait(60000));
+            final = finished.first().first().toString();
+        }
+        QVERIFY(judgeRequestsAtCancel >= 0);
+        QCOMPARE(final, Records::cancelled);
+        const auto run = Records::readRun(m_root.path(), runId);
+        // 12 trials judged one by one, then 6 pairs: the pairs stopped short.
+        const int judged = run->value(QStringLiteral("usage")).toMap().value(QStringLiteral("judgeRequests")).toInt();
+        QVERIFY2(judged < 12 + 6, qPrintable(QString::number(judged)));
+        int preferred = 0;
+        for (const QVariant &item : Records::trialSummaries(m_root.path(), runId)) {
+            const QVariantMap metrics = item.toMap().value(QStringLiteral("metrics")).toMap();
+            QCOMPARE(metrics.value(QStringLiteral("reliability.judgeErrors"), 0).toDouble(), 0.0);
+            preferred += item.toMap().value(QStringLiteral("variantId")).toString() == QStringLiteral("no-evidence") && metrics.contains(QStringLiteral("quality.judge.preference")) ? 1 : 0;
+        }
+        QVERIFY2(preferred < 6, qPrintable(QString::number(preferred)));
+
+        // Resume: only the missing comparisons are judged; no trial repeats.
+        QCOMPARE(execute(m_root.path(), runId), Records::completed);
+        const QVariantList trials = Records::trialSummaries(m_root.path(), runId);
+        QCOMPARE(trials.size(), 12);
+        preferred = 0;
+        for (const QVariant &item : trials) {
+            preferred += item.toMap().value(QStringLiteral("variantId")).toString() == QStringLiteral("no-evidence")
+                             && item.toMap().value(QStringLiteral("metrics")).toMap().contains(QStringLiteral("quality.judge.preference")) ? 1 : 0;
+        }
+        QCOMPARE(preferred, 6);
     }
 
     void aRequestLimitStopsTheRunAndKeepsWhatFinished()
@@ -841,6 +1032,23 @@ private slots:
         // Another conversation can't stop it.
         context.chatId = QStringLiteral("chat-b");
         QVERIFY(refused(QStringLiteral("lab_cancel"), {{QStringLiteral("runId"), runId}}));
+
+        // One run at a time per conversation: a second start while the first
+        // is still queued is refused, not stacked up.
+        LabTools::registerLabTools([](const QString &, const QString &, QString *) { return true; }, root);
+        context.chatId = QStringLiteral("chat-c");
+        const QString queuedRun = call(QStringLiteral("lab_start"), withDefinition(definition())).value(QStringLiteral("runId")).toString();
+        QVERIFY(!queuedRun.isEmpty());
+        QString code;
+        try {
+            call(QStringLiteral("lab_start"), withDefinition(definition()));
+        } catch (const AITools::ToolError &error) {
+            code = error.code();
+        }
+        QCOMPARE(code, QStringLiteral("busy"));
+        QVariantMap left = *Records::readRun(root, queuedRun);
+        left.insert(QStringLiteral("status"), Records::cancelled);
+        Records::writeJson(QDir(Records::runDirectory(root, queuedRun)).filePath(QStringLiteral("run.json")), left);
     }
 
     // ---- follow-ups and exports -------------------------------------------------------

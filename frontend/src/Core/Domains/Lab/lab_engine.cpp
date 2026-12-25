@@ -834,28 +834,28 @@ Engine::Engine(QString labRoot, QString runId, EngineOptions options, QObject *p
 {
     m_directory = Records::runDirectory(m_root, m_runId);
     m_poll.setInterval(250);
+    // Cancellation, limits and the deadline stay watched through every
+    // phase, judging included; each closes the gateway so nothing more is
+    // admitted, while what finished is kept.
     connect(&m_poll, &QTimer::timeout, this, [this]() {
-        if (m_finishing) {
-            return;
-        }
-        if (Records::cancelRequested(m_root, m_runId) && m_stopReason.isEmpty()) {
+        if (Records::cancelRequested(m_root, m_runId) && !m_run.value(QStringLiteral("cancelled")).toBool()) {
             cancel(QStringLiteral("Cancelled on request."));
             return;
         }
         if (m_stopReason.isEmpty()) {
             const QString reason = limitReason();
             if (!reason.isEmpty()) {
-                m_stopReason = reason;
-                m_pending.clear();
-                setStatus(Records::running, reason);
+                stopAdmitting(reason);
+                if (!m_finishing) {
+                    setStatus(Records::running, reason);
+                }
             }
         }
     });
     m_deadline.setSingleShot(true);
     connect(&m_deadline, &QTimer::timeout, this, [this]() {
         if (m_stopReason.isEmpty()) {
-            m_stopReason = QStringLiteral("limits.maxRuntimeSeconds (%1 s) reached.").arg(m_definition.value(QStringLiteral("limits")).toMap().value(QStringLiteral("maxRuntimeSeconds")).toInt());
-            m_pending.clear();
+            stopAdmitting(QStringLiteral("limits.maxRuntimeSeconds (%1 s) reached.").arg(m_definition.value(QStringLiteral("limits")).toMap().value(QStringLiteral("maxRuntimeSeconds")).toInt()));
             for (TrialRunner *runner : std::as_const(m_active)) {
                 runner->cancel(m_stopReason);
             }
@@ -1010,18 +1010,36 @@ bool Engine::start(QString *error)
     return true;
 }
 
-void Engine::cancel(const QString &reason)
+void Engine::stopAdmitting(const QString &reason)
 {
-    if (m_finishing) {
-        return;
-    }
     if (m_stopReason.isEmpty()) {
         m_stopReason = reason;
     }
-    m_run.insert(QStringLiteral("cancelled"), true);
     m_pending.clear();
+    if (m_gateway) {
+        m_gateway->close(m_stopReason);
+    }
+}
+
+void Engine::cancel(const QString &reason)
+{
+    if (m_run.value(QStringLiteral("cancelled")).toBool()) {
+        return;
+    }
+    m_run.insert(QStringLiteral("cancelled"), true);
+    if (m_stopReason.isEmpty()) {
+        m_stopReason = reason;
+    }
+    m_pending.clear();
+    // Runners first, so their trials end as cancelled rather than refused.
     for (TrialRunner *runner : std::as_const(m_active)) {
         runner->cancel(reason);
+    }
+    stopAdmitting(reason);
+    if (m_finishing) {
+        // Judging: queued comparisons are refused and finish on their own.
+        writeRun();
+        return;
     }
     QTimer::singleShot(0, this, &Engine::schedule);
 }
@@ -1220,8 +1238,9 @@ void Engine::evaluateTrial(QVariantMap trial, std::function<void(QVariantMap)> d
         QList<Finding> all = findings;
         if (failure.isEmpty()) {
             all.append(parseJudgeReply(text, dimensions, engine.value(QStringLiteral("model")).toString()));
-        } else {
+        } else if (m_stopReason.isEmpty()) {
             // No scores, said so: the judged metrics stay missing for this trial.
+            // (Refused because the run stopped is not a judge error.)
             Finding error;
             error.evaluator = judgeEvaluatorId;
             error.evaluatorVersion = judgeEvaluatorVersion;
@@ -1268,8 +1287,6 @@ void Engine::finishRun()
         return;
     }
     m_finishing = true;
-    m_poll.stop();
-    m_deadline.stop();
     const QVariantMap judge = m_definition.value(QStringLiteral("evaluation")).toMap().value(QStringLiteral("judge")).toMap();
     if (judge.value(QStringLiteral("enabled")).toBool() && judge.value(QStringLiteral("pairwise")).toBool() && m_stopReason.isEmpty()) {
         setStatus(Records::evaluating, QStringLiteral("Comparing answers side by side."));
@@ -1364,7 +1381,10 @@ void Engine::pairwisePhase(std::function<void()> done)
             Q_UNUSED(m_gateway->takeRecords(token));
             const QVariantMap verdict = failure.isEmpty() ? parsePairwiseReply(text, key) : QVariantMap{{QStringLiteral("winner"), QStringLiteral("invalid")}};
             const QString winner = verdict.value(QStringLiteral("winner")).toString();
-            if (winner == QStringLiteral("invalid")) {
+            if (!failure.isEmpty() && !m_stopReason.isEmpty()) {
+                // Refused because the run stopped: not judged, and not a
+                // judge error either. A resume judges it.
+            } else if (winner == QStringLiteral("invalid")) {
                 // An unreadable or failed comparison is no preference at all,
                 // and certainly not a loss for the candidate.
                 QVariantMap summary = m_done.value(candidateId);
@@ -1410,6 +1430,8 @@ void Engine::pairwisePhase(std::function<void()> done)
 
 void Engine::complete()
 {
+    m_poll.stop();
+    m_deadline.stop();
     QString final = Records::completed;
     if (m_stopReason.isEmpty()) {
         // A limit may have refused requests between two polls.
