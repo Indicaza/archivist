@@ -13,9 +13,18 @@
 // it can be trusted. This file owns every SQL statement over `memories`.
 //
 // Record: {id, kind, scope, agentId, hatId, libraryId, chatId, subject,
-// content, origin, status, reviewStatus, importance, confidence, validFrom,
-// validUntil, supersededBy, revision, previousId, sources[], retention,
-// expiresAt, accessCount, lastAccessedAt, createdAt, updatedAt}
+// property, content, statementType, sensitivity, formedBy, derived, origin,
+// status, reviewStatus, importance, confidence, validFrom, validUntil,
+// supersededBy, revision, previousId, sources[], retention, expiresAt,
+// accessCount, lastAccessedAt, createdAt, updatedAt}
+//
+// Ownership and visibility are separate. agentId is who formed it (its
+// owner). hatId, libraryId and chatId each restrict who may read it, for
+// every scope: a memory formed in a Library's conversation is read only in
+// that Library, whoever its owner. The scope then says who, inside those
+// restrictions: agent (its owner only), hat (any Agent under the Hat),
+// library (any Agent in the Library), user (any Agent), shared (any Agent,
+// once approved).
 namespace Memory
 {
 namespace Kind
@@ -67,6 +76,20 @@ struct Reader
 [[nodiscard]] QString readableSql();
 void bindReader(SqliteStatement &statement, const Reader &reader);
 
+namespace StatementType
+{
+inline const QString fact = QStringLiteral("fact");
+inline const QString decision = QStringLiteral("decision");
+inline const QString preference = QStringLiteral("preference");
+inline const QString plan = QStringLiteral("plan");
+inline const QString observation = QStringLiteral("observation");
+inline const QString assumption = QStringLiteral("assumption");
+inline const QString hypothetical = QStringLiteral("hypothetical");
+inline const QString inference = QStringLiteral("inference");
+inline const QString fiction = QStringLiteral("fiction"); // true in a story or a game, not in the world
+}
+[[nodiscard]] const QStringList &statementTypes();
+
 struct NewMemory
 {
     QString kind = Kind::semantic;
@@ -76,13 +99,25 @@ struct NewMemory
     QString libraryId;
     QString chatId;
     QString subject;
+    // What it says about the subject (Memory::Identity::inferProperty when
+    // empty). Memories replace each other only within subject + property.
+    QString property;
     QString content;
+    QString statementType = StatementType::fact;
     QString origin = Origin::person;
+    QString formedBy = QStringLiteral("static"); // static | local-ai | cloud-ai | person
     QString reviewStatus = QStringLiteral("unreviewed");
     double importance = 0.5;
     double confidence = 0.5;
     QString validFrom; // ISO time; empty means now
     QVariantList sources; // [{type: "chat-message", chatId, messageId} | {type: "run", runId} | ...]
+    // Generated from its sources (a summary): losing any source removes it.
+    bool derived = false;
+    // The person asked to remember it in so many words: lifts a suppression
+    // recorded before the request.
+    bool explicitRequest = false;
+    // Who wrote the text, for Admission::admit.
+    bool personAuthored = false;
 };
 
 // Normalized topic for supersession: lower case, articles and possessives
@@ -91,18 +126,23 @@ struct NewMemory
 
 struct Remembered
 {
-    QVariantMap memory;
-    // "created", "merged" (same content already remembered in this scope:
-    // its sources grew, nothing else) or "superseded" (created, and it
-    // replaced older memories with the same subject).
+    QVariantMap memory; // empty when refused or suppressed
+    // "created", "merged" (the same text already current in this place:
+    // its sources grew, nothing else), "superseded" (created, and it
+    // replaced what held before in its slot), "refused" (Admission said
+    // no: a credential, or a personal detail formed automatically) or
+    // "suppressed" (the person forgot it).
     QString outcome;
     QStringList supersededIds;
 };
 
-// Stores a memory. The same content in the same scope is merged, never
-// duplicated; a newer memory about the same subject in the same scope
-// supersedes the older one (kept, marked, with valid_until). Throws
-// CoreError on invalid input.
+// Stores a memory. Admission first (memory_admission.h). The same text
+// already current in the same place is merged, never duplicated. In its
+// slot (subject + property), memories form a timeline ordered by
+// valid_from: each holds until the next one, the last is current, so
+// out-of-order statements, repeats and returns to an earlier value
+// ("Heron", "Raven", "Heron") end with exactly one current memory and
+// every earlier interval kept. Throws CoreError on invalid input.
 Remembered remember(CoreDatabase &database, const NewMemory &memory);
 
 [[nodiscard]] QVariantMap memory(CoreDatabase &database, const QString &id);
@@ -127,14 +167,49 @@ struct DuplicateGroup
 [[nodiscard]] QList<DuplicateGroup> duplicates(CoreDatabase &database, const QString &libraryId, double threshold = 0.8, int limit = 400);
 
 // The person corrects a memory: a new revision (origin "person", approved)
-// supersedes it; the old one stays in history.
+// takes its place in the timeline over the same interval; the old one was
+// wrong, so it is marked rejected and kept only as the revision's history.
 QVariantMap correct(CoreDatabase &database, const QString &id, const QString &content);
+// A derived summary (a conversation's episode) written in place: the one
+// with the same subject and owner is updated (text and sources), not
+// deleted and created again. Nothing happens when the text is unchanged or
+// the summary was forgotten. Admission applies as in remember().
+Remembered refreshSummary(CoreDatabase &database, const NewMemory &memory);
+
+// Sets a memory aside (it is never read) and restores it; its slot's
+// timeline is recomputed either way.
 void archive(CoreDatabase &database, const QString &id);
 void restore(CoreDatabase &database, const QString &id);
 // approved | rejected | unreviewed. A rejected memory never reaches a model.
 void review(CoreDatabase &database, const QString &id, const QString &reviewStatus);
-// Deletes it and every derived trace (search row, semantic index source).
+// Deletes it and every derived trace (search row, semantic index source,
+// summaries built on it are not affected: they cite messages, not
+// memories), and records a suppression so it isn't formed again from the
+// same conversation. The conversation itself is untouched.
 void forget(CoreDatabase &database, const QString &id);
+// Whether automatic formation must skip this memory: forgotten before, in
+// the same owner and place (exact text, or a conversation's summary).
+[[nodiscard]] bool suppressed(CoreDatabase &database, const NewMemory &memory);
+
+// ---- Remembering off ----------------------------------------------------
+// Turning remembering off opens a pause; turning it on closes it. Messages
+// written during a pause are never read by formation (facts, summaries,
+// background or AI-assisted) unless the person includes the pause.
+void openPause(CoreDatabase &database);
+void closePause(CoreDatabase &database);
+// [{id, startedAt, endedAt, includedAt}] newest first.
+[[nodiscard]] QVariantList pauses(CoreDatabase &database);
+// Retrospective: the pause's messages become unread so the next formation
+// reads them. Returns how many messages.
+int includePause(CoreDatabase &database, const QString &pauseId);
+// An SQL condition over messages alias `msg`: written outside every pause
+// that was not included.
+[[nodiscard]] QString outsidePausesSql();
+
+// Brings rows from older versions up to date (exact hashes, properties,
+// summaries re-admitted). Idempotent; cheap when there is nothing to do.
+// Returns how many rows changed.
+int upgrade(CoreDatabase &database);
 // Forgets every memory formed from these messages (a deleted message or
 // chat). Memories with other sources keep them and lose only these.
 int forgetDerivedFrom(CoreDatabase &database, const QStringList &messageIds);
@@ -146,4 +221,6 @@ void noteAccess(CoreDatabase &database, const QStringList &ids);
 [[nodiscard]] QVariantMap stats(CoreDatabase &database, const QString &hatId = {});
 
 [[nodiscard]] QString contentHash(const QString &content);
+// The memory's slot timeline recomputed (see remember()).
+void reconcileSlot(CoreDatabase &database, const QString &memoryId);
 }

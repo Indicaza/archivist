@@ -241,8 +241,12 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/UserIntelligence/user_learning.h
     src/Core/Domains/UserIntelligence/user_observations.cpp
     src/Core/Domains/UserIntelligence/user_observations.h
+    src/Core/Domains/Memory/memory_admission.cpp
+    src/Core/Domains/Memory/memory_admission.h
     src/Core/Domains/Memory/memory_formation.cpp
     src/Core/Domains/Memory/memory_formation.h
+    src/Core/Domains/Memory/memory_identity.cpp
+    src/Core/Domains/Memory/memory_identity.h
     src/Core/Domains/Memory/memory_retrieval.cpp
     src/Core/Domains/Memory/memory_retrieval.h
     src/Core/Domains/Memory/memory_store.cpp

@@ -1,6 +1,7 @@
 // Persistent memory (Core/Domains/Memory): storage, scopes, supersession,
 // correction and forgetting, retrieval, and formation from conversations.
 #include "Core/Database/core_database.h"
+#include "Core/Domains/Memory/memory_admission.h"
 #include "Core/Domains/Memory/memory_formation.h"
 #include "Core/Domains/Memory/memory_retrieval.h"
 #include "Core/Domains/Memory/memory_store.h"
@@ -124,13 +125,16 @@ private slots:
         QCOMPARE(chain.size(), 2);
         QCOMPARE(chain.first().toMap().value(QStringLiteral("id")).toString(), originalId);
 
-        // Forgetting the correction brings the original back and leaves no trace.
+        // Forgetting the correction forgets the fact: the wrong text it
+        // corrected goes too (it never comes back as current), with no trace.
         database.prepare(QStringLiteral("INSERT INTO embedding_sources (source_type, source_id, scope_type, scope_id, content_hash) VALUES ('memory', ?, 'memory', 'x', 'h')"))
             .bind(1, corrected.value(QStringLiteral("id")))
             .run();
+        QCOMPARE(Memory::memory(database, originalId).value(QStringLiteral("reviewStatus")).toString(), QStringLiteral("rejected"));
         Memory::forget(database, corrected.value(QStringLiteral("id")).toString());
-        QCOMPARE(Memory::memory(database, originalId).value(QStringLiteral("status")).toString(), QStringLiteral("active"));
-        QCOMPARE(database.prepare(QStringLiteral("SELECT COUNT(*) FROM memory_search WHERE memory_id = ?")).bind(1, corrected.value(QStringLiteral("id"))).scalar().toInt(), 0);
+        QVERIFY_THROWS_EXCEPTION(CoreError, Memory::memory(database, originalId));
+        QCOMPARE(database.prepare(QStringLiteral("SELECT COUNT(*) FROM memory_search_rows WHERE memory_id = ?")).bind(1, corrected.value(QStringLiteral("id"))).scalar().toInt(), 0);
+        QCOMPARE(database.prepare(QStringLiteral("SELECT COUNT(*) FROM memory_search")).scalar().toInt(), database.prepare(QStringLiteral("SELECT COUNT(*) FROM memories")).scalar().toInt());
         QCOMPARE(database.prepare(QStringLiteral("SELECT COUNT(*) FROM embedding_sources WHERE source_type = 'memory'")).scalar().toInt(), 0);
         QVERIFY_THROWS_EXCEPTION(CoreError, Memory::memory(database, corrected.value(QStringLiteral("id")).toString()));
     }
@@ -191,15 +195,20 @@ private slots:
         for (const QString &scope : Memory::scopes()) {
             for (const QString &agent : agents) {
                 for (const QString &hat : QStringList{QString(), QStringLiteral("hat-1")}) {
-                    for (const QString &review : QStringList{QStringLiteral("unreviewed"), QStringLiteral("approved"), QStringLiteral("rejected")}) {
-                        Memory::NewMemory memory = fact(QStringLiteral("Memory %1 owned by %2 %3 %4 lantern.").arg(scope, agent, hat, review), {});
-                        memory.scope = scope;
-                        memory.agentId = agent;
-                        memory.hatId = scope == Memory::Scope::hat && hat.isEmpty() ? QStringLiteral("hat-2") : hat;
-                        memory.libraryId = QStringLiteral("library-x");
-                        memory.reviewStatus = review;
-                        Memory::remember(database, memory);
-                        ++written;
+                    for (const QString &library : QStringList{QString(), QStringLiteral("library-x")}) {
+                        for (const QString &review : QStringList{QStringLiteral("unreviewed"), QStringLiteral("approved"), QStringLiteral("rejected")}) {
+                            if (scope == Memory::Scope::library && library.isEmpty()) {
+                                continue;
+                            }
+                            Memory::NewMemory memory = fact(QStringLiteral("Memory %1 owned by %2 %3 %4 %5 lantern.").arg(scope, agent, hat, library, review), {});
+                            memory.scope = scope;
+                            memory.agentId = agent;
+                            memory.hatId = scope == Memory::Scope::hat && hat.isEmpty() ? QStringLiteral("hat-2") : hat;
+                            memory.libraryId = library;
+                            memory.reviewStatus = review;
+                            Memory::remember(database, memory);
+                            ++written;
+                        }
                     }
                 }
             }
@@ -215,7 +224,8 @@ private slots:
         for (const QString &agent : agents) {
             for (const QString &hat : QStringList{QStringLiteral("hat-1"), QStringLiteral("hat-2"), QString()}) {
                 for (const QString &chat : QStringList{QStringLiteral("chat-1"), QStringLiteral("chat-2")}) {
-                    const Memory::Reader reader{agent, hat, QStringLiteral("library-x"), chat};
+                  for (const QString &library : QStringList{QStringLiteral("library-x"), QStringLiteral("library-y"), QString()}) {
+                    const Memory::Reader reader{agent, hat, library, chat};
                     QSet<QString> expected;
                     for (const QVariant &value : all) {
                         if (Memory::readable(value.toMap(), reader)) {
@@ -229,6 +239,13 @@ private slots:
                         actual.insert(row.value(QStringLiteral("id")).toString());
                     }
                     QCOMPARE(actual, expected);
+                    // Nothing restricted to library-x is read anywhere else.
+                    if (library != QStringLiteral("library-x")) {
+                        for (const QString &id : std::as_const(actual)) {
+                            QVERIFY(Memory::memory(database, id).value(QStringLiteral("libraryId")).toString().isEmpty());
+                        }
+                    }
+                  }
                 }
             }
         }
@@ -265,9 +282,12 @@ private slots:
         QVERIFY(Memory::search(database, QStringLiteral("ship"), {QStringLiteral("agent-a"), QStringLiteral("hat-2"), {}, {}}).hits.isEmpty());
         // Unrelated requests find nothing.
         QVERIFY(Memory::search(database, QStringLiteral("What colour is the sky on Mars?"), reader).hits.isEmpty());
-        // Rejected memories never come back.
+        // A rejected memory never comes back; what it had replaced holds
+        // again (it was the last true statement).
         Memory::review(database, current.hits.first().memory.value(QStringLiteral("id")).toString(), QStringLiteral("rejected"));
-        QVERIFY(Memory::search(database, QStringLiteral("What is the ship called?"), reader).hits.isEmpty());
+        const auto afterReject = Memory::search(database, QStringLiteral("What is the ship called?"), reader);
+        QCOMPARE(afterReject.hits.size(), 1);
+        QVERIFY(!afterReject.hits.first().memory.value(QStringLiteral("content")).toString().contains(QStringLiteral("Heron")));
     }
 
     void extractionKeepsWhatMatters()
@@ -461,6 +481,321 @@ private slots:
         qunsetenv("ARCHIVIST_EMBEDDING_PROVIDER");
         qunsetenv("ARCHIVIST_EMBEDDING_DIMENSIONS");
         qunsetenv("ARCHIVIST_EMBEDDING_MODEL");
+    }
+    // ---- Part I: identity and time -----------------------------------------
+
+    static QString idOf(const Memory::Remembered &remembered)
+    {
+        return remembered.memory.value(QStringLiteral("id")).toString();
+    }
+
+    static QStringList activeContents(CoreDatabase &database)
+    {
+        QStringList contents;
+        for (const QVariant &value : Memory::list(database)) {
+            contents.append(value.toMap().value(QStringLiteral("content")).toString());
+        }
+        contents.sort();
+        return contents;
+    }
+
+    void returningToAnEarlierValueLeavesOneCurrent()
+    {
+        CoreDatabase database;
+        freshDatabase(database);
+        const auto heron = Memory::remember(database, fact(QStringLiteral("The ship is called Heron."), QStringLiteral("ship"), QStringLiteral("2026-01-01T00:00:00.000Z")));
+        const auto raven = Memory::remember(database, fact(QStringLiteral("The ship is called Raven."), QStringLiteral("ship"), QStringLiteral("2026-02-01T00:00:00.000Z")));
+        const auto back = Memory::remember(database, fact(QStringLiteral("The ship is called Heron."), QStringLiteral("ship"), QStringLiteral("2026-03-01T00:00:00.000Z")));
+        // Three intervals, one current: Heron, Raven, Heron again.
+        QCOMPARE(activeContents(database), QStringList{QStringLiteral("The ship is called Heron.")});
+        QVERIFY(idOf(back) != idOf(heron));
+        QCOMPARE(Memory::memory(database, idOf(heron)).value(QStringLiteral("validUntil")).toString(), QStringLiteral("2026-02-01T00:00:00.000Z"));
+        QCOMPARE(Memory::memory(database, idOf(raven)).value(QStringLiteral("validUntil")).toString(), QStringLiteral("2026-03-01T00:00:00.000Z"));
+        QCOMPARE(Memory::memory(database, idOf(raven)).value(QStringLiteral("status")).toString(), QStringLiteral("superseded"));
+        QCOMPARE(Memory::list(database, {{QStringLiteral("status"), QStringLiteral("all")}}).size(), 3);
+
+        // Repeating the current value merges; restating it earlier only
+        // moves its start.
+        QCOMPARE(Memory::remember(database, fact(QStringLiteral("The ship is called Heron."), QStringLiteral("ship"), QStringLiteral("2026-04-01T00:00:00.000Z"))).outcome,
+                 QStringLiteral("merged"));
+
+        // Out of order: a statement from between two intervals slots in.
+        const auto kestrel = Memory::remember(database, fact(QStringLiteral("The ship is called Kestrel."), QStringLiteral("ship"), QStringLiteral("2026-02-15T00:00:00.000Z")));
+        QCOMPARE(kestrel.memory.value(QStringLiteral("status")).toString(), QStringLiteral("superseded"));
+        QCOMPARE(Memory::memory(database, idOf(raven)).value(QStringLiteral("validUntil")).toString(), QStringLiteral("2026-02-15T00:00:00.000Z"));
+        QCOMPARE(activeContents(database), QStringList{QStringLiteral("The ship is called Heron.")});
+
+        // Setting the current one aside: the previous value holds again;
+        // restoring it: it is current again. Never two at once.
+        Memory::archive(database, idOf(back));
+        QCOMPARE(activeContents(database), QStringList{QStringLiteral("The ship is called Kestrel.")});
+        Memory::restore(database, idOf(back));
+        QCOMPARE(activeContents(database), QStringList{QStringLiteral("The ship is called Heron.")});
+        // Restoring an old interval does not make it current either.
+        Memory::archive(database, idOf(heron));
+        Memory::restore(database, idOf(heron));
+        QCOMPARE(activeContents(database), QStringList{QStringLiteral("The ship is called Heron.")});
+        QCOMPARE(Memory::memory(database, idOf(heron)).value(QStringLiteral("status")).toString(), QStringLiteral("superseded"));
+
+        // Forgetting the middle closes the gap.
+        Memory::forget(database, idOf(kestrel));
+        QCOMPARE(Memory::memory(database, idOf(raven)).value(QStringLiteral("validUntil")).toString(), QStringLiteral("2026-03-01T00:00:00.000Z"));
+        QCOMPARE(activeContents(database), QStringList{QStringLiteral("The ship is called Heron.")});
+    }
+
+    void complementaryFactsDoNotReplaceEachOther()
+    {
+        CoreDatabase database;
+        freshDatabase(database);
+        Memory::remember(database, fact(QStringLiteral("The ship is red."), QStringLiteral("ship"), QStringLiteral("2026-01-01T00:00:00.000Z")));
+        Memory::remember(database, fact(QStringLiteral("The ship is fast."), QStringLiteral("ship"), QStringLiteral("2026-01-02T00:00:00.000Z")));
+        Memory::remember(database, fact(QStringLiteral("The ship is owned by Mara."), QStringLiteral("ship"), QStringLiteral("2026-01-03T00:00:00.000Z")));
+        QCOMPARE(activeContents(database).size(), 3);
+        // A new colour replaces the colour only.
+        Memory::remember(database, fact(QStringLiteral("The ship is now blue."), QStringLiteral("ship"), QStringLiteral("2026-02-01T00:00:00.000Z")));
+        QCOMPARE(activeContents(database),
+                 (QStringList{QStringLiteral("The ship is fast."), QStringLiteral("The ship is now blue."), QStringLiteral("The ship is owned by Mara.")}));
+    }
+
+    void exactIdentityKeepsDifferentValuesApart()
+    {
+        CoreDatabase database;
+        freshDatabase(database);
+        const QList<QPair<QString, QString>> pairs{
+            {QStringLiteral("The fee is 1.25 per seat."), QStringLiteral("The fee is 125 per seat.")},
+            {QStringLiteral("The parser is written in C."), QStringLiteral("The parser is written in C++.")},
+            {QStringLiteral("We pinned the SDK at v2.10."), QStringLiteral("We pinned the SDK at v2.1.")},
+            {QStringLiteral("Ticket ARC-120 is closed."), QStringLiteral("Ticket ARC-12 is closed.")},
+        };
+        for (const auto &[left, right] : pairs) {
+            QVERIFY2(Memory::contentHash(left) != Memory::contentHash(right), qPrintable(left));
+            Memory::NewMemory a = fact(left, {});
+            Memory::NewMemory b = fact(right, {});
+            QVERIFY(idOf(Memory::remember(database, a)) != idOf(Memory::remember(database, b)));
+        }
+        // Case, spacing and a final full stop are the same text.
+        QCOMPARE(Memory::contentHash(QStringLiteral("The  ship is   Heron.")), Memory::contentHash(QStringLiteral("the ship is heron")));
+        QCOMPARE(activeContents(database).size(), 8);
+    }
+
+    // ---- Part I: admission ----------------------------------------------
+
+    void credentialsAreRecognisedWithoutFalseAlarms()
+    {
+        const QStringList secrets{
+            QStringLiteral("The wifi password is hunter2"),
+            QStringLiteral("my PIN: 4471"),
+            QStringLiteral("export OPENAI_API_KEY=abc123def456"),
+            QStringLiteral("DATABASE_PASSWORD = \"s3cr3t!\""),
+            QStringLiteral("use sk-proj-AbCdEfGhIjKlMnOpQrStUvWx for staging"),
+            QStringLiteral("token ghp_abcdefghijklmnopqrstuvwxyz0123456789"),
+            QStringLiteral("github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyzABCDEFGHIJ"),
+            QStringLiteral("slack xoxb-1234567890-abcdefghij"),
+            QStringLiteral("AKIAIOSFODNN7EXAMPLE is the access key"),
+            QStringLiteral("AIzaSyA1b2C3d4E5f6G7h8I9j0KlMnOpQrStUvW"),
+            QStringLiteral("Authorization: Bearer abcdefghijklmnop.qrstuvwx"),
+            QStringLiteral("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"),
+            QStringLiteral("-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH PRIVATE KEY-----"),
+            QStringLiteral("postgres://admin:Tr0ub4dor@db.internal:5432/prod"),
+            QStringLiteral("Card 4111 1111 1111 1111 exp 12/29"),
+            QStringLiteral("SSN 078-05-1120"),
+            QStringLiteral("the gate code is 7731#"),
+            QStringLiteral("> quoted from the email: \"your one-time code is 552210\""),
+            QStringLiteral("Key: Zx9Qw2Er7Ty4Ui1Op3As5Df8Gh"),
+        };
+        for (const QString &text : secrets) {
+            QVERIFY2(Memory::Admission::containsCredential(text), qPrintable(text));
+        }
+        const QStringList ordinary{
+            QStringLiteral("Rotate the API key every month."),
+            QStringLiteral("The token is stored in the vault."),
+            QStringLiteral("The staging bridge number is 4471."),
+            QStringLiteral("Commit 3020972908bfb594fbf717a60a2aadddc2ea41c3 passed on the Mac."),
+            QStringLiteral("ContextAssemblyCompilerConfiguration owns the budgets."),
+            QStringLiteral("The password reset flow needs a new screen."),
+            QStringLiteral("The ferry leaves at 7:40 from pier 3."),
+        };
+        for (const QString &text : ordinary) {
+            QVERIFY2(!Memory::Admission::containsCredential(text), qPrintable(text));
+        }
+    }
+
+    void formationNeverStoresSecretsOrPrivateOpenings()
+    {
+        CoreDatabase database;
+        freshDatabase(database);
+        // The title and the opening message both hold secrets, and a
+        // multi-line message mixes safe and unsafe lines.
+        const QString chat = insertChat(database, QStringLiteral("prod password is Tr0ub4dor"));
+        insertMessage(database, chat, QStringLiteral("user"),
+                      QStringLiteral("My therapist says I should rest. The db password is Tr0ub4dor.\nRemember that the deploy window is Friday at 16:00.\n"
+                                     "password:\nhunter2\nWe decided to ship the beta on Monday."),
+                      QStringLiteral("agent-a"), QStringLiteral("hat-1"), QStringLiteral("2026-12-01T10:00:00.000Z"));
+        insertMessage(database, chat, QStringLiteral("assistant"), QStringLiteral("Got it."), QStringLiteral("agent-a"), QStringLiteral("hat-1"),
+                      QStringLiteral("2026-12-01T10:00:01.000Z"));
+        Memory::formFromChat(database, chat);
+        const QString all = activeContents(database).join(QLatin1Char('\n'));
+        for (const QString &secret : {QStringLiteral("Tr0ub4dor"), QStringLiteral("hunter2"), QStringLiteral("therapist"), QStringLiteral("password")}) {
+            QVERIFY2(!all.contains(secret, Qt::CaseInsensitive), qPrintable(all));
+        }
+        // The safe parts are kept, the episode included.
+        QVERIFY2(all.contains(QStringLiteral("deploy window is Friday")), qPrintable(all));
+        QVERIFY2(all.contains(QStringLiteral("ship the beta on Monday")), qPrintable(all));
+        // The episode exists, built from the redacted opening and without
+        // the title that named a password.
+        const QVariantList episodes = Memory::list(database, {{QStringLiteral("kind"), QStringLiteral("episodic")}});
+        QCOMPARE(episodes.size(), 1);
+        QVERIFY(!episodes.constFirst().toMap().value(QStringLiteral("content")).toString().contains(QStringLiteral("prod")));
+        QVERIFY(episodes.constFirst().toMap().value(QStringLiteral("content")).toString().contains(QStringLiteral("deploy window")));
+        // A correction that types a secret is refused; a personal detail
+        // the person writes is kept and marked personal.
+        const QString any = Memory::list(database).constFirst().toMap().value(QStringLiteral("id")).toString();
+        QVERIFY_THROWS_EXCEPTION(CoreError, Memory::correct(database, any, QStringLiteral("The vault PIN is 9931.")));
+        const QVariantMap personal = Memory::correct(database, any, QStringLiteral("Rest days matter for my health."));
+        QCOMPARE(personal.value(QStringLiteral("sensitivity")).toString(), QStringLiteral("personal"));
+        QVERIFY(!Memory::Admission::mayLeaveDevice(personal.value(QStringLiteral("content")).toString(), QStringLiteral("personal")));
+        // Automatic formation of a personal detail is refused outright.
+        Memory::NewMemory automatic = fact(QStringLiteral("The person has anxiety about flights."), QStringLiteral("person"));
+        QCOMPARE(Memory::remember(database, automatic).outcome, QStringLiteral("refused"));
+    }
+
+    // ---- Part I: remembering off ---------------------------------------
+
+    void messagesWrittenWhileOffStayOutAfterARestart()
+    {
+        CoreDatabase database;
+        const QString path = freshDatabase(database);
+        const QString chat = insertChat(database, QStringLiteral("Log"));
+        insertMessage(database, chat, QStringLiteral("user"), QStringLiteral("Remember that the cook is called Pim."), QStringLiteral("agent-a"),
+                      QStringLiteral("hat-1"), QDateTime::currentDateTimeUtc().addSecs(-60).toString(Qt::ISODateWithMs));
+        Memory::formFromChat(database, chat);
+        QCOMPARE(activeContents(database).filter(QStringLiteral("Pim")).size(), 1);
+
+        Memory::setFormationEnabled(database, false);
+        QTest::qWait(5);
+        insertMessage(database, chat, QStringLiteral("user"), QStringLiteral("Remember that the bosun is called Ada."), QStringLiteral("agent-a"),
+                      QStringLiteral("hat-1"), QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));
+        QCOMPARE(Memory::formFromChat(database, chat).read, 0);
+        QTest::qWait(5);
+        database.close();
+
+        // After a restart, turned back on: the message from the pause is
+        // still left out, and new ones are read.
+        CoreDatabase reopened;
+        reopened.open(path);
+        reopened.runMigrations();
+        Memory::setFormationEnabled(reopened, true);
+        QTest::qWait(5);
+        insertMessage(reopened, chat, QStringLiteral("user"), QStringLiteral("Remember that the pilot is called Rook."), QStringLiteral("agent-a"),
+                      QStringLiteral("hat-1"), QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));
+        Memory::formFromChat(reopened, chat);
+        QCOMPARE(activeContents(reopened).filter(QStringLiteral("Ada")).size(), 0);
+        QCOMPARE(activeContents(reopened).filter(QStringLiteral("Rook")).size(), 1);
+        // Also later: still out.
+        Memory::formFromChat(reopened, chat);
+        QCOMPARE(activeContents(reopened).filter(QStringLiteral("Ada")).size(), 0);
+        // Only when the person includes the pause.
+        const QVariantList pauses = Memory::pauses(reopened);
+        QCOMPARE(pauses.size(), 1);
+        QCOMPARE(Memory::includePause(reopened, pauses.constFirst().toMap().value(QStringLiteral("id")).toString()), 1);
+        Memory::formFromChat(reopened, chat);
+        QCOMPARE(activeContents(reopened).filter(QStringLiteral("Ada")).size(), 1);
+    }
+
+    // ---- Part I: forgetting --------------------------------------------
+
+    void forgottenMemoriesStayForgotten()
+    {
+        CoreDatabase database;
+        freshDatabase(database);
+        const QString chat = insertChat(database, QStringLiteral("Harbour"));
+        const QString first = insertMessage(database, chat, QStringLiteral("user"), QStringLiteral("The harbour master is called Odo Venn."), QStringLiteral("agent-a"),
+                                            QStringLiteral("hat-1"), QStringLiteral("2026-12-01T10:00:00.000Z"));
+        insertMessage(database, chat, QStringLiteral("assistant"), QStringLiteral("Noted."), QStringLiteral("agent-a"), QStringLiteral("hat-1"),
+                      QStringLiteral("2026-12-01T10:00:01.000Z"));
+        Memory::formFromChat(database, chat);
+        const QVariantList episodes = Memory::list(database, {{QStringLiteral("kind"), QStringLiteral("episodic")}});
+        QCOMPARE(episodes.size(), 1);
+        QVERIFY(episodes.constFirst().toMap().value(QStringLiteral("content")).toString().contains(QStringLiteral("Odo Venn")));
+
+        // Forget the fact and the episode; read the conversation again
+        // (as a re-index would) and add to it: neither comes back.
+        for (const QVariant &value : Memory::list(database)) {
+            Memory::forget(database, value.toMap().value(QStringLiteral("id")).toString());
+        }
+        database.prepare(QStringLiteral("UPDATE messages SET memory_read_at = NULL")).run();
+        insertMessage(database, chat, QStringLiteral("user"), QStringLiteral("The tide turns at noon."), QStringLiteral("agent-a"), QStringLiteral("hat-1"),
+                      QStringLiteral("2026-12-01T11:00:00.000Z"));
+        Memory::formFromChat(database, chat);
+        const QString all = activeContents(database).join(QLatin1Char('\n'));
+        QVERIFY2(!all.contains(QStringLiteral("Odo Venn")), qPrintable(all));
+        QVERIFY(Memory::list(database, {{QStringLiteral("kind"), QStringLiteral("episodic")}}).isEmpty());
+        // The conversation itself is untouched.
+        QCOMPARE(database.prepare(QStringLiteral("SELECT COUNT(*) FROM messages WHERE id = ?")).bind(1, first).scalar().toInt(), 1);
+        // An explicit request made later brings it back.
+        insertMessage(database, chat, QStringLiteral("user"), QStringLiteral("Remember that the harbour master is called Odo Venn."), QStringLiteral("agent-a"),
+                      QStringLiteral("hat-1"), QDateTime::currentDateTimeUtc().addSecs(5).toString(Qt::ISODateWithMs));
+        Memory::formFromChat(database, chat);
+        QVERIFY(activeContents(database).join(QLatin1Char('\n')).contains(QStringLiteral("Odo Venn")));
+    }
+
+    void deletingAMessageRemovesTheSummaryBuiltFromIt()
+    {
+        CoreDatabase database;
+        freshDatabase(database);
+        const QString chat = insertChat(database, QStringLiteral("Atlas"));
+        const QString opening = insertMessage(database, chat, QStringLiteral("user"), QStringLiteral("Let's plan the Atlas cutover for Thursday."),
+                                              QStringLiteral("agent-a"), QStringLiteral("hat-1"), QStringLiteral("2026-12-01T10:00:00.000Z"));
+        insertMessage(database, chat, QStringLiteral("assistant"), QStringLiteral("Sure."), QStringLiteral("agent-a"), QStringLiteral("hat-1"),
+                      QStringLiteral("2026-12-01T10:00:01.000Z"));
+        insertMessage(database, chat, QStringLiteral("user"), QStringLiteral("We decided to freeze merges on Wednesday."), QStringLiteral("agent-a"),
+                      QStringLiteral("hat-1"), QStringLiteral("2026-12-01T10:01:00.000Z"));
+        Memory::formFromChat(database, chat);
+        QCOMPARE(Memory::list(database, {{QStringLiteral("kind"), QStringLiteral("episodic")}}).size(), 1);
+        database.prepare(QStringLiteral("DELETE FROM messages WHERE id = ?")).bind(1, opening).run();
+        // The summary quoted that message: it is gone, and the decision
+        // (its own message) stays.
+        const QString all = activeContents(database).join(QLatin1Char('\n'));
+        QVERIFY2(!all.contains(QStringLiteral("cutover")), qPrintable(all));
+        QVERIFY(all.contains(QStringLiteral("freeze merges")));
+    }
+
+    void historyLookupsNeverQuoteWhatIsSetAside()
+    {
+        CoreDatabase database;
+        freshDatabase(database);
+        Memory::remember(database, fact(QStringLiteral("The ship is called Gull."), QStringLiteral("ship"), QStringLiteral("2026-01-01T00:00:00.000Z")));
+        const auto secret = Memory::remember(database, fact(QStringLiteral("The ship is called Nightjar."), QStringLiteral("ship"), QStringLiteral("2026-02-01T00:00:00.000Z")));
+        Memory::remember(database, fact(QStringLiteral("The ship is called Heron."), QStringLiteral("ship"), QStringLiteral("2026-03-01T00:00:00.000Z")));
+        Memory::archive(database, idOf(secret));
+        const Memory::Reader reader{QStringLiteral("agent-a"), QStringLiteral("hat-1"), {}, {}};
+        const auto past = Memory::search(database, QStringLiteral("What was the ship called before?"), reader);
+        for (const Memory::Hit &hit : past.hits) {
+            QVERIFY(!Memory::render(hit).contains(QStringLiteral("Nightjar")));
+        }
+        QVERIFY(!past.hits.isEmpty());
+    }
+
+    // ---- Part I: isolation ---------------------------------------------
+
+    void oneAgentAndHatInTwoLibrariesKeepsThemApart()
+    {
+        CoreDatabase database;
+        freshDatabase(database);
+        Memory::NewMemory work = fact(QStringLiteral("The launch codename is Bluefin."), QStringLiteral("launch codename"));
+        work.libraryId = QStringLiteral("library-work");
+        Memory::remember(database, work);
+        Memory::NewMemory diary = fact(QStringLiteral("The garden shed is called Bramble."), QStringLiteral("garden shed"));
+        diary.libraryId = QStringLiteral("library-private");
+        Memory::remember(database, diary);
+        const Memory::Reader inWork{QStringLiteral("agent-a"), QStringLiteral("hat-1"), QStringLiteral("library-work"), {}};
+        const Memory::Reader inPrivate{QStringLiteral("agent-a"), QStringLiteral("hat-1"), QStringLiteral("library-private"), {}};
+        const Memory::Reader nowhere{QStringLiteral("agent-a"), QStringLiteral("hat-1"), {}, {}};
+        QCOMPARE(Memory::search(database, QStringLiteral("launch codename"), inWork).hits.size(), 1);
+        QVERIFY(Memory::search(database, QStringLiteral("launch codename"), inPrivate).hits.isEmpty());
+        QVERIFY(Memory::search(database, QStringLiteral("garden shed"), inWork).hits.isEmpty());
+        QVERIFY(Memory::search(database, QStringLiteral("garden shed"), nowhere).hits.isEmpty());
+        QCOMPARE(Memory::search(database, QStringLiteral("garden shed"), inPrivate).hits.size(), 1);
     }
 };
 

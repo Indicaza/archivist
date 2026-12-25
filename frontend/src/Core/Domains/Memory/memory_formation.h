@@ -60,6 +60,7 @@ struct FormationResult
     int created = 0;
     int merged = 0;
     int superseded = 0;
+    int skipped = 0;   // refused by admission, or forgotten before
     QStringList memoryIds;
 };
 
@@ -68,6 +69,10 @@ struct FormationResult
 // marks the messages read. Without an Agent, nothing is formed (there is no
 // owner) and nothing is marked.
 FormationResult formFromChat(CoreDatabase &database, const QString &chatId);
+
+// The conversation's episodic memory for one owner, written in place from
+// its opening message and its decisions (memory_store.h refreshSummary).
+void refreshEpisode(CoreDatabase &database, const Conversation &conversation);
 
 // Whether memory formation is on for this profile
 // (user_profile.settings_json.memoryEnabled, on unless turned off).

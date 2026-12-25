@@ -186,10 +186,11 @@ SearchResult search(CoreDatabase &database, const QString &query, const Reader &
     if (!terms.isEmpty()) {
         // Prefix matches catch inflections the stemmer misses ("decid*").
         auto statement = database.prepare(QStringLiteral(
-            "SELECT m.id, m.kind, m.scope, m.agent_id, m.hat_id, m.library_id, m.chat_id, m.subject, m.content, m.origin, m.status, "
+            "SELECT m.id, m.kind, m.scope, m.agent_id, m.hat_id, m.library_id, m.chat_id, m.subject, m.property, m.content, m.statement_type, "
+            "m.sensitivity, m.expires_at, m.origin, m.status, "
             "m.review_status, m.importance, m.confidence, m.valid_from, m.valid_until, m.superseded_by, m.sources_json, m.created_at, "
-            "bm25(memory_search, 0.0, 2.0, 1.0) AS rank "
-            "FROM memory_search JOIN memories m ON m.id = memory_search.memory_id "
+            "bm25(memory_search, 2.0, 1.0) AS rank "
+            "FROM memory_search JOIN memory_search_rows r ON r.search_rowid = memory_search.rowid JOIN memories m ON m.id = r.memory_id "
             "WHERE memory_search MATCH :query AND %1%2%3 ORDER BY rank LIMIT 200"
         ).arg(readableSql(), statusFilter, kindFilter));
         statement.bind(QStringLiteral(":query"), ftsQuery(ftsTerms));
@@ -207,19 +208,38 @@ SearchResult search(CoreDatabase &database, const QString &query, const Reader &
         // Memories are few per reader, so an exact scan over the readable
         // ones is enough; the embedding index owns the vectors.
         auto statement = database.prepare(QStringLiteral(
-            "SELECT m.id, m.kind, m.scope, m.agent_id, m.hat_id, m.library_id, m.chat_id, m.subject, m.content, m.origin, m.status, "
+            "SELECT m.id, m.kind, m.scope, m.agent_id, m.hat_id, m.library_id, m.chat_id, m.subject, m.property, m.content, m.statement_type, "
+            "m.sensitivity, m.expires_at, m.origin, m.status, "
             "m.review_status, m.importance, m.confidence, m.valid_from, m.valid_until, m.superseded_by, m.sources_json, m.created_at, v.vector "
             "FROM memories m JOIN embedding_sources s ON s.source_type = 'memory' AND s.source_id = m.id "
             "JOIN embedding_vectors v ON v.content_hash = s.content_hash AND v.model = :model AND v.dimensions = :dimensions AND v.input_version = :version "
-            "WHERE %1%2%3 LIMIT 5000"
+            "WHERE %1%2%3"
         ).arg(readableSql(), statusFilter, kindFilter));
         bindReader(statement, reader);
         statement.bind(QStringLiteral(":model"), policy.embeddingModel);
         statement.bind(QStringLiteral(":dimensions"), policy.embeddingDimensions);
         statement.bind(QStringLiteral(":version"), policy.embeddingInputVersion);
-        for (QVariantMap row : statement.all()) {
-            const double similarity = dot(queryVector, row.value(QStringLiteral("vector")).toByteArray());
+        // Streamed, keeping only the best matches: the vectors are never
+        // all held at once, and no row limit cuts the scan short.
+        QList<QPair<double, QVariantMap>> best;
+        const int keep = std::max(policy.limit * 4, 48);
+        int scanned = 0;
+        while (statement.step()) {
+            ++scanned;
+            const double similarity = dot(queryVector, statement.value(statement.columnCount() - 1).toByteArray());
+            if (best.size() >= keep && similarity <= best.constLast().first) {
+                continue;
+            }
+            QVariantMap row = statement.row();
             row.remove(QStringLiteral("vector"));
+            const auto at = std::lower_bound(best.begin(), best.end(), similarity, [](const auto &item, double value) { return item.first > value; });
+            best.insert(at, {similarity, row});
+            if (best.size() > keep) {
+                best.removeLast();
+            }
+        }
+        result.diagnostics.insert(QStringLiteral("vectorsScanned"), scanned);
+        for (const auto &[similarity, row] : std::as_const(best)) {
             const QString id = row.value(QStringLiteral("id")).toString();
             Candidate &candidate = candidates[id];
             if (candidate.row.isEmpty()) {
@@ -236,7 +256,12 @@ SearchResult search(CoreDatabase &database, const QString &query, const Reader &
         for (const Candidate &candidate : std::as_const(candidates)) {
             const QString by = candidate.row.value(QStringLiteral("superseded_by")).toString();
             if (!by.isEmpty() && !replacements.contains(by)) {
-                const auto row = database.prepare(QStringLiteral("SELECT content, valid_from FROM memories WHERE id = ?")).bind(1, by).one();
+                // Only what this reader may read: a replacement that was set
+                // aside, rejected or is out of scope is never quoted.
+                auto lookup = database.prepare(QStringLiteral("SELECT m.content, m.valid_from FROM memories m WHERE m.id = :id AND %1").arg(readableSql()));
+                lookup.bind(QStringLiteral(":id"), by);
+                bindReader(lookup, reader);
+                const auto row = lookup.one();
                 if (row) {
                     replacements.insert(by, {row->value(QStringLiteral("content")).toString(), row->value(QStringLiteral("valid_from")).toString()});
                 }
@@ -286,6 +311,10 @@ SearchResult search(CoreDatabase &database, const QString &query, const Reader &
             {QStringLiteral("libraryId"), row.value(QStringLiteral("library_id"))},
             {QStringLiteral("chatId"), row.value(QStringLiteral("chat_id"))},
             {QStringLiteral("subject"), subject},
+            {QStringLiteral("property"), row.value(QStringLiteral("property"))},
+            {QStringLiteral("statementType"), row.value(QStringLiteral("statement_type"))},
+            {QStringLiteral("sensitivity"), row.value(QStringLiteral("sensitivity"))},
+            {QStringLiteral("expiresAt"), row.value(QStringLiteral("expires_at"))},
             {QStringLiteral("content"), row.value(QStringLiteral("content"))},
             {QStringLiteral("origin"), row.value(QStringLiteral("origin"))},
             {QStringLiteral("status"), row.value(QStringLiteral("status"))},
@@ -355,7 +384,8 @@ QList<Hit> formedFrom(CoreDatabase &database, const QStringList &messageIds, con
         return QString::fromUtf8(QJsonDocument(QJsonArray::fromStringList(values)).toJson(QJsonDocument::Compact));
     };
     auto statement = database.prepare(QStringLiteral(
-        "SELECT DISTINCT m.id, m.kind, m.scope, m.agent_id, m.hat_id, m.library_id, m.chat_id, m.subject, m.content, m.origin, m.status, "
+        "SELECT DISTINCT m.id, m.kind, m.scope, m.agent_id, m.hat_id, m.library_id, m.chat_id, m.subject, m.property, m.content, m.statement_type, "
+        "m.sensitivity, m.expires_at, m.origin, m.status, "
         "m.review_status, m.importance, m.confidence, m.valid_from, m.valid_until, m.sources_json, m.created_at "
         "FROM memories m JOIN memory_sources ms ON ms.memory_id = m.id "
         "WHERE ms.source_type = 'chat-message' AND ms.source_id IN (SELECT value FROM json_each(:omitted)) "
@@ -379,6 +409,10 @@ QList<Hit> formedFrom(CoreDatabase &database, const QStringList &messageIds, con
             {QStringLiteral("libraryId"), row.value(QStringLiteral("library_id"))},
             {QStringLiteral("chatId"), row.value(QStringLiteral("chat_id"))},
             {QStringLiteral("subject"), row.value(QStringLiteral("subject"))},
+            {QStringLiteral("property"), row.value(QStringLiteral("property"))},
+            {QStringLiteral("statementType"), row.value(QStringLiteral("statement_type"))},
+            {QStringLiteral("sensitivity"), row.value(QStringLiteral("sensitivity"))},
+            {QStringLiteral("expiresAt"), row.value(QStringLiteral("expires_at"))},
             {QStringLiteral("content"), row.value(QStringLiteral("content"))},
             {QStringLiteral("origin"), row.value(QStringLiteral("origin"))},
             {QStringLiteral("status"), row.value(QStringLiteral("status"))},

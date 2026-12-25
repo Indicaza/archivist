@@ -1,5 +1,7 @@
 #include "memory_formation.h"
 
+#include "memory_admission.h"
+
 #include "Core/Domains/UserIntelligence/user_observations.h"
 
 #include <QDateTime>
@@ -163,39 +165,39 @@ QVariantMap settings(CoreDatabase &database)
     return QJsonDocument::fromJson(row->value(QStringLiteral("settings_json")).toString().toUtf8()).object().toVariantMap();
 }
 
-// "On 2026-12-20, in “Atlas deploy”: the person asked …; decided …."
-QString episode(const Memory::Conversation &conversation, const QList<Memory::Candidate> &kept)
+// "On 2026-12-20, in “Atlas deploy”, the person started with: “…”.
+// Outcome: …". Built only from admitted text: the title and the opening
+// message are redacted (memory_admission.h) like any memory.
+QString episode(const QString &date, const QString &title, const QString &firstAsk, const QStringList &outcomes)
 {
-    QString date;
-    QString firstAsk;
-    for (const Memory::Message &message : conversation.messages) {
-        if (message.role != QStringLiteral("user")) {
-            continue;
-        }
-        if (date.isEmpty()) {
-            date = message.createdAt.left(10);
-        }
-        if (firstAsk.isEmpty()) {
-            firstAsk = message.content.simplified().left(160);
-        }
-    }
-    if (firstAsk.isEmpty()) {
+    const QString ask = Memory::Admission::redacted(firstAsk).left(160);
+    if (ask.isEmpty()) {
         return {};
     }
-    QStringList decided;
-    for (const Memory::Candidate &candidate : kept) {
-        if (candidate.rule == QStringLiteral("decision") || candidate.rule == QStringLiteral("change") || candidate.rule == QStringLiteral("explicit")) {
-            decided.append(candidate.memory.content.left(140));
-        }
-        if (decided.size() >= 3) {
-            break;
-        }
-    }
-    QString text = QStringLiteral("On %1, in “%2”, the person started with: “%3”").arg(date, conversation.title.left(80), firstAsk);
-    if (!decided.isEmpty()) {
-        text += QStringLiteral(" Outcome: ") + decided.join(QLatin1Char(' '));
+    const QString safeTitle = Memory::Admission::redacted(title).left(80);
+    QString text = safeTitle.isEmpty() ? QStringLiteral("On %1, the person started a conversation with: “%2”").arg(date, ask)
+                                       : QStringLiteral("On %1, in “%2”, the person started with: “%3”").arg(date, safeTitle, ask);
+    if (!outcomes.isEmpty()) {
+        text += QStringLiteral(" Outcome: ") + outcomes.join(QLatin1Char(' '));
     }
     return text.left(Memory::contentLimit);
+}
+
+QString statementTypeFor(const QString &rule, bool uncertain)
+{
+    if (uncertain) {
+        return Memory::StatementType::assumption;
+    }
+    if (rule == QStringLiteral("decision")) {
+        return Memory::StatementType::decision;
+    }
+    if (rule == QStringLiteral("procedure")) {
+        return Memory::StatementType::preference;
+    }
+    if (rule == QStringLiteral("plan")) {
+        return Memory::StatementType::plan;
+    }
+    return Memory::StatementType::fact;
 }
 }
 
@@ -203,12 +205,7 @@ namespace Memory
 {
 bool looksLikeCredential(const QString &text)
 {
-    static const QRegularExpression secretWord(
-        QStringLiteral("\\b(?:password|passwd|passphrase|pass\\s*code|passcode|pin\\s+(?:code|number)?|api[\\s_-]?key|secret|token|private\\s+key|ssh\\s+key|credentials?|otp|2fa\\s+code)\\b"),
-        QRegularExpression::CaseInsensitiveOption
-    );
-    static const QRegularExpression keyShape(QStringLiteral("\\b(?:sk-[A-Za-z0-9_\\-]{12,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|[A-Za-z0-9+/=_\\-]{32,})\\b"));
-    return secretWord.match(text).hasMatch() || keyShape.match(text).hasMatch();
+    return Admission::containsCredential(text);
 }
 
 QList<Candidate> extract(const Conversation &conversation)
@@ -221,8 +218,12 @@ QList<Candidate> extract(const Conversation &conversation)
         if (message.role != QStringLiteral("user")) {
             continue;
         }
+        // A credential somewhere in the message: no part of it that talks
+        // about secrets is kept, even when the value sits on another line.
+        const bool holdsSecret = Admission::containsCredential(message.content);
         for (const QString &raw : sentences(message.content)) {
-            if (raw.size() < 8 || raw.size() > 400 || looksLikeCredential(raw) || UserObservations::touchesSensitiveTraits(raw)) {
+            if (raw.size() < 8 || raw.size() > 400 || (holdsSecret && Admission::mentionsSecret(raw))
+                || Admission::admit(raw, Admission::Purpose::Automatic).verdict == Admission::Verdict::Refuse) {
                 continue;
             }
             for (const Rule &rule : rules()) {
@@ -258,6 +259,8 @@ QList<Candidate> extract(const Conversation &conversation)
                     memory.subject = QStringLiteral("plan");
                 }
                 memory.content = statement;
+                memory.statementType = statementTypeFor(rule.name, uncertain);
+                memory.explicitRequest = rule.name == QStringLiteral("explicit");
                 memory.origin = Origin::person;
                 memory.importance = rule.importance;
                 memory.confidence = uncertain ? 0.5 : 0.85;
@@ -282,6 +285,11 @@ bool formationEnabled(CoreDatabase &database)
 
 void setFormationEnabled(CoreDatabase &database, bool enabled)
 {
+    if (enabled) {
+        closePause(database);
+    } else {
+        openPause(database);
+    }
     QVariantMap values = settings(database);
     values.insert(QStringLiteral("memoryEnabled"), enabled);
     const QString json = QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(values)).toJson(QJsonDocument::Compact));
@@ -294,99 +302,149 @@ FormationResult formFromChat(CoreDatabase &database, const QString &chatId)
 {
     FormationResult result;
     if (!formationEnabled(database)) {
+        // Remembering is off: a pause is open, and what is written now
+        // stays out for good unless the person includes it later.
         return result;
     }
     const auto chat = database.prepare(QStringLiteral("SELECT id, title, library_id FROM chats WHERE id = ?")).bind(1, chatId).one();
     if (!chat) {
         return result;
     }
-    // Who the messages belong to is recorded per message (who answered,
-    // under which Hat). Memories go exactly there.
+    const QString now = nowIso();
+    // Written while remembering was off: never read. Marked so they aren't
+    // looked at again; including the pause clears the mark.
+    database.prepare(QStringLiteral("UPDATE messages SET memory_read_at = ? WHERE id IN (SELECT msg.id FROM messages msg "
+                                    "WHERE msg.chat_id = ? AND msg.memory_read_at IS NULL AND NOT %1)")
+                         .arg(outsidePausesSql()))
+        .bindAll({now, chatId})
+        .run();
+    // Only messages not read yet: a long conversation is not read again
+    // after every reply.
     auto statement = database.prepare(QStringLiteral(
-        "SELECT id, role, content, created_at, agent_id, hat_id, memory_read_at FROM messages "
-        "WHERE chat_id = ? AND status = 'complete' ORDER BY created_at, rowid"
-    ));
+        "SELECT msg.id, msg.role, msg.content, msg.created_at, msg.agent_id, msg.hat_id FROM messages msg "
+        "WHERE msg.chat_id = ? AND msg.status = 'complete' AND msg.memory_read_at IS NULL AND %1 ORDER BY msg.created_at, msg.rowid"
+    ).arg(outsidePausesSql()));
     statement.bind(1, chatId);
     const QList<QVariantMap> rows = statement.all();
+    if (rows.isEmpty()) {
+        return result;
+    }
 
-    // Group unread messages by owner (Agent, Hat): a conversation that
-    // changed Hat forms each part's memories under its own Hat.
+    // Group by owner (Agent, Hat): a conversation that changed Hat forms
+    // each part's memories under its own Hat.
     QHash<QString, Conversation> byOwner;
-    QHash<QString, Conversation> wholeByOwner;
     QStringList read;
+    int owned = 0;
     for (const QVariantMap &row : rows) {
+        const QString id = row.value(QStringLiteral("id")).toString();
+        read.append(id);
         const QString agentId = row.value(QStringLiteral("agent_id")).toString();
         const QString hatId = row.value(QStringLiteral("hat_id")).toString();
         if (agentId.isEmpty() || hatId.isEmpty() || hatId == QStringLiteral("none")) {
-            continue;
+            continue; // no owner: nothing is formed from it
         }
-        const QString owner = agentId + QLatin1Char('|') + hatId;
-        const Message message{row.value(QStringLiteral("id")).toString(), row.value(QStringLiteral("role")).toString(),
-                              row.value(QStringLiteral("content")).toString(), row.value(QStringLiteral("created_at")).toString()};
-        for (QHash<QString, Conversation> *map : {&wholeByOwner, &byOwner}) {
-            if (map == &byOwner && !row.value(QStringLiteral("memory_read_at")).isNull()) {
-                continue;
-            }
-            Conversation &conversation = (*map)[owner];
-            conversation.chatId = chatId;
-            conversation.title = chat->value(QStringLiteral("title")).toString();
-            conversation.agentId = agentId;
-            conversation.hatId = hatId;
-            conversation.libraryId = chat->value(QStringLiteral("library_id")).toString();
-            conversation.messages.append(message);
-        }
-        if (row.value(QStringLiteral("memory_read_at")).isNull()) {
-            read.append(message.id);
-        }
-    }
-    if (read.isEmpty()) {
-        return result;
+        ++owned;
+        Conversation &conversation = byOwner[agentId + QLatin1Char('|') + hatId];
+        conversation.chatId = chatId;
+        conversation.title = chat->value(QStringLiteral("title")).toString();
+        conversation.agentId = agentId;
+        conversation.hatId = hatId;
+        conversation.libraryId = chat->value(QStringLiteral("library_id")).toString();
+        conversation.messages.append(Message{id, row.value(QStringLiteral("role")).toString(), row.value(QStringLiteral("content")).toString(),
+                                             row.value(QStringLiteral("created_at")).toString()});
     }
 
     database.transaction([&]() {
         for (auto it = byOwner.cbegin(); it != byOwner.cend(); ++it) {
-            const QList<Candidate> kept = extract(it.value());
-            for (const Candidate &candidate : kept) {
+            const Conversation &conversation = it.value();
+            for (const Candidate &candidate : extract(conversation)) {
                 const Remembered remembered = remember(database, candidate.memory);
                 if (remembered.outcome == QStringLiteral("merged")) {
                     ++result.merged;
-                } else {
+                } else if (remembered.outcome == QStringLiteral("created") || remembered.outcome == QStringLiteral("superseded")) {
                     ++result.created;
+                } else {
+                    ++result.skipped;
+                    continue;
                 }
                 result.superseded += remembered.supersededIds.size();
                 result.memoryIds.append(remembered.memory.value(QStringLiteral("id")).toString());
             }
-            // One episodic memory per conversation and owner, refreshed as
-            // the conversation grows (same subject: the newer replaces it).
-            const Conversation &whole = wholeByOwner.value(it.key());
-            const QString text = episode(whole, extract(whole));
-            if (!text.isEmpty() && whole.messages.size() >= 2) {
-                NewMemory memory;
-                memory.kind = Kind::episodic;
-                memory.scope = Scope::agent;
-                memory.agentId = whole.agentId;
-                memory.hatId = whole.hatId;
-                memory.libraryId = whole.libraryId;
-                memory.subject = QStringLiteral("conversation ") + chatId;
-                memory.content = text;
-                memory.origin = Origin::summary;
-                memory.importance = 0.3;
-                memory.confidence = 0.7;
-                memory.validFrom = whole.messages.first().createdAt;
-                memory.sources = {QVariantMap{{QStringLiteral("type"), QStringLiteral("chat")}, {QStringLiteral("chatId"), chatId}}};
-                // Replace this conversation's earlier episode.
-                database.prepare(QStringLiteral("DELETE FROM memories WHERE kind = 'episodic' AND subject = ? AND agent_id = ? AND IFNULL(hat_id, '') = ?"))
-                    .bindAll({normalizeSubject(memory.subject), whole.agentId, whole.hatId})
-                    .run();
-                remember(database, memory);
-            }
+            refreshEpisode(database, conversation);
         }
-        const QString now = nowIso();
         for (const QString &id : read) {
             database.prepare(QStringLiteral("UPDATE messages SET memory_read_at = ? WHERE id = ?")).bindAll({now, id}).run();
         }
-        result.read = read.size();
+        result.read = owned;
     });
     return result;
+}
+
+void refreshEpisode(CoreDatabase &database, const Conversation &conversation)
+{
+    // The conversation's opening message (outside pauses) and its latest
+    // decisions, from what is stored: nothing is read twice.
+    auto opening = database.prepare(QStringLiteral(
+        "SELECT msg.id, msg.content, msg.created_at FROM messages msg WHERE msg.chat_id = ? AND msg.role = 'user' AND msg.status = 'complete' "
+        "AND msg.agent_id = ? AND msg.hat_id = ? AND %1 ORDER BY msg.created_at, msg.rowid LIMIT 1"
+    ).arg(outsidePausesSql()));
+    opening.bindAll({conversation.chatId, conversation.agentId, conversation.hatId});
+    const auto first = opening.one();
+    if (!first) {
+        return;
+    }
+    const int messages = database
+                             .prepare(QStringLiteral(
+                                 "SELECT COUNT(*) FROM (SELECT 1 FROM messages WHERE chat_id = ? AND agent_id = ? AND hat_id = ? AND status = 'complete' LIMIT 2)"
+                             ))
+                             .bindAll({conversation.chatId, conversation.agentId, conversation.hatId})
+                             .scalar()
+                             .toInt();
+    if (messages < 2) {
+        return;
+    }
+    QStringList outcomes;
+    QVariantList sources{QVariantMap{
+        {QStringLiteral("type"), QStringLiteral("chat-message")},
+        {QStringLiteral("chatId"), conversation.chatId},
+        {QStringLiteral("messageId"), first->value(QStringLiteral("id"))},
+    }};
+    for (const QVariantMap &row : database
+                                      .prepare(QStringLiteral(
+                                          "SELECT DISTINCT m.id, m.content, ms.source_id FROM memories m JOIN memory_sources ms ON ms.memory_id = m.id "
+                                          "WHERE ms.source_type = 'chat-message' AND ms.chat_id = ? AND m.agent_id = ? AND IFNULL(m.hat_id, '') = ? "
+                                          "AND m.status = 'active' AND m.kind <> 'episodic' AND m.statement_type = 'decision' "
+                                          "ORDER BY m.valid_from DESC, m.id LIMIT 3"
+                                      ))
+                                      .bindAll({conversation.chatId, conversation.agentId, conversation.hatId})
+                                      .all()) {
+        outcomes.prepend(row.value(QStringLiteral("content")).toString().left(140));
+        sources.append(QVariantMap{
+            {QStringLiteral("type"), QStringLiteral("chat-message")},
+            {QStringLiteral("chatId"), conversation.chatId},
+            {QStringLiteral("messageId"), row.value(QStringLiteral("source_id"))},
+        });
+    }
+    const QString text = episode(first->value(QStringLiteral("created_at")).toString().left(10), conversation.title,
+                                 first->value(QStringLiteral("content")).toString(), outcomes);
+    if (text.isEmpty()) {
+        return;
+    }
+    NewMemory memory;
+    memory.kind = Kind::episodic;
+    memory.scope = Scope::agent;
+    memory.agentId = conversation.agentId;
+    memory.hatId = conversation.hatId;
+    memory.libraryId = conversation.libraryId;
+    memory.subject = QStringLiteral("conversation ") + conversation.chatId;
+    memory.content = text;
+    memory.statementType = StatementType::observation;
+    memory.origin = Origin::summary;
+    memory.importance = 0.3;
+    memory.confidence = 0.7;
+    memory.validFrom = first->value(QStringLiteral("created_at")).toString();
+    memory.sources = sources;
+    memory.derived = true;
+    refreshSummary(database, memory);
 }
 }
