@@ -11,7 +11,8 @@
 //   lab_overview   what can vary, the datasets, saved experiments, recent runs
 //   lab_check      validate and plan a definition: issues, trials, estimate
 //   lab_start      start a run (scripted models only, default limits or lower)
-//   lab_status     a run's progress, and its verdicts once it finishes
+//   lab_status     a run's progress (and when to check again), then its verdicts
+//   lab_trial      one trial: question, answer, sources, each check and why
 //   lab_cancel     stop a run this conversation started
 //   lab_propose    the follow-up experiment a finished run suggests
 //

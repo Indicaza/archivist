@@ -1179,13 +1179,13 @@ limits:
         labOnly.verification = false;
         labOnly.lab = true;
         const QVariantList offered = AITools::providerTools(labOnly);
-        QCOMPARE(offered.size(), 6);
+        QCOMPARE(offered.size(), 7);
         for (const QVariant &tool : offered) {
             QCOMPARE(AITools::requiredAgentPermission(tool.toMap().value(QStringLiteral("name")).toString()).value_or(QString()), AgentPolicy::labExperiment);
         }
         QVERIFY(AgentPolicy::permissionIds().contains(AgentPolicy::labExperiment));
         QCOMPARE(AITools::permittedTools(offered, AgentPolicy::defaults().value(QStringLiteral("permissions")).toStringList()).size(), 0);
-        QCOMPARE(AITools::permittedTools(offered, {AgentPolicy::labExperiment}).size(), 6);
+        QCOMPARE(AITools::permittedTools(offered, {AgentPolicy::labExperiment}).size(), 7);
 
         AITools::Context context;
         context.chatId = QStringLiteral("chat-a");
@@ -1229,6 +1229,20 @@ limits:
         QCOMPARE(status.value(QStringLiteral("verdicts")).toList().size(), 1);
         QCOMPARE(status.value(QStringLiteral("verdicts")).toList().first().toMap().value(QStringLiteral("verdict")).toString(), verdictRejected);
         QVERIFY(!Records::readRun(root, runId)->value(QStringLiteral("authorization")).toMap().value(QStringLiteral("paid")).toBool());
+        QVERIFY(status.value(QStringLiteral("finished")).toBool());
+        QVERIFY(!status.contains(QStringLiteral("checkAgainAfterSeconds")));
+        // Each regression names the trials behind it, and lab_trial opens them.
+        const QVariantMap verdict = status.value(QStringLiteral("verdicts")).toList().first().toMap();
+        const QVariantList regressions = verdict.value(QStringLiteral("regressions")).toList();
+        QVERIFY(!regressions.isEmpty());
+        const QVariantMap regression = regressions.first().toMap();
+        QCOMPARE(regression.value(QStringLiteral("caseId")).toString(), verdict.value(QStringLiteral("worseCases")).toStringList().first());
+        const QString lossTrial = regression.value(QStringLiteral("candidateTrials")).toStringList().value(0);
+        QVERIFY(!lossTrial.isEmpty());
+        const QVariantMap opened = call(QStringLiteral("lab_trial"), {{QStringLiteral("runId"), runId}, {QStringLiteral("trialId"), lossTrial}});
+        QCOMPARE(opened.value(QStringLiteral("caseId")).toString(), regression.value(QStringLiteral("caseId")).toString());
+        QCOMPARE(opened.value(QStringLiteral("variantId")).toString(), verdict.value(QStringLiteral("candidateId")).toString());
+        QVERIFY(!opened.value(QStringLiteral("checks")).toList().isEmpty());
 
         // Its follow-up is an experiment the agent can check.
         const QVariantMap proposal = call(QStringLiteral("lab_propose"), {{QStringLiteral("runId"), runId}});
@@ -1251,6 +1265,10 @@ limits:
             code = error.code();
         }
         QCOMPARE(code, QStringLiteral("busy"));
+        // While it runs, lab_status says when a check is worth making.
+        const QVariantMap running = call(QStringLiteral("lab_status"), {{QStringLiteral("runId"), queuedRun}});
+        QVERIFY(!running.value(QStringLiteral("finished")).toBool());
+        QVERIFY(running.value(QStringLiteral("checkAgainAfterSeconds")).toInt() >= 10);
         QVariantMap left = *Records::readRun(root, queuedRun);
         left.insert(QStringLiteral("status"), Records::cancelled);
         Records::writeJson(QDir(Records::runDirectory(root, queuedRun)).filePath(QStringLiteral("run.json")), left);

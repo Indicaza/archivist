@@ -305,6 +305,7 @@ QVariantMap aggregate(const QVariantList &variants, const QVariantList &trials, 
         int repetition = 0;
         QString status;
         QVariantMap metrics;
+        QString trialId;
     };
     QHash<QString, QHash<QString, Trial>> byUnit;
     QHash<QString, QMap<QString, int>> statusCounts;
@@ -312,7 +313,7 @@ QVariantMap aggregate(const QVariantList &variants, const QVariantList &trials, 
         const QVariantMap trial = item.toMap();
         const QString variantId = trial.value(QStringLiteral("variantId")).toString();
         Trial entry{trial.value(QStringLiteral("caseId")).toString(), trial.value(QStringLiteral("repetition")).toInt(), trial.value(QStringLiteral("status")).toString(),
-                    trial.value(QStringLiteral("metrics")).toMap()};
+                    trial.value(QStringLiteral("metrics")).toMap(), trial.value(QStringLiteral("trialId")).toString()};
         byUnit[variantId].insert(unitKey(entry.caseId, entry.repetition), entry);
     }
     // What was planned: the denominator for coverage. Without a plan, what
@@ -600,6 +601,33 @@ QVariantMap aggregate(const QVariantList &variants, const QVariantList &trials, 
             }
         }
 
+        // Each case the candidate did worse on, with the trials behind it,
+        // so a person or an AI can open exactly the evidence.
+        QVariantList regressions;
+        {
+            const QMap<QString, double> a = caseMeans(baselineId, primary, &matched);
+            const QMap<QString, double> b = caseMeans(id, primary, &matched);
+            const auto trialsOf = [&](const QString &variantId, const QString &caseId) {
+                QStringList ids;
+                for (auto it = byUnit[variantId].constBegin(); it != byUnit[variantId].constEnd(); ++it) {
+                    if (it->caseId == caseId && matched.contains(it.key()) && !it->trialId.isEmpty()) {
+                        ids.append(it->trialId);
+                    }
+                }
+                ids.sort();
+                return ids;
+            };
+            for (const QString &caseId : std::as_const(lossCases)) {
+                regressions.append(QVariantMap{
+                    {QStringLiteral("caseId"), caseId},
+                    {QStringLiteral("baseline"), a.value(caseId)},
+                    {QStringLiteral("candidate"), b.value(caseId)},
+                    {QStringLiteral("baselineTrials"), trialsOf(baselineId, caseId)},
+                    {QStringLiteral("candidateTrials"), trialsOf(id, caseId)},
+                });
+            }
+        }
+
         const auto labelsOf = [](const QStringList &ids) {
             QStringList labels;
             for (const QString &metricId : ids) {
@@ -739,6 +767,7 @@ QVariantMap aggregate(const QVariantList &variants, const QVariantList &trials, 
             {QStringLiteral("ties"), ties},
             {QStringLiteral("winCases"), winCases},
             {QStringLiteral("lossCases"), lossCases},
+            {QStringLiteral("regressions"), regressions},
             {QStringLiteral("matchedCases"), matchedCases},
             {QStringLiteral("matchedTrials"), matched.size()},
             {QStringLiteral("coverage"), coverage},

@@ -9,6 +9,10 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QRegularExpression>
+
+#include <algorithm>
+#include <cmath>
 
 using namespace AITools::Input;
 using AITools::Context;
@@ -94,6 +98,32 @@ QVariantMap runInput(const QVariant &value)
         invalid(QStringLiteral("runId"), QStringLiteral("A run id looks like lab-YYYYMMDDTHHMMSS-xxxxxx."));
     }
     return {{QStringLiteral("runId"), runId}};
+}
+
+QVariantMap trialInput(const QVariant &value)
+{
+    const QVariantMap map = strictObject(value, {QStringLiteral("runId"), QStringLiteral("trialId")});
+    const QVariantMap run = runInput(QVariantMap{{QStringLiteral("runId"), map.value(QStringLiteral("runId"))}});
+    const QString trialId = stringField(map, QStringLiteral("trialId"), 1, 16, true);
+    static const QRegularExpression shape(QStringLiteral("^t[0-9]{4,6}$"));
+    if (!shape.match(trialId).hasMatch()) {
+        invalid(QStringLiteral("trialId"), QStringLiteral("A trial id looks like t0001; lab_status lists the trials behind each regression."));
+    }
+    return {{QStringLiteral("runId"), run.value(QStringLiteral("runId"))}, {QStringLiteral("trialId"), trialId}};
+}
+
+// How long a running experiment probably has left, from its pace so far;
+// -1 when there isn't enough to go on yet.
+int secondsRemaining(const QVariantMap &run)
+{
+    const QVariantMap progress = run.value(QStringLiteral("progress")).toMap();
+    const int done = progress.value(QStringLiteral("done")).toInt();
+    const int total = progress.value(QStringLiteral("total")).toInt();
+    const qint64 elapsedMs = progress.value(QStringLiteral("elapsedMs")).toLongLong();
+    if (done <= 0 || total <= done || elapsedMs <= 0) {
+        return total > 0 && done >= total ? 0 : -1;
+    }
+    return int(std::ceil(double(elapsedMs) / done * (total - done) / 1000.0));
 }
 
 QVariantMap requireRun(const QString &runId)
@@ -217,7 +247,7 @@ QVariantMap start(const QVariantMap &input, Context &context)
         active += Lab::Records::isActive(run.value(QStringLiteral("status")).toString()) ? 1 : 0;
     }
     if (active > 0) {
-        throw ToolError(QStringLiteral("busy"), QStringLiteral("This conversation already has an experiment running. Wait for it (lab_status with wait) or cancel it first."));
+        throw ToolError(QStringLiteral("busy"), QStringLiteral("This conversation already has an experiment running. Wait for it to finish (lab_status says when to check) or cancel it first."));
     }
     if (started >= maxRunsPerChat) {
         throw ToolError(QStringLiteral("refused"),
@@ -253,6 +283,17 @@ QVariantMap status(const QVariantMap &input, Context &)
         {QStringLiteral("usage"), run.value(QStringLiteral("usage"))},
         {QStringLiteral("startedBy"), run.value(QStringLiteral("startedBy"))},
     };
+    // Waiting, not polling: a running experiment says when a check is worth
+    // making, so the model reports and stops instead of calling again.
+    const bool active = Lab::Records::isActive(run.value(QStringLiteral("status")).toString());
+    output.insert(QStringLiteral("finished"), !active);
+    if (active) {
+        const int remaining = secondsRemaining(run);
+        output.insert(QStringLiteral("estimatedSecondsRemaining"), remaining >= 0 ? QVariant(remaining) : QVariant());
+        output.insert(QStringLiteral("checkAgainAfterSeconds"), std::clamp(remaining < 0 ? 30 : remaining, 10, 600));
+        output.insert(QStringLiteral("note"), QStringLiteral("Still running. Tell the person it is running and end your turn; check once after checkAgainAfterSeconds or when "
+                                                             "they ask. The person can watch it in the Intelligence Lab."));
+    }
     if (const auto results = Lab::Records::results(root(), runId)) {
         QVariantList verdicts;
         for (const QVariant &item : results->value(QStringLiteral("comparisons")).toList()) {
@@ -287,6 +328,7 @@ QVariantMap status(const QVariantMap &input, Context &)
                 {QStringLiteral("failedGates"), failedGates},
                 {QStringLiteral("unevaluatedGates"), unevaluatedGates},
                 {QStringLiteral("worseCases"), comparison.value(QStringLiteral("lossCases"))},
+                {QStringLiteral("regressions"), comparison.value(QStringLiteral("regressions"))},
                 {QStringLiteral("winsLossesTies"), QStringLiteral("%1/%2/%3").arg(comparison.value(QStringLiteral("wins")).toInt())
                                                        .arg(comparison.value(QStringLiteral("losses")).toInt())
                                                        .arg(comparison.value(QStringLiteral("ties")).toInt())},
@@ -296,6 +338,56 @@ QVariantMap status(const QVariantMap &input, Context &)
         output.insert(QStringLiteral("notes"), results->value(QStringLiteral("notes")));
     }
     return output;
+}
+
+QVariantMap trial(const QVariantMap &input, Context &)
+{
+    const QString runId = input.value(QStringLiteral("runId")).toString();
+    requireRun(runId);
+    const QString trialId = input.value(QStringLiteral("trialId")).toString();
+    const auto record = Lab::Records::trial(root(), runId, trialId);
+    if (!record) {
+        throw ToolError(QStringLiteral("not_found"), QStringLiteral("Run %1 has no trial %2 (yet).").arg(runId, trialId));
+    }
+    const auto clip = [](const QString &text, int limit) { return text.size() > limit ? text.left(limit) + QStringLiteral(" [cut]") : text; };
+    QVariantList sources;
+    for (const QVariant &item : record->value(QStringLiteral("contextSources")).toList()) {
+        const QVariantMap source = item.toMap();
+        sources.append(QVariantMap{{QStringLiteral("label"), source.value(QStringLiteral("label"))},
+                                   {QStringLiteral("includedTokens"), source.value(QStringLiteral("includedTokens"))}});
+        if (sources.size() >= 24) {
+            break;
+        }
+    }
+    QVariantList checks;
+    for (const QVariant &item : record->value(QStringLiteral("findings")).toList()) {
+        const QVariantMap finding = item.toMap();
+        checks.append(QVariantMap{{QStringLiteral("metric"), finding.value(QStringLiteral("metric"))},
+                                  {QStringLiteral("passed"), finding.value(QStringLiteral("passed"))},
+                                  {QStringLiteral("value"), finding.value(QStringLiteral("value"))},
+                                  {QStringLiteral("detail"), clip(finding.value(QStringLiteral("detail")).toString(), 400)}});
+    }
+    QVariantList tools;
+    for (const QVariant &item : record->value(QStringLiteral("toolCalls")).toList()) {
+        tools.append(item.toMap().value(QStringLiteral("name")));
+    }
+    return {
+        {QStringLiteral("runId"), runId},
+        {QStringLiteral("trialId"), trialId},
+        {QStringLiteral("variantId"), record->value(QStringLiteral("variantId"))},
+        {QStringLiteral("caseId"), record->value(QStringLiteral("caseId"))},
+        {QStringLiteral("repetition"), record->value(QStringLiteral("repetition"))},
+        {QStringLiteral("status"), record->value(QStringLiteral("status"))},
+        {QStringLiteral("question"), clip(record->value(QStringLiteral("question")).toString(), 2000)},
+        {QStringLiteral("answer"), clip(record->value(QStringLiteral("answer")).toString(), 4000)},
+        {QStringLiteral("contextSources"), sources},
+        {QStringLiteral("toolCalls"), tools},
+        {QStringLiteral("checks"), checks},
+        {QStringLiteral("failedChecks"), record->value(QStringLiteral("failedChecks"))},
+        {QStringLiteral("warnings"), record->value(QStringLiteral("warnings"))},
+        {QStringLiteral("usage"), record->value(QStringLiteral("usage"))},
+        {QStringLiteral("timing"), record->value(QStringLiteral("timing"))},
+    };
 }
 
 QVariantMap cancel(const QVariantMap &input, Context &context)
@@ -396,12 +488,29 @@ QList<AITools::Definition> labTools()
         QStringLiteral("lab_status"),
         QStringLiteral("Lab Run Status"),
         QStringLiteral(
-            "A run's status, progress and usage, and once it finishes each candidate's verdict against the baseline with its reasons and failed "
-            "gates. Scripted results measure the context pipeline, not a model's intelligence: say so. Read-only."
+            "A run's status, progress and usage, and once it finishes each candidate's verdict against the baseline: the evidence summary, the "
+            "primary effect with its interval, coverage, failed and unevaluated gates, and the trials behind each regression (open them with "
+            "lab_trial). While it runs, it says when to check again: don't call it repeatedly. Never call an incomplete run's candidate a winner. "
+            "Scripted results measure the context pipeline, not a model's intelligence: say so. Read-only."
         ),
         readOnlyPermission, labMode, runSchema, runInput, status,
         [](const QVariantMap &input) { return pick(input, {QStringLiteral("runId")}); },
         [](const QVariantMap &output) { return pick(output, {QStringLiteral("runId"), QStringLiteral("status")}); },
+    });
+    tools.append({
+        QStringLiteral("lab_trial"),
+        QStringLiteral("Lab Trial"),
+        QStringLiteral(
+            "One trial of a run: the question, the answer, which sources reached the model, tool calls and each check with its reason. Use the "
+            "trial ids lab_status lists under a regression to see why a candidate did worse. Read-only."
+        ),
+        readOnlyPermission, labMode,
+        objectSchema({{QStringLiteral("runId"), stringSchema(1, 64, QStringLiteral("A run id from lab_start or lab_overview."))},
+                      {QStringLiteral("trialId"), stringSchema(1, 16, QStringLiteral("A trial id such as t0001, from lab_status."))}},
+                     {QStringLiteral("runId"), QStringLiteral("trialId")}),
+        trialInput, trial,
+        [](const QVariantMap &input) { return pick(input, {QStringLiteral("runId"), QStringLiteral("trialId")}); },
+        [](const QVariantMap &output) { return pick(output, {QStringLiteral("trialId"), QStringLiteral("status")}); },
     });
     tools.append({
         QStringLiteral("lab_cancel"),

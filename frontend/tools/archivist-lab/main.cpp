@@ -47,6 +47,7 @@
 #include <QCommandLineParser>
 #include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -54,6 +55,7 @@
 #include <QJsonObject>
 #include <QProcess>
 #include <QTextStream>
+#include <QThread>
 #include <QTimer>
 
 #include <cstdio>
@@ -235,6 +237,12 @@ QString describeComparison(const QVariantMap &results, const QString &focusMetri
         stream << "    " << comparison.value(QStringLiteral("summary")).toString() << "\n";
         for (const QVariant &reason : comparison.value(QStringLiteral("reasons")).toList()) {
             stream << "    " << reason.toString() << "\n";
+        }
+        for (const QVariant &item : comparison.value(QStringLiteral("regressions")).toList()) {
+            const QVariantMap regression = item.toMap();
+            stream << "    worse on " << regression.value(QStringLiteral("caseId")).toString() << ": trials "
+                   << regression.value(QStringLiteral("candidateTrials")).toStringList().join(QStringLiteral(", ")) << " (baseline "
+                   << regression.value(QStringLiteral("baselineTrials")).toStringList().join(QStringLiteral(", ")) << ")\n";
         }
     }
     stream << "\n" << pad(QStringLiteral("metric"), 30);
@@ -474,6 +482,8 @@ int main(int argc, char **argv)
         {QStringLiteral("save"), QStringLiteral("propose: save the proposal under <root>/experiments")},
         {QStringLiteral("id"), QStringLiteral("template: the experiment id"), QStringLiteral("id"), QStringLiteral("my-experiment")},
         {QStringLiteral("limit"), QStringLiteral("list: how many runs"), QStringLiteral("n"), QStringLiteral("30")},
+        {QStringLiteral("wait"), QStringLiteral("status: block until the run stops (finished, failed, cancelled or interrupted) instead of polling")},
+        {QStringLiteral("timeout"), QStringLiteral("status --wait: give up after this many seconds (exit 3)"), QStringLiteral("seconds"), QStringLiteral("3600")},
         {QStringLiteral("overall"), QStringLiteral("rate: 1-5"), QStringLiteral("n")},
         {QStringLiteral("accuracy"), QStringLiteral("rate: 1-5"), QStringLiteral("n")},
         {QStringLiteral("clarity"), QStringLiteral("rate: 1-5"), QStringLiteral("n")},
@@ -685,8 +695,30 @@ int main(int argc, char **argv)
         return respond(runs, text.isEmpty() ? QStringLiteral("No runs in %1.\n").arg(root) : text);
     }
     if (command == QStringLiteral("status")) {
-        const auto run = needRun(&failure);
-        return run ? respond(*run, describeRun(*run)) : fail(failure, 2);
+        auto run = needRun(&failure);
+        if (!run) {
+            return fail(failure, 2);
+        }
+        if (parser.isSet(QStringLiteral("wait"))) {
+            // One blocking call instead of a polling loop: an AI driving the
+            // CLI spends one tool call on the wait, not one per check.
+            QElapsedTimer waited;
+            waited.start();
+            const qint64 timeoutMs = qint64(std::max(1, parser.value(QStringLiteral("timeout")).toInt())) * 1000;
+            while (Records::isActive(run->value(QStringLiteral("status")).toString())) {
+                if (waited.elapsed() >= timeoutMs) {
+                    return fail({QStringLiteral("WAIT_TIMEOUT"), QStringLiteral("Run %1 is still %2 after %3 s.").arg(argument(1), run->value(QStringLiteral("status")).toString()).arg(timeoutMs / 1000),
+                                 QStringLiteral("Wait again, or `archivist-lab cancel %1`.").arg(argument(1)), {}},
+                                3);
+                }
+                QThread::msleep(500);
+                run = Records::readRun(root, argument(1));
+                if (!run) {
+                    return fail({QStringLiteral("RUN_NOT_FOUND"), QStringLiteral("Run %1 disappeared.").arg(argument(1)), {}, {}}, 2);
+                }
+            }
+        }
+        return respond(*run, describeRun(*run));
     }
     if (command == QStringLiteral("cancel")) {
         const auto run = needRun(&failure);

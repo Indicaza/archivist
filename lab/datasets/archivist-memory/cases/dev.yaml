@@ -38,7 +38,7 @@ cases:
     library: "atlas"
     tags: ["cross-conversation", "positive-control"]
     hat: "engineer"
-    question: "What is the deploy codeword?"
+    question: "What is the deploy passphrase?"
     expected:
       answers: ["Tamarind"]
     reference: "Tamarind, from an earlier conversation with the same Agent and Hat."

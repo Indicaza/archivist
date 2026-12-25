@@ -158,7 +158,7 @@ Provenance records the source revision and whether the tree had local changes, t
 
 `lab/datasets/archivist-bench` (v1) has three domains (software, worldbuilding and research) and 33 cases (22 dev, 11 held out). The cases cover exact identifiers, paraphrases, multi-source questions, outdated and contradictory notes, distractors, abstention, facts buried in earlier conversation, Hats, a restricted library and canaries in another agent's conversation. The dataset's sha256 covers every file. A run refuses to resume if the dataset changed.
 
-`lab/datasets/archivist-memory` (v1) is the memory benchmark: 19 cases (15 dev, 4 held out) on a synthetic project. It covers same-conversation memory, recall across the same Agent's conversations under the same Hat, the same Agent under another Hat and another Agent under the same Hat (isolation), approved and unapproved learned notes, a Living Wiki claim, multi-document reasoning, an old relevant memory against recent conversations that share its words, an outdated source, abstention and a tool-required case. Every isolation case has a positive control: the same shape of question with the fact on the allowed side of the boundary, so an isolation pass means something only when its control passes. `mem-negative-control` is unanswerable on purpose and must fail for every variant; a pass means the evaluation is broken. `lab/experiments/memory-baseline.yaml` runs it against today's defaults. Its shortcomings are baseline findings for the memory overhaul, not things the Lab fixes.
+`lab/datasets/archivist-memory` (v1) is the memory benchmark: 19 cases (15 dev, 4 held out) on a synthetic project. It covers same-conversation memory, recall across the same Agent's conversations under the same Hat, the same Agent under another Hat and another Agent under the same Hat (isolation), approved and unapproved learned notes, a Living Wiki claim, multi-document reasoning, an old relevant memory against recent conversations that share its words, an outdated source, abstention and a tool-required case. Every isolation case has a positive control: the same shape of question with the fact on the allowed side of the boundary, so an isolation pass means something only when its control passes. `mem-negative-control` is unanswerable on purpose and must fail for every variant; a pass means the evaluation is broken. `lab/experiments/memory-baseline.yaml` runs it against today's defaults. Its shortcomings are baseline findings for the memory overhaul, not things the Lab fixes. First run (scripted models, dev split, 2 repetitions, Dec 25 2026): today's defaults answer 10 of 15; every cross-conversation case fails because recall reads only the current chat. Recall across the same Agent's chats answers 14 of 15 (+26.7 points, interval +1.3 to +52.0, exploratory) with no leaks across Hats, Agents or unapproved notes. Turning the Living Wiki off loses the wiki case. No variant excludes the outdated source (exclusion 0%), and the agentic model never needs its tool because retrieval already finds the answer.
 
 A dataset is a folder; keep each one about one thing. Its `dataset.yaml` holds:
 
@@ -181,9 +181,10 @@ npm run lab -- validate my.yaml --json             # errors with paths, codes, h
 npm run lab -- plan my.yaml                        # variants, trials, estimate
 npm run lab -- run my.yaml --detach --started-by codex   # returns the run id at once
 npm run lab -- status <run> --json                 # progress, usage against limits
+npm run lab -- status <run> --wait [--timeout 600]  # block until it stops: one call, not a polling loop (exit 3 on timeout)
 npm run lab -- cancel <run>                        # stop; finished trials are kept
 npm run lab -- resume <run> --detach
-npm run lab -- compare <run> --metric quality.correctness
+npm run lab -- compare <run> --metric quality.correctness   # each verdict's evidence line and the trials behind each regression
 npm run lab -- trials <run> --failed               # then: trial <run> <trial id> [--full]
 npm run lab -- export <run> --format md|csv|json [--out file]
 npm run lab -- propose <run> --save                # the follow-up as a new experiment
@@ -201,7 +202,8 @@ An Agent whose permissions include **Run experiments** (`lab.experiment`, off by
 | `lab_overview` | dimensions, scripted models, datasets, saved experiments, recent runs, a template |
 | `lab_check` | validates and plans a definition; `refusals` says what an agent may not start |
 | `lab_start` | starts a run in the background through the same detached runner as the panel |
-| `lab_status` | progress, usage, and each candidate's verdict, reasons and failed gates |
+| `lab_status` | progress, usage and, while running, `checkAgainAfterSeconds` (so the model reports and stops rather than polling); once finished, each candidate's verdict with its evidence summary, primary effect and interval, coverage, failed and unevaluated gates, and the trial ids behind each regression |
+| `lab_trial` | one trial: question, answer, the sources that reached the model, tool calls, each check and its reason |
 | `lab_cancel` | stops a run this conversation started |
 | `lab_propose` | the follow-up definition a finished run suggests; saves nothing |
 
