@@ -209,6 +209,23 @@ An Agent whose permissions include **Run experiments** (`lab.experiment`, off by
 
 An agent can't spend money or raise a limit. `lab_start` refuses any paid provider and any limit above the defaults (1000 requests, 5M tokens, 30 minutes, 2 at once, $0). Its run also carries no spending authorization, so the gateway would refuse a paid request anyway. The person sees agent runs in the panel, marked "started by agent in chat …", and can stop or resume them there.
 
+## Acceptance demo
+
+`npm run lab:acceptance` (`scripts/lab-acceptance.mjs`) checks, with scripted models and a temporary Lab folder and profile per scenario, that:
+
+1. a baseline with several candidates runs to fully covered comparisons;
+2. an inferior candidate (no Library evidence) is rejected;
+3. a run cancelled part way declares no winner, and `propose` refuses it;
+4. a candidate that answers under the wrong Hat leaks the other Hat's memory and the privacy gate rejects it (`lab/experiments/isolation-regression.yaml`), while the same recall under the right Hat passes;
+5. eight requests at once against a 25-request limit never send more than 25, and the run's verdicts are incomplete;
+6. cancelling while the judge compares answers stops the run within a second;
+7. a runner killed mid-run resumes to exactly the planned trials, no duplicates;
+8. two runs of one definition give the same answers and measurements (timings aside);
+9. a person's run in the app: checked by `ui-lab-test` and screenshots, not by the script;
+10. an AI's flow through the command line: `validate`, `run --detach`, one `status --wait`, `compare`, `trial`.
+
+It ends with `ACCEPTANCE PASSED` or `ACCEPTANCE FAILED`. It measures the pipeline, not a real model.
+
 ## Limits of this version
 
 - Scripted models measure the pipeline, not intelligence. Real-model runs work through the gateway, but none has been run with a paid budget yet.
