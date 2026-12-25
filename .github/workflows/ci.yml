@@ -1,27 +1,17 @@
 # Archivist CI (docs/platforms.md#ci).
 #
-# Pull requests get fast feedback: portable checks and the native build,
-# tests and desktop smoke on Ubuntu. macOS and Windows join automatically
-# when scripts/ci-scope.mjs finds platform code, build or CI files,
-# migrations, permissions, secrets, processes or paths in the change, or
-# when the pull request has the `full-ci` label. Every push to main, every
-# release tag, the nightly run and manual runs test all three systems.
+# No job runs automatically: changes are verified on real machines with
+# `npm run verify` (AGENTS.md). A run started by hand (workflow_dispatch)
+# tests Ubuntu, macOS and Windows, for the later compatibility pass.
 #
 # One job, `CI result`, sums up the run; it is the check to require. A job
 # that was not needed is skipped, never quietly passed: any job that runs
 # and fails fails the run. No secrets or AI provider keys are used.
 name: CI
 
+# Started by hand only (Actions > CI > Run workflow). Changes are verified
+# locally with `npm run verify` (AGENTS.md); nothing runs on its own.
 on:
-  pull_request:
-    branches: [main, "m1/**"]
-    types: [opened, synchronize, reopened, labeled]
-  push:
-    branches: [main]
-    tags: ["v*"]
-  schedule:
-    # Nightly, all systems, from main.
-    - cron: "17 7 * * *"
   workflow_dispatch:
 
 permissions:

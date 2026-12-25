@@ -122,17 +122,17 @@ The terminal uses `pwsh`, then `powershell`, then `%ComSpec%`. `npm run dev` and
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` is built for fast pull-request feedback; full cross-platform verification runs after merge and on a schedule.
+`.github/workflows/ci.yml` runs only when started by hand (Actions > CI > Run workflow); nothing runs on pull requests, pushes, tags or a schedule. Changes are verified locally: `npm run verify` on the Mac and the PC (see [AGENTS.md](../AGENTS.md#verify-on-a-machine)) and the focused tests plus `check:fast` on Linux. A manual run tests all three systems and is kept for a later compatibility pass. The table describes such a run.
 
 | Job | When | What it runs |
 | --- | --- | --- |
 | Scope | always (seconds) | `scripts/ci-scope.mjs` decides which jobs the change needs (below) |
 | Portable checks (Ubuntu) | always | `npm ci`, then `check:fast`, including whitespace on the PR's commits |
 | Native build and tests (Ubuntu) | unless the change is only docs or portable script tests | Qt 6.8.3, doctor, IDE bundle, then `native-test.mjs --with-app`: the app and every test compile once in `build/frontend-test` with ccache, CTest runs them in parallel with a 300 s per-test limit; QML type check; `smoke --repeat 2` under Xvfb |
-| Portable checks and native build and tests (macOS, Windows) | platform-sensitive PRs, the `full-ci` label, every push to `main`, release tags (`v*`), nightly, manual runs | the same on macOS 15 and Windows Server 2025 (MSVC, SQLite from vcpkg). On Windows a failed build lists every compile error by file, and a failed test is rerun alone (at most a minute) to print its QtTest report |
+| Portable checks and native build and tests (macOS, Windows) | every manual run | the same on macOS 15 and Windows Server 2025 (MSVC, SQLite from vcpkg). On Windows a failed build lists every compile error by file, and a failed test is rerun alone (at most a minute) to print its QtTest report |
 | CI result | always | fails when any job that ran failed or was cancelled |
 
-**What counts as platform-sensitive** (`npm run ci:scope` shows the decision and reasons): files named for a platform (`*_mac*`, `*_windows*`, `*_posix*`, `.mm`, entitlements), packaging, CI files, CMake, `package.json` and the lockfile, the build and verification scripts, `frontend/src/Core/Database/` (migrations and data integrity), anything about secrets, permissions, security, profiles, processes, terminals or paths, and any changed file that branches on the OS (`Q_OS_*`, `_WIN32`, `__APPLE__`, `process.platform`). Everything else is verified on Ubuntu before merge and on all three systems right after it; a nightly run covers `main` again.
+**What counts as platform-sensitive** (`npm run ci:scope` shows the decision and reasons; it starts no hosted job, it tells the author to run `npm run verify` on the Mac and the PC): files named for a platform (`*_mac*`, `*_windows*`, `*_posix*`, `.mm`, entitlements), packaging, CI files, CMake, `package.json` and the lockfile, the build and verification scripts, `frontend/src/Core/Database/` (migrations and data integrity), anything about secrets, permissions, security, profiles, processes, terminals or paths, and any changed file that branches on the OS (`Q_OS_*`, `_WIN32`, `__APPLE__`, `process.platform`). Verify those on the Mac and the PC before merging.
 
 **Speed.** A new push cancels the run it supersedes. Compiles persist between runs in ccache (`hendrikmuhs/ccache-action`, 500 MB per system); MSVC builds use embedded debug info (`/Z7`) so they can be cached. Qt and npm packages are cached. Jobs have bounded timeouts (scope 5 min, portable 15, native 45, each smoke 10, Windows diagnostics 10 to 15).
 
@@ -140,7 +140,7 @@ CI pins Qt 6.8.3, the oldest version Archivist supports. Each job uploads its lo
 
 ### Required checks
 
-Require one check: **`CI result`**. It depends on every other job, passes when each one succeeded or was not needed, and fails when any job that ran failed or was cancelled; no job and no step has `continue-on-error`, so nothing can fail quietly. Requiring the per-system jobs instead would leave PRs waiting for macOS and Windows checks that a docs or Ubuntu-only run never starts.
+No check is required while CI runs only by hand. If automatic CI comes back, require one check: **`CI result`**. It depends on every other job, passes when each one succeeded or was not needed, and fails when any job that ran failed or was cancelled; no job and no step has `continue-on-error`, so nothing can fail quietly. Requiring the per-system jobs instead would leave PRs waiting for macOS and Windows checks that automatic runs never start.
 
 The jobs it sums up keep their names: `Portable checks (Ubuntu|macOS|Windows)` and `Native build and tests (Ubuntu|macOS|Windows)`.
 
