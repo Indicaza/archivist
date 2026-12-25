@@ -55,7 +55,8 @@ struct MetricInfo
 //     wins, losses, ties (paired per case on the primary metric)}],
 //  primaryMetric, notes[]}
 // `planned` ([{variantId, caseId, repetition}]) is the coverage denominator;
-// `split` marks the verdicts exploratory (dev) or confirmatory (held-out).
+// `split` marks the verdicts exploratory (dev) or confirmatory (heldout,
+// confirm); an incomplete run is evidence "incomplete" whatever its split.
 [[nodiscard]] QVariantMap aggregate(const QVariantList &variants, const QVariantList &trials, const QVariantMap &evaluation,
                                     const QVariantList &planned = {}, const QString &split = {});
 

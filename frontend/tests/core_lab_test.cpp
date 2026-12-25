@@ -88,6 +88,51 @@ public:
     int requests = 0;
 };
 
+// A local server that answers every chat request in a stream that
+// never reports usage, as some local servers do.
+class SilentUsageProvider : public QTcpServer
+{
+public:
+    SilentUsageProvider()
+    {
+        listen(QHostAddress::LocalHost, 0);
+        connect(this, &QTcpServer::newConnection, this, [this]() {
+            while (QTcpSocket *socket = nextPendingConnection()) {
+                auto buffer = std::make_shared<QByteArray>();
+                connect(socket, &QTcpSocket::readyRead, socket, [this, socket, buffer]() {
+                    *buffer += socket->readAll();
+                    const qsizetype end = buffer->indexOf("\r\n\r\n");
+                    if (end < 0) {
+                        return;
+                    }
+                    qsizetype length = 0;
+                    for (const QByteArray &line : buffer->left(end).split('\n')) {
+                        if (line.toLower().startsWith("content-length:")) {
+                            length = line.mid(15).trimmed().toLongLong();
+                        }
+                    }
+                    if (buffer->size() < end + 4 + length) {
+                        return;
+                    }
+                    buffer->clear();
+                    ++requests;
+                    const auto event = [](const QJsonObject &object) {
+                        return "data: " + QJsonDocument(object).toJson(QJsonDocument::Compact) + "\n\n";
+                    };
+                    // Chat completions, as Archivist speaks to local servers.
+                    const QJsonObject delta{{QStringLiteral("model"), QStringLiteral("quiet-model-q4_k_m.gguf")}, {QStringLiteral("system_fingerprint"), QStringLiteral("b4567")}, {QStringLiteral("choices"), QJsonArray{QJsonObject{{QStringLiteral("delta"), QJsonObject{{QStringLiteral("content"), QStringLiteral("I don't know.")}}}}}}};
+                    const QJsonObject stop{{QStringLiteral("choices"), QJsonArray{QJsonObject{{QStringLiteral("delta"), QJsonObject{}}, {QStringLiteral("finish_reason"), QStringLiteral("stop")}}}}};
+                    const QByteArray body = event(delta) + event(stop) + "data: [DONE]\n\n";
+                    socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+                    socket->disconnectFromHost();
+                });
+            }
+        });
+    }
+    [[nodiscard]] QString url() const { return QStringLiteral("http://127.0.0.1:%1/v1").arg(serverPort()); }
+    int requests = 0;
+};
+
 // A local (chat completions) judge that answers every request with scores,
 // or, while `hang` is set, accepts requests and never answers.
 class ChatJudge : public QTcpServer
@@ -329,6 +374,73 @@ private slots:
         QCOMPARE(usage.unconfirmedMicros, 0);
         QCOMPARE(usage.spentMicros, usage.confirmedMicros);
         QCOMPARE(usage.reservedMicros, 0);
+    }
+
+    // A provider that reports no usage leaves the trial's tokens and cost
+    // unknown: null in the record, missing from the metrics, and never
+    // compared as if they were 0.
+    void unreportedUsageIsUnknownNotZero()
+    {
+        SilentUsageProvider silent;
+        QVERIFY(silent.isListening());
+        const QString text = definition({}, QStringLiteral("[sw-error-code, sw-billing-phone, sw-db-lead]"))
+                                 .replace(QStringLiteral("      context.config.libraryEvidenceTokens: 0"),
+                                          QStringLiteral("      engine.provider: local\n      engine.model: quiet-model"));
+        QString error;
+        const QString runId = createRun(m_root.path(), text, QStringLiteral("test"), Authorization{}, &error);
+        QVERIFY2(!runId.isEmpty(), qPrintable(error));
+        EngineOptions options;
+        options.mockLatencyScale = 0;
+        AIProvider::OpenAIConfig local;
+        local.baseUrl = QUrl(silent.url());
+        options.authorization.upstreams.insert(QStringLiteral("local"), local);
+        Engine engine(m_root.path(), runId, options);
+        QSignalSpy finished(&engine, &Engine::finished);
+        QVERIFY2(engine.start(&error), qPrintable(error));
+        QVERIFY(finished.wait(60000));
+        QVERIFY(silent.requests >= 3);
+        int candidateTrials = 0;
+        for (const QVariant &item : Records::trialSummaries(m_root.path(), runId)) {
+            const QVariantMap summary = item.toMap();
+            const QVariantMap metrics = summary.value(QStringLiteral("metrics")).toMap();
+            if (summary.value(QStringLiteral("variantId")).toString() == QStringLiteral("baseline")) {
+                QVERIFY(metrics.contains(QStringLiteral("efficiency.inputTokens"))); // scripted: reported
+                continue;
+            }
+            ++candidateTrials;
+            QVERIFY2(summary.value(QStringLiteral("status")).toString() == QStringLiteral("completed"), qPrintable(QJsonDocument::fromVariant(Records::trial(m_root.path(), runId, summary.value(QStringLiteral("trialId")).toString()).value_or(QVariantMap{}).value(QStringLiteral("error"))).toJson() + summary.value(QStringLiteral("error")).toString()));
+            QVERIFY2(!metrics.contains(QStringLiteral("efficiency.inputTokens")), "unreported tokens must be missing, not 0");
+            QVERIFY(!metrics.contains(QStringLiteral("efficiency.outputTokens")));
+            const QVariantMap trial = Records::trial(m_root.path(), runId, summary.value(QStringLiteral("trialId")).toString()).value_or(QVariantMap{});
+            const QVariantMap usage = trial.value(QStringLiteral("usage")).toMap();
+            QCOMPARE(usage.value(QStringLiteral("tokens")).toString(), QStringLiteral("unknown"));
+            QVERIFY(usage.value(QStringLiteral("inputTokens")).isNull());
+            QVERIFY(usage.value(QStringLiteral("gatewayInputTokens")).isNull());
+            QVERIFY(usage.value(QStringLiteral("unreportedRequests")).toInt() >= 1);
+        }
+        QCOMPARE(candidateTrials, 3);
+        const auto results = Records::results(m_root.path(), runId);
+        QVERIFY(results.has_value());
+        const QVariantList comparisons = results->value(QStringLiteral("comparisons")).toList();
+        QVERIFY(!comparisons.isEmpty());
+        // What answered is recorded, as the provider said, apart from what was asked.
+        const QVariantMap served = results->value(QStringLiteral("served")).toMap();
+        bool sawServed = false;
+        for (auto it = served.constBegin(); it != served.constEnd(); ++it) {
+            const QVariantMap entry = it.value().toMap();
+            if (entry.value(QStringLiteral("asked")).toString() == QStringLiteral("quiet-model")) {
+                QVERIFY2(entry.value(QStringLiteral("models")).toStringList() == QStringList{QStringLiteral("quiet-model-q4_k_m.gguf")}, qPrintable(entry.value(QStringLiteral("models")).toStringList().join(QLatin1Char('|'))));
+                QCOMPARE(entry.value(QStringLiteral("fingerprints")).toStringList(), QStringList{QStringLiteral("b4567")});
+                QVERIFY(!entry.value(QStringLiteral("instructions")).toStringList().isEmpty()); // one per distinct prompt (the context differs by case)
+                sawServed = true;
+            }
+        }
+        QVERIFY(sawServed);
+        for (const QVariant &item : comparisons) {
+            const QVariantMap deltas = item.toMap().value(QStringLiteral("metrics")).toMap();
+            QVERIFY2(!deltas.contains(QStringLiteral("efficiency.inputTokens")), "no case has both sides measured");
+            QVERIFY(!item.toMap().value(QStringLiteral("efficiencyImproved")).toStringList().contains(QStringLiteral("efficiency.inputTokens")));
+        }
     }
 
     // Cancelling a run whose provider never answers ends it at once: the
@@ -1617,6 +1729,17 @@ limits:
         QCOMPARE(comparison.value(QStringLiteral("verdict")).toString(), verdictIncomplete);
         QCOMPARE(comparison.value(QStringLiteral("coverage")).toMap().value(QStringLiteral("missing")).toInt(), 8);
         QVERIFY(!comparison.value(QStringLiteral("complete")).toBool());
+        // On held-out or confirmation cases an incomplete run confirms
+        // nothing (47 of 48 trials is not confirmatory); complete, it does.
+        for (const QString &split : {QStringLiteral("heldout"), QStringLiteral("confirm")}) {
+            const QVariantMap incompleteRun = aggregate(twoVariants(), partial, evaluation, plannedUnits(8, 2), split);
+            QCOMPARE(onlyComparison(incompleteRun).value(QStringLiteral("evidence")).toString(), QStringLiteral("incomplete"));
+            QCOMPARE(incompleteRun.value(QStringLiteral("evidence")).toString(), QStringLiteral("incomplete"));
+            QVERIFY(!onlyComparison(incompleteRun).value(QStringLiteral("summary")).toString().contains(QStringLiteral("confirmatory (")));
+            const QVariantMap completeRun = aggregate(twoVariants(), trials, evaluation, plannedUnits(8, 2), split);
+            QCOMPARE(onlyComparison(completeRun).value(QStringLiteral("evidence")).toString(), QStringLiteral("confirmatory"));
+            QCOMPARE(completeRun.value(QStringLiteral("evidence")).toString(), QStringLiteral("confirmatory"));
+        }
 
         // A failed trial counts against coverage too.
         QVariantList failed = trials;

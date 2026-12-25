@@ -876,8 +876,8 @@ Validation validate(const QVariantMap &definition, const QVariantList &datasetCa
         check.error(QStringLiteral("dataset.version"), QStringLiteral("REQUIRED"), QStringLiteral("Name the dataset version, so the experiment reruns on the same cases."));
     }
     const QString split = dataset.value(QStringLiteral("split"), QStringLiteral("dev")).toString();
-    if (!QStringList{QStringLiteral("dev"), QStringLiteral("heldout"), QStringLiteral("all")}.contains(split)) {
-        check.error(QStringLiteral("dataset.split"), QStringLiteral("SPLIT"), QStringLiteral("split must be dev, heldout or all."));
+    if (!QStringList{QStringLiteral("dev"), QStringLiteral("heldout"), QStringLiteral("confirm"), QStringLiteral("all")}.contains(split)) {
+        check.error(QStringLiteral("dataset.split"), QStringLiteral("SPLIT"), QStringLiteral("split must be dev, heldout, confirm or all."));
     }
     normalizedDataset.insert(QStringLiteral("split"), split);
     for (const QString &key : {QStringLiteral("cases"), QStringLiteral("tags"), QStringLiteral("domains")}) {

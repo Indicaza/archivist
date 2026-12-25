@@ -177,11 +177,13 @@ QVariantMap Dataset::summary() const
 {
     int dev = 0;
     int heldout = 0;
+    int confirm = 0;
     QStringList domains;
     QStringList tags;
     for (const QVariant &item : cases) {
         const QVariantMap testCase = item.toMap();
-        (testCase.value(QStringLiteral("split")).toString() == QStringLiteral("heldout") ? heldout : dev) += 1;
+        const QString split = testCase.value(QStringLiteral("split")).toString();
+        (split == QStringLiteral("heldout") ? heldout : split == QStringLiteral("confirm") ? confirm : dev) += 1;
         const QString domain = testCase.value(QStringLiteral("domain")).toString();
         if (!domains.contains(domain)) {
             domains.append(domain);
@@ -213,7 +215,7 @@ QVariantMap Dataset::summary() const
         {QStringLiteral("description"), manifest.value(QStringLiteral("description"))},
         {QStringLiteral("sha256"), sha256},
         {QStringLiteral("cases"), cases.size()},
-        {QStringLiteral("splits"), QVariantMap{{QStringLiteral("dev"), dev}, {QStringLiteral("heldout"), heldout}}},
+        {QStringLiteral("splits"), QVariantMap{{QStringLiteral("dev"), dev}, {QStringLiteral("heldout"), heldout}, {QStringLiteral("confirm"), confirm}}},
         {QStringLiteral("domains"), domains},
         {QStringLiteral("tags"), tags},
         {QStringLiteral("libraries"), libraries},
@@ -348,8 +350,10 @@ std::optional<Dataset> loadDataset(const QString &directory, QString *error)
             }
             caseIds.insert(id);
             const QString split = testCase.value(QStringLiteral("split")).toString();
-            if (split != QStringLiteral("dev") && split != QStringLiteral("heldout")) {
-                problems.append(QStringLiteral("%1: split must be dev or heldout.").arg(where));
+            // confirm: cases written after development decisions were frozen,
+            // run once to confirm them (LAB.md, "Splits").
+            if (split != QStringLiteral("dev") && split != QStringLiteral("heldout") && split != QStringLiteral("confirm")) {
+                problems.append(QStringLiteral("%1: split must be dev, heldout or confirm.").arg(where));
             }
             if (!libraryIds.contains(testCase.value(QStringLiteral("library")).toString())) {
                 problems.append(QStringLiteral("%1: unknown Library.").arg(where));

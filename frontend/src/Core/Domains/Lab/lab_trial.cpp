@@ -68,6 +68,26 @@ QString contentText(const QJsonValue &content)
     return parts.join(QLatin1Char('\n'));
 }
 
+// SHA-256 of a request's standing instructions (Responses `instructions`,
+// or the chat request's system messages), so two runs can be seen to send
+// the same prompt without comparing whole bodies. Null when there are none.
+QVariant instructionsHash(const QJsonObject &body)
+{
+    QByteArray text = body.value(QStringLiteral("instructions")).toString().toUtf8();
+    for (const QJsonValue &message : body.value(QStringLiteral("messages")).toArray()) {
+        const QJsonObject object = message.toObject();
+        if (object.value(QStringLiteral("role")).toString() == QStringLiteral("system") || object.value(QStringLiteral("role")).toString() == QStringLiteral("developer")) {
+            const QJsonValue content = object.value(QStringLiteral("content"));
+            text += content.isString() ? content.toString().toUtf8() : QJsonDocument(content.toArray()).toJson(QJsonDocument::Compact);
+            text += '\n';
+        }
+    }
+    if (text.isEmpty()) {
+        return {};
+    }
+    return QString::fromLatin1(QCryptographicHash::hash(text, QCryptographicHash::Sha256).toHex());
+}
+
 QString trimmedBody(const QJsonObject &body)
 {
     return QString::fromUtf8(QJsonDocument(body).toJson(QJsonDocument::Compact));
@@ -443,6 +463,7 @@ QVariantMap TrialRunner::collect(const QString &status, const QString &error)
     qint64 outputTokens = 0;
     qint64 cachedTokens = 0;
     int modelRequests = 0;
+    int unreportedRequests = 0;
     qint64 firstByteMs = -1;
     const QList<RecordedRequest> records = m_gateway ? m_gateway->takeRecords(m_token) : QList<RecordedRequest>{};
     for (const RecordedRequest &record : records) {
@@ -453,6 +474,7 @@ QVariantMap TrialRunner::collect(const QString &status, const QString &error)
             inputTokens += record.inputTokens;
             outputTokens += record.outputTokens;
             cachedTokens += record.cachedTokens;
+            unreportedRequests += record.usageReported ? 0 : 1;
             if (firstByteMs < 0 && record.firstByteMs >= 0) {
                 firstByteMs = record.firstByteMs;
             }
@@ -471,6 +493,10 @@ QVariantMap TrialRunner::collect(const QString &status, const QString &error)
             {QStringLiteral("inputTokens"), record.inputTokens},
             {QStringLiteral("outputTokens"), record.outputTokens},
             {QStringLiteral("cachedTokens"), record.cachedTokens},
+            {QStringLiteral("usageReported"), record.usageReported},
+            {QStringLiteral("servedModel"), record.servedModel.isEmpty() ? QVariant() : QVariant(record.servedModel)},
+            {QStringLiteral("systemFingerprint"), record.systemFingerprint.isEmpty() ? QVariant() : QVariant(record.systemFingerprint)},
+            {QStringLiteral("instructionsSha256"), instructionsHash(record.body)},
             {QStringLiteral("reply"), record.text.left(20000)},
             {QStringLiteral("body"), truncated ? QVariant(body.left(maximumStoredBodyCharacters)) : QVariant(record.body.toVariantMap())},
             {QStringLiteral("bodyTruncated"), truncated},
@@ -494,15 +520,26 @@ QVariantMap TrialRunner::collect(const QString &status, const QString &error)
     } else {
         basis = QStringLiteral("no list price known");
     }
+    // A request whose provider reported no usage makes the trial's token
+    // counts (and a cost computed from them) unknown, never zero: they are
+    // left null, and the metrics built from them are missing, not 0.
+    const bool tokensKnown = unreportedRequests == 0;
     QVariantMap usage = m_usage;
     usage.insert(QStringLiteral("gatewayRequests"), modelRequests);
-    usage.insert(QStringLiteral("gatewayInputTokens"), inputTokens);
-    usage.insert(QStringLiteral("gatewayOutputTokens"), outputTokens);
-    usage.insert(QStringLiteral("gatewayCachedTokens"), cachedTokens);
+    usage.insert(QStringLiteral("unreportedRequests"), unreportedRequests);
+    usage.insert(QStringLiteral("tokens"), tokensKnown ? QStringLiteral("measured") : QStringLiteral("unknown"));
+    usage.insert(QStringLiteral("gatewayInputTokens"), tokensKnown ? QVariant(inputTokens) : QVariant());
+    usage.insert(QStringLiteral("gatewayOutputTokens"), tokensKnown ? QVariant(outputTokens) : QVariant());
+    usage.insert(QStringLiteral("gatewayCachedTokens"), tokensKnown ? QVariant(cachedTokens) : QVariant());
     usage.insert(QStringLiteral("refusedRequests"), refused);
-    usage.insert(QStringLiteral("costMicros"), cost);
-    usage.insert(QStringLiteral("costBasis"), basis);
-    if (!usage.contains(QStringLiteral("inputTokens"))) {
+    const bool costKnown = tokensKnown || route.agentProvider == QStringLiteral("local");
+    usage.insert(QStringLiteral("costMicros"), costKnown ? QVariant(cost) : QVariant());
+    usage.insert(QStringLiteral("costBasis"), costKnown ? basis : QStringLiteral("unknown: a provider reported no usage"));
+    if (!tokensKnown) {
+        usage.insert(QStringLiteral("inputTokens"), QVariant());
+        usage.insert(QStringLiteral("outputTokens"), QVariant());
+        usage.insert(QStringLiteral("cachedTokens"), QVariant());
+    } else if (!usage.contains(QStringLiteral("inputTokens"))) {
         usage.insert(QStringLiteral("inputTokens"), inputTokens);
         usage.insert(QStringLiteral("outputTokens"), outputTokens);
     }

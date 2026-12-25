@@ -273,10 +273,10 @@ Column {
     Text {
         width: root.width
         wrapMode: Text.WordWrap
-        text: Fmt.tokens(root.metrics["efficiency.inputTokens"]) + " in · " + Fmt.tokens(root.metrics["efficiency.outputTokens"]) + " out · "
+        text: Fmt.measured(root.metrics["efficiency.inputTokens"], Fmt.tokens) + " in · " + Fmt.measured(root.metrics["efficiency.outputTokens"], Fmt.tokens) + " out · "
               + Number(root.metrics["efficiency.requests"] || 0) + (Number(root.metrics["efficiency.requests"] || 0) === 1 ? " request · " : " requests · ")
               + "first token " + Fmt.number(root.metrics["efficiency.ttftMs"], "ms") + " · total " + Fmt.number(root.metrics["efficiency.latencyMs"], "ms")
-              + " · compile " + Fmt.number(root.metrics["efficiency.compileMs"], "ms") + " · " + Fmt.money(root.metrics["efficiency.costMicros"]) + " estimated"
+              + " · compile " + Fmt.number(root.metrics["efficiency.compileMs"], "ms") + " · " + (root.metrics["efficiency.costMicros"] === undefined ? "cost unknown" : Fmt.money(root.metrics["efficiency.costMicros"]) + " estimated")
               + ((root.trial.toolCalls || []).length > 0 ? " · tools: " + root.trial.toolCalls.map(function(t) { return String(t.tool || t.toolId) + " " + String(t.status) }).join(", ") : "")
         color: Qt.rgba(root.theme.mutedText.r, root.theme.mutedText.g, root.theme.mutedText.b, 0.85)
         font.family: root.theme.bodyFontFamily
