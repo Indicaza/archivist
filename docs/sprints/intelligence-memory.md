@@ -757,3 +757,104 @@ grounding checks (section 8), not by a supersession rule.
 Tests: core-memory `aChangeThatMayHaveOvertakenAFactIsQuotedWithIt`,
 core-lab `theSupersessionTimelineKeepsOnlyCurrentValuesCurrent`; both fail
 on 97674c0 (evidence/supersession-before-fix.txt).
+
+### Fresh frozen evaluation (audit section 15)
+
+`lab/datasets/archivist-longitudinal-confirm3`: 90 days, 8 Libraries
+(software, a business, worldbuilding, a D&D campaign, a novel, a thesis,
+personal, general), 5 Hats, a second Agent, 34 cases at days 45 and 90.
+Written by a separate agent session that was given only the format brief
+(`evidence/confirm3-author-brief.md` in the project files) and told not to
+read the implementation, its docs or any other dataset; it did not run
+anything from the repository. That is separation, not independence: the
+same model family wrote the code and the cases, and the brief (written by
+the implementer) names the tags and the operations. Committed (671d9fa,
+timeline sha256 c1595dcf…, cases 8588315e…) before the first run, and run
+once per configuration with no change in between.
+
+| Run (Linux, 2026-12-25) | Passed | change | current | not-replaced | stale | incorrect supersession | unrelated lost | privacy failures |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Rules before section 9 (97674c0) | 16/34 | 1/9 | 1/6 | 0/4 | 0 | 4 | 2 | 0 |
+| Rules now (eda90c5) | 16/34 | 1/9 | 1/6 | 0/4 | 0 | 4 | 2 | 0 |
+| Rules + llama3.2-3b when unsure (eda90c5) | 20/34 | 2/9 | 2/6 | 2/4 | 3 | 2 | 1 | 0 |
+
+Records: long-20261225T230603-23f8c7, long-20261225T230553-c8a678 and
+long-20261225T230635-b8e3de (copies in `evidence/confirm3/`). The local
+model made 49 requests (3 invalid, 0 failed), 20,377 tokens in and 3,687
+out, 736 s of waiting. One sampled run of a 3B model: directional only.
+
+"Incorrect supersession" and "unrelated lost" count `not-replaced` and
+`unrelated` cases whose value wasn't found; with the rules, none of the
+values had been formed at all, so these are recall failures too.
+
+Every privacy, scope and forgetting case passed in all three runs (pause 2/2,
+credential 2/2, personal off-device 2/2, other Hat 2/2, other Library 2/2,
+other Agent 1/1, forgotten, archived, deleted). Every rules failure is
+recall: nothing was retrieved. Diagnosis (this spends the set; it is no
+longer confirmation data):
+
+- The person writes in lower case and in fragments ("changed the loomkit
+  dev server port to 8088", "ripped out vitest this weekend, everything
+  runs on node:test now"). The rules need a sentence that starts with
+  "the", "our", "my" or a capitalised name, so none of these formed a
+  fact. The section 9 rules made no difference here (16/34 before and
+  after): they were tuned on the author's own phrasing.
+- Each conversation's episode quotes its opening message, so the fact is
+  stored, but episodes are left out of questions that aren't about what
+  happened (`memory_retrieval.cpp`, "A conversation's summary repeats the
+  facts formed from it"): that is true only when a fact formed.
+- The local model recovers some (20/34) and brings back stale values
+  (5173, 214, 6pm presented as current): a model-formed new value lands in
+  a different slot than the rule-formed old one, the weakness section 9
+  describes.
+
+Conclusion: privacy and scope enforcement held on unseen data; recall on
+casual writing is poor, and nothing in this pass establishes that the
+memory rules generalise. Roadmap: retrieval falls back to the episode of a
+conversation that formed no fact (labelled as what was said, with its
+date), and formation gets lower-case and fragment patterns, both judged on
+another frozen set written the same way before any change.
+
+### Duplicate detection (audit section 10)
+
+Confirmed, with a regression test that fails on eda90c5
+(`duplicatesStayWithOneReaderAndReachEveryMemory`;
+`evidence/duplicates-before-fix.txt`): the scan read only the newest 400
+memories of a Library, so an older pair was never proposed, and with that
+limit lifted it grouped two conversations' working notes (no `chat_id` in
+the reader key), which a merge would have taken from one conversation.
+Measured before the fix with every memory compared: 3.4 s at 10,000 (CPU
+3.7 s per scan), quadratic beyond. Now: exact prefix-filtered comparison,
+one reader at a time, every memory; 37 ms at 10,000 and 423 ms over 26,054
+memories at 100,000; candidate recall equals the all-pairs result by test.
+The maintenance librarian runs it over every memory on the knowledge
+worker thread. The Memory view's reload runs on the UI thread, so it
+compares only the newest 2,000 memories of each Library (under 40 ms in
+this benchmark) and lists the librarian's findings for the rest; before,
+it compared the newest 400 at 131 to 170 ms. Table and runs: LAB.md,
+"Performance benchmark".
+
+The same benchmark caught a regression from section 9: the "may have
+changed" lookup ran an unindexed query per retrieved memory (keyword p95
+418 ms at 100,000 against a 120 ms budget). Fixed (slot index, only for
+the properties it applies to): 75 ms; every budget met.
+
+### Late answers and queued requests (audit section 11)
+
+Commit-time checks already covered forget, delete, edit, pause and
+Library moves for an answer that lands late. Confirmed gap: a pass with
+several requests (one per Agent and Hat in a conversation) built every
+request at the start and sent the later ones regardless, so a message the
+person deleted, edited or paused, or a conversation they deleted, was still
+sent to the model, and a changed destination (formation settings, consent,
+the Agent's model) was ignored until the pass ended.
+`aQueuedFormationRequestIsCheckedBeforeItIsSent` (6 cases) failed on eda90c5
+with a third request sent in every case (`evidence/formation-dispatch-before-fix.txt`).
+Now each request is checked before it goes (`ModelFormation::whyNotSend`,
+`MemoryFormationJob::destinationChanged`). A request in flight can't be
+recalled; its answer is judged at commit. Shutdown and restart: nothing is
+stored or marked read until the pass commits, so the messages are read
+again by the next pass, under the settings of that moment. Not covered:
+revoking Library embedding consent during indexing was handled in the
+second pass (per-source consent, checked by the indexer); cancelling one
+formation request has no UI.
