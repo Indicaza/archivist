@@ -314,7 +314,7 @@ class Citations final : public Evaluator
 {
 public:
     QString id() const override { return QStringLiteral("citations"); }
-    QString version() const override { return QStringLiteral("2"); }
+    QString version() const override { return QStringLiteral("3"); }
     QStringList metrics() const override { return {QStringLiteral("quality.citations")}; }
     QString description() const override
     {
@@ -330,10 +330,26 @@ public:
         const QString answer = answerOf(input);
         const QStringList known = input.dataset.value(QStringLiteral("files")).toMap().value(library).toStringList();
         QStringList cited = citedPaths(answer, known);
+        // Identity is (Library, path) from what the model actually received.
+        // That includes what Archivist adds under a Library, such as its
+        // Living Wiki pages, which aren't files of the dataset.
+        QSet<QString> receivedHere;
+        for (const QVariant &item : received(input).value(QStringLiteral("sources")).toList()) {
+            const QVariantMap source = item.toMap();
+            if (source.value(QStringLiteral("library")).toString() == library) {
+                receivedHere.insert(source.value(QStringLiteral("path")).toString());
+            }
+        }
         // A file-like name that isn't a document of the case's Library is a
         // citation too: invented, or from another Library.
         QStringList foreign;
         for (const QString &reference : fileLikeReferences(answer)) {
+            if (receivedHere.contains(reference)) {
+                if (!cited.contains(reference)) {
+                    cited.append(reference);
+                }
+                continue;
+            }
             const bool partOfKnown = std::any_of(cited.begin(), cited.end(), [&reference](const QString &path) { return path.endsWith(reference) || reference.endsWith(path); });
             if (!partOfKnown && !foreign.contains(reference)) {
                 foreign.append(reference);
@@ -346,14 +362,6 @@ public:
                 return {};
             }
             return {finding(id(), version(), QStringLiteral("quality.citations"), 0, false, QStringLiteral("The case asks for a citation; none given."))};
-        }
-        // Identity is (Library, path) from what the model actually received.
-        QSet<QString> receivedHere;
-        for (const QVariant &item : received(input).value(QStringLiteral("sources")).toList()) {
-            const QVariantMap source = item.toMap();
-            if (source.value(QStringLiteral("library")).toString() == library) {
-                receivedHere.insert(source.value(QStringLiteral("path")).toString());
-            }
         }
         int good = 0;
         QVariantList bad;

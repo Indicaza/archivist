@@ -606,7 +606,10 @@ Item {
                         required property var modelData
 
                         readonly property var chosen: ((root.definition.evaluation || {}).evaluators) || null
-                        readonly property bool on: chosen === null ? modelData.kind === "deterministic" : chosen.indexOf(String(modelData.id)) >= 0
+                        // The mandatory gates (no leak, no budget breach) need these two,
+                        // so the Lab always runs them whatever the definition says.
+                        readonly property bool required: modelData.id === "privacy-isolation" || modelData.id === "token-budget"
+                        readonly property bool on: required || (chosen === null ? modelData.kind === "deterministic" : chosen.indexOf(String(modelData.id)) >= 0)
 
                         theme: root.theme
                         height: root.theme.px(26)
@@ -614,8 +617,9 @@ Item {
                         checked: on
                         iconName: on ? "check" : ""
                         label: String(modelData.id)
-                        tip: String(modelData.description || "")
-                        onClicked: root.change(function(d) {
+                        tip: required ? "Always on: a candidate that leaks or breaks the budget is rejected. " + String(modelData.description || "")
+                                      : String(modelData.description || "")
+                        onClicked: if (!required) root.change(function(d) {
                             d.evaluation = d.evaluation || {}
                             var list = d.evaluation.evaluators
                             if (!list) {

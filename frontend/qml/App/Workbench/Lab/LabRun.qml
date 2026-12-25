@@ -155,7 +155,7 @@ Item {
                         parts.push(Number(root.progress.total || 0) + " trials")
                         parts.push("started by " + String(root.run.startedBy || "?") + " " + Fmt.when(root.run.startedAt || root.run.createdAt))
                         if (root.progress.elapsedMs !== undefined) {
-                            parts.push("took " + Fmt.duration(root.progress.elapsedMs))
+                            parts.push((root.active ? "running for " : "took ") + Fmt.duration(root.progress.elapsedMs))
                         }
                         return parts.join("  ·  ")
                     }
@@ -206,14 +206,30 @@ Item {
                         label: "Trials"
                         value: Number(root.progress.done || 0)
                         maximum: Number(root.progress.total || 0)
-                        detail: Number(root.progress.failed || 0) > 0 ? Number(root.progress.failed) + " failed" : (root.active ? Number(root.progress.active || 0) + " running" : "")
+                        detail: {
+                            var parts = []
+                            if (Number(root.progress.failed || 0) > 0) {
+                                parts.push(Number(root.progress.failed) + " failed")
+                            }
+                            if (root.active) {
+                                parts.push(Number(root.progress.active || 0) + " running")
+                                // From the pace so far; shown once a few trials have finished.
+                                var done = Number(root.progress.done || 0)
+                                var total = Number(root.progress.total || 0)
+                                var elapsed = Number(root.progress.elapsedMs || 0)
+                                if (done >= 3 && total > done && elapsed > 0) {
+                                    parts.push("about " + Fmt.duration(elapsed / done * (total - done)) + " left")
+                                }
+                            }
+                            return parts.join(" · ")
+                        }
                     }
                     LabMeter {
                         theme: root.theme
                         label: "Requests"
                         value: Number(root.usage.requests || 0)
                         maximum: Number(root.limits.maxRequests || 0)
-                        detail: Number(root.usage.refused || 0) > 0 ? Number(root.usage.refused) + " refused by a limit" : ""
+                        detail: Number(root.usage.refused || 0) > 0 ? Number(root.usage.refused) + (root.run.status === "cancelled" ? " refused after the stop" : " refused by a limit") : ""
                     }
                     LabMeter {
                         theme: root.theme
@@ -383,6 +399,17 @@ Item {
                 text: "Verdicts on " + Fmt.metricInfo(root.catalog, root.primary).label.toLowerCase()
             }
 
+            Text {
+                width: page.width
+                visible: text.length > 0
+                wrapMode: Text.WordWrap
+                text: Fmt.runAnswer(root.comparisons, function(c) { return String(c.label || c.candidateId) })
+                color: root.theme.appText
+                lineHeight: root.theme.textLineHeightCompact
+                font.family: root.theme.bodyFontFamily
+                font.pixelSize: root.theme.textControlSize
+            }
+
             Flow {
                 width: page.width
                 spacing: root.theme.px(10)
@@ -471,43 +498,35 @@ Item {
                                 }
                             }
 
+                            // How far the evidence goes: interval, cases (not trials), coverage.
                             Text {
                                 width: parent.width
                                 wrapMode: Text.WordWrap
+                                textFormat: Text.StyledText
                                 text: {
+                                    var c = verdictCard.modelData
+                                    var coverage = c.coverage || {}
                                     var ci = verdictCard.main.deltaCi95 || []
                                     var parts = []
                                     if (ci.length === 2) {
                                         parts.push("95% interval " + Fmt.signedNumber(ci[0], verdictCard.info.unit) + " to " + Fmt.signedNumber(ci[1], verdictCard.info.unit))
                                     }
-                                    parts.push(Number(verdictCard.modelData.wins || 0) + " better, " + Number(verdictCard.modelData.ties || 0) + " same, " + Number(verdictCard.modelData.losses || 0) + " worse")
+                                    parts.push(Number(c.matchedCases || 0) + " cases: " + Number(c.wins || 0) + " better, " + Number(c.ties || 0) + " same, " + Number(c.losses || 0) + " worse")
+                                    if (coverage.planned !== undefined && !coverage.complete) {
+                                        parts.push("<font color='" + root.theme.warning + "'>" + Number(coverage.evaluated || 0) + " of " + Number(coverage.planned) + " trials evaluated</font>")
+                                    }
+                                    parts.push(c.evidence === "confirmatory" ? "confirmatory" : "exploratory")
                                     return parts.join(" · ")
                                 }
                                 color: root.theme.mutedText
+                                lineHeight: root.theme.textLineHeightCompact
                                 font.family: root.theme.bodyFontFamily
                                 font.pixelSize: root.theme.typeMicro
-                            }
 
-                            // What else moved, in words: better first.
-                            Repeater {
-                                model: [
-                                    { word: "Better", color: root.theme.success, ids: (verdictCard.modelData.improved || []).concat(verdictCard.modelData.efficiencyImproved || []) },
-                                    { word: "Worse", color: root.theme.warning, ids: (verdictCard.modelData.regressed || []).concat(verdictCard.modelData.efficiencyRegressed || []) }
-                                ].filter(function(line) { return line.ids.filter(function(m) { return m !== root.primary }).length > 0 })
-
-                                delegate: Text {
-                                    required property var modelData
-
-                                    width: verdictColumn.width
-                                    wrapMode: Text.WordWrap
-                                    textFormat: Text.StyledText
-                                    text: "<font color='" + modelData.color + "'>" + modelData.word + "</font>  "
-                                          + modelData.ids.filter(function(m) { return m !== root.primary }).map(function(m) { return Fmt.metricInfo(root.catalog, m).label.toLowerCase() }).join(", ")
-                                    color: root.theme.mutedText
-                                    lineHeight: root.theme.textLineHeightCompact
-                                    font.family: root.theme.bodyFontFamily
-                                    font.pixelSize: root.theme.typeMicro
-                                }
+                                HoverHandler { id: evidenceHover }
+                                ToolTip.visible: evidenceHover.hovered && String(verdictCard.modelData.summary || "").length > 0
+                                ToolTip.delay: 700
+                                ToolTip.text: [String(verdictCard.modelData.summary || "")].concat((verdictCard.modelData.reasons || []).filter(function(r) { return String(r).indexOf("Coverage is incomplete") === 0 })).join("\n\n")
                             }
 
                             Repeater {
@@ -525,7 +544,7 @@ Item {
                                 }
                             }
                             Repeater {
-                                model: (verdictCard.modelData.gates || []).some(function(g) { return g.passed === false }) ? [] : (verdictCard.modelData.reasons || []).slice(0, 2)
+                                model: (verdictCard.modelData.gates || []).some(function(g) { return g.passed === false }) ? [] : (verdictCard.modelData.reasons || []).filter(function(r) { return String(r).indexOf("Coverage is incomplete") !== 0 }).slice(0, 3)
 
                                 delegate: Text {
                                     required property var modelData
@@ -536,6 +555,46 @@ Item {
                                     color: root.theme.mutedText
                                     font.family: root.theme.bodyFontFamily
                                     font.pixelSize: root.theme.typeMicro
+                                }
+                            }
+
+                            // The cases it did worse on, each opening its first trial.
+                            Flow {
+                                width: verdictColumn.width
+                                spacing: root.theme.px(6)
+                                visible: (verdictCard.modelData.regressions || []).length > 0
+
+                                Text {
+                                    text: "Worse on"
+                                    color: root.theme.mutedText
+                                    font.family: root.theme.bodyFontFamily
+                                    font.pixelSize: root.theme.typeMicro
+                                }
+                                Repeater {
+                                    model: (verdictCard.modelData.regressions || []).slice(0, 6)
+
+                                    delegate: Text {
+                                        required property var modelData
+
+                                        readonly property string trialId: (modelData.candidateTrials || [])[0] || ""
+
+                                        text: String(modelData.caseId)
+                                        color: regressionHover.hovered ? root.theme.appText : root.theme.warning
+                                        font.family: root.theme.monospaceFontFamily
+                                        font.pixelSize: root.theme.typeMicro
+                                        font.underline: regressionHover.hovered
+
+                                        HoverHandler {
+                                            id: regressionHover
+                                            cursorShape: Qt.PointingHandCursor
+                                        }
+                                        TapHandler {
+                                            onTapped: if (parent.trialId.length > 0) root.trialRequested(parent.trialId)
+                                        }
+                                        ToolTip.visible: regressionHover.hovered
+                                        ToolTip.delay: 700
+                                        ToolTip.text: "Open trial " + trialId + " (baseline " + (modelData.baselineTrials || []).join(", ") + ")"
+                                    }
                                 }
                             }
                         }

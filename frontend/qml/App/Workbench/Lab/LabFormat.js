@@ -47,6 +47,35 @@ function verdictMeaning(verdict) {
     return ""
 }
 
+// The run's answer in one sentence, before any card: which candidates beat
+// the baseline, and how far the evidence goes. Never names a winner from an
+// incomplete run.
+function runAnswer(comparisons, labelOf) {
+    if (!comparisons || comparisons.length === 0) {
+        return ""
+    }
+    var incomplete = comparisons.filter(function(c) { return c.verdict === "incomplete" })
+    if (incomplete.length > 0) {
+        return "Incomplete: not every planned trial was evaluated, so no candidate is declared better. Resume the run to finish it."
+    }
+    var better = comparisons.filter(function(c) { return c.verdict === "better" }).map(labelOf)
+    var efficient = comparisons.filter(function(c) { return c.verdict === "more efficient" }).map(labelOf)
+    var parts = []
+    if (better.length > 0) {
+        parts.push((better.length === 1 ? better[0] + " beat" : better.join(" and ") + " beat") + " the baseline.")
+    }
+    if (efficient.length > 0) {
+        parts.push(efficient.join(" and ") + (efficient.length === 1 ? " is" : " are") + " cheaper or faster at no measurable loss in quality.")
+    }
+    if (parts.length === 0) {
+        parts.push("No candidate beat the baseline.")
+    }
+    var confirmatory = comparisons.every(function(c) { return c.evidence === "confirmatory" })
+    parts.push(confirmatory ? "Confirmatory: measured on held-out cases."
+                            : "Exploratory: development cases only. Confirm on held-out cases before relying on it.")
+    return parts.join(" ")
+}
+
 function verdictColor(theme, verdict) {
     switch (String(verdict)) {
     case "better":

@@ -891,6 +891,13 @@ limits:
         QCOMPARE(value(evaluate({QStringLiteral("citations")}, input), QStringLiteral("quality.citations")), 1.0);
         input.trial.insert(QStringLiteral("answer"), QStringLiteral("Blue (notes.md, budget-2027.md)."));
         QCOMPARE(value(evaluate({QStringLiteral("citations")}, input), QStringLiteral("quality.citations")), 0.5); // an invented file counts against
+        // A Living Wiki page the model received under the Library is a real
+        // source, though it isn't a file of the dataset.
+        input.trial = answer(QStringLiteral("Blue (Wiki/glossary.md)."));
+        input.trial.insert(QStringLiteral("received"), QVariantMap{{QStringLiteral("sources"), QVariantList{QVariantMap{
+                                                           {QStringLiteral("path"), QStringLiteral("Wiki/glossary.md")}, {QStringLiteral("library"), QStringLiteral("work")},
+                                                           {QStringLiteral("kind"), QStringLiteral("wiki-knowledge")}, {QStringLiteral("via"), QStringLiteral("context")}}}}});
+        QCOMPARE(value(evaluate({QStringLiteral("citations")}, input), QStringLiteral("quality.citations")), 1.0);
     }
 
     void judgeRepliesAreReportedHonestly()
