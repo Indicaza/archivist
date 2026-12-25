@@ -579,6 +579,114 @@ private slots:
         }
     }
 
+    // One runner per run; a resume must be the same plan and the same build.
+    void runsAreExclusiveAndResumeChecksTheirIdentity()
+    {
+        QString error;
+        const QString runId = createRun(m_root.path(), definition(), QStringLiteral("test"), Authorization{}, &error);
+        QVERIFY2(!runId.isEmpty(), qPrintable(error));
+        {
+            EngineOptions options;
+            options.mockLatencyScale = 1.0;
+            Engine first(m_root.path(), runId, options);
+            QVERIFY2(first.start(&error), qPrintable(error));
+            Engine second(m_root.path(), runId, options);
+            QVERIFY(!second.start(&error));
+            QVERIFY2(error.contains(QStringLiteral("already being run")), qPrintable(error));
+            QSignalSpy finished(&first, &Engine::finished);
+            Records::requestCancel(m_root.path(), runId);
+            QVERIFY(finished.wait(60000));
+        }
+        const QString runFile = QDir(Records::runDirectory(m_root.path(), runId)).filePath(QStringLiteral("run.json"));
+        const QVariantMap original = *Records::readJson(runFile);
+
+        // Another build may not resume it.
+        QVariantMap otherBuild = original;
+        QVariantMap provenance = otherBuild.value(QStringLiteral("provenance")).toMap();
+        provenance.insert(QStringLiteral("executableSha256"), QStringLiteral("0000"));
+        otherBuild.insert(QStringLiteral("provenance"), provenance);
+        Records::writeJson(runFile, otherBuild);
+        {
+            Engine engine(m_root.path(), runId, {});
+            QVERIFY(!engine.start(&error));
+            QVERIFY2(error.contains(QStringLiteral("another build")), qPrintable(error));
+        }
+        // Nor may a plan that was edited on disk.
+        Records::writeJson(runFile, original);
+        const QString planFile = QDir(Records::runDirectory(m_root.path(), runId)).filePath(QStringLiteral("plan.json"));
+        const QVariantMap plan = *Records::readJson(planFile);
+        QVariantMap edited = plan;
+        QVariantMap definitionMap = edited.value(QStringLiteral("definition")).toMap();
+        definitionMap.insert(QStringLiteral("repetitions"), 3);
+        edited.insert(QStringLiteral("definition"), definitionMap);
+        Records::writeJson(planFile, edited);
+        {
+            Engine engine(m_root.path(), runId, {});
+            QVERIFY(!engine.start(&error));
+            QVERIFY2(error.contains(QStringLiteral("definition hash")), qPrintable(error));
+        }
+        Records::writeJson(planFile, plan);
+        QCOMPARE(execute(m_root.path(), runId), Records::completed);
+
+        // The profile is rebuilt each attempt, and rebuilds hold the same
+        // content whatever database ids they got.
+        const QString again = createRun(m_root.path(), definition(), QStringLiteral("test"), Authorization{}, &error);
+        QCOMPARE(execute(m_root.path(), again), Records::completed);
+        const QString first = Records::readRun(m_root.path(), runId)->value(QStringLiteral("snapshot")).toMap().value(QStringLiteral("contentHash")).toString();
+        QVERIFY(!first.isEmpty());
+        QCOMPARE(Records::readRun(m_root.path(), again)->value(QStringLiteral("snapshot")).toMap().value(QStringLiteral("contentHash")).toString(), first);
+    }
+
+    // A runner killed part way: the resume keeps every finished trial, runs
+    // each missing one once, and books what was in flight at the crash.
+    void aKilledRunResumesWithoutDuplicates()
+    {
+#ifndef ARCHIVIST_LAB_BINARY
+        QSKIP("archivist-lab isn't built with this test.");
+#else
+        QTemporaryDir root;
+        const QString file = QDir(root.path()).filePath(QStringLiteral("experiment.yaml"));
+        QVERIFY(Records::writeText(file, definition({}, QStringLiteral("[sw-error-code, sw-billing-phone, wb-capital, sw-batch-size]"), 2)
+                                             .replace(QStringLiteral("maxConcurrent: 2"), QStringLiteral("maxConcurrent: 1"))));
+        QProcess cli;
+        cli.start(QStringLiteral(ARCHIVIST_LAB_BINARY), {QStringLiteral("run"), file, QStringLiteral("--root"), root.path()});
+        QVERIFY(cli.waitForStarted());
+        QString runId;
+        QTRY_VERIFY_WITH_TIMEOUT(!(runId = Records::listRuns(root.path()).value(0).toMap().value(QStringLiteral("runId")).toString()).isEmpty(), 30000);
+        QTRY_VERIFY_WITH_TIMEOUT(Records::trialSummaries(root.path(), runId).size() >= 3, 60000);
+        cli.kill(); // no chance to clean up
+        QVERIFY(cli.waitForFinished(10000));
+        const int before = Records::trialSummaries(root.path(), runId).size();
+        QVERIFY2(before < 16, qPrintable(QString::number(before)));
+        QCOMPARE(Records::readRun(root.path(), runId)->value(QStringLiteral("status")).toString(), Records::interrupted);
+        // A torn last line, as a crash mid-write would leave it.
+        QFile log(QDir(Records::runDirectory(root.path(), runId)).filePath(QStringLiteral("trials.jsonl")));
+        QVERIFY(log.open(QIODevice::Append));
+        log.write("{\"trialId\": \"t9");
+        log.close();
+
+        cli.start(QStringLiteral(ARCHIVIST_LAB_BINARY), {QStringLiteral("resume"), runId, QStringLiteral("--root"), root.path(), QStringLiteral("--no-latency")});
+        QVERIFY(cli.waitForFinished(120000));
+        QCOMPARE(Records::readRun(root.path(), runId)->value(QStringLiteral("status")).toString(), Records::completed);
+        const QVariantList trials = Records::trialSummaries(root.path(), runId);
+        QCOMPARE(trials.size(), 16);
+        QSet<QString> ids;
+        for (const QVariant &item : trials) {
+            ids.insert(item.toMap().value(QStringLiteral("trialId")).toString());
+        }
+        QCOMPARE(ids.size(), 16);
+        // Every line of the log is readable again after the torn one.
+        int completed = 0;
+        for (const QVariant &item : Records::readLines(log.fileName())) {
+            completed += item.toMap().value(QStringLiteral("status")).toString() == QStringLiteral("completed") ? 1 : 0;
+        }
+        QVERIFY(completed >= 16 - before);
+        const auto results = Records::results(root.path(), runId);
+        QVERIFY(results.has_value());
+        QVERIFY(onlyComparison(*results).value(QStringLiteral("complete")).toBool());
+#endif
+    }
+
     // ---- evaluators and verdicts ---------------------------------------------------
 
     void evaluatorsJudgeAnswersDeterministically()

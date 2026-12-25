@@ -14,6 +14,7 @@
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -314,6 +315,29 @@ PlanResult plan(const QString &definitionText, const QString &labRoot)
     return result;
 }
 
+// The build doing the work: anything here that differs between two
+// attempts of one run means their trials came from different programs.
+QString executableHash()
+{
+    static const QString hash = []() {
+        QFile file(QCoreApplication::applicationFilePath());
+        if (!file.open(QIODevice::ReadOnly)) {
+            return QString();
+        }
+        QCryptographicHash sha(QCryptographicHash::Sha256);
+        sha.addData(&file);
+        return QString::fromLatin1(sha.result().toHex());
+    }();
+    return hash;
+}
+
+const QStringList &buildIdentityKeys()
+{
+    static const QStringList keys{QStringLiteral("executableSha256"), QStringLiteral("engineVersion"), QStringLiteral("mockModels"),
+                                  QStringLiteral("mockEmbeddings"), QStringLiteral("evaluators"), QStringLiteral("qt")};
+    return keys;
+}
+
 QVariantMap buildProvenance()
 {
     const QString revision = gitOutput({QStringLiteral("rev-parse"), QStringLiteral("HEAD")});
@@ -329,6 +353,9 @@ QVariantMap buildProvenance()
         {QStringLiteral("os"), QSysInfo::prettyProductName()},
         {QStringLiteral("cpu"), QSysInfo::currentCpuArchitecture()},
         {QStringLiteral("pricesCheckedOn"), ModelPrices::checkedOn},
+        {QStringLiteral("executable"), QFileInfo(QCoreApplication::applicationFilePath()).fileName()},
+        {QStringLiteral("executableSha256"), executableHash()},
+        {QStringLiteral("evaluators"), evaluatorVersions(defaultEvaluatorIds())},
     };
 }
 
@@ -488,7 +515,21 @@ bool writeResults(const QString &labRoot, const QString &runId, QString *error)
     results.insert(QStringLiteral("humanRatings"), ratings.size());
     results.insert(QStringLiteral("dataset"), run->value(QStringLiteral("dataset")));
     results.insert(QStringLiteral("usage"), run->value(QStringLiteral("usage")));
-    results.insert(QStringLiteral("evaluators"), evaluatorVersions(definition.value(QStringLiteral("evaluation")).toMap().value(QStringLiteral("evaluators")).toStringList()));
+    // The versions that judged the trials: the runner's, recorded when it started.
+    {
+        const QVariantMap recorded = run->value(QStringLiteral("provenance")).toMap().value(QStringLiteral("evaluators")).toMap();
+        QVariantMap used;
+        for (const QString &id : definition.value(QStringLiteral("evaluation")).toMap().value(QStringLiteral("evaluators")).toStringList()) {
+            if (recorded.contains(id)) {
+                used.insert(id, recorded.value(id));
+            }
+        }
+        if (recorded.contains(judgeEvaluatorId)) {
+            used.insert(judgeEvaluatorId, recorded.value(judgeEvaluatorId));
+        }
+        results.insert(QStringLiteral("evaluators"), recorded.isEmpty() ? QVariant(evaluatorVersions(definition.value(QStringLiteral("evaluation")).toMap().value(QStringLiteral("evaluators")).toStringList()))
+                                                                         : QVariant(used));
+    }
     results.insert(QStringLiteral("judge"), definition.value(QStringLiteral("evaluation")).toMap().value(QStringLiteral("judge")));
     results.insert(QStringLiteral("provenance"), run->value(QStringLiteral("provenance")));
     results.insert(QStringLiteral("seed"), definition.value(QStringLiteral("seed")));
@@ -890,12 +931,51 @@ bool Engine::start(QString *error)
     if (!run || !planned) {
         return fail(QStringLiteral("No run %1 in %2.").arg(m_runId, m_root));
     }
+    // One runner per run: a second start or resume, from the app, the CLI
+    // or an agent, is refused while this one holds the lock. A crashed
+    // runner's lock is stale and is taken over.
+    m_lock = std::make_unique<QLockFile>(QDir(m_directory).filePath(QStringLiteral("run.lock")));
+    m_lock->setStaleLockTime(0);
+    if (!m_lock->tryLock(0)) {
+        qint64 pid = 0;
+        QString host;
+        QString app;
+        m_lock->getLockInfo(&pid, &host, &app);
+        m_lock.reset();
+        return fail(QStringLiteral("Run %1 is already being run (process %2). Wait for it, or cancel it first.").arg(m_runId).arg(pid));
+    }
     m_run = *run;
     m_plan = *planned;
     m_definition = m_plan.value(QStringLiteral("definition")).toMap();
     const QString status = m_run.value(QStringLiteral("status")).toString();
     if (status == Records::completed) {
         return fail(QStringLiteral("Run %1 already finished.").arg(m_runId));
+    }
+    // The plan is what the run promised to do: it must still be the plan
+    // the run was created with.
+    if (canonicalHash(m_definition) != m_run.value(QStringLiteral("definitionHash")).toString()) {
+        return fail(QStringLiteral("Run %1's plan no longer matches its definition hash; it was changed on disk. Start a new run instead.").arg(m_runId));
+    }
+    // Every attempt of one run must be the same build: the first attempt
+    // records the runner's identity, and a resume by another build is
+    // refused rather than mixing two programs' trials under one provenance.
+    const QVariantMap current = buildProvenance();
+    if (m_run.contains(QStringLiteral("startedAt"))) {
+        const QVariantMap recorded = m_run.value(QStringLiteral("provenance")).toMap();
+        QStringList differences;
+        for (const QString &key : buildIdentityKeys()) {
+            if (canonicalJson(recorded.value(key)) != canonicalJson(current.value(key))) {
+                differences.append(key);
+            }
+        }
+        if (!differences.isEmpty()) {
+            return fail(QStringLiteral("Run %1 was started by another build (%2 differ). Its trials can't be mixed with this build's; rerun it as a new run instead.")
+                            .arg(m_runId, differences.join(QStringLiteral(", "))));
+        }
+    } else {
+        QVariantMap provenance = current;
+        provenance.insert(QStringLiteral("plannedBy"), m_run.value(QStringLiteral("provenance")));
+        m_run.insert(QStringLiteral("provenance"), provenance);
     }
     // Resuming a cancelled or stopped run is a new request to finish it.
     if (status == Records::cancelled || status == Records::stopped) {
@@ -960,6 +1040,16 @@ bool Engine::start(QString *error)
         setStatus(Records::failed, snapshotError);
         return fail(snapshotError);
     }
+    // The snapshot is rebuilt for every attempt, not kept: each rebuild must
+    // hold exactly what the first one did.
+    const QString firstSnapshot = m_run.value(QStringLiteral("snapshot")).toMap().value(QStringLiteral("contentHash")).toString();
+    if (!firstSnapshot.isEmpty() && firstSnapshot != m_snapshot->contentHash) {
+        const QString message = QStringLiteral("The rebuilt experiment profile differs from the one this run started with (content %1, now %2). Start a new run instead.")
+                                    .arg(firstSnapshot.left(12), m_snapshot->contentHash.left(12));
+        setStatus(Records::interrupted, message);
+        return fail(message);
+    }
+    m_run.insert(QStringLiteral("snapshot"), QVariantMap{{QStringLiteral("contentHash"), m_snapshot->contentHash}});
 
     // The gateway: every request of every trial, limits enforced here.
     Connections::install();
@@ -970,7 +1060,18 @@ bool Engine::start(QString *error)
         return fail(gatewayError);
     }
     const QVariantMap limits = m_definition.value(QStringLiteral("limits")).toMap();
-    const QVariantMap before = m_run.value(QStringLiteral("usage")).toMap(); // an earlier attempt's
+    // An earlier attempt's usage. If it crashed with requests in flight,
+    // their reservations are booked as spent: the worst case, not exact.
+    QVariantMap before = m_run.value(QStringLiteral("usage")).toMap();
+    const qint64 lostTokens = before.value(QStringLiteral("reservedTokens")).toLongLong();
+    const qint64 lostMicros = before.value(QStringLiteral("reservedMicros")).toLongLong();
+    if (lostTokens > 0 || lostMicros > 0) {
+        before.insert(QStringLiteral("inputTokens"), before.value(QStringLiteral("inputTokens")).toLongLong() + lostTokens);
+        before.insert(QStringLiteral("spentMicros"), before.value(QStringLiteral("spentMicros")).toLongLong() + lostMicros);
+        before.insert(QStringLiteral("unreportedUsage"), before.value(QStringLiteral("unreportedUsage")).toLongLong() + 1);
+    }
+    before.remove(QStringLiteral("reservedTokens"));
+    before.remove(QStringLiteral("reservedMicros"));
     m_run.insert(QStringLiteral("usageBefore"), before);
     Limits gatewayLimits;
     gatewayLimits.maxRequests = std::max(0, limits.value(QStringLiteral("maxRequests")).toInt() - before.value(QStringLiteral("requests")).toInt());
@@ -1081,9 +1182,11 @@ void Engine::writeRun()
         QVariantMap usage = m_gateway->usage().toVariant();
         const QVariantMap before = m_run.value(QStringLiteral("usageBefore")).toMap();
         for (const QString &key : {QStringLiteral("requests"), QStringLiteral("refused"), QStringLiteral("inputTokens"), QStringLiteral("outputTokens"),
-                                   QStringLiteral("cachedTokens"), QStringLiteral("spentMicros")}) {
+                                   QStringLiteral("cachedTokens"), QStringLiteral("spentMicros"), QStringLiteral("judgeRequests"),
+                                   QStringLiteral("embeddingRequests"), QStringLiteral("embeddingTokens"), QStringLiteral("unreportedUsage")}) {
             usage.insert(key, usage.value(key).toLongLong() + before.value(key).toLongLong());
         }
+        usage.insert(QStringLiteral("exact"), usage.value(QStringLiteral("unreportedUsage")).toLongLong() == 0);
         usage.insert(QStringLiteral("estimatedCostMicros"), estimated);
         m_run.insert(QStringLiteral("usage"), usage);
     }
@@ -1467,6 +1570,7 @@ void Engine::complete()
     }
     QString error;
     writeResults(m_root, m_runId, &error);
+    m_lock.reset();
     emit finished(final);
 }
 QVariantMap templateDefinition(const QString &id)

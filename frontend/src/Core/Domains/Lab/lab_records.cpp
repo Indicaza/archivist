@@ -120,9 +120,18 @@ void appendLine(const QString &path, const QVariantMap &value)
 {
     QDir().mkpath(QFileInfo(path).absolutePath());
     QFile file(path);
-    if (file.open(QIODevice::Append)) {
-        file.write(QJsonDocument(QJsonObject::fromVariantMap(value)).toJson(QJsonDocument::Compact) + '\n');
+    if (!file.open(QIODevice::ReadWrite)) {
+        return;
     }
+    // A line cut short by a crash must not swallow the next one: start on a
+    // fresh line whenever the file doesn't end with one.
+    QByteArray line = QJsonDocument(QJsonObject::fromVariantMap(value)).toJson(QJsonDocument::Compact) + '\n';
+    if (file.size() > 0 && file.seek(file.size() - 1) && file.read(1) != "\n") {
+        line.prepend('\n');
+    }
+    file.seek(file.size());
+    file.write(line);
+    file.flush();
 }
 
 QVariantList readLines(const QString &path)

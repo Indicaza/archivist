@@ -15,10 +15,15 @@
 #include "Core/Domains/UserIntelligence/user_hats.h"
 #include "Core/core_error.h"
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+
+#include <algorithm>
 
 namespace Lab::Fixtures
 {
@@ -90,7 +95,8 @@ QVariantMap Snapshot::describe() const
     for (auto it = hatIds.constBegin(); it != hatIds.constEnd(); ++it) {
         hats.insert(it.key(), it.value());
     }
-    return {{QStringLiteral("directory"), directory}, {QStringLiteral("libraries"), libraries}, {QStringLiteral("hats"), hats}};
+    return {{QStringLiteral("directory"), directory}, {QStringLiteral("libraries"), libraries}, {QStringLiteral("hats"), hats},
+            {QStringLiteral("contentHash"), contentHash}};
 }
 
 std::optional<Snapshot> buildSnapshot(const Dataset &dataset, const QString &directory, const QHash<QString, QStringList> &models, QString *error)
@@ -179,6 +185,37 @@ std::optional<Snapshot> buildSnapshot(const Dataset &dataset, const QString &dir
             seed(database, chatId, conversation.value(QStringLiteral("messages")).toList(), nullptr);
         }
         ChatRepository::selectChat(database, QString());
+
+        // The content fingerprint: files as copied (path and bytes), Hats
+        // and background conversations as the dataset names them.
+        QCryptographicHash content(QCryptographicHash::Sha256);
+        QStringList libraryNames = snapshot.libraryIds.keys();
+        std::sort(libraryNames.begin(), libraryNames.end());
+        for (const QString &library : std::as_const(libraryNames)) {
+            const QDir root(QDir(snapshot.librariesDirectory).filePath(library));
+            QStringList files;
+            QDirIterator it(root.absolutePath(), QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+            while (it.hasNext()) {
+                files.append(root.relativeFilePath(it.next()));
+            }
+            std::sort(files.begin(), files.end());
+            for (const QString &relative : std::as_const(files)) {
+                QFile file(root.filePath(relative));
+                if (file.open(QIODevice::ReadOnly)) {
+                    content.addData((library + QLatin1Char('/') + relative + QLatin1Char('\n')).toUtf8());
+                    content.addData(QCryptographicHash::hash(file.readAll(), QCryptographicHash::Sha256));
+                }
+            }
+        }
+        QStringList hatNames = snapshot.hatIds.keys();
+        std::sort(hatNames.begin(), hatNames.end());
+        content.addData(hatNames.join(QLatin1Char(',')).toUtf8());
+        for (const QVariant &item : dataset.manifest.value(QStringLiteral("conversations")).toList()) {
+            if (!seededByCases.contains(item.toMap().value(QStringLiteral("id")).toString())) {
+                content.addData(QJsonDocument(QJsonObject::fromVariantMap(item.toMap())).toJson(QJsonDocument::Compact));
+            }
+        }
+        snapshot.contentHash = QString::fromLatin1(content.result().toHex());
 
         // One consolidated file every trial copies.
         QFile::remove(snapshot.databasePath);

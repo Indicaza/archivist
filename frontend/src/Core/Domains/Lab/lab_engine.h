@@ -7,6 +7,7 @@
 #include <QElapsedTimer>
 #include <QHash>
 #include <QList>
+#include <QLockFile>
 #include <QObject>
 #include <QPointer>
 #include <QTimer>
@@ -137,6 +138,8 @@ private:
     std::optional<Dataset> m_dataset;
     std::optional<Fixtures::Snapshot> m_snapshot;
     std::unique_ptr<Gateway> m_gateway;
+    // Held while this engine runs the run: one runner per run, ever.
+    std::unique_ptr<QLockFile> m_lock;
     QVariantList m_pending;            // trial specs not started
     QHash<QString, QVariantMap> m_done; // trialId -> summary
     QList<TrialRunner *> m_active;

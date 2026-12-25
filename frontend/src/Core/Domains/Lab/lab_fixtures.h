@@ -32,6 +32,10 @@ struct Snapshot
     QHash<QString, QString> datasetLibrary;  // Archivist id -> dataset library id
     QHash<QString, QString> hatIds;          // dataset Hat id -> Archivist id
     QString otherAgentId;                    // the Agent of "other" conversations
+    // sha256 of what the snapshot holds, by content and dataset ids, never
+    // by database ids: the files copied into each Library, the Hats and the
+    // background conversations. Two builds of one dataset's snapshot match.
+    QString contentHash;
     QVariantMap describe() const;
 };
 
