@@ -1,0 +1,350 @@
+#include "memory_retrieval.h"
+
+#include "Core/Domains/Retrieval/embedding_config.h"
+#include "Core/Domains/Retrieval/vector_codec.h"
+
+#include <QDateTime>
+#include <QElapsedTimer>
+#include <QHash>
+#include <QRegularExpression>
+#include <QSet>
+
+#include <algorithm>
+#include <cmath>
+
+namespace
+{
+const QSet<QString> &stopWords()
+{
+    static const QSet<QString> words{
+        QStringLiteral("the"),   QStringLiteral("and"),   QStringLiteral("for"),   QStringLiteral("are"),   QStringLiteral("but"),
+        QStringLiteral("not"),   QStringLiteral("you"),   QStringLiteral("your"),  QStringLiteral("all"),   QStringLiteral("any"),
+        QStringLiteral("can"),   QStringLiteral("had"),   QStringLiteral("her"),   QStringLiteral("was"),   QStringLiteral("one"),
+        QStringLiteral("our"),   QStringLiteral("out"),   QStringLiteral("has"),   QStringLiteral("him"),   QStringLiteral("his"),
+        QStringLiteral("how"),   QStringLiteral("its"),   QStringLiteral("may"),   QStringLiteral("now"),   QStringLiteral("who"),
+        QStringLiteral("did"),   QStringLiteral("get"),   QStringLiteral("let"),   QStringLiteral("say"),   QStringLiteral("she"),
+        QStringLiteral("too"),   QStringLiteral("use"),   QStringLiteral("what"),  QStringLiteral("which"), QStringLiteral("when"),
+        QStringLiteral("where"), QStringLiteral("why"),   QStringLiteral("with"),  QStringLiteral("this"),  QStringLiteral("that"),
+        QStringLiteral("these"), QStringLiteral("those"), QStringLiteral("from"),  QStringLiteral("have"),  QStringLiteral("been"),
+        QStringLiteral("were"),  QStringLiteral("will"),  QStringLiteral("would"), QStringLiteral("should"), QStringLiteral("could"),
+        QStringLiteral("does"),  QStringLiteral("about"), QStringLiteral("into"),  QStringLiteral("than"),  QStringLiteral("then"),
+        QStringLiteral("them"),  QStringLiteral("they"),  QStringLiteral("their"), QStringLiteral("there"), QStringLiteral("here"),
+        QStringLiteral("some"),  QStringLiteral("such"),  QStringLiteral("only"),  QStringLiteral("also"),  QStringLiteral("just"),
+        QStringLiteral("again"), QStringLiteral("tell"),  QStringLiteral("know"),  QStringLiteral("remind"), QStringLiteral("please"),
+        QStringLiteral("called"), QStringLiteral("named"), QStringLiteral("currently"), QStringLiteral("right"), QStringLiteral("still"),
+        QStringLiteral("remember"), QStringLiteral("recall"), QStringLiteral("anything"), QStringLiteral("something"),
+    };
+    return words;
+}
+
+QString ftsQuery(const QStringList &terms)
+{
+    QStringList escaped;
+    for (QString term : terms) {
+        escaped.append(QLatin1Char('"') + term.replace(QLatin1Char('"'), QStringLiteral("\"\"")) + QLatin1Char('"'));
+    }
+    return escaped.join(QStringLiteral(" OR "));
+}
+
+// Light stemming so "decided" meets "decision"-free text about "decide":
+// only plural and past-tense endings, nothing that changes meaning.
+QString stem(const QString &term)
+{
+    if (term.size() > 5 && term.endsWith(QStringLiteral("ies"))) {
+        return term.left(term.size() - 3) + QLatin1Char('y');
+    }
+    if (term.size() > 4 && term.endsWith(QLatin1Char('s')) && !term.endsWith(QStringLiteral("ss"))) {
+        return term.left(term.size() - 1);
+    }
+    if (term.size() > 5 && term.endsWith(QStringLiteral("ed"))) {
+        return term.left(term.size() - 2);
+    }
+    return term;
+}
+
+double daysSince(const QString &iso)
+{
+    const QDateTime when = QDateTime::fromString(iso, Qt::ISODateWithMs);
+    if (!when.isValid()) {
+        return 0;
+    }
+    return std::max<double>(0, when.secsTo(QDateTime::currentDateTimeUtc()) / 86400.0);
+}
+
+double originWeight(const QString &origin, double inferredWeight)
+{
+    if (origin == Memory::Origin::person || origin == Memory::Origin::observed) {
+        return 1.0;
+    }
+    return inferredWeight;
+}
+}
+
+namespace Memory
+{
+QStringList queryTerms(const QString &text)
+{
+    static const QRegularExpression word(QStringLiteral("[\\p{L}\\p{N}][\\p{L}\\p{N}_.\\-]*[\\p{L}\\p{N}]|[\\p{L}\\p{N}]"));
+    QStringList terms;
+    QSet<QString> seen;
+    auto matches = word.globalMatch(text);
+    while (matches.hasNext()) {
+        QString term = matches.next().captured(0).toLower();
+        while (term.endsWith(QLatin1Char('.'))) {
+            term.chop(1);
+        }
+        const bool identifier = term.contains(QRegularExpression(QStringLiteral("[0-9_\\-]")));
+        if ((term.size() < 3 && !identifier) || stopWords().contains(term) || seen.contains(term)) {
+            continue;
+        }
+        seen.insert(term);
+        terms.append(term);
+    }
+    return terms.mid(0, 24);
+}
+
+bool asksAboutThePast(const QString &text)
+{
+    static const QRegularExpression cue(
+        QStringLiteral("\\b(?:used\\s+to|previous(?:ly)?|before(?:\\s+(?:that|it|the))?|originally|formerly|earlier|at\\s+first|initially|"
+                       "history|histor(?:y|ical)|old(?:er)?\\s+(?:name|value|one|version)|what\\s+was|what\\s+were|who\\s+was|where\\s+was|"
+                       "how\\s+has|changed|change[sd]?\\s+(?:from|over)|over\\s+time|timeline|first\\s+(?:called|named))\\b"),
+        QRegularExpression::CaseInsensitiveOption
+    );
+    return cue.match(text).hasMatch();
+}
+
+SearchResult search(CoreDatabase &database, const QString &query, const Reader &reader, const SearchPolicy &policy, const QVector<float> &queryVector)
+{
+    QElapsedTimer timer;
+    timer.start();
+    SearchResult result;
+    const QStringList terms = queryTerms(query);
+    const bool pastAsked = policy.history == QStringLiteral("always") || (policy.history == QStringLiteral("auto") && asksAboutThePast(query));
+    result.diagnostics.insert(QStringLiteral("terms"), terms);
+    result.diagnostics.insert(QStringLiteral("historyIncluded"), pastAsked);
+
+    if (terms.isEmpty() && queryVector.isEmpty()) {
+        result.diagnostics.insert(QStringLiteral("ms"), timer.elapsed());
+        return result;
+    }
+
+    QStringList stemmed;
+    for (const QString &term : terms) {
+        stemmed.append(stem(term));
+    }
+    // Match stems too, so "trains" finds "train".
+    QStringList ftsTerms = terms;
+    for (const QString &term : stemmed) {
+        if (!ftsTerms.contains(term)) {
+            ftsTerms.append(term);
+        }
+    }
+
+    QString kindFilter;
+    if (!policy.kinds.isEmpty()) {
+        QStringList quoted;
+        for (const QString &kind : policy.kinds) {
+            if (kinds().contains(kind)) {
+                quoted.append(QLatin1Char('\'') + kind + QLatin1Char('\''));
+            }
+        }
+        if (!quoted.isEmpty()) {
+            kindFilter = QStringLiteral(" AND m.kind IN (%1)").arg(quoted.join(QLatin1Char(',')));
+        }
+    }
+    const QString statusFilter = pastAsked ? QStringLiteral(" AND m.status IN ('active', 'superseded')") : QStringLiteral(" AND m.status = 'active'");
+
+    struct Candidate
+    {
+        QVariantMap row;
+        double lexical = 0;
+        double semantic = 0;
+    };
+    QHash<QString, Candidate> candidates;
+
+    if (!terms.isEmpty()) {
+        // Prefix matches catch inflections the stemmer misses ("decid*").
+        auto statement = database.prepare(QStringLiteral(
+            "SELECT m.id, m.kind, m.scope, m.agent_id, m.hat_id, m.library_id, m.chat_id, m.subject, m.content, m.origin, m.status, "
+            "m.review_status, m.importance, m.confidence, m.valid_from, m.valid_until, m.superseded_by, m.sources_json, m.created_at, "
+            "bm25(memory_search, 0.0, 2.0, 1.0) AS rank "
+            "FROM memory_search JOIN memories m ON m.id = memory_search.memory_id "
+            "WHERE memory_search MATCH :query AND %1%2%3 ORDER BY rank LIMIT 200"
+        ).arg(readableSql(), statusFilter, kindFilter));
+        statement.bind(QStringLiteral(":query"), ftsQuery(ftsTerms));
+        bindReader(statement, reader);
+        for (const QVariantMap &row : statement.all()) {
+            Candidate candidate;
+            candidate.row = row;
+            const double rank = std::max(0.0, -row.value(QStringLiteral("rank")).toDouble());
+            candidate.lexical = rank / (rank + 1.0);
+            candidates.insert(row.value(QStringLiteral("id")).toString(), candidate);
+        }
+    }
+
+    if (!queryVector.isEmpty()) {
+        // Memories are few per reader, so an exact scan over the readable
+        // ones is enough; the embedding index owns the vectors.
+        const Retrieval::EmbeddingConfig config = Retrieval::currentEmbeddingConfig();
+        auto statement = database.prepare(QStringLiteral(
+            "SELECT m.id, m.kind, m.scope, m.agent_id, m.hat_id, m.library_id, m.chat_id, m.subject, m.content, m.origin, m.status, "
+            "m.review_status, m.importance, m.confidence, m.valid_from, m.valid_until, m.superseded_by, m.sources_json, m.created_at, v.vector "
+            "FROM memories m JOIN embedding_sources s ON s.source_type = 'memory' AND s.source_id = m.id "
+            "JOIN embedding_vectors v ON v.content_hash = s.content_hash AND v.model = :model AND v.dimensions = :dimensions AND v.input_version = :version "
+            "WHERE %1%2%3 LIMIT 5000"
+        ).arg(readableSql(), statusFilter, kindFilter));
+        bindReader(statement, reader);
+        statement.bind(QStringLiteral(":model"), config.model);
+        statement.bind(QStringLiteral(":dimensions"), config.dimensions);
+        statement.bind(QStringLiteral(":version"), config.inputVersion);
+        for (QVariantMap row : statement.all()) {
+            const double similarity = VectorCodec::dot(queryVector, row.value(QStringLiteral("vector")).toByteArray());
+            row.remove(QStringLiteral("vector"));
+            const QString id = row.value(QStringLiteral("id")).toString();
+            Candidate &candidate = candidates[id];
+            if (candidate.row.isEmpty()) {
+                candidate.row = row;
+            }
+            candidate.semantic = std::max(0.0, similarity);
+        }
+    }
+    result.diagnostics.insert(QStringLiteral("candidates"), candidates.size());
+
+    // What replaced each superseded memory, for its label.
+    QHash<QString, QPair<QString, QString>> replacements;
+    if (pastAsked) {
+        for (const Candidate &candidate : std::as_const(candidates)) {
+            const QString by = candidate.row.value(QStringLiteral("superseded_by")).toString();
+            if (!by.isEmpty() && !replacements.contains(by)) {
+                const auto row = database.prepare(QStringLiteral("SELECT content, valid_from FROM memories WHERE id = ?")).bind(1, by).one();
+                if (row) {
+                    replacements.insert(by, {row->value(QStringLiteral("content")).toString(), row->value(QStringLiteral("valid_from")).toString()});
+                }
+            }
+        }
+    }
+
+    for (const Candidate &candidate : std::as_const(candidates)) {
+        const QVariantMap &row = candidate.row;
+        const QString haystack = (row.value(QStringLiteral("subject")).toString() + QLatin1Char(' ') + row.value(QStringLiteral("content")).toString()).toLower();
+        const QString subject = row.value(QStringLiteral("subject")).toString();
+        int covered = 0;
+        for (qsizetype index = 0; index < terms.size(); ++index) {
+            if (haystack.contains(terms.at(index)) || haystack.contains(stemmed.at(index))) {
+                ++covered;
+            }
+        }
+        const double coverage = terms.isEmpty() ? 0 : double(covered) / terms.size();
+        // A request that names a memory's whole subject is about it.
+        bool subjectNamed = !subject.isEmpty();
+        for (const QString &word : subject.split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+            if (!terms.contains(word) && !stemmed.contains(stem(word))) {
+                subjectNamed = false;
+                break;
+            }
+        }
+        const bool semanticallyClose = candidate.semantic >= 0.55;
+        if (coverage < policy.minimumCoverage && !subjectNamed && !semanticallyClose) {
+            continue;
+        }
+        const double age = daysSince(row.value(QStringLiteral("valid_from")).toString());
+        const double recency = 1.0 / (1.0 + age / 180.0);
+        const double weight = originWeight(row.value(QStringLiteral("origin")).toString(), policy.inferredWeight);
+        const double relevance = queryVector.isEmpty()
+            ? 0.65 * coverage + 0.35 * candidate.lexical
+            : (1.0 - policy.semanticWeight) * (0.65 * coverage + 0.35 * candidate.lexical) + policy.semanticWeight * candidate.semantic;
+        double score = relevance * weight + (subjectNamed ? 0.25 : 0) + 0.06 * row.value(QStringLiteral("importance")).toDouble()
+            + 0.04 * row.value(QStringLiteral("confidence")).toDouble() + 0.03 * recency;
+
+        Hit hit;
+        hit.memory = QVariantMap{
+            {QStringLiteral("id"), row.value(QStringLiteral("id"))},
+            {QStringLiteral("kind"), row.value(QStringLiteral("kind"))},
+            {QStringLiteral("scope"), row.value(QStringLiteral("scope"))},
+            {QStringLiteral("agentId"), row.value(QStringLiteral("agent_id"))},
+            {QStringLiteral("hatId"), row.value(QStringLiteral("hat_id"))},
+            {QStringLiteral("libraryId"), row.value(QStringLiteral("library_id"))},
+            {QStringLiteral("chatId"), row.value(QStringLiteral("chat_id"))},
+            {QStringLiteral("subject"), subject},
+            {QStringLiteral("content"), row.value(QStringLiteral("content"))},
+            {QStringLiteral("origin"), row.value(QStringLiteral("origin"))},
+            {QStringLiteral("status"), row.value(QStringLiteral("status"))},
+            {QStringLiteral("reviewStatus"), row.value(QStringLiteral("review_status"))},
+            {QStringLiteral("importance"), row.value(QStringLiteral("importance")).toDouble()},
+            {QStringLiteral("confidence"), row.value(QStringLiteral("confidence")).toDouble()},
+            {QStringLiteral("validFrom"), row.value(QStringLiteral("valid_from"))},
+            {QStringLiteral("validUntil"), row.value(QStringLiteral("valid_until"))},
+            {QStringLiteral("createdAt"), row.value(QStringLiteral("created_at"))},
+        };
+        // Belt and braces: the SQL already applied the rule.
+        if (!readable(hit.memory, reader)) {
+            continue;
+        }
+        if (row.value(QStringLiteral("status")).toString() == QStringLiteral("superseded")) {
+            hit.historical = true;
+            const auto replacement = replacements.value(row.value(QStringLiteral("superseded_by")).toString());
+            hit.replacedBy = replacement.first;
+            hit.replacedAt = row.value(QStringLiteral("valid_until")).toString();
+            score *= 0.9;
+        }
+        hit.score = std::round(score * 1e6) / 1e6;
+        QStringList why;
+        why.append(QStringLiteral("covers %1 of %2 terms").arg(covered).arg(terms.size()));
+        if (subjectNamed) {
+            why.append(QStringLiteral("names its subject"));
+        }
+        if (candidate.semantic > 0) {
+            why.append(QStringLiteral("similarity %1").arg(candidate.semantic, 0, 'f', 2));
+        }
+        if (hit.historical) {
+            why.append(QStringLiteral("superseded; the request asks about the past"));
+        }
+        hit.reason = why.join(QStringLiteral(", "));
+        result.hits.append(hit);
+    }
+
+    // Best first; ties by validity time, then id, so the order never
+    // depends on the database's row order.
+    std::sort(result.hits.begin(), result.hits.end(), [](const Hit &left, const Hit &right) {
+        if (left.score != right.score) {
+            return left.score > right.score;
+        }
+        const QString leftFrom = left.memory.value(QStringLiteral("validFrom")).toString();
+        const QString rightFrom = right.memory.value(QStringLiteral("validFrom")).toString();
+        if (leftFrom != rightFrom) {
+            return leftFrom > rightFrom;
+        }
+        return left.memory.value(QStringLiteral("id")).toString() < right.memory.value(QStringLiteral("id")).toString();
+    });
+    result.diagnostics.insert(QStringLiteral("considered"), result.hits.size());
+    if (result.hits.size() > policy.limit) {
+        result.hits = result.hits.mid(0, policy.limit);
+    }
+    result.diagnostics.insert(QStringLiteral("ms"), timer.elapsed());
+    return result;
+}
+
+QString render(const Hit &hit)
+{
+    const QString kind = hit.memory.value(QStringLiteral("kind")).toString();
+    const QString origin = hit.memory.value(QStringLiteral("origin")).toString();
+    const QString from = hit.memory.value(QStringLiteral("validFrom")).toString().left(10);
+    QString source;
+    if (origin == Origin::person) {
+        source = QStringLiteral("the person said");
+    } else if (origin == Origin::observed) {
+        source = QStringLiteral("observed");
+    } else if (origin == Origin::inferred) {
+        source = QStringLiteral("an AI's unverified inference");
+    } else {
+        source = QStringLiteral("a generated summary");
+    }
+    QString text = QStringLiteral("[%1 memory · %2 · %3] %4").arg(kind, source, from, hit.memory.value(QStringLiteral("content")).toString());
+    if (hit.historical) {
+        text += QStringLiteral("\n(Superseded on %1%2.)")
+                    .arg(hit.replacedAt.left(10), hit.replacedBy.isEmpty() ? QString() : QStringLiteral(" by: ") + hit.replacedBy);
+    }
+    return text;
+}
+}

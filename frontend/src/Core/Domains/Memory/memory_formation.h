@@ -1,0 +1,76 @@
+#pragma once
+
+#include "memory_store.h"
+
+#include <QList>
+#include <QString>
+#include <QVariantMap>
+
+// Forming memories from finished conversations (MEMORY.md, "Formation").
+//
+// Deterministic and local: no model call, nothing leaves the computer. It
+// reads only the person's own messages (an assistant's reply is never a
+// source of fact) and keeps what is worth keeping:
+//
+//   semantic    "remember that ...", "for the record ...", "X is Y",
+//               "X is now Y", "we decided ...", "X was renamed to Y"
+//   procedural  "from now on ...", "always ...", "never ...", "whenever ..."
+//   working     "the plan is ...", "next step ...", "let's ..." in this chat
+//   episodic    one dated line per conversation: its subject and decisions
+//
+// Small talk, questions, hedged guesses and credentials are left out.
+// Memories are written in the Agent's scope under the conversation's Hat,
+// exactly where cross-conversation recall already reaches, so forming them
+// never widens what an Agent could see.
+namespace Memory
+{
+struct Message
+{
+    QString id;
+    QString role;
+    QString content;
+    QString createdAt;
+};
+
+struct Conversation
+{
+    QString chatId;
+    QString title;
+    QString agentId;
+    QString hatId;
+    QString libraryId;
+    QList<Message> messages; // oldest first
+};
+
+struct Candidate
+{
+    NewMemory memory;
+    QString rule; // which pattern formed it, for tests and the inspector
+};
+
+// What would be remembered from these messages. Pure: no database.
+[[nodiscard]] QList<Candidate> extract(const Conversation &conversation);
+
+// A short sentence that should never be stored (passwords, keys, tokens).
+[[nodiscard]] bool looksLikeCredential(const QString &text);
+
+struct FormationResult
+{
+    int read = 0;       // messages read
+    int created = 0;
+    int merged = 0;
+    int superseded = 0;
+    QStringList memoryIds;
+};
+
+// Reads the conversation's unread messages (messages.memory_read_at), stores
+// what extract() keeps, refreshes the conversation's episodic memory, and
+// marks the messages read. Without an Agent, nothing is formed (there is no
+// owner) and nothing is marked.
+FormationResult formFromChat(CoreDatabase &database, const QString &chatId);
+
+// Whether memory formation is on for this profile
+// (user_profile.settings_json.memoryEnabled, on unless turned off).
+[[nodiscard]] bool formationEnabled(CoreDatabase &database);
+void setFormationEnabled(CoreDatabase &database, bool enabled);
+}

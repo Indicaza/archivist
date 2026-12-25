@@ -239,6 +239,12 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/UserIntelligence/user_learning.h
     src/Core/Domains/UserIntelligence/user_observations.cpp
     src/Core/Domains/UserIntelligence/user_observations.h
+    src/Core/Domains/Memory/memory_formation.cpp
+    src/Core/Domains/Memory/memory_formation.h
+    src/Core/Domains/Memory/memory_retrieval.cpp
+    src/Core/Domains/Memory/memory_retrieval.h
+    src/Core/Domains/Memory/memory_store.cpp
+    src/Core/Domains/Memory/memory_store.h
     src/Core/Domains/Capabilities/capability_registry.cpp
     src/Core/Domains/Capabilities/capability_registry.h
     src/Core/Domains/Tutorials/lesson_composer.cpp
@@ -1275,6 +1281,11 @@ if(ARCHIVIST_BUILD_TESTS)
     target_link_libraries(core-user-intelligence-test PRIVATE archivist-core Qt6::Network Qt6::Test)
     set_target_properties(core-user-intelligence-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-user-intelligence-test COMMAND core-user-intelligence-test)
+
+    qt_add_executable(core-memory-test tests/core_memory_test.cpp)
+    target_link_libraries(core-memory-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-memory-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-memory-test COMMAND core-memory-test)
 
     qt_add_executable(core-knowledge-test tests/core_knowledge_test.cpp)
     target_link_libraries(core-knowledge-test PRIVATE archivist-core Qt6::Network Qt6::Test)
