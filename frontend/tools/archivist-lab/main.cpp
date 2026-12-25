@@ -33,6 +33,7 @@
 // key is then borrowed read-only from Archivist's vault and never written.
 #include "Core/Domains/Identity/local_profiles.h"
 #include "Core/Domains/Lab/lab_formation.h"
+#include "Core/Domains/Lab/lab_perf.h"
 #include "Core/Domains/Lab/lab_retrieval.h"
 #include "Core/Domains/Lab/lab_dataset.h"
 #include "Core/Domains/Lab/lab_engine.h"
@@ -470,7 +471,7 @@ int main(int argc, char **argv)
     parser.setApplicationDescription(QStringLiteral("Design, run and compare Archivist intelligence experiments."));
     parser.addHelpOption();
     parser.addPositionalArgument(QStringLiteral("command"), QStringLiteral("capabilities, dimensions, datasets, dataset, experiments, template, validate, plan, run, "
-                                                                            "resume, list, status, cancel, results, compare, trials, trial, export, propose, rate, feedback, formation, retrieval"));
+                                                                            "resume, list, status, cancel, results, compare, trials, trial, export, propose, rate, feedback, formation, retrieval, perf"));
     parser.addOptions({
         {QStringLiteral("json"), QStringLiteral("One JSON envelope on stdout")},
         {QStringLiteral("root"), QStringLiteral("Lab folder (default $ARCHIVIST_LAB_DIR, else <Observatory folder>/lab)"), QStringLiteral("folder")},
@@ -512,6 +513,10 @@ int main(int argc, char **argv)
         {QStringLiteral("embedding-model"), QStringLiteral("retrieval: the embedding model"), QStringLiteral("id"), QStringLiteral("nomic-embed-text-v1.5")},
         {QStringLiteral("dimensions"), QStringLiteral("retrieval: the model's vector size"), QStringLiteral("n"), QStringLiteral("768")},
         {QStringLiteral("k"), QStringLiteral("retrieval: results that count as found"), QStringLiteral("n"), QStringLiteral("3")},
+        {QStringLiteral("scales"), QStringLiteral("perf: memory counts (comma separated)"), QStringLiteral("list"), QStringLiteral("1000,10000,100000")},
+        {QStringLiteral("samples"), QStringLiteral("perf: retrieval samples per scale"), QStringLiteral("n"), QStringLiteral("200")},
+        {QStringLiteral("check-budgets"), QStringLiteral("perf: exit 1 when a measurement is over its budget")},
+        {QStringLiteral("keep"), QStringLiteral("perf: keep the synthetic databases for inspection")},
     });
     parser.process(app);
     g_json = parser.isSet(QStringLiteral("json"));
@@ -573,6 +578,28 @@ int main(int argc, char **argv)
         const QString path = Lab::RetrievalBench::save(root, record);
         return respond(QVariantMap{{QStringLiteral("path"), path}, {QStringLiteral("record"), record}},
                        Lab::RetrievalBench::describe(record) + QStringLiteral("\nRecord: %1\n").arg(path));
+    }
+
+    if (command == QStringLiteral("perf")) {
+        Lab::Perf::Options options;
+        options.scales.clear();
+        for (const QString &part : parser.value(QStringLiteral("scales")).split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+            if (part.toInt() > 0) {
+                options.scales.append(part.toInt());
+            }
+        }
+        options.queries = std::max(10, parser.value(QStringLiteral("samples")).toInt());
+        options.workDirectory = QDir(root).filePath(QStringLiteral("perf/work"));
+        options.keepProfiles = parser.isSet(QStringLiteral("keep"));
+        const QVariantMap outcome = Lab::Perf::run(options);
+        if (!outcome.value(QStringLiteral("ok")).toBool()) {
+            return fail({QStringLiteral("BAD_ARGUMENT"), outcome.value(QStringLiteral("error")).toString(), {}, {}});
+        }
+        const QVariantMap record = outcome.value(QStringLiteral("record")).toMap();
+        const QString path = Lab::Perf::save(root, record);
+        const int status = respond(QVariantMap{{QStringLiteral("path"), path}, {QStringLiteral("record"), record}},
+                                   Lab::Perf::describe(record) + QStringLiteral("\nRecord: %1\n").arg(path));
+        return parser.isSet(QStringLiteral("check-budgets")) && !Lab::Perf::budgetBreaches(record).isEmpty() ? 1 : status;
     }
 
     if (command == QStringLiteral("capabilities")) {

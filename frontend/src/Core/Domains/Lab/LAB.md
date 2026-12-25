@@ -259,6 +259,79 @@ query's embedding. When the model has prefixes it runs with and without
 them. Records go to `<root>/retrieval/<runId>.json`; tokens the server did
 not report are null. Results so far are in RETRIEVAL.md.
 
+## Performance benchmark
+
+`archivist-lab perf [--scales 1000,10000,100000] [--samples 200] [--keep]
+[--check-budgets]` builds one disposable profile per scale (HarnessProfile;
+nothing reads a real profile) and measures, through the production code:
+migrations on an empty database, a 400-file Library scan, `Memory::remember`
+for N memories (five Agents, three Hats, four Libraries), embedding every
+memory and chunk with mock 768-dimension vectors and then 100 new memories,
+keyword and semantic memory retrieval as a chat reads it
+(`ContextSources::memories`; the first query is reported apart as cold),
+context assembly with memories, Library evidence and 200 history messages,
+loading a 2,000-message conversation, formation over that conversation once
+and then per turn, the duplicate scan, the librarian memory review, a
+restart (open, migrations, memory upgrade), database size and peak RSS.
+Embedding throughput here excludes the model: a real model's cost is in the
+retrieval benchmark above. Records go to `<root>/perf/<runId>.json`.
+
+Budgets apply from 10,000 memories; `--check-budgets` exits 1 when any
+measurement is over (`Lab::Perf::budgetBreaches`, which names each one).
+They come from the cloud container (4 cores) with about 1.7x headroom:
+
+| Measurement | 10,000 | 100,000 |
+| --- | --- | --- |
+| keyword memory retrieval p95 | 25 ms | 120 ms |
+| semantic memory retrieval p95 | 30 ms | 200 ms |
+| context assembly p95 | 60 ms | 150 ms |
+| loading a 2,000-message conversation p95 | 25 ms | 25 ms |
+| memory formation per turn p95 | 60 ms | 200 ms |
+| indexing 100 new memories | 50 ms | 400 ms |
+| duplicate scan | 800 ms | 1,500 ms |
+| librarian memory review | 1,500 ms | 3,000 ms |
+| restart | 300 ms | 1,500 ms |
+
+Measured on 2026-12-25 (run perf-20261225T183233-5b9aff, Ubuntu 24.04, 4 threads):
+
+| | 1,000 | 10,000 | 100,000 |
+| --- | --- | --- | --- |
+| insert per memory | 0.36 ms | 0.30 ms | 0.36 ms |
+| index throughput (mock vectors) | 8,862/s | 14,954/s | 13,964/s |
+| index 100 new memories | 7 ms | 15 ms | 148 ms |
+| keyword retrieval p50 / p95 | 0.6 / 0.9 ms | 3.1 / 5.3 ms | 38 / 63 ms |
+| keyword first query (cold) | 4.2 ms | 6.7 ms | 41 ms |
+| semantic retrieval p50 / p95 | 1.3 / 1.8 ms | 6.2 / 8.7 ms | 84 / 118 ms |
+| context assembly p50 / p95 | 6.5 / 6.7 ms | 9.0 / 9.3 ms | 53 / 56 ms |
+| load 2,000 messages p50 | 5.8 ms | 5.7 ms | 5.3 ms |
+| formation, first pass over 2,000 messages | 455 ms | 368 ms | 407 ms |
+| formation per turn p95 | 7.5 ms | 3.8 ms | 5.4 ms |
+| duplicate scan | 131 ms | 131 ms | 170 ms |
+| librarian memory review | 811 ms | 820 ms | 850 ms |
+| restart | 2.0 ms | 2.7 ms | 3.5 ms |
+| database | 14 MB | 63 MB | 553 MB |
+| peak RSS | 31 MB | 35 MB | 97 MB |
+
+What changed because of it: semantic memory search let SQLite walk every
+memory vector and then drop the ones the reader may not see (p50 208 ms,
+p95 258 ms at 100,000; run perf-20261225T182801-bc484a). It now reads the
+reader's memories first through the scope index and fetches only their
+vectors (CROSS JOIN in `memory_retrieval.cpp`): 84 / 118 ms. The old cost
+is over the new budget, so `--check-budgets` catches a return.
+
+What it showed was not a problem: a turn loads the whole conversation once
+(twice with an adaptive strategy) but 2,000 messages read in about 6 ms; the
+chat view loads only a page and reloads only when the selection changes.
+Formation per turn stays flat as history grows, because each pass reads
+only messages after the chat's watermark. Episode summaries are updated in
+place. Background work runs on low-priority threads, librarians wait while
+a chat is busy, and formation is queued after the reply settles.
+
+Known costs left: keyword retrieval at 100,000 (FTS matches across every
+reader, then filters); finding pending embedding sources is a per-Library
+anti-join (148 ms at 25,000 memories in one Library), paid once per batch;
+the database at 100,000 memories is about 0.55 GB, most of it vectors.
+
 ## Limits of this version
 
 - Scripted models measure the pipeline, not intelligence. Real-model runs work through the gateway, but none has been run with a paid budget yet.

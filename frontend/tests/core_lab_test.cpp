@@ -9,6 +9,7 @@
 #include "Core/Domains/Lab/lab_evaluators.h"
 #include "Core/Domains/Lab/lab_gateway.h"
 #include "Core/Domains/Lab/lab_metrics.h"
+#include "Core/Domains/Lab/lab_perf.h"
 #include "Core/Domains/Lab/lab_records.h"
 #include "Core/Domains/Lab/lab_schema.h"
 #include "Core/Domains/Lab/lab_tools.h"
@@ -1880,6 +1881,46 @@ limits:
         QCOMPARE(failure.value(QStringLiteral("error")).toObject().value(QStringLiteral("code")).toString(), QStringLiteral("INVALID_DEFINITION"));
         QVERIFY(!failure.value(QStringLiteral("error")).toObject().value(QStringLiteral("issues")).toArray().isEmpty());
 #endif
+    }
+
+    void thePerformanceBenchMeasuresEveryStageInADisposableProfile()
+    {
+        Perf::Options options;
+        options.scales = {300};
+        options.queries = 10;
+        options.conversationMessages = 40;
+        options.libraryFiles = 8;
+        options.dimensions = 32;
+        options.workDirectory = QDir(m_root.path()).filePath(QStringLiteral("perf-work"));
+        const QVariantMap outcome = Perf::run(options);
+        QVERIFY2(outcome.value(QStringLiteral("ok")).toBool(), qPrintable(outcome.value(QStringLiteral("error")).toString()));
+        const QVariantMap record = outcome.value(QStringLiteral("record")).toMap();
+        const QVariantMap scale = record.value(QStringLiteral("scales")).toList().value(0).toMap();
+        QCOMPARE(scale.value(QStringLiteral("memories")).toInt(), 300);
+        QVERIFY(scale.value(QStringLiteral("insert")).toMap().value(QStringLiteral("stored")).toInt() > 250);
+        QVERIFY(scale.value(QStringLiteral("index")).toMap().value(QStringLiteral("sources")).toInt() >= 300);
+        QCOMPARE(scale.value(QStringLiteral("index")).toMap().value(QStringLiteral("incrementalSources")).toInt(), 100);
+        for (const QString &path : {QStringLiteral("retrieval"), QStringLiteral("assembly"), QStringLiteral("formation"), QStringLiteral("conversationLoad")}) {
+            QVERIFY2(scale.contains(path), qPrintable(path));
+        }
+        QCOMPARE(scale.value(QStringLiteral("retrieval")).toMap().value(QStringLiteral("semantic")).toMap().value(QStringLiteral("samples")).toInt(), 9);
+        QVERIFY(scale.value(QStringLiteral("formation")).toMap().value(QStringLiteral("firstPassStored")).toInt() > 0);
+        QVERIFY(scale.value(QStringLiteral("databaseBytes")).toLongLong() > 0);
+        // The profile is gone afterwards; nothing is left beside it.
+        QVERIFY(QDir(options.workDirectory).entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty());
+
+        // Budgets apply from 10,000 memories; an over-budget measurement is named.
+        QVERIFY(Perf::budgetBreaches(record).isEmpty());
+        QVariantMap large = scale;
+        large.insert(QStringLiteral("memories"), 100000);
+        QVariantMap retrieval = large.value(QStringLiteral("retrieval")).toMap();
+        QVariantMap semantic = retrieval.value(QStringLiteral("semantic")).toMap();
+        semantic.insert(QStringLiteral("p95Ms"), 258.0); // the measured cost before the scan order fix
+        retrieval.insert(QStringLiteral("semantic"), semantic);
+        large.insert(QStringLiteral("retrieval"), retrieval);
+        const QStringList breaches = Perf::budgetBreaches({{QStringLiteral("scales"), QVariantList{large}}});
+        QCOMPARE(breaches.size(), 1);
+        QVERIFY(breaches.first().startsWith(QStringLiteral("semantic memory retrieval p95 at 100000")));
     }
 
 private:

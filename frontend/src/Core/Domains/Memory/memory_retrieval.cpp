@@ -206,13 +206,16 @@ SearchResult search(CoreDatabase &database, const QString &query, const Reader &
 
     if (!queryVector.isEmpty() && !policy.embeddingModel.isEmpty()) {
         // Memories are few per reader, so an exact scan over the readable
-        // ones is enough; the embedding index owns the vectors.
+        // ones is enough; the embedding index owns the vectors. CROSS JOIN
+        // keeps SQLite's order: the reader's memories first (the scope
+        // index), then their vectors. Left to choose, it walked every
+        // memory vector instead (7x slower at 100,000; LAB.md, "Performance").
         auto statement = database.prepare(QStringLiteral(
             "SELECT m.id, m.kind, m.scope, m.agent_id, m.hat_id, m.library_id, m.chat_id, m.subject, m.property, m.content, m.statement_type, "
             "m.sensitivity, m.expires_at, m.origin, m.status, "
             "m.review_status, m.importance, m.confidence, m.valid_from, m.valid_until, m.superseded_by, m.sources_json, m.created_at, v.vector "
-            "FROM memories m JOIN embedding_sources s ON s.source_type = 'memory' AND s.source_id = m.id "
-            "JOIN embedding_vectors v ON v.content_hash = s.content_hash AND v.model = :model AND v.dimensions = :dimensions AND v.input_version = :version "
+            "FROM memories m CROSS JOIN embedding_sources s ON s.source_type = 'memory' AND s.source_id = m.id "
+            "CROSS JOIN embedding_vectors v ON v.content_hash = s.content_hash AND v.model = :model AND v.dimensions = :dimensions AND v.input_version = :version "
             "WHERE %1%2%3"
         ).arg(readableSql(), statusFilter, kindFilter));
         bindReader(statement, reader);

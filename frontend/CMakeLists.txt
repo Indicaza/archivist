@@ -117,6 +117,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Lab/lab_fixtures.h
     src/Core/Domains/Lab/lab_formation.cpp
     src/Core/Domains/Lab/lab_formation.h
+    src/Core/Domains/Lab/lab_perf.cpp
+    src/Core/Domains/Lab/lab_perf.h
     src/Core/Domains/Lab/lab_retrieval.cpp
     src/Core/Domains/Lab/lab_retrieval.h
     src/Core/Domains/Lab/lab_trial.cpp
