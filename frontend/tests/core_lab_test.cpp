@@ -251,6 +251,23 @@ private slots:
 
     // ---- validation --------------------------------------------------------
 
+    void everyRepositoryDatasetLoads()
+    {
+        // Loading validates a dataset (and its timeline) without running a
+        // case, so the confirmation set stays unread until it is used.
+        const QDir datasets(QFileInfo(findDataset(m_root.path(), QStringLiteral("archivist-bench"))).absolutePath());
+        int loaded = 0;
+        for (const QString &name : datasets.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+            if (!QFileInfo::exists(datasets.filePath(name + QStringLiteral("/dataset.yaml")))) {
+                continue;
+            }
+            QString error;
+            QVERIFY2(loadDataset(datasets.filePath(name), &error).has_value(), qPrintable(name + QStringLiteral(": ") + error));
+            ++loaded;
+        }
+        QVERIFY(loaded >= 3);
+    }
+
     void validDefinitionPlans()
     {
         const PlanResult planned = plan(definition(), m_root.path());

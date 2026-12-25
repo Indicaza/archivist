@@ -520,6 +520,7 @@ int main(int argc, char **argv)
         {QStringLiteral("keep"), QStringLiteral("perf, longitudinal: keep the synthetic databases for inspection")},
         {QStringLiteral("checkpoints"), QStringLiteral("longitudinal: timeline days to check (comma separated; default every checkpoint)"), QStringLiteral("list")},
         {QStringLiteral("formation"), QStringLiteral("longitudinal: static, local or adaptive (local and adaptive need --url and --model)"), QStringLiteral("strategy"), QStringLiteral("static")},
+        {QStringLiteral("flat"), QStringLiteral("longitudinal: don't follow renames from retrieved memories (the flat comparison)")},
         {QStringLiteral("split"), QStringLiteral("longitudinal: dev, heldout, confirm or all"), QStringLiteral("split"), QStringLiteral("all")},
         {QStringLiteral("check-privacy"), QStringLiteral("longitudinal: exit 1 when anything forgotten, deleted, paused or out of scope is stored or retrieved")},
     });
@@ -623,6 +624,7 @@ int main(int argc, char **argv)
         options.formation = parser.value(QStringLiteral("formation"));
         options.formationUrl = QUrl(parser.isSet(QStringLiteral("url")) ? parser.value(QStringLiteral("url")) : qEnvironmentVariable("ARCHIVIST_LOCAL_AI_URL"));
         options.formationModel = parser.value(QStringLiteral("model"));
+        options.followRenames = !parser.isSet(QStringLiteral("flat"));
         const QVariantMap outcome = Lab::Longitudinal::run(options);
         if (!outcome.value(QStringLiteral("ok")).toBool()) {
             return fail({QStringLiteral("BAD_ARGUMENT"), outcome.value(QStringLiteral("error")).toString(), {}, {}});

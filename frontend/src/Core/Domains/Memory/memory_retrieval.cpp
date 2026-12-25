@@ -130,6 +130,84 @@ bool asksAboutThePast(const QString &text)
     return cue.match(text).hasMatch();
 }
 
+namespace
+{
+// Lower case, punctuation as spaces, single-spaced, padded: "the ripple
+// queue" is found in " the ingest service depends on the ripple queue ".
+QString plainWords(const QString &text)
+{
+    static const QRegularExpression separators(QStringLiteral("[^\\p{L}\\p{N}]+"));
+    static const QRegularExpression possessive(QStringLiteral("['’]s\\b"));
+    QString lowered = text.toLower();
+    lowered.remove(possessive);
+    return QLatin1Char(' ') + lowered.split(separators, Qt::SkipEmptyParts).join(QLatin1Char(' ')) + QLatin1Char(' ');
+}
+
+void followRenames(CoreDatabase &database, const Reader &reader, SearchResult &result)
+{
+    QSet<QString> present;
+    QString text;
+    for (const Hit &hit : std::as_const(result.hits)) {
+        present.insert(hit.memory.value(QStringLiteral("id")).toString());
+        if (!hit.historical) {
+            text += plainWords(hit.memory.value(QStringLiteral("content")).toString());
+        }
+    }
+    auto statement = database.prepare(QStringLiteral(
+        "SELECT m.id, m.kind, m.scope, m.agent_id, m.hat_id, m.library_id, m.chat_id, m.subject, m.property, m.content, m.statement_type, m.sensitivity, "
+        "m.expires_at, m.origin, m.status, m.review_status, m.importance, m.confidence, m.valid_from, m.valid_until, m.created_at, m.sources_json "
+        "FROM memories m WHERE m.property = 'name' AND m.subject <> '' AND m.status = 'active' AND %1 ORDER BY m.valid_from DESC, m.id LIMIT 500"
+    ).arg(readableSql()));
+    bindReader(statement, reader);
+    int added = 0;
+    const double floor = result.hits.constLast().score;
+    for (const QVariantMap &row : statement.all()) {
+        const QString id = row.value(QStringLiteral("id")).toString();
+        const QString subject = row.value(QStringLiteral("subject")).toString();
+        // A one-word subject ("ship") is too common to follow by itself.
+        if (present.contains(id) || !subject.contains(QLatin1Char(' ')) || !text.contains(plainWords(subject))) {
+            continue;
+        }
+        Hit hit;
+        hit.memory = QVariantMap{
+            {QStringLiteral("id"), id},
+            {QStringLiteral("kind"), row.value(QStringLiteral("kind"))},
+            {QStringLiteral("scope"), row.value(QStringLiteral("scope"))},
+            {QStringLiteral("agentId"), row.value(QStringLiteral("agent_id"))},
+            {QStringLiteral("hatId"), row.value(QStringLiteral("hat_id"))},
+            {QStringLiteral("libraryId"), row.value(QStringLiteral("library_id"))},
+            {QStringLiteral("chatId"), row.value(QStringLiteral("chat_id"))},
+            {QStringLiteral("subject"), subject},
+            {QStringLiteral("property"), row.value(QStringLiteral("property"))},
+            {QStringLiteral("statementType"), row.value(QStringLiteral("statement_type"))},
+            {QStringLiteral("sensitivity"), row.value(QStringLiteral("sensitivity"))},
+            {QStringLiteral("expiresAt"), row.value(QStringLiteral("expires_at"))},
+            {QStringLiteral("content"), row.value(QStringLiteral("content"))},
+            {QStringLiteral("origin"), row.value(QStringLiteral("origin"))},
+            {QStringLiteral("status"), row.value(QStringLiteral("status"))},
+            {QStringLiteral("reviewStatus"), row.value(QStringLiteral("review_status"))},
+            {QStringLiteral("importance"), row.value(QStringLiteral("importance")).toDouble()},
+            {QStringLiteral("confidence"), row.value(QStringLiteral("confidence")).toDouble()},
+            {QStringLiteral("validFrom"), row.value(QStringLiteral("valid_from"))},
+            {QStringLiteral("validUntil"), row.value(QStringLiteral("valid_until"))},
+            {QStringLiteral("createdAt"), row.value(QStringLiteral("created_at"))},
+            {QStringLiteral("sources"), QJsonDocument::fromJson(row.value(QStringLiteral("sources_json")).toString().toUtf8()).array().toVariantList()},
+        };
+        if (!readable(hit.memory, reader)) {
+            continue;
+        }
+        hit.score = std::round(floor * 0.99 * 1e6) / 1e6;
+        hit.reason = QStringLiteral("renames %1, which a result names").arg(subject);
+        result.hits.append(hit);
+        present.insert(id);
+        if (++added == 3) {
+            break;
+        }
+    }
+    result.diagnostics.insert(QStringLiteral("renamesFollowed"), added);
+}
+} // namespace
+
 SearchResult search(CoreDatabase &database, const QString &query, const Reader &reader, const SearchPolicy &policy, const QVector<float> &queryVector)
 {
     QElapsedTimer timer;
@@ -372,6 +450,9 @@ SearchResult search(CoreDatabase &database, const QString &query, const Reader &
     result.diagnostics.insert(QStringLiteral("considered"), result.hits.size());
     if (result.hits.size() > policy.limit) {
         result.hits = result.hits.mid(0, policy.limit);
+    }
+    if (policy.followRenames && !result.hits.isEmpty()) {
+        followRenames(database, reader, result);
     }
     result.diagnostics.insert(QStringLiteral("ms"), timer.elapsed());
     return result;

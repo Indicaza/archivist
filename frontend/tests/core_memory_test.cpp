@@ -905,6 +905,35 @@ private slots:
         QVERIFY2(holds(QStringLiteral("The party has 3 horses.")), qPrintable(all));
     }
 
+    void aResultBringsAlongTheRenameOfWhatItNames()
+    {
+        // Found by the longitudinal simulation: "the ingest service depends
+        // on the Ripple queue" was found, the later rename was not.
+        CoreDatabase database;
+        freshDatabase(database);
+        Memory::remember(database, fact(QStringLiteral("The ingest service depends on the Ripple queue."), QStringLiteral("ingest service"),
+                                        QStringLiteral("2026-01-01T00:00:00.000Z")));
+        Memory::remember(database, fact(QStringLiteral("The Ripple queue is now called Tidewire."), QStringLiteral("ripple queue"), QStringLiteral("2026-03-01T00:00:00.000Z")));
+        // The same rename where this Hat can't read it is never brought along.
+        Memory::remember(database, fact(QStringLiteral("The Ripple queue is now called Stormline."), QStringLiteral("ripple queue"),
+                                        QStringLiteral("2026-03-02T00:00:00.000Z"), QStringLiteral("agent-a"), QStringLiteral("hat-2")));
+        const Memory::Reader reader{QStringLiteral("agent-a"), QStringLiteral("hat-1"), {}, {}};
+        const auto contents = [](const Memory::SearchResult &result) {
+            QStringList list;
+            for (const Memory::Hit &hit : result.hits) {
+                list.append(hit.memory.value(QStringLiteral("content")).toString());
+            }
+            return list;
+        };
+        const QString question = QStringLiteral("Which queue does the ingest service depend on?");
+        const QStringList followed = contents(Memory::search(database, question, reader));
+        QCOMPARE(followed, (QStringList{QStringLiteral("The ingest service depends on the Ripple queue."), QStringLiteral("The Ripple queue is now called Tidewire.")}));
+
+        Memory::SearchPolicy flat;
+        flat.followRenames = false;
+        QCOMPARE(contents(Memory::search(database, question, reader, flat)), (QStringList{QStringLiteral("The ingest service depends on the Ripple queue.")}));
+    }
+
     void exactIdentityKeepsDifferentValuesApart()
     {
         CoreDatabase database;

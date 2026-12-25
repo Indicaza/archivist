@@ -70,7 +70,7 @@ QString subjectOf(const QString &statement)
     static const QRegularExpression copula(
         QStringLiteral("^(.{3,80}?)\\s+(?:is\\s+now|are\\s+now|has\\s+been\\s+(?:renamed|moved|changed)\\s+to|was\\s+(?:renamed|moved|changed)\\s+to|"
                        "(?:got\\s+)?(?:renamed|moved|changed|switched)\\s+to|is\\s+called|are\\s+called|is\\s+named|is|are|lives\\s+in|lives\\s+at|"
-                       "belongs\\s+to|owns|uses|runs\\s+on|happens\\s+(?:on|in|at))\\s+(.+)$"),
+                       "belongs\\s+to|owns|uses|depends\\s+on|relies\\s+on|runs\\s+on|happens\\s+(?:on|in|at))\\s+(.+)$"),
         QRegularExpression::CaseInsensitiveOption
     );
     const auto match = copula.match(statement.trimmed());
@@ -240,7 +240,7 @@ const QList<Rule> &rules()
         // "Mira Vale's brother is named Tobin."
         {QStringLiteral("statement"),
          QRE(QStringLiteral("^((?:(?:the|our|my|their|his|her)\\s+|\\p{Lu}[\\w-]*(?:\\s+\\p{Lu}[\\w-]*){0,2}['’]s\\s+).{2,70}?\\s+"
-                            "(?:is|are|is\\s+called|are\\s+called|is\\s+named|lives\\s+in|belongs\\s+to)\\s+.{2,120})$"),
+                            "(?:is|are|is\\s+called|are\\s+called|is\\s+named|lives\\s+in|belongs\\s+to|depends\\s+on|relies\\s+on|uses|runs\\s+on)\\s+.{2,120})$"),
              QRE::CaseInsensitiveOption | QRE::UseUnicodePropertiesOption),
          Memory::Kind::semantic,
          0.45},

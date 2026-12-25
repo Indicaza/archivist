@@ -266,6 +266,9 @@ without a wrong value are counted, not scored):
 | Baseline (before §19 fixes) | 8/8 | 8/13 | 4/8 | 20/29 | 14/19 | 2/1 | 0 failures |
 | E1 decision slots + identity property | 8/8 | 10/13 | 4/8 | 22/29 | 15/19 | 0/0 | 0 failures |
 | E2 relations, counts, lead-ins, possessive names (on E1) | 8/8 | 11/13 | 6/8 | 25/29 | 18/19 | 0/0 | 0 failures |
+| E3 adaptive formation, llama3.2-3b local (on E2, one run) | 8/8 | 11/13 | 6/8 | 25/29 | 19/19 | 0/0 | 0 failures |
+| E5 "depends on / uses / runs on" statements (static, on E2, flat retrieval) | 8/8 | 11/13 | 6/8 | 25/29 | 18/19 | 0/0 | 0 failures |
+| E4 relation-aware retrieval: renames followed (on E5) | 8/8 | 12/13 | 6/8 | 26/29 | 18/19 | 0/0 | 0 failures |
 
 Evaluator note: a current memory that names the expected answer as well as
 the old value ("moved the event store from Postgres to SQLite") describes the
@@ -296,6 +299,34 @@ Caution on the held-out numbers: E1 and E2 were designed from dev failures,
 but held-out failures were read during the same diagnosis, so the held-out
 split is no longer untouched. The unseen `confirm` cases (written after the
 rules are frozen, run once) are the real check.
+
+E3 (on top of E2, formation only): adaptive formation asks the local
+llama3.2-3b only about conversations the rules found nothing in. Over the
+180 days that was 32 requests per replay (12,823 input and 1,670 output
+tokens as reported by llama-server, 211–218 s waiting, 0 failed, 0 invalid);
+active memories +9 at day 180. Dev unchanged (25/29); held-out 18/19 →
+19/19 (the oath). One run of a sampled model on a held-out split that had
+been read: suggestive, not established. The default stays static (D-adaptive
+remains opt-in in Settings).
+
+E5 and E4 (static formation, measured separately with `--flat`): E5 forms
+"X depends on / relies on / uses / runs on Y" as a statement about X; alone it
+changes no score. E4 then lets a retrieved current memory bring along the
+current rename of a multi-word subject it names ("depends on the Ripple
+queue" + "the Ripple queue is now called Tidewire"), at most three, only
+from what the reader may read, ranked just below the last hit. Dev 25 → 26
+(the queue case), held-out unchanged; native retrieval p50 0.3 → 0.7 ms on
+the day-120 profile (one extra indexed query, measured while a model run
+shared the CPU). Test `aResultBringsAlongTheRenameOfWhatItNames` fails with
+following off and with the reader filter removed (another Hat's rename
+appears). Relation-aware beats flat by one case here: a small, targeted
+gain, not a general result.
+
+Not done, by decision: widening a memory to every Hat and Library because
+the person said "for every chat, everywhere" (d180-global-units). That
+crosses D13 (restrictions apply to every scope) on the strength of a
+pattern match; it should be a person's action in the Memory view, not
+automatic.
 
 Still failing after E2: a rename stated about the queue but asked about
 through the ingest service (relation hop, not formation), a rambling

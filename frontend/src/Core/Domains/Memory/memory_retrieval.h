@@ -36,6 +36,10 @@ struct SearchPolicy
     QString embeddingModel;
     int embeddingDimensions = 0;
     int embeddingInputVersion = 0;
+    // A current hit that names something since renamed ("depends on the
+    // Ripple queue" after "the Ripple queue is now called Tidewire") brings
+    // the rename along, at most three, so the answer can use today's name.
+    bool followRenames = true;
 };
 
 struct Hit

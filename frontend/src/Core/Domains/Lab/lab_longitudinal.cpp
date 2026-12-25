@@ -113,7 +113,7 @@ struct Tally
 };
 
 // One case, judged on what retrieval returns and what memories hold.
-QVariantMap judge(CoreDatabase &database, const QVariantMap &testCase, const Lab::Fixtures::Snapshot &snapshot, QList<double> *timings)
+QVariantMap judge(CoreDatabase &database, const QVariantMap &testCase, const Lab::Fixtures::Snapshot &snapshot, bool followRenames, QList<double> *timings)
 {
     const QVariantMap expected = testCase.value(QStringLiteral("expected")).toMap();
     const QStringList answers = strings(expected.value(QStringLiteral("answers")));
@@ -129,6 +129,7 @@ QVariantMap judge(CoreDatabase &database, const QVariantMap &testCase, const Lab
     // (maxMemoryItems 8, twice that searched, history when asked).
     Memory::SearchPolicy policy;
     policy.limit = 16;
+    policy.followRenames = followRenames;
     QElapsedTimer clock;
     clock.start();
     const Memory::SearchResult search = Memory::search(database, testCase.value(QStringLiteral("question")).toString(), reader, policy);
@@ -315,7 +316,7 @@ QVariantMap run(const Options &options)
             CoreDatabase database;
             database.open(snapshot->databasePath);
             for (const QVariant &item : dataset->select({{QStringLiteral("split"), options.split}, {QStringLiteral("checkpoint"), checkpoint}})) {
-                const QVariantMap result = judge(database, item.toMap(), *snapshot, &timings);
+                const QVariantMap result = judge(database, item.toMap(), *snapshot, options.followRenames, &timings);
                 tally.add(result);
                 totals.add(result);
                 for (const QString &tag : strings(item.toMap().value(QStringLiteral("tags")))) {
@@ -369,7 +370,8 @@ QVariantMap run(const Options &options)
         {QStringLiteral("formation"), QVariantMap{{QStringLiteral("strategy"), options.formation},
                                                   {QStringLiteral("model"), model ? QVariant(options.formationModel) : QVariant()},
                                                   {QStringLiteral("usage"), formationStats}}},
-        {QStringLiteral("retrieval"), QStringLiteral("Memory::search, keyword (FTS5), limit 16, history when asked; no vectors")},
+        {QStringLiteral("retrieval"), options.followRenames ? QStringLiteral("Memory::search, keyword (FTS5), limit 16, history when asked, renames followed; no vectors")
+                                                          : QStringLiteral("Memory::search, keyword (FTS5), limit 16, history when asked, flat (renames not followed); no vectors")},
         {QStringLiteral("checkpoints"), checkpointRecords},
         {QStringLiteral("totals"), totals.map()},
         {QStringLiteral("byTag"), totalsByTag},
@@ -414,6 +416,18 @@ QString describe(const QVariantMap &record)
                             record.value(QStringLiteral("dataset")).toMap().value(QStringLiteral("version")).toString(),
                             record.value(QStringLiteral("dataset")).toMap().value(QStringLiteral("sha256")).toString().left(12),
                             record.value(QStringLiteral("formation")).toMap().value(QStringLiteral("strategy")).toString());
+    const QVariantMap formation = record.value(QStringLiteral("formation")).toMap();
+    if (formation.value(QStringLiteral("strategy")).toString() != QStringLiteral("static") && formation.contains(QStringLiteral("usage"))) {
+        const QVariantMap usage = formation.value(QStringLiteral("usage")).toMap();
+        const auto tokens = [](const QVariant &value) { return value.isNull() ? QStringLiteral("unknown") : QString::number(value.toLongLong()); };
+        text += QStringLiteral("Model %1: %2 requests (%3 failed, %4 invalid), tokens in/out %5/%6, %7 s waiting\n\n")
+                    .arg(formation.value(QStringLiteral("model")).toString())
+                    .arg(usage.value(QStringLiteral("requests")).toInt())
+                    .arg(usage.value(QStringLiteral("failedRequests")).toInt())
+                    .arg(usage.value(QStringLiteral("invalidAnswers")).toInt())
+                    .arg(tokens(usage.value(QStringLiteral("inputTokens"))), tokens(usage.value(QStringLiteral("outputTokens"))))
+                    .arg(usage.value(QStringLiteral("latencyMs")).toDouble() / 1000.0, 0, 'f', 1);
+    }
     text += QStringLiteral("  day  convs  msgs  memories  db MB  retrieval p50/p95  checked  passed  recall  stale  scope  stored\n");
     for (const QVariant &item : record.value(QStringLiteral("checkpoints")).toList()) {
         const QVariantMap checkpoint = item.toMap();

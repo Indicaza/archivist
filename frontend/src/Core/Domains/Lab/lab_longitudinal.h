@@ -41,6 +41,8 @@ struct Options
     QUrl formationUrl;
     QString formationModel;
     int timeoutMs = 120000;
+    // Memory::SearchPolicy::followRenames; false for the flat comparison.
+    bool followRenames = true;
 };
 
 // -> {ok, error, record}; record:
