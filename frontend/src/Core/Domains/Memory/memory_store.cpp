@@ -9,13 +9,16 @@
 
 #include <QCryptographicHash>
 #include <QDateTime>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QSet>
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
+#include <vector>
 
 using namespace CoreValues;
 
@@ -326,46 +329,127 @@ QSet<QString> contentWords(const QString &content)
     return words;
 }
 
-QList<DuplicateGroup> duplicates(CoreDatabase &database, const QString &libraryId, double threshold, int limit)
+QList<DuplicateGroup> duplicates(CoreDatabase &database, const QString &libraryId, double threshold, int limit, qint64 *pairsScored)
 {
+    qint64 scored = 0;
     QList<DuplicateGroup> groups;
-    if (libraryId.isEmpty()) {
+    if (libraryId.isEmpty() || threshold <= 0 || threshold > 1) {
         return groups;
     }
     const QList<QVariantMap> rows = database
                                         .prepare(QStringLiteral(
-                                            "SELECT id, kind, scope, COALESCE(agent_id, '') AS agent, COALESCE(hat_id, '') AS hat, content FROM memories "
+                                            "SELECT id, kind, scope, COALESCE(agent_id, '') AS agent, COALESCE(hat_id, '') AS hat, "
+                                            "COALESCE(chat_id, '') AS chat, content FROM memories "
                                             "WHERE library_id = ? AND status = 'active' AND review_status != 'rejected' AND kind != 'episodic' "
                                             "ORDER BY created_at DESC, id LIMIT ?"
                                         ))
                                         .bind(1, libraryId)
-                                        .bind(2, limit)
+                                        .bind(2, limit > 0 ? limit : -1)
                                         .all();
-    QList<QSet<QString>> words;
-    words.reserve(rows.size());
+    const int count = int(rows.size());
+
+    // Each memory as sorted word ids, rarest word first (ties by the word),
+    // so two memories that overlap enough share one of their first few
+    // words ("prefix filtering": with overlap = shared / all >= t, they
+    // share a word among the first |x| - ceil(t |x|) + 1 of each). Only
+    // those pairs are compared, exactly as before; the result is the same
+    // as comparing every pair.
+    QHash<QString, int> frequency;
+    QList<QStringList> texts;
+    texts.reserve(count);
     for (const QVariantMap &row : rows) {
-        words.append(contentWords(row.value(QStringLiteral("content")).toString()));
+        QStringList words = contentWords(row.value(QStringLiteral("content")).toString()).values();
+        for (const QString &word : std::as_const(words)) {
+            ++frequency[word];
+        }
+        texts.append(words);
     }
-    QSet<int> grouped;
-    for (int i = 0; i < rows.size(); ++i) {
-        if (grouped.contains(i) || words[i].size() < 3) {
+    QStringList vocabulary = frequency.keys();
+    std::sort(vocabulary.begin(), vocabulary.end(), [&frequency](const QString &a, const QString &b) {
+        const int fa = frequency.value(a);
+        const int fb = frequency.value(b);
+        return fa != fb ? fa < fb : a < b;
+    });
+    QHash<QString, int> rank;
+    rank.reserve(vocabulary.size());
+    for (int index = 0; index < vocabulary.size(); ++index) {
+        rank.insert(vocabulary.at(index), index);
+    }
+    std::vector<std::vector<int>> words(count);
+    for (int index = 0; index < count; ++index) {
+        for (const QString &word : std::as_const(texts[index])) {
+            words[index].push_back(rank.value(word));
+        }
+        std::sort(words[index].begin(), words[index].end());
+    }
+    texts.clear();
+    const auto prefixOf = [threshold](std::size_t size) {
+        return size == 0 ? std::size_t(0) : size - std::size_t(std::ceil(threshold * double(size) - 1e-9)) + 1;
+    };
+    // The same readers read both: kind, scope, Agent, Hat and conversation.
+    const auto readerOf = [&rows](int index) {
+        const QVariantMap &row = rows[index];
+        return QStringList{row.value(QStringLiteral("kind")).toString(), row.value(QStringLiteral("scope")).toString(),
+                           row.value(QStringLiteral("agent")).toString(), row.value(QStringLiteral("hat")).toString(),
+                           row.value(QStringLiteral("chat")).toString()}
+            .join(QChar(0x1f));
+    };
+    std::vector<QString> readers(count);
+    QHash<QString, QHash<int, std::vector<int>>> postings; // reader -> word -> memories, in order
+    for (int index = 0; index < count; ++index) {
+        readers[index] = readerOf(index);
+        const std::size_t prefix = prefixOf(words[index].size());
+        auto &byWord = postings[readers[index]];
+        for (std::size_t position = 0; position < prefix; ++position) {
+            byWord[words[index][position]].push_back(index);
+        }
+    }
+    const auto overlapOf = [&words](int a, int b) {
+        const auto &x = words[a];
+        const auto &y = words[b];
+        std::size_t shared = 0;
+        for (std::size_t i = 0, j = 0; i < x.size() && j < y.size();) {
+            if (x[i] == y[j]) {
+                ++shared;
+                ++i;
+                ++j;
+            } else if (x[i] < y[j]) {
+                ++i;
+            } else {
+                ++j;
+            }
+        }
+        return double(shared) / double(x.size() + y.size() - shared);
+    };
+
+    std::vector<bool> grouped(count, false);
+    std::vector<int> candidates;
+    for (int i = 0; i < count; ++i) {
+        if (grouped[i] || words[i].size() < 3) {
             continue;
         }
-        const auto sameReader = [&](int j) {
-            for (const char *key : {"kind", "scope", "agent", "hat"}) {
-                if (rows[i].value(QLatin1String(key)) != rows[j].value(QLatin1String(key))) {
-                    return false;
-                }
-            }
-            return true;
-        };
-        DuplicateGroup group;
-        for (int j = i + 1; j < rows.size(); ++j) {
-            if (grouped.contains(j) || !sameReader(j) || words[j].isEmpty()) {
+        candidates.clear();
+        const auto &byWord = postings[readers[i]];
+        const std::size_t prefix = prefixOf(words[i].size());
+        for (std::size_t position = 0; position < prefix; ++position) {
+            const auto found = byWord.constFind(words[i][position]);
+            if (found == byWord.cend()) {
                 continue;
             }
-            const qsizetype shared = QSet<QString>(words[i]).intersect(words[j]).size();
-            const double overlap = double(shared) / double(QSet<QString>(words[i]).unite(words[j]).size());
+            const std::vector<int> &list = found.value();
+            for (auto at = std::upper_bound(list.begin(), list.end(), i); at != list.end(); ++at) {
+                candidates.push_back(*at);
+            }
+        }
+        std::sort(candidates.begin(), candidates.end());
+        candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
+        DuplicateGroup group;
+        for (const int j : candidates) {
+            if (grouped[j] || words[j].empty()) {
+                continue;
+            }
+            const double overlap = overlapOf(i, j);
+            ++scored;
             if (overlap >= threshold) {
                 if (group.memoryIds.isEmpty()) {
                     group.memoryIds.append(rows[i].value(QStringLiteral("id")).toString());
@@ -373,13 +457,16 @@ QList<DuplicateGroup> duplicates(CoreDatabase &database, const QString &libraryI
                 }
                 group.memoryIds.append(rows[j].value(QStringLiteral("id")).toString());
                 group.overlap = std::max(group.overlap, overlap);
-                grouped.insert(j);
+                grouped[j] = true;
             }
         }
         if (!group.memoryIds.isEmpty()) {
-            grouped.insert(i);
+            grouped[i] = true;
             groups.append(group);
         }
+    }
+    if (pairsScored) {
+        *pairsScored = scored;
     }
     return groups;
 }

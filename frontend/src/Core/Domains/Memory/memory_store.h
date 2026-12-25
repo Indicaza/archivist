@@ -2,6 +2,7 @@
 
 #include "Core/Database/core_database.h"
 
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QVariantList>
@@ -170,16 +171,23 @@ Remembered remember(CoreDatabase &database, const NewMemory &memory);
 
 // Curation: groups of current memories of one Library that say nearly the
 // same thing under different subjects (so supersession did not join them):
-// same kind, same reader (scope, agent, Hat), word overlap >= `threshold`.
-// Read-only; the person decides which to keep. Each group lists the newest
-// first. Bounded: the newest `limit` memories are compared.
+// same kind, same reader (scope, Agent, Hat, conversation), word overlap
+// (shared words / all words) >= `threshold`. Read-only; the person decides
+// which to keep. Each group lists the newest first. Every current memory of
+// the Library is compared (`limit` > 0 compares only the newest that many);
+// only pairs that share one of their rarest words are scored, which gives
+// the same groups as scoring every pair.
 struct DuplicateGroup
 {
     QStringList memoryIds;
     QString content; // the newest one's text
     double overlap = 0;
 };
-[[nodiscard]] QList<DuplicateGroup> duplicates(CoreDatabase &database, const QString &libraryId, double threshold = 0.8, int limit = 400);
+// The words duplicates are compared by: lower-case, three letters or
+// more, numbers and amounts kept.
+[[nodiscard]] QSet<QString> contentWords(const QString &content);
+[[nodiscard]] QList<DuplicateGroup> duplicates(CoreDatabase &database, const QString &libraryId, double threshold = 0.8, int limit = 0,
+                                                   qint64 *pairsScored = nullptr);
 
 // The person corrects a memory: a new revision (origin "person", approved)
 // takes its place in the timeline over the same interval; the old one was

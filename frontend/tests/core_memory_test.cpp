@@ -334,6 +334,117 @@ private slots:
     // leaves the old fact current but quoted with the change, so neither is
     // presented as certain. Only a change this reader may read is quoted,
     // and a personal one never to a model off this computer.
+    // Duplicates are proposed only between memories the same readers read
+    // (a conversation's working note is read only in that conversation),
+    // every current memory of the Library is compared, not only the newest
+    // few hundred, and the result is the same as comparing every pair.
+    void duplicatesStayWithOneReaderAndReachEveryMemory()
+    {
+        CoreDatabase database;
+        freshDatabase(database);
+        const QString library = QStringLiteral("lib-dup");
+        int day = 0;
+        const auto note = [&](const QString &content, const QString &chat = {}, const QString &subject = {}) {
+            Memory::NewMemory memory = fact(content, subject.isEmpty() ? QStringLiteral("note %1").arg(day) : subject,
+                                            QDateTime(QDate(2026, 1, 1), QTime(0, 0), QTimeZone::UTC).addSecs(60 * day++).toString(Qt::ISODateWithMs));
+            memory.libraryId = library;
+            memory.chatId = chat;
+            const auto result = Memory::remember(database, memory);
+            database.prepare(QStringLiteral("UPDATE memories SET created_at = valid_from WHERE id = ?")).bind(1, result.memory.value(QStringLiteral("id"))).run();
+            return result.memory.value(QStringLiteral("id")).toString();
+        };
+        // The oldest pair: past the newest 400.
+        const QString oldA = note(QStringLiteral("The kiln at the studio fires to cone six every Thursday night."));
+        const QString oldB = note(QStringLiteral("Every Thursday night the studio kiln fires to cone six."));
+        // One working note in each of two conversations.
+        note(QStringLiteral("The draft outline has five chapters about the river towns."), QStringLiteral("chat-one"));
+        note(QStringLiteral("The draft outline has five chapters about the river towns."), QStringLiteral("chat-two"));
+        // Groups of three notes built from nine shared words, some with one
+        // word swapped (9 of 11 words shared: still a duplicate) or two (7 of
+        // 11: not one).
+        quint32 seed = 7;
+        const auto next = [&seed]() {
+            seed = seed * 1664525u + 1013904223u;
+            return seed >> 8;
+        };
+        for (int group = 0; group < 150; ++group) {
+            QStringList base;
+            for (int word = 0; word < 9; ++word) {
+                base.append(QStringLiteral("word%1").arg(next() % 400));
+            }
+            for (int copy = 0; copy < 3; ++copy) {
+                QStringList words = base;
+                const int swaps = int(next() % 3);
+                for (int swap = 0; swap < swaps; ++swap) {
+                    words[int(next() % words.size())] = QStringLiteral("word%1").arg(400 + next() % 400);
+                }
+                note(words.join(QLatin1Char(' ')) + QLatin1Char('.'));
+            }
+        }
+
+        const QList<Memory::DuplicateGroup> groups = Memory::duplicates(database, library);
+        const auto groupWith = [&groups](const QString &id) {
+            for (const auto &group : groups) {
+                if (group.memoryIds.contains(id)) {
+                    return group.memoryIds;
+                }
+            }
+            return QStringList{};
+        };
+        QVERIFY2(groupWith(oldA).contains(oldB), "the oldest pair is compared too");
+        for (const auto &group : groups) {
+            QVERIFY2(!group.content.contains(QStringLiteral("draft outline")), "two conversations' notes are not one reader's");
+        }
+
+        // Every pair, the same way: same reader, word overlap >= 0.8, newest
+        // first, each memory in one group at most.
+        const QList<QVariantMap> rows = database
+                                            .prepare(QStringLiteral("SELECT id, kind, scope, IFNULL(agent_id, '') AS agent, IFNULL(hat_id, '') AS hat, IFNULL(chat_id, '') AS chat, content "
+                                                                    "FROM memories WHERE library_id = ? AND status = 'active' AND review_status != 'rejected' AND kind != 'episodic' "
+                                                                    "ORDER BY created_at DESC, id"))
+                                            .bind(1, library)
+                                            .all();
+        QList<QSet<QString>> words;
+        for (const auto &row : rows) {
+            words.append(Memory::contentWords(row.value(QStringLiteral("content")).toString()));
+        }
+        QList<QStringList> expected;
+        QSet<int> grouped;
+        for (int i = 0; i < rows.size(); ++i) {
+            if (grouped.contains(i) || words[i].size() < 3) {
+                continue;
+            }
+            QStringList ids;
+            for (int j = i + 1; j < rows.size(); ++j) {
+                bool same = true;
+                for (const char *key : {"kind", "scope", "agent", "hat", "chat"}) {
+                    same = same && rows[i].value(QLatin1String(key)) == rows[j].value(QLatin1String(key));
+                }
+                if (grouped.contains(j) || !same || words[j].isEmpty()) {
+                    continue;
+                }
+                const double overlap = double(QSet<QString>(words[i]).intersect(words[j]).size()) / double(QSet<QString>(words[i]).unite(words[j]).size());
+                if (overlap >= 0.8) {
+                    if (ids.isEmpty()) {
+                        ids.append(rows[i].value(QStringLiteral("id")).toString());
+                    }
+                    ids.append(rows[j].value(QStringLiteral("id")).toString());
+                    grouped.insert(j);
+                }
+            }
+            if (!ids.isEmpty()) {
+                grouped.insert(i);
+                expected.append(ids);
+            }
+        }
+        QList<QStringList> actual;
+        for (const auto &group : groups) {
+            actual.append(group.memoryIds);
+        }
+        QVERIFY2(expected.size() > 5, "the set has duplicates to find");
+        QCOMPARE(actual, expected);
+    }
+
     void aChangeThatMayHaveOvertakenAFactIsQuotedWithIt()
     {
         CoreDatabase database;

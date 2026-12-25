@@ -375,9 +375,64 @@ QVariantMap run(const Options &options)
                 result.insert(QStringLiteral("assembly"), distribution(assembly));
 
                 // Curation over a Library: duplicates and the memory review.
-                timer.restart();
-                const int groups = static_cast<int>(Memory::duplicates(database, profile.libraryIds.first()).size());
-                result.insert(QStringLiteral("duplicates"), QVariantMap{{QStringLiteral("ms"), ms(timer)}, {QStringLiteral("groups"), groups}});
+                // The first Library's memories share a template (many similar
+                // notes, few duplicates); a fifth holds unrelated notes. Each
+                // scan compares every current memory of the Library; it runs
+                // five times, as repeated Memory view refreshes would.
+                const auto scanDuplicates = [&](const QString &libraryId) {
+                    QList<double> runs;
+                    qint64 scored = 0;
+                    int groups = 0;
+                    const qint64 rssBefore = peakRss();
+                    const double cpuBefore = cpuSeconds();
+                    for (int run = 0; run < 5; ++run) {
+                        QElapsedTimer one;
+                        one.start();
+                        groups = static_cast<int>(Memory::duplicates(database, libraryId, 0.8, 0, &scored).size());
+                        runs.append(ms(one));
+                    }
+                    const int memories = database.prepare(QStringLiteral("SELECT COUNT(*) AS n FROM memories WHERE library_id = ? AND status = 'active' AND kind != 'episodic'"))
+                                             .bind(1, libraryId)
+                                             .one()
+                                             ->value(QStringLiteral("n"))
+                                             .toInt();
+                    std::sort(runs.begin(), runs.end());
+                    return QVariantMap{{QStringLiteral("ms"), runs.first()},
+                                       {QStringLiteral("p50Ms"), runs.at(2)},
+                                       {QStringLiteral("maxMs"), runs.last()},
+                                       {QStringLiteral("cpuSecondsPerScan"), (cpuSeconds() - cpuBefore) / 5},
+                                       {QStringLiteral("peakRssGrowthBytes"), peakRss() - rssBefore},
+                                       {QStringLiteral("memories"), memories},
+                                       {QStringLiteral("pairsScored"), scored},
+                                       {QStringLiteral("allPairs"), qint64(memories) * (memories - 1) / 2},
+                                       {QStringLiteral("groups"), groups}};
+                };
+                result.insert(QStringLiteral("duplicates"), scanDuplicates(profile.libraryIds.first()));
+                {
+                    const QString unrelatedRoot = QDir(profile.directory).filePath(QStringLiteral("unrelated"));
+                    QDir().mkpath(unrelatedRoot);
+                    const QString unrelated = LibraryRepository::createLibrary(database, {{QStringLiteral("rootPath"), unrelatedRoot}, {QStringLiteral("name"), QStringLiteral("perf-unrelated")}})
+                                                  .value(QStringLiteral("library")).toMap().value(QStringLiteral("id")).toString();
+                    for (int start = 0; start < scale / 4; start += 1000) {
+                        database.transaction([&]() {
+                            for (int i = start; i < std::min(scale / 4, start + 1000); ++i) {
+                                Memory::NewMemory memory;
+                                memory.agentId = profile.agents.at(i % profile.agents.size());
+                                memory.hatId = profile.hats.at(i % profile.hats.size());
+                                memory.libraryId = unrelated;
+                                QStringList words;
+                                for (int word = 0; word < 8; ++word) {
+                                    words.append(QStringLiteral("term%1").arg(random.bounded(20000)));
+                                }
+                                memory.subject = words.first();
+                                memory.content = words.join(QLatin1Char(' ')) + QLatin1Char('.');
+                                (void)Memory::remember(database, memory);
+                            }
+                            return true;
+                        });
+                    }
+                    result.insert(QStringLiteral("duplicatesUnrelated"), scanDuplicates(unrelated));
+                }
                 timer.restart();
                 const int reviews = static_cast<int>(LibrarianAnalysis::reviewMemories(database, profile.libraryIds.first(), QDateTime::currentDateTimeUtc()).size());
                 result.insert(QStringLiteral("review"), QVariantMap{{QStringLiteral("ms"), ms(timer)}, {QStringLiteral("findings"), reviews}});
@@ -462,6 +517,7 @@ const Budget budgets[] = {
     {"formation.perTurn.p95Ms", "memory formation per turn p95", 60, 200},
     {"index.incrementalMs", "indexing 100 new memories", 50, 400},
     {"duplicates.ms", "duplicate scan", 800, 1500},
+    {"duplicatesUnrelated.ms", "duplicate scan, unrelated notes", 800, 1500},
     {"review.ms", "librarian memory review", 1500, 3000},
     {"startupMs", "restart (open + migrations + upgrade)", 300, 1500},
 };
@@ -506,7 +562,13 @@ QString describe(const QVariantMap &record)
         {QStringLiteral("conversation load p50"), QStringLiteral("conversationLoad.p50Ms")},
         {QStringLiteral("formation first pass"), QStringLiteral("formation.firstPassMs")},
         {QStringLiteral("formation per turn p95"), QStringLiteral("formation.perTurn.p95Ms")},
-        {QStringLiteral("duplicate scan"), QStringLiteral("duplicates.ms")},
+        {QStringLiteral("duplicate scan, similar"), QStringLiteral("duplicates.ms")},
+        {QStringLiteral("  memories compared"), QStringLiteral("duplicates.memories")},
+        {QStringLiteral("  pairs scored"), QStringLiteral("duplicates.pairsScored")},
+        {QStringLiteral("  CPU s per scan"), QStringLiteral("duplicates.cpuSecondsPerScan")},
+        {QStringLiteral("duplicate scan, unrelated"), QStringLiteral("duplicatesUnrelated.ms")},
+        {QStringLiteral("  memories compared"), QStringLiteral("duplicatesUnrelated.memories")},
+        {QStringLiteral("  pairs scored"), QStringLiteral("duplicatesUnrelated.pairsScored")},
         {QStringLiteral("librarian review"), QStringLiteral("review.ms")},
         {QStringLiteral("restart"), QStringLiteral("startupMs")},
         {QStringLiteral("database MB"), QStringLiteral("databaseBytes")},

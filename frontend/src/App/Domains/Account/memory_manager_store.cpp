@@ -230,7 +230,11 @@ void MemoryManagerStore::reload()
                     {QStringLiteral("memories"), MemoryPresentation::described(database, memories)},
                 });
             }
-            for (const Memory::DuplicateGroup &group : Memory::duplicates(database, libraryId)) {
+            // This reload runs on the UI thread: the view compares the newest
+            // 2,000 memories of each Library (tens of milliseconds); the
+            // maintenance librarian compares every memory in the background
+            // and its findings are listed above.
+            for (const Memory::DuplicateGroup &group : Memory::duplicates(database, libraryId, 0.8, 2000)) {
                 if (coveredGroups.contains(groupKey(group.memoryIds))) {
                     continue;
                 }

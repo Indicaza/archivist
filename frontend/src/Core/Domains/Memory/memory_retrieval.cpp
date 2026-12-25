@@ -226,24 +226,40 @@ void noteLaterChanges(CoreDatabase &database, const Reader &reader, SearchResult
         // 1. the same subject, an unlabelled value, then a stated change;
         // 2. "Dana Reyes is the art lead", then Dana Reyes changed;
         // 3. "Juno reports to Pell", then "Pell now reports to Juno".
+        // One query for the case that applies, each on an index (the slot,
+        // or the owner's scope); other properties are placed by their slot
+        // and need no lookup.
+        QString which;
+        // Without statistics SQLite prefers the owner's scope index, which
+        // walks every memory of the owner; the slot index finds the subject.
+        QString index;
+        if (property.isEmpty()) {
+            index = QStringLiteral(" INDEXED BY memories_slot_index");
+            which = QStringLiteral("m.subject = :subject AND m.property = 'state'");
+        } else if (property == QStringLiteral("identity")) {
+            which = QStringLiteral("m.property IN ('state', 'identity') AND m.subject <> :subject AND length(m.subject) > 3 "
+                                   "AND instr(lower(:content), m.subject) > 0 AND instr(lower(m.content), :subject) = 0");
+        } else if (property == QStringLiteral("manager")) {
+            which = QStringLiteral("m.property = 'manager' AND m.subject <> :subject AND instr(lower(:content), m.subject) > 0 "
+                                   "AND instr(lower(m.content), :subject) > 0");
+        } else {
+            continue;
+        }
+        const auto orNull = [](const QString &value) { return value.isEmpty() ? QVariant() : QVariant(value); };
         auto lookup = database.prepare(QStringLiteral(
-            "SELECT m.content, m.valid_from, m.sensitivity FROM memories m WHERE m.status = 'active' AND m.kind <> 'episodic' AND m.id <> :self "
-            "AND m.valid_from > :from AND m.scope = :scope AND IFNULL(m.agent_id, '') = :owner_agent AND IFNULL(m.hat_id, '') = :owner_hat "
-            "AND IFNULL(m.library_id, '') = :owner_library AND ("
-            "(m.subject = :subject AND :property = '' AND m.property = 'state') "
-            "OR (:property = 'identity' AND m.property IN ('state', 'identity') AND m.subject <> :subject AND length(m.subject) > 3 "
-            "AND instr(lower(:content), m.subject) > 0 AND instr(lower(m.content), :subject) = 0) "
-            "OR (:property = 'manager' AND m.property = 'manager' AND m.subject <> :subject AND instr(lower(:content), m.subject) > 0 "
-            "AND instr(lower(m.content), :subject) > 0)) AND %1 ORDER BY m.valid_from DESC LIMIT 1").arg(readableSql()));
+            "SELECT m.content, m.valid_from, m.sensitivity FROM memories m%1 WHERE m.status = 'active' AND m.kind <> 'episodic' AND m.id <> :self "
+            "AND m.valid_from > :from AND m.scope = :scope AND m.agent_id IS :owner_agent AND m.hat_id IS :owner_hat "
+            "AND m.library_id IS :owner_library AND %2 AND %3 ORDER BY m.valid_from DESC LIMIT 1").arg(index, which, readableSql()));
         lookup.bind(QStringLiteral(":self"), memory.value(QStringLiteral("id")));
         lookup.bind(QStringLiteral(":from"), memory.value(QStringLiteral("validFrom")));
         lookup.bind(QStringLiteral(":scope"), memory.value(QStringLiteral("scope")));
-        lookup.bind(QStringLiteral(":owner_agent"), memory.value(QStringLiteral("agentId")).toString());
-        lookup.bind(QStringLiteral(":owner_hat"), memory.value(QStringLiteral("hatId")).toString());
-        lookup.bind(QStringLiteral(":owner_library"), memory.value(QStringLiteral("libraryId")).toString());
+        lookup.bind(QStringLiteral(":owner_agent"), orNull(memory.value(QStringLiteral("agentId")).toString()));
+        lookup.bind(QStringLiteral(":owner_hat"), orNull(memory.value(QStringLiteral("hatId")).toString()));
+        lookup.bind(QStringLiteral(":owner_library"), orNull(memory.value(QStringLiteral("libraryId")).toString()));
         lookup.bind(QStringLiteral(":subject"), subject);
-        lookup.bind(QStringLiteral(":property"), property);
-        lookup.bind(QStringLiteral(":content"), memory.value(QStringLiteral("content")));
+        if (!property.isEmpty()) {
+            lookup.bind(QStringLiteral(":content"), memory.value(QStringLiteral("content")));
+        }
         bindReader(lookup, reader);
         const auto row = lookup.one();
         if (row && (!reader.external || Admission::mayLeaveDevice(row->value(QStringLiteral("content")).toString(), row->value(QStringLiteral("sensitivity")).toString()))) {

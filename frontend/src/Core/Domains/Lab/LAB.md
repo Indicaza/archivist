@@ -296,7 +296,10 @@ keyword and semantic memory retrieval as a chat reads it
 (`ContextSources::memories`; the first query is reported apart as cold),
 context assembly with memories, Library evidence and 200 history messages,
 loading a 2,000-message conversation, formation over that conversation once
-and then per turn, the duplicate scan, the librarian memory review, a
+and then per turn, the duplicate scan (over the first Library's templated, similar notes and
+over a fifth Library of unrelated ones, five scans each as repeated Memory
+view refreshes, with memories compared and pairs scored), the librarian
+memory review, a
 restart (open, migrations, memory upgrade), database size and peak RSS.
 Embedding throughput here excludes the model: a real model's cost is in the
 retrieval benchmark above. Records go to `<root>/perf/<runId>.json`.
@@ -336,6 +339,28 @@ Measured on 2026-12-25 (run perf-20261225T183233-5b9aff, Ubuntu 24.04, 4 threads
 | restart | 2.0 ms | 2.7 ms | 3.5 ms |
 | database | 14 MB | 63 MB | 553 MB |
 | peak RSS | 31 MB | 35 MB | 97 MB |
+
+Corrective pass, 2026-12-25 (run perf-20261225T234207-2ea455; before:
+perf-20261225T232659-a04261 and perf-20261225T233903-ced4a1):
+
+| | 1,000 | 10,000 | 100,000 |
+| --- | --- | --- | --- |
+| duplicate scan before, every memory (similar / unrelated) | 1,065 / 12 ms | 3,355 / 1,349 ms | not run (quadratic: about 50x the 10,000 figure) |
+| duplicate scan now (similar / unrelated) | 18 / 3 ms | 37 / 28 ms | 423 / 284 ms |
+| memories compared (similar / unrelated) | 1,331 / 250 | 3,582 / 2,500 | 26,054 / 25,000 |
+| pairs scored before → now (similar) | 561,223 → 89,074 | 765,369 → 99,744 | → 1,639,515 |
+| keyword retrieval p95 (with the section 9 lookup, then fixed) | 3.0 → 1.6 ms | 30 → 7.0 ms | 418 → 75 ms |
+
+The duplicate scan used to compare only the newest 400 memories of a
+Library (131 to 170 ms, older duplicates never found) and grouped two
+conversations' working notes together. It now compares every current
+memory, keeps to one reader (kind, scope, Agent, Hat, conversation), and
+scores only pairs that share one of their rarest words (prefix filtering,
+exact for the overlap threshold: `core_memory_test` checks it against
+every pair). Peak memory didn't move (RSS 97 MB at 100,000). The "may have
+changed" lookup added in section 9 ran one unindexed query per hit and
+pushed retrieval over budget; it now runs only for the properties it
+applies to, on the slot index.
 
 What changed because of it: semantic memory search let SQLite walk every
 memory vector and then drop the ones the reader may not see (p50 208 ms,
