@@ -31,6 +31,11 @@ struct SearchPolicy
     // said or what happened.
     double inferredWeight = 0.7;
     double semanticWeight = 0.35; // share of the score from vector similarity when a query vector is given
+    // Which vectors are comparable with the query vector (the embedding
+    // index's model identity; see Retrieval::EmbeddingConfig).
+    QString embeddingModel;
+    int embeddingDimensions = 0;
+    int embeddingInputVersion = 0;
 };
 
 struct Hit

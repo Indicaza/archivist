@@ -114,6 +114,28 @@ QString sourceKey(const QVariantMap &source)
         + source.value(QStringLiteral("messageId"), source.value(QStringLiteral("runId"), source.value(QStringLiteral("id")))).toString();
 }
 
+void recordSources(CoreDatabase &database, const QString &memoryId, const QVariantList &sources)
+{
+    for (const QVariant &value : sources) {
+        const QVariantMap source = value.toMap();
+        const QString type = source.value(QStringLiteral("type")).toString();
+        QString id;
+        if (type == QStringLiteral("chat-message")) {
+            id = source.value(QStringLiteral("messageId")).toString();
+        } else if (type == QStringLiteral("chat")) {
+            id = source.value(QStringLiteral("chatId")).toString();
+        } else {
+            id = source.value(QStringLiteral("id"), source.value(QStringLiteral("runId"))).toString();
+        }
+        if (type.isEmpty() || id.isEmpty()) {
+            continue;
+        }
+        database.prepare(QStringLiteral("INSERT OR IGNORE INTO memory_sources (memory_id, source_type, source_id, chat_id) VALUES (?, ?, ?, ?)"))
+            .bindAll({memoryId, type, id, orNull(source.value(QStringLiteral("chatId")).toString())})
+            .run();
+    }
+}
+
 QVariantList mergedSources(const QVariantList &existing, const QVariantList &added)
 {
     QVariantList result = existing;
@@ -292,6 +314,7 @@ Remembered remember(CoreDatabase &database, const NewMemory &input)
                              ))
                 .bindAll({toJson(sources), std::clamp(input.importance, 0.0, 1.0), nowIso(), found.value(QStringLiteral("id"))})
                 .run();
+            recordSources(database, found.value(QStringLiteral("id")).toString(), input.sources);
             // A fact restated after it was superseded holds again.
             if (found.value(QStringLiteral("status")).toString() == QStringLiteral("superseded") && validFrom > found.value(QStringLiteral("validUntil")).toString()) {
                 database.prepare(QStringLiteral("UPDATE memories SET status = 'active', valid_until = NULL, superseded_by = NULL, valid_from = ? WHERE id = ?"))
@@ -313,6 +336,7 @@ Remembered remember(CoreDatabase &database, const NewMemory &input)
                       content, input.origin, input.reviewStatus, std::clamp(input.importance, 0.0, 1.0), std::clamp(input.confidence, 0.0, 1.0),
                       validFrom, toJson(input.sources), hash, nowIso(), nowIso()})
             .run();
+        recordSources(database, id, input.sources);
 
         // A newer statement about the same subject in the same place
         // replaces the older one, which stays as history. Only memories
@@ -468,6 +492,9 @@ QVariantMap correct(CoreDatabase &database, const QString &id, const QString &co
                          ))
             .bindAll({newIdValue, cleaned, now, contentHash(cleaned), now, now, id})
             .run();
+        // The person's own words: deleting the conversation it came from
+        // never takes a correction with it.
+        recordSources(database, newIdValue, {QVariantMap{{QStringLiteral("type"), QStringLiteral("person-edit")}, {QStringLiteral("id"), newIdValue}}});
         database.prepare(QStringLiteral("UPDATE memories SET status = 'superseded', superseded_by = ?, valid_until = ?, updated_at = ? WHERE id = ?"))
             .bindAll({newIdValue, now, now, old.value(QStringLiteral("id"))})
             .run();
@@ -500,17 +527,9 @@ void review(CoreDatabase &database, const QString &id, const QString &reviewStat
 void forget(CoreDatabase &database, const QString &id)
 {
     requireMemory(database, id);
-    atomically(database, [&]() {
-        // A memory it replaced becomes current again only if nothing else
-        // replaced it: forgetting a correction restores the original.
-        database.prepare(QStringLiteral(
-                             "UPDATE memories SET status = 'active', valid_until = NULL, superseded_by = NULL, updated_at = ? "
-                             "WHERE superseded_by = ? AND status = 'superseded'"
-                         ))
-            .bindAll({nowIso(), id})
-            .run();
-        database.prepare(QStringLiteral("DELETE FROM memories WHERE id = ?")).bind(1, id).run();
-    });
+    // The delete trigger removes the search row and index source, and lets
+    // whatever this replaced hold again.
+    database.prepare(QStringLiteral("DELETE FROM memories WHERE id = ?")).bind(1, id).run();
 }
 
 int forgetDerivedFrom(CoreDatabase &database, const QStringList &messageIds)
@@ -518,39 +537,45 @@ int forgetDerivedFrom(CoreDatabase &database, const QStringList &messageIds)
     if (messageIds.isEmpty()) {
         return 0;
     }
-    const QSet<QString> gone(messageIds.cbegin(), messageIds.cend());
-    int forgotten = 0;
-    atomically(database, [&]() {
-        // json_each narrows the scan to memories citing one of these messages.
-        auto statement = database.prepare(QStringLiteral(
-            "SELECT DISTINCT m.id, m.sources_json FROM memories m, json_each(m.sources_json) s "
-            "WHERE json_extract(s.value, '$.messageId') IN (SELECT value FROM json_each(?))"
+    const QString list = toJson(toVariantList(messageIds));
+    return atomically(database, [&]() {
+        // The same rule as the message delete trigger, for callers that
+        // forget a message's memories without deleting the message.
+        auto doomed = database.prepare(QStringLiteral(
+            "SELECT DISTINCT ms.memory_id AS id FROM memory_sources ms WHERE ms.source_type = 'chat-message' AND ms.source_id IN (SELECT value FROM json_each(?1)) "
+            "AND NOT EXISTS (SELECT 1 FROM memory_sources other WHERE other.memory_id = ms.memory_id "
+            "AND NOT (other.source_type = 'chat-message' AND other.source_id IN (SELECT value FROM json_each(?1))))"
         ));
-        statement.bind(1, toJson(toVariantList(messageIds)));
-        for (const QVariantMap &row : statement.all()) {
+        doomed.bind(1, list);
+        const QList<QVariantMap> rows = doomed.all();
+        for (const QVariantMap &row : rows) {
+            database.prepare(QStringLiteral("DELETE FROM memories WHERE id = ?")).bind(1, row.value(QStringLiteral("id"))).run();
+        }
+        // Survivors drop the forgotten sources.
+        auto touched = database.prepare(QStringLiteral(
+            "SELECT DISTINCT memory_id FROM memory_sources WHERE source_type = 'chat-message' AND source_id IN (SELECT value FROM json_each(?1))"
+        ));
+        touched.bind(1, list);
+        const QSet<QString> gone(messageIds.cbegin(), messageIds.cend());
+        for (const QVariantMap &row : touched.all()) {
+            const QString memoryId = row.value(QStringLiteral("memory_id")).toString();
+            const auto current = database.prepare(QStringLiteral("SELECT sources_json FROM memories WHERE id = ?")).bind(1, memoryId).one();
+            if (!current) {
+                continue;
+            }
             QVariantList kept;
-            for (const QVariant &value : parseList(row.value(QStringLiteral("sources_json")))) {
+            for (const QVariant &value : parseList(current->value(QStringLiteral("sources_json")))) {
                 if (!gone.contains(value.toMap().value(QStringLiteral("messageId")).toString())) {
                     kept.append(value);
                 }
             }
-            if (kept.isEmpty()) {
-                database.prepare(QStringLiteral(
-                                     "UPDATE memories SET status = 'active', valid_until = NULL, superseded_by = NULL "
-                                     "WHERE superseded_by = ? AND status = 'superseded'"
-                                 ))
-                    .bind(1, row.value(QStringLiteral("id")))
-                    .run();
-                database.prepare(QStringLiteral("DELETE FROM memories WHERE id = ?")).bind(1, row.value(QStringLiteral("id"))).run();
-                ++forgotten;
-            } else {
-                database.prepare(QStringLiteral("UPDATE memories SET sources_json = ?, updated_at = ? WHERE id = ?"))
-                    .bindAll({toJson(kept), nowIso(), row.value(QStringLiteral("id"))})
-                    .run();
-            }
+            database.prepare(QStringLiteral("UPDATE memories SET sources_json = ?, updated_at = ? WHERE id = ?")).bindAll({toJson(kept), nowIso(), memoryId}).run();
         }
+        database.prepare(QStringLiteral("DELETE FROM memory_sources WHERE source_type = 'chat-message' AND source_id IN (SELECT value FROM json_each(?1))"))
+            .bind(1, list)
+            .run();
+        return int(rows.size());
     });
-    return forgotten;
 }
 
 void noteAccess(CoreDatabase &database, const QStringList &ids)

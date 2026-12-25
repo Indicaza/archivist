@@ -7,6 +7,7 @@
 #include "Core/Domains/Context/context_assembler.h"
 #include "Core/Domains/Context/context_sources.h"
 #include "Core/Domains/Libraries/library_repository.h"
+#include "Core/Domains/Memory/memory_formation.h"
 #include "Core/Domains/Models/model_catalog_cache.h"
 #include "Core/Domains/Models/model_retirements.h"
 #include "Core/Domains/Observatory/live_events.h"
@@ -1706,6 +1707,27 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
             || config.value(QStringLiteral("wikiRetrieval")).toString() == QStringLiteral("off")
         ? ContextSources::Retrieval()
         : ContextSources::wikiKnowledge(db(), m_libraryId, userContent, m_queryVector, hybridPolicy, std::max(1, wikiLimit));
+    // Persistent memories this Agent may read under this Hat (Memory/MEMORY.md).
+    ContextSources::Retrieval memories;
+    if (!skipRetrieval && config.value(QStringLiteral("memoryRetrieval")).toString() != QStringLiteral("off")
+        && config.value(QStringLiteral("memoryTokens"), 400).toInt() > 0) {
+        LiveEvents::Step memoryStep(QStringLiteral("ai"), QStringLiteral("memory-retrieval"));
+        Memory::SearchPolicy memoryPolicy;
+        memoryPolicy.limit = std::max(1, config.value(QStringLiteral("maxMemoryItems"), 8).toInt()) * 2;
+        if (config.contains(QStringLiteral("memoryMinCoverage"))) {
+            memoryPolicy.minimumCoverage = config.value(QStringLiteral("memoryMinCoverage")).toInt() / 100.0;
+        }
+        memoryPolicy.history = config.value(QStringLiteral("memoryHistory"), QStringLiteral("auto")).toString();
+        if (!m_queryVector.isEmpty()) {
+            const Retrieval::EmbeddingConfig embedding = Retrieval::currentEmbeddingConfig();
+            memoryPolicy.embeddingModel = embedding.model;
+            memoryPolicy.embeddingDimensions = embedding.dimensions;
+            memoryPolicy.embeddingInputVersion = embedding.inputVersion;
+        }
+        const Memory::Reader reader{m_agent.value(QStringLiteral("id")).toString(), m_hatId, m_libraryId, m_chatId};
+        memories = ContextSources::memories(db(), userContent, reader, memoryPolicy, m_queryVector);
+        memoryStep.done(1, {{QStringLiteral("memories"), memories.candidates.size()}});
+    }
     QSet<QString> retrievedFileIds;
     QVariantList retrievedSources;
 
@@ -1735,6 +1757,7 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
         {QStringLiteral("files"), retrievedFileIds.size()},
         {QStringLiteral("recalled"), recall.candidates.size()},
         {QStringLiteral("wiki"), wiki.candidates.size()},
+        {QStringLiteral("memories"), memories.candidates.size()},
         {QStringLiteral("warnings"), library.warnings.size() + recall.warnings.size() + wiki.warnings.size()},
     });
     throwIfAborted();
@@ -1802,6 +1825,21 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
     request.currentRequest = ContextSources::currentRequest(m_chatId, current);
     request.policy = policy;
     request.candidates = library.candidates + recall.candidates + wiki.candidates;
+    {
+        // A memory formed from a message this conversation already sends
+        // adds nothing; it matters once that message is out of reach.
+        QSet<QString> sentMessages;
+        for (const ContextSources::StoredMessage &message : std::as_const(complete)) {
+            sentMessages.insert(message.id);
+        }
+        for (const Context::SearchCandidate &candidate : std::as_const(memories.candidates)) {
+            const QStringList sources = candidate.ref.attributes.value(QStringLiteral("source-messages")).toStringList();
+            const bool alreadySent = !sources.isEmpty() && std::all_of(sources.cbegin(), sources.cend(), [&](const QString &id) { return sentMessages.contains(id); });
+            if (!alreadySent || focused) {
+                request.candidates.append(candidate);
+            }
+        }
+    }
     request.items = attachments.items;
 
     for (const auto &unavailable : attachments.unavailable) {
@@ -1924,6 +1962,9 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
         m_contextManifest.insert(QStringLiteral("retrieval"), library.diagnostics);
     }
 
+    if (!memories.diagnostics.isEmpty()) {
+        m_contextManifest.insert(QStringLiteral("memoryRetrieval"), memories.diagnostics);
+    }
     if (!wiki.diagnostics.isEmpty()) {
         m_contextManifest.insert(QStringLiteral("wikiRetrieval"), wiki.diagnostics);
     }
@@ -2668,6 +2709,15 @@ void ChatRunJob::finish(const QString &text)
     // Never in the way of the reply: queued after it settled, and only
     // when the person opted in.
     QMetaObject::invokeMethod(&m_worker, [worker = &m_worker, chatId = m_chatId, hatId = m_hatId]() {
+        // Memory formation is local and deterministic: cheap enough to run
+        // after every reply, off the reply's path.
+        try {
+            LiveEvents::Step formation(QStringLiteral("ai"), QStringLiteral("memory-formation"));
+            const Memory::FormationResult formed = Memory::formFromChat(worker->database(), chatId);
+            formation.done(1, {{QStringLiteral("read"), formed.read}, {QStringLiteral("created"), formed.created}, {QStringLiteral("superseded"), formed.superseded}});
+        } catch (const std::exception &error) {
+            qWarning() << "[Memory] Skipped formation:" << error.what();
+        }
         try {
             worker->maybeLearn(chatId, hatId);
         } catch (const std::exception &error) {

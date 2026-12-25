@@ -115,6 +115,12 @@ QString sourceBlock(const ContextItem &item, int index)
         for (const char *name : {"claim-type", "status", "confidence", "freshness", "original-sources"}) {
             add(name, ref.attributes.value(QLatin1String(name)).toString());
         }
+    } else if (item.kind == Kind::Memory && ref.sourceType == QStringLiteral("memory")) {
+        // A persistent memory: what it is, where it came from, when it held.
+        add("memory-id", ref.sourceId);
+        for (const char *name : {"memory-kind", "origin", "scope", "status", "review", "valid-from", "valid-until"}) {
+            add(name, ref.attributes.value(QLatin1String(name)).toString());
+        }
     } else if (item.kind == Kind::ConversationRecall) {
         add("message-id", ref.sourceId);
         add("original-role", item.role);

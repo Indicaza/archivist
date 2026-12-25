@@ -8,6 +8,7 @@
 #include "Core/Domains/Knowledge/knowledge_repository.h"
 #include "Core/Domains/Knowledge/knowledge_types.h"
 #include "Core/Domains/Lab/lab_mock_models.h"
+#include "Core/Domains/Memory/memory_formation.h"
 #include "Core/Domains/Libraries/library_files.h"
 #include "Core/Domains/Libraries/library_repository.h"
 #include "Core/Domains/Models/model_catalog_cache.h"
@@ -224,6 +225,14 @@ std::optional<Snapshot> buildSnapshot(const Dataset &dataset, const QString &dir
         }
         ChatRepository::selectChat(database, QString());
 
+        // What the app would have remembered after those conversations:
+        // memory formation runs after every reply (Memory/MEMORY.md), so the
+        // snapshot holds its result. Whether a variant reads it is the
+        // variant's context.config.memoryRetrieval.
+        for (const QVariantMap &row : database.prepare(QStringLiteral("SELECT id FROM chats ORDER BY created_at, id")).all()) {
+            Memory::formFromChat(database, row.value(QStringLiteral("id")).toString());
+        }
+
         // What Archivist learned about the person: approved notes reach the
         // model, suggestions waiting for review must not.
         for (const QVariant &item : dataset.manifest.value(QStringLiteral("observations")).toList()) {
@@ -349,6 +358,7 @@ std::optional<TrialProfile> prepareTrial(const Snapshot &snapshot, const Dataset
         if (!snapshot.subjectAgentId.isEmpty()) {
             database.prepare(QStringLiteral("UPDATE messages SET agent_id = ?1 WHERE agent_id = ?2")).bind(1, trial.agentId).bind(2, snapshot.subjectAgentId).run();
             database.prepare(QStringLiteral("UPDATE chats SET agent_id = ?1 WHERE agent_id = ?2")).bind(1, trial.agentId).bind(2, snapshot.subjectAgentId).run();
+            database.prepare(QStringLiteral("UPDATE memories SET agent_id = ?1 WHERE agent_id = ?2")).bind(1, trial.agentId).bind(2, snapshot.subjectAgentId).run();
         }
         const QString datasetHat = hatOverride.isEmpty() || hatOverride == QStringLiteral("case") ? testCase.value(QStringLiteral("hat")).toString() : hatOverride;
         trial.libraryId = snapshot.libraryIds.value(testCase.value(QStringLiteral("library")).toString());

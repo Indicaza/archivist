@@ -2,6 +2,7 @@
 
 #include "Core/Database/core_database.h"
 #include "context_contracts.h"
+#include "Core/Domains/Memory/memory_retrieval.h"
 #include "Core/Domains/Retrieval/hybrid_retrieval.h"
 
 #include <QList>
@@ -87,4 +88,16 @@ struct Retrieval
 // current chat or, with acrossAgentChats, every chat of the Agent answering
 // in it (ContextCompilers::searchChatMessages).
 [[nodiscard]] Retrieval conversationRecall(CoreDatabase &database, const QString &query, const QString &chatId, int limit, bool acrossAgentChats = false, const QString &agentId = {}, const QString &hatId = {});
+
+// Persistent memories the reader may read (Core/Domains/Memory/MEMORY.md) as
+// Memory candidates: FTS5 plus vectors when `queryVector` is set, scope
+// filtered in SQL, superseded memories only when the request asks about the
+// past. Each carries its kind, origin, validity and sources.
+[[nodiscard]] Retrieval memories(
+    CoreDatabase &database,
+    const QString &query,
+    const Memory::Reader &reader,
+    const Memory::SearchPolicy &policy,
+    const QVector<float> &queryVector = {}
+);
 }

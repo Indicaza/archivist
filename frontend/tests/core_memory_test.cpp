@@ -149,6 +149,35 @@ private slots:
         QCOMPARE(Memory::memory(database, kept.memory.value(QStringLiteral("id")).toString()).value(QStringLiteral("sources")).toList().size(), 1);
     }
 
+    void deletingMessagesAndChatsForgetsWhatTheyFormed()
+    {
+        CoreDatabase database;
+        freshDatabase(database);
+        const QString chat = insertChat(database, QStringLiteral("Harbour"));
+        const QString message = insertMessage(database, chat, QStringLiteral("user"), QStringLiteral("Remember that the harbour master is Odo Venn."),
+                                              QStringLiteral("agent-a"), QStringLiteral("hat-1"), QStringLiteral("2026-12-01T10:00:00.000Z"));
+        insertMessage(database, chat, QStringLiteral("assistant"), QStringLiteral("Noted."), QStringLiteral("agent-a"), QStringLiteral("hat-1"),
+                      QStringLiteral("2026-12-01T10:00:01.000Z"));
+        Memory::formFromChat(database, chat);
+        QCOMPARE(Memory::list(database).size(), 2);
+        // A correction is the person's own: it survives its conversation.
+        QString factId;
+        for (const QVariant &value : Memory::list(database)) {
+            if (value.toMap().value(QStringLiteral("kind")).toString() == Memory::Kind::semantic) {
+                factId = value.toMap().value(QStringLiteral("id")).toString();
+            }
+        }
+        const QVariantMap corrected = Memory::correct(database, factId, QStringLiteral("The harbour master is Ada Venn."));
+        database.prepare(QStringLiteral("DELETE FROM messages WHERE id = ?")).bind(1, message).run();
+        QVERIFY_THROWS_EXCEPTION(CoreError, Memory::memory(database, factId));
+        QCOMPARE(Memory::memory(database, corrected.value(QStringLiteral("id")).toString()).value(QStringLiteral("status")).toString(), QStringLiteral("active"));
+        database.prepare(QStringLiteral("DELETE FROM chats WHERE id = ?")).bind(1, chat).run();
+        const QVariantList left = Memory::list(database, {{QStringLiteral("status"), QStringLiteral("all")}});
+        QCOMPARE(left.size(), 1);
+        QCOMPARE(left.first().toMap().value(QStringLiteral("id")), corrected.value(QStringLiteral("id")));
+        QCOMPARE(database.prepare(QStringLiteral("SELECT COUNT(*) FROM memory_search")).scalar().toInt(), 1);
+    }
+
     void scopeRuleAndSqlAgree()
     {
         CoreDatabase database;

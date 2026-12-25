@@ -1,11 +1,12 @@
 #include "memory_retrieval.h"
 
-#include "Core/Domains/Retrieval/embedding_config.h"
-#include "Core/Domains/Retrieval/vector_codec.h"
+#include <QtEndian>
 
 #include <QDateTime>
 #include <QElapsedTimer>
 #include <QHash>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QRegularExpression>
 #include <QSet>
 
@@ -69,6 +70,21 @@ double daysSince(const QString &iso)
         return 0;
     }
     return std::max<double>(0, when.secsTo(QDateTime::currentDateTimeUtc()) / 86400.0);
+}
+
+// Dot product of a unit query with a stored Float32 little-endian vector
+// (the embedding index's storage format).
+double dot(const QVector<float> &query, const QByteArray &blob)
+{
+    if (blob.size() != query.size() * 4) {
+        return 0;
+    }
+    const auto *bytes = reinterpret_cast<const uchar *>(blob.constData());
+    double sum = 0;
+    for (qsizetype index = 0; index < query.size(); ++index) {
+        sum += double(query.at(index)) * double(qFromLittleEndian<float>(bytes + index * 4));
+    }
+    return sum;
 }
 
 double originWeight(const QString &origin, double inferredWeight)
@@ -183,10 +199,9 @@ SearchResult search(CoreDatabase &database, const QString &query, const Reader &
         }
     }
 
-    if (!queryVector.isEmpty()) {
+    if (!queryVector.isEmpty() && !policy.embeddingModel.isEmpty()) {
         // Memories are few per reader, so an exact scan over the readable
         // ones is enough; the embedding index owns the vectors.
-        const Retrieval::EmbeddingConfig config = Retrieval::currentEmbeddingConfig();
         auto statement = database.prepare(QStringLiteral(
             "SELECT m.id, m.kind, m.scope, m.agent_id, m.hat_id, m.library_id, m.chat_id, m.subject, m.content, m.origin, m.status, "
             "m.review_status, m.importance, m.confidence, m.valid_from, m.valid_until, m.superseded_by, m.sources_json, m.created_at, v.vector "
@@ -195,11 +210,11 @@ SearchResult search(CoreDatabase &database, const QString &query, const Reader &
             "WHERE %1%2%3 LIMIT 5000"
         ).arg(readableSql(), statusFilter, kindFilter));
         bindReader(statement, reader);
-        statement.bind(QStringLiteral(":model"), config.model);
-        statement.bind(QStringLiteral(":dimensions"), config.dimensions);
-        statement.bind(QStringLiteral(":version"), config.inputVersion);
+        statement.bind(QStringLiteral(":model"), policy.embeddingModel);
+        statement.bind(QStringLiteral(":dimensions"), policy.embeddingDimensions);
+        statement.bind(QStringLiteral(":version"), policy.embeddingInputVersion);
         for (QVariantMap row : statement.all()) {
-            const double similarity = VectorCodec::dot(queryVector, row.value(QStringLiteral("vector")).toByteArray());
+            const double similarity = dot(queryVector, row.value(QStringLiteral("vector")).toByteArray());
             row.remove(QStringLiteral("vector"));
             const QString id = row.value(QStringLiteral("id")).toString();
             Candidate &candidate = candidates[id];
@@ -276,6 +291,7 @@ SearchResult search(CoreDatabase &database, const QString &query, const Reader &
             {QStringLiteral("validFrom"), row.value(QStringLiteral("valid_from"))},
             {QStringLiteral("validUntil"), row.value(QStringLiteral("valid_until"))},
             {QStringLiteral("createdAt"), row.value(QStringLiteral("created_at"))},
+            {QStringLiteral("sources"), QJsonDocument::fromJson(row.value(QStringLiteral("sources_json")).toString().toUtf8()).array().toVariantList()},
         };
         // Belt and braces: the SQL already applied the rule.
         if (!readable(hit.memory, reader)) {

@@ -364,4 +364,56 @@ Retrieval conversationRecall(CoreDatabase &database, const QString &query, const
 
     return result;
 }
+
+Retrieval memories(CoreDatabase &database, const QString &query, const Memory::Reader &reader, const Memory::SearchPolicy &policy, const QVector<float> &queryVector)
+{
+    Retrieval result;
+    const Memory::SearchResult search = Memory::search(database, query, reader, policy, queryVector);
+    for (const Memory::Hit &hit : search.hits) {
+        SearchCandidate item;
+        item.kind = Kind::Memory;
+        item.content = Memory::render(hit);
+        item.score = hit.score;
+        item.reason = hit.reason;
+        item.ref.sourceType = QStringLiteral("memory");
+        item.ref.sourceId = hit.memory.value(QStringLiteral("id")).toString();
+        // Only a Library's own memories are bound to it (and so to the
+        // request's AccessScope); an Agent's memories follow the Agent, like
+        // its conversations.
+        if (hit.memory.value(QStringLiteral("scope")).toString() == Memory::Scope::library) {
+            item.ref.libraryId = hit.memory.value(QStringLiteral("libraryId")).toString();
+        }
+        item.ref.createdAt = hit.memory.value(QStringLiteral("validFrom")).toString();
+        // The messages it was formed from, so the runtime can leave out a
+        // memory whose source is already in the conversation it sends.
+        QStringList messageIds;
+        QSet<QString> chats;
+        for (const QVariant &value : hit.memory.value(QStringLiteral("sources")).toList()) {
+            const QVariantMap source = value.toMap();
+            if (!source.value(QStringLiteral("chatId")).toString().isEmpty()) {
+                chats.insert(source.value(QStringLiteral("chatId")).toString());
+            }
+            if (source.value(QStringLiteral("type")).toString() == QStringLiteral("chat-message")) {
+                messageIds.append(source.value(QStringLiteral("messageId")).toString());
+            }
+        }
+        if (chats.size() == 1) {
+            item.ref.chatId = *chats.cbegin();
+        }
+        item.ref.producer = queryVector.isEmpty() ? QStringLiteral("memory-fts") : QStringLiteral("memory-hybrid");
+        item.ref.attributes = {
+            {QStringLiteral("memory-kind"), hit.memory.value(QStringLiteral("kind"))},
+            {QStringLiteral("origin"), hit.memory.value(QStringLiteral("origin"))},
+            {QStringLiteral("scope"), hit.memory.value(QStringLiteral("scope"))},
+            {QStringLiteral("status"), hit.historical ? QStringLiteral("superseded") : QStringLiteral("current")},
+            {QStringLiteral("review"), hit.memory.value(QStringLiteral("reviewStatus"))},
+            {QStringLiteral("valid-from"), hit.memory.value(QStringLiteral("validFrom")).toString().left(10)},
+            {QStringLiteral("valid-until"), hit.memory.value(QStringLiteral("validUntil")).toString().left(10)},
+            {QStringLiteral("source-messages"), messageIds},
+        };
+        result.candidates.append(item);
+    }
+    result.diagnostics = search.diagnostics;
+    return result;
+}
 }

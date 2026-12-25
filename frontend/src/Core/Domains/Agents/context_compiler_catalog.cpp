@@ -120,6 +120,8 @@ const QList<CompilerSchema> &schemas()
              {QStringLiteral("memoryTokens"), 0, 200000, true},
              {QStringLiteral("memoryPriority"), 0, 100, true},
              {QStringLiteral("maxMemoryItems"), 1, 50, true},
+             // Persistent memory retrieval (Memory/MEMORY.md), in percent.
+             {QStringLiteral("memoryMinCoverage"), 0, 100, true},
              // Hybrid retrieval (Core/Domains/Retrieval/RETRIEVAL.md), in percent.
              {QStringLiteral("lexicalWeight"), 0, 100, true},
              {QStringLiteral("semanticWeight"), 0, 100, true},
@@ -129,6 +131,8 @@ const QList<CompilerSchema> &schemas()
              {QStringLiteral("recallScope"), {QStringLiteral("current-chat"), QStringLiteral("all-chats")}, true},
              {QStringLiteral("semanticRetrieval"), {QStringLiteral("auto"), QStringLiteral("off")}, true},
              {QStringLiteral("wikiRetrieval"), {QStringLiteral("auto"), QStringLiteral("off")}, true},
+             {QStringLiteral("memoryRetrieval"), {QStringLiteral("auto"), QStringLiteral("off")}, true},
+             {QStringLiteral("memoryHistory"), {QStringLiteral("auto"), QStringLiteral("always"), QStringLiteral("never")}, true},
          },
          {Refinement::ReserveBelowTotal}},
     };

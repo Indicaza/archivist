@@ -73,6 +73,49 @@ BEGIN
   INSERT INTO memory_search (memory_id, subject, content) VALUES (new.id, new.subject, new.content);
 END;
 
+-- Which records a memory was formed from. A memory formed only from
+-- messages is forgotten when the last of them is deleted.
+CREATE TABLE memory_sources (
+  memory_id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+  source_type TEXT NOT NULL,
+  source_id TEXT NOT NULL,
+  chat_id TEXT,
+  PRIMARY KEY (memory_id, source_type, source_id)
+);
+
+CREATE INDEX memory_sources_by_source ON memory_sources(source_type, source_id);
+
+CREATE TRIGGER memory_sources_message_delete
+AFTER DELETE ON messages
+BEGIN
+  DELETE FROM memories WHERE id IN (
+    SELECT ms.memory_id FROM memory_sources ms
+    WHERE ms.source_type = 'chat-message' AND ms.source_id = old.id
+      AND NOT EXISTS (
+        SELECT 1 FROM memory_sources other
+        WHERE other.memory_id = ms.memory_id
+          AND NOT (other.source_type = 'chat-message' AND other.source_id = old.id)
+      )
+  );
+  DELETE FROM memory_sources WHERE source_type = 'chat-message' AND source_id = old.id;
+END;
+
+CREATE TRIGGER memory_sources_chat_delete
+AFTER DELETE ON chats
+BEGIN
+  DELETE FROM memories WHERE id IN (
+    SELECT ms.memory_id FROM memory_sources ms
+    WHERE ms.source_type = 'chat' AND ms.source_id = old.id
+      AND NOT EXISTS (
+        SELECT 1 FROM memory_sources other
+        WHERE other.memory_id = ms.memory_id
+          AND NOT (other.source_type = 'chat' AND other.source_id = old.id)
+      )
+  );
+  DELETE FROM memory_sources WHERE source_type = 'chat' AND source_id = old.id;
+  DELETE FROM memories WHERE chat_id = old.id;
+END;
+
 -- Forgetting removes every derived trace: the search row and the semantic
 -- index source (its vector is collected once nothing points at it).
 CREATE TRIGGER memory_delete
@@ -80,7 +123,12 @@ AFTER DELETE ON memories
 BEGIN
   DELETE FROM memory_search WHERE memory_id = old.id;
   DELETE FROM embedding_sources WHERE source_type = 'memory' AND source_id = old.id;
-  UPDATE memories SET superseded_by = NULL WHERE superseded_by = old.id;
+  -- What it replaced holds again, unless something else replaced it.
+  UPDATE memories
+  SET superseded_by = NULL,
+      valid_until = NULL,
+      status = CASE WHEN status = 'superseded' THEN 'active' ELSE status END
+  WHERE superseded_by = old.id;
 END;
 
 -- When memory formation read a message (NULL: not yet).
