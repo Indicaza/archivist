@@ -1,4 +1,5 @@
 #include "Core/Database/core_database.h"
+#include "Core/Domains/Context/context_rerank.h"
 #include "Core/Domains/Memory/memory_formation.h"
 #include "Core/Domains/Memory/memory_model_formation.h"
 #include "Core/Domains/UserIntelligence/user_hats.h"
@@ -1664,6 +1665,43 @@ private slots:
         QCOMPARE(planner.value(QStringLiteral("model")).toString(), QStringLiteral("planner-mini"));
         QCOMPARE(planner.value(QStringLiteral("contract")).toInt(), 1);
         qunsetenv("ARCHIVIST_LOCAL_AI_URL");
+        qunsetenv("OPENAI_BASE_URL");
+        qunsetenv("OPENAI_API_KEY");
+    }
+
+
+    // A cross-encoder on this computer scores the candidates; its order
+    // decides within a kind and the manifest names it. Without an answer
+    // the deterministic reranker takes over and says why.
+    void aLocalCrossEncoderReranksAndFallsBack()
+    {
+        useContextAssembly({{QStringLiteral("reranker"), QStringLiteral("local")}, {QStringLiteral("rerankerModel"), QStringLiteral("rr-mini")}});
+        FakeOpenAI openai;
+        FakeOpenAI reranker;
+        reranker.rerankScores = {0.9};
+        qputenv("OPENAI_API_KEY", "test-key");
+        qputenv("OPENAI_BASE_URL", openai.baseUrl().toUtf8());
+        qputenv("ARCHIVIST_LOCAL_RERANK_URL", reranker.baseUrl().toUtf8());
+        openai.responses.append(textTurn(QStringLiteral("resp_1"), QStringLiteral("Green.")));
+        openai.responses.append(textTurn(QStringLiteral("resp_2"), QStringLiteral("Green.")));
+        AIRuntime runtime;
+        QVERIFY(runtime.start(m_databasePath));
+        const QString question = QStringLiteral("What colour are the harbour lights?");
+        QVERIFY(runTurn(runtime, question).events.contains(QStringLiteral("run.completed")));
+        QCOMPARE(reranker.rerankRequests.size(), 1);
+        QCOMPARE(reranker.rerankRequests.first().value(QStringLiteral("model")).toString(), QStringLiteral("rr-mini"));
+        QVariantMap rerank = contextRunFor(question).value(QStringLiteral("manifest")).toMap().value(QStringLiteral("rerank")).toMap();
+        QCOMPARE(rerank.value(QStringLiteral("reranker")).toString(), QStringLiteral("local:rr-mini"));
+
+        qputenv("ARCHIVIST_LOCAL_RERANK_URL", "http://127.0.0.1:9/v1");
+        const QString again = QStringLiteral("And the harbour lights' colour again?");
+        QVERIFY(runTurn(runtime, again).events.contains(QStringLiteral("run.completed")));
+        rerank = contextRunFor(again).value(QStringLiteral("manifest")).toMap().value(QStringLiteral("rerank")).toMap();
+        QCOMPARE(rerank.value(QStringLiteral("reranker")).toString(), Context::Rerank::deterministicId);
+        QVERIFY(!rerank.value(QStringLiteral("fallback")).toString().isEmpty());
+        const QJsonArray input = openai.requests.last().value(QStringLiteral("input")).toArray();
+        QVERIFY(input.at(input.size() - 2).toObject().value(QStringLiteral("content")).toString().contains(QStringLiteral("The harbour lights are green.")));
+        qunsetenv("ARCHIVIST_LOCAL_RERANK_URL");
         qunsetenv("OPENAI_BASE_URL");
         qunsetenv("OPENAI_API_KEY");
     }

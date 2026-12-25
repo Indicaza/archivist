@@ -221,7 +221,7 @@ on one 0–1 scale. The v3 config's `reranker` chooses who scores:
 | `reranker` | Scores by | Cost |
 | --- | --- | --- |
 | `deterministic` (default) | share of the request's content words covered, plus a shared phrase | none |
-| `local` | a cross-encoder on this computer (`rerankerModel`, llama.cpp `/v1/rerank`); the deterministic checks still apply | one local request, 4 s at most; any failure falls back to deterministic and says so |
+| `local` | a cross-encoder on this computer (`rerankerModel`, llama.cpp `/v1/rerank` at `ARCHIVIST_LOCAL_RERANK_URL`, else the local AI server); the deterministic checks still apply | one local request, 4 s at most; any failure falls back to deterministic and says so |
 | `off` | nothing (the first sprint's behaviour; Lab baselines pin it) | none |
 
 Then, with the reason in the manifest's `rerank.items` and as an omission:
@@ -238,6 +238,12 @@ Then, with the reason in the manifest's `rerank.items` and as an omission:
 
 The order within a kind follows the reranked score; priorities between kinds
 are unchanged.
+
+Measured: on ct-price-now a real cross-encoder (qwen3-reranker 0.6B) scores
+the market-stall memory 0.99988 and the price list 0.99975. It can't see that
+the memory is about another setting; the deterministic setting check is what
+leaves it out. The reranker URL is an environment setting only (no settings
+screen yet).
 
 ## Adding a retriever (semantic search, Wiki, memory)
 

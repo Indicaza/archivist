@@ -32,6 +32,9 @@ public:
     QStringList paths;
     QList<QByteArray> authorizations;
     QByteArray modelsReply = R"({"object":"list","data":[{"id":"gpt-5-mini","created":1,"owned_by":"openai"}]})";
+    // POST /v1/rerank: document i scores rerankScores[i] (0.5 when missing).
+    QList<double> rerankScores;
+    QList<QJsonObject> rerankRequests;
     // POST /v1/embeddings: each request body, and the status to answer with
     // (200 answers with one unit vector per input along the first axis).
     QList<QJsonObject> embeddingRequests;
@@ -105,6 +108,18 @@ private:
         if (head.startsWith("GET")) {
             contentType = "application/json";
             reply = modelsReply;
+        } else if (paths.last().endsWith(QStringLiteral("/rerank"))) {
+            const QJsonObject request = QJsonDocument::fromJson(body).object();
+            rerankRequests.append(request);
+            QJsonArray results;
+            for (int index = 0; index < request.value(QStringLiteral("documents")).toArray().size(); ++index) {
+                results.append(QJsonObject{{QStringLiteral("index"), index}, {QStringLiteral("relevance_score"), rerankScores.value(index, 0.5)}});
+            }
+            const QByteArray json = QJsonDocument(QJsonObject{{QStringLiteral("results"), results}}).toJson(QJsonDocument::Compact);
+            socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + QByteArray::number(json.size())
+                          + "\r\nConnection: close\r\n\r\n" + json);
+            socket->disconnectFromHost();
+            return;
         } else if (paths.last().endsWith(QStringLiteral("/embeddings"))) {
             const QJsonObject request = QJsonDocument::fromJson(body).object();
             embeddingRequests.append(request);

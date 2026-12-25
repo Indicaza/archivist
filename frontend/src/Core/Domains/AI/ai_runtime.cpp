@@ -45,6 +45,7 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <QEventLoop>
+#include <QHostAddress>
 #include <QNetworkReply>
 #include <QTimer>
 #include <QtDebug>
@@ -1040,7 +1041,17 @@ private:
             *failure = QStringLiteral("no reranker model chosen");
             return {};
         }
-        const AIProvider::OpenAIConfig local = AIProvider::configFor(AIProvider::localProvider, m_worker.databasePath());
+        AIProvider::OpenAIConfig local = AIProvider::configFor(AIProvider::localProvider, m_worker.databasePath());
+        // A cross-encoder usually runs as its own server (llama.cpp serves
+        // one model per process); without one, the local chat server is asked.
+        const QString rerankUrl = qEnvironmentVariable("ARCHIVIST_LOCAL_RERANK_URL");
+        if (!rerankUrl.isEmpty()) {
+            local.baseUrl = QUrl(rerankUrl);
+        }
+        if (!local.baseUrl.isValid() || !(local.baseUrl.host() == QStringLiteral("localhost") || QHostAddress(local.baseUrl.host()).isLoopback())) {
+            *failure = QStringLiteral("the reranker must run on this computer");
+            return {};
+        }
         QNetworkRequest request = AIProvider::jsonRequest(local, QStringLiteral("rerank"), 4000);
         QNetworkReply *reply = m_worker.network()->post(request, QJsonDocument(Context::Rerank::crossEncoderRequest(model, query, candidates)).toJson(QJsonDocument::Compact));
         QEventLoop wait;
