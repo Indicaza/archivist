@@ -100,4 +100,14 @@ struct Retrieval
     const Memory::SearchPolicy &policy,
     const QVector<float> &queryVector = {}
 );
+
+// Memories formed from these (omitted) messages of the conversation, as
+// Memory candidates (Memory::formedFrom).
+[[nodiscard]] Retrieval conversationMemories(
+    CoreDatabase &database,
+    const QStringList &omittedMessageIds,
+    const QStringList &includedMessageIds,
+    const Memory::Reader &reader,
+    int limit
+);
 }

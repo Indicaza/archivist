@@ -132,6 +132,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Context/budget_ledger.h
     src/Core/Domains/Context/context_assembler.cpp
     src/Core/Domains/Context/context_assembler.h
+    src/Core/Domains/Context/context_planner.cpp
+    src/Core/Domains/Context/context_planner.h
     src/Core/Domains/Context/context_contracts.cpp
     src/Core/Domains/Context/context_contracts.h
     src/Core/Domains/Context/context_sources.cpp

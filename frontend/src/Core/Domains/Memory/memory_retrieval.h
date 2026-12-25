@@ -70,6 +70,12 @@ struct SearchResult
     const QVector<float> &queryVector = {}
 );
 
+// Active memories formed from any of these messages and from none of
+// `excluded`, readable by `reader`, most important first. Used when a
+// conversation's older messages no longer fit: what was remembered from them
+// takes their place (compaction without losing the details).
+[[nodiscard]] QList<Hit> formedFrom(CoreDatabase &database, const QStringList &messageIds, const QStringList &excluded, const Reader &reader, int limit);
+
 // The text a model receives for one memory: what it is, where it came from,
 // and when it held. Never phrased as an instruction.
 [[nodiscard]] QString render(const Hit &hit);

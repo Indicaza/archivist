@@ -132,6 +132,8 @@ const QList<CompilerSchema> &schemas()
              {QStringLiteral("semanticRetrieval"), {QStringLiteral("auto"), QStringLiteral("off")}, true},
              {QStringLiteral("wikiRetrieval"), {QStringLiteral("auto"), QStringLiteral("off")}, true},
              {QStringLiteral("memoryRetrieval"), {QStringLiteral("auto"), QStringLiteral("off")}, true},
+             // Compiler strategy (Context/context_planner.h).
+             {QStringLiteral("strategy"), {QStringLiteral("static"), QStringLiteral("assisted"), QStringLiteral("adaptive")}, true},
              {QStringLiteral("memoryHistory"), {QStringLiteral("auto"), QStringLiteral("always"), QStringLiteral("never")}, true},
          },
          {Refinement::ReserveBelowTotal}},

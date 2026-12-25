@@ -376,6 +376,9 @@ std::optional<TrialProfile> prepareTrial(const Snapshot &snapshot, const Dataset
         const QString conversation = testCase.value(QStringLiteral("conversation")).toString();
         if (!conversation.isEmpty()) {
             seed(database, trial.chatId, dataset.conversation(conversation).value(QStringLiteral("messages")).toList(), &trial.seededMessages);
+            // As if the conversation had happened live: memory formation
+            // runs after every reply in the app.
+            Memory::formFromChat(database, trial.chatId);
         }
         database.close();
     } catch (const CoreError &failure) {

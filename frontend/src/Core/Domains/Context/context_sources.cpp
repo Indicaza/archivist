@@ -365,11 +365,12 @@ Retrieval conversationRecall(CoreDatabase &database, const QString &query, const
     return result;
 }
 
-Retrieval memories(CoreDatabase &database, const QString &query, const Memory::Reader &reader, const Memory::SearchPolicy &policy, const QVector<float> &queryVector)
+namespace
 {
-    Retrieval result;
-    const Memory::SearchResult search = Memory::search(database, query, reader, policy, queryVector);
-    for (const Memory::Hit &hit : search.hits) {
+QList<SearchCandidate> memoryCandidates(const QList<Memory::Hit> &hits, const QString &producer)
+{
+    QList<SearchCandidate> candidates;
+    for (const Memory::Hit &hit : hits) {
         SearchCandidate item;
         item.kind = Kind::Memory;
         item.content = Memory::render(hit);
@@ -400,7 +401,7 @@ Retrieval memories(CoreDatabase &database, const QString &query, const Memory::R
         if (chats.size() == 1) {
             item.ref.chatId = *chats.cbegin();
         }
-        item.ref.producer = queryVector.isEmpty() ? QStringLiteral("memory-fts") : QStringLiteral("memory-hybrid");
+        item.ref.producer = producer;
         item.ref.attributes = {
             {QStringLiteral("memory-kind"), hit.memory.value(QStringLiteral("kind"))},
             {QStringLiteral("origin"), hit.memory.value(QStringLiteral("origin"))},
@@ -411,9 +412,25 @@ Retrieval memories(CoreDatabase &database, const QString &query, const Memory::R
             {QStringLiteral("valid-until"), hit.memory.value(QStringLiteral("validUntil")).toString().left(10)},
             {QStringLiteral("source-messages"), messageIds},
         };
-        result.candidates.append(item);
+        candidates.append(item);
     }
+    return candidates;
+}
+}
+
+Retrieval memories(CoreDatabase &database, const QString &query, const Memory::Reader &reader, const Memory::SearchPolicy &policy, const QVector<float> &queryVector)
+{
+    Retrieval result;
+    const Memory::SearchResult search = Memory::search(database, query, reader, policy, queryVector);
+    result.candidates = memoryCandidates(search.hits, queryVector.isEmpty() ? QStringLiteral("memory-fts") : QStringLiteral("memory-hybrid"));
     result.diagnostics = search.diagnostics;
+    return result;
+}
+
+Retrieval conversationMemories(CoreDatabase &database, const QStringList &omittedMessageIds, const QStringList &includedMessageIds, const Memory::Reader &reader, int limit)
+{
+    Retrieval result;
+    result.candidates = memoryCandidates(Memory::formedFrom(database, omittedMessageIds, includedMessageIds, reader, limit), QStringLiteral("memory-compaction"));
     return result;
 }
 }

@@ -345,6 +345,63 @@ SearchResult search(CoreDatabase &database, const QString &query, const Reader &
     return result;
 }
 
+QList<Hit> formedFrom(CoreDatabase &database, const QStringList &messageIds, const QStringList &excluded, const Reader &reader, int limit)
+{
+    QList<Hit> hits;
+    if (messageIds.isEmpty()) {
+        return hits;
+    }
+    const auto json = [](const QStringList &values) {
+        return QString::fromUtf8(QJsonDocument(QJsonArray::fromStringList(values)).toJson(QJsonDocument::Compact));
+    };
+    auto statement = database.prepare(QStringLiteral(
+        "SELECT DISTINCT m.id, m.kind, m.scope, m.agent_id, m.hat_id, m.library_id, m.chat_id, m.subject, m.content, m.origin, m.status, "
+        "m.review_status, m.importance, m.confidence, m.valid_from, m.valid_until, m.sources_json, m.created_at "
+        "FROM memories m JOIN memory_sources ms ON ms.memory_id = m.id "
+        "WHERE ms.source_type = 'chat-message' AND ms.source_id IN (SELECT value FROM json_each(:omitted)) "
+        "AND NOT EXISTS (SELECT 1 FROM memory_sources inc WHERE inc.memory_id = m.id AND inc.source_type = 'chat-message' "
+        "AND inc.source_id IN (SELECT value FROM json_each(:included))) "
+        "AND m.status = 'active' AND m.kind <> 'episodic' AND %1 "
+        "ORDER BY m.importance DESC, m.valid_from DESC, m.id LIMIT :limit"
+    ).arg(readableSql()));
+    statement.bind(QStringLiteral(":omitted"), json(messageIds));
+    statement.bind(QStringLiteral(":included"), json(excluded));
+    statement.bind(QStringLiteral(":limit"), std::max(1, limit));
+    bindReader(statement, reader);
+    for (const QVariantMap &row : statement.all()) {
+        Hit hit;
+        hit.memory = QVariantMap{
+            {QStringLiteral("id"), row.value(QStringLiteral("id"))},
+            {QStringLiteral("kind"), row.value(QStringLiteral("kind"))},
+            {QStringLiteral("scope"), row.value(QStringLiteral("scope"))},
+            {QStringLiteral("agentId"), row.value(QStringLiteral("agent_id"))},
+            {QStringLiteral("hatId"), row.value(QStringLiteral("hat_id"))},
+            {QStringLiteral("libraryId"), row.value(QStringLiteral("library_id"))},
+            {QStringLiteral("chatId"), row.value(QStringLiteral("chat_id"))},
+            {QStringLiteral("subject"), row.value(QStringLiteral("subject"))},
+            {QStringLiteral("content"), row.value(QStringLiteral("content"))},
+            {QStringLiteral("origin"), row.value(QStringLiteral("origin"))},
+            {QStringLiteral("status"), row.value(QStringLiteral("status"))},
+            {QStringLiteral("reviewStatus"), row.value(QStringLiteral("review_status"))},
+            {QStringLiteral("importance"), row.value(QStringLiteral("importance")).toDouble()},
+            {QStringLiteral("confidence"), row.value(QStringLiteral("confidence")).toDouble()},
+            {QStringLiteral("validFrom"), row.value(QStringLiteral("valid_from"))},
+            {QStringLiteral("validUntil"), row.value(QStringLiteral("valid_until"))},
+            {QStringLiteral("createdAt"), row.value(QStringLiteral("created_at"))},
+            {QStringLiteral("sources"), QJsonDocument::fromJson(row.value(QStringLiteral("sources_json")).toString().toUtf8()).array().toVariantList()},
+        };
+        if (!readable(hit.memory, reader)) {
+            continue;
+        }
+        // Above query matches: these stand in for messages the model would
+        // otherwise have read.
+        hit.score = 1.0 + 0.1 * hit.memory.value(QStringLiteral("importance")).toDouble();
+        hit.reason = QStringLiteral("formed from earlier messages of this conversation that did not fit");
+        hits.append(hit);
+    }
+    return hits;
+}
+
 QString render(const Hit &hit)
 {
     // What the memory says. Its kind, origin and dates travel as attributes

@@ -1,4 +1,6 @@
 #include "Core/Database/core_database.h"
+#include "Core/Domains/Memory/memory_formation.h"
+#include "Core/Domains/UserIntelligence/user_hats.h"
 #include "Core/Domains/Agents/agent_policy.h"
 #include "Core/Domains/AI/ai_runtime.h"
 #include "Core/Domains/AI/ai_key_check.h"
@@ -1499,6 +1501,139 @@ private slots:
         const QVariantList sources = contextRun.value(QStringLiteral("sources")).toList();
         QCOMPARE(sources.size(), 1);
         QCOMPARE(sources.first().toMap().value(QStringLiteral("status")).toString(), QStringLiteral("included"));
+        qunsetenv("OPENAI_BASE_URL");
+        qunsetenv("OPENAI_API_KEY");
+    }
+
+    // The assisted strategy plans retrieval with one bounded call first: a
+    // request that shares no keyword with the evidence still finds it
+    // through the planner's query, and the planner's reply never reaches
+    // the answering model.
+    void assistedStrategyPlansRetrievalFirst()
+    {
+        useContextAssembly({{QStringLiteral("strategy"), QStringLiteral("assisted")}});
+        FakeOpenAI openai;
+        qputenv("OPENAI_API_KEY", "test-key");
+        qputenv("OPENAI_BASE_URL", openai.baseUrl().toUtf8());
+        openai.responses.append(textTurn(QStringLiteral("resp_plan"),
+            QStringLiteral("{\"queries\": [\"harbour lights colour\"], \"needs\": [\"library\"], \"asksAboutPast\": false, \"rationale\": \"names the subject\"}")));
+        openai.responses.append(textTurn(QStringLiteral("resp_answer"), QStringLiteral("Green.")));
+        AIRuntime runtime;
+        QVERIFY(runtime.start(m_databasePath));
+
+        const QString question = QStringLiteral("Describe the maritime beacons");
+        const Turn turn = runTurn(runtime, question);
+        QVERIFY2(turn.events.contains(QStringLiteral("run.completed")), qPrintable(turn.events.join(QLatin1Char(','))));
+        QCOMPARE(turn.streamed, QStringLiteral("Green."));
+        QCOMPARE(openai.requests.size(), 2);
+        const QJsonObject planRequest = openai.requests.first();
+        QVERIFY(planRequest.value(QStringLiteral("instructions")).toString().contains(QStringLiteral("You plan retrieval")));
+        QCOMPARE(planRequest.value(QStringLiteral("store")).toBool(true), false);
+        QVERIFY(planRequest.value(QStringLiteral("tools")).toArray().isEmpty());
+
+        const QJsonArray input = openai.requests.last().value(QStringLiteral("input")).toArray();
+        const QString reference = input.at(input.size() - 2).toObject().value(QStringLiteral("content")).toString();
+        QVERIFY2(reference.contains(QStringLiteral("The harbour lights are green.")), qPrintable(reference.left(300)));
+        QVERIFY(!QJsonDocument(openai.requests.last()).toJson().contains("names the subject"));
+
+        const QVariantMap manifest = contextRunFor(question).value(QStringLiteral("manifest")).toMap();
+        const QVariantMap strategy = manifest.value(QStringLiteral("strategy")).toMap();
+        QCOMPARE(strategy.value(QStringLiteral("strategy")).toString(), QStringLiteral("assisted"));
+        QCOMPARE(strategy.value(QStringLiteral("plan")).toMap().value(QStringLiteral("queries")).toStringList(), QStringList{QStringLiteral("harbour lights colour")});
+        QVERIFY(!strategy.contains(QStringLiteral("fallback")));
+        qunsetenv("OPENAI_BASE_URL");
+        qunsetenv("OPENAI_API_KEY");
+    }
+
+    // A planner reply that isn't a valid plan falls back to the static plan:
+    // the turn still answers and the Inspector says why.
+    void anInvalidPlanFallsBackToStaticRetrieval()
+    {
+        useContextAssembly({{QStringLiteral("strategy"), QStringLiteral("assisted")}});
+        FakeOpenAI openai;
+        qputenv("OPENAI_API_KEY", "test-key");
+        qputenv("OPENAI_BASE_URL", openai.baseUrl().toUtf8());
+        openai.responses.append(textTurn(QStringLiteral("resp_plan"), QStringLiteral("Sure! The lights are green.")));
+        openai.responses.append(textTurn(QStringLiteral("resp_answer"), QStringLiteral("They are green.")));
+        AIRuntime runtime;
+        QVERIFY(runtime.start(m_databasePath));
+
+        const QString question = QStringLiteral("What colour are the harbour lights?");
+        const Turn turn = runTurn(runtime, question);
+        QVERIFY2(turn.events.contains(QStringLiteral("run.completed")), qPrintable(turn.events.join(QLatin1Char(','))));
+        QCOMPARE(turn.streamed, QStringLiteral("They are green."));
+        const QJsonArray input = openai.requests.last().value(QStringLiteral("input")).toArray();
+        QVERIFY(input.at(input.size() - 2).toObject().value(QStringLiteral("content")).toString().contains(QStringLiteral("The harbour lights are green.")));
+        const QVariantMap strategy = contextRunFor(question).value(QStringLiteral("manifest")).toMap().value(QStringLiteral("strategy")).toMap();
+        QCOMPARE(strategy.value(QStringLiteral("fallback")).toString(), QStringLiteral("invalid plan"));
+        QVERIFY(!strategy.value(QStringLiteral("plan")).toMap().value(QStringLiteral("valid")).toBool());
+        qunsetenv("OPENAI_BASE_URL");
+        qunsetenv("OPENAI_API_KEY");
+    }
+
+    // Adaptive stays static (no planner call) for a plain request the
+    // keyword search answers.
+    void adaptiveStaysStaticWhenRetrievalIsEnough()
+    {
+        useContextAssembly({{QStringLiteral("strategy"), QStringLiteral("adaptive")}});
+        FakeOpenAI openai;
+        qputenv("OPENAI_API_KEY", "test-key");
+        qputenv("OPENAI_BASE_URL", openai.baseUrl().toUtf8());
+        openai.responses.append(textTurn(QStringLiteral("resp_answer"), QStringLiteral("They are green.")));
+        AIRuntime runtime;
+        QVERIFY(runtime.start(m_databasePath));
+
+        const QString question = QStringLiteral("What colour are the harbour lights?");
+        const Turn turn = runTurn(runtime, question);
+        QVERIFY2(turn.events.contains(QStringLiteral("run.completed")), qPrintable(turn.events.join(QLatin1Char(','))));
+        QCOMPARE(openai.requests.size(), 1);
+        const QVariantMap strategy = contextRunFor(question).value(QStringLiteral("manifest")).toMap().value(QStringLiteral("strategy")).toMap();
+        QCOMPARE(strategy.value(QStringLiteral("strategy")).toString(), QStringLiteral("adaptive"));
+        QVERIFY(!strategy.value(QStringLiteral("escalated")).toBool());
+        qunsetenv("OPENAI_BASE_URL");
+        qunsetenv("OPENAI_API_KEY");
+    }
+
+    // Compaction without forgetting: when the oldest messages of a long
+    // conversation no longer fit, the memories formed from them stand in.
+    // The request shares no word with the memory, so only the compaction
+    // pass can bring it back.
+    void compactedHistoryKeepsItsMemories()
+    {
+        useContextAssembly({{QStringLiteral("totalTokens"), 10000}, {QStringLiteral("responseTokenReserve"), 300}});
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            const QString hatId = UserHats::defaultHatId(database);
+            const auto insert = [&](int index, const QString &role, const QString &content) {
+                database.prepare(QStringLiteral("INSERT INTO messages (id, chat_id, role, content, agent_id, hat_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"))
+                    .bindAll({newId(), m_chatId, role, content, AgentDefaults::defaultAgentId, hatId,
+                              QStringLiteral("2026-12-01T10:%1:00.000Z").arg(index, 2, 10, QLatin1Char('0'))})
+                    .run();
+            };
+            insert(0, QStringLiteral("user"), QStringLiteral("Remember that the ferry leaves from pier 9 at dawn."));
+            insert(1, QStringLiteral("assistant"), QStringLiteral("Noted."));
+            for (int index = 2; index < 40; ++index) {
+                insert(index, index % 2 == 0 ? QStringLiteral("user") : QStringLiteral("assistant"),
+                       QStringLiteral("Filler turn %1 about weather, tides and the fishing schedule for the coming season. ").arg(index).repeated(4));
+            }
+            QVERIFY(Memory::formFromChat(database, m_chatId).created > 0);
+        }
+        FakeOpenAI openai;
+        qputenv("OPENAI_API_KEY", "test-key");
+        qputenv("OPENAI_BASE_URL", openai.baseUrl().toUtf8());
+        openai.responses.append(textTurn(QStringLiteral("resp_answer"), QStringLiteral("Pier 9.")));
+        AIRuntime runtime;
+        QVERIFY(runtime.start(m_databasePath));
+
+        const QString question = QStringLiteral("Where do I board tomorrow?");
+        const Turn turn = runTurn(runtime, question);
+        QVERIFY2(turn.events.contains(QStringLiteral("run.completed")), qPrintable(turn.events.join(QLatin1Char(','))));
+        const QString sent = QString::fromUtf8(QJsonDocument(openai.requests.last()).toJson());
+        QVERIFY2(sent.contains(QStringLiteral("ferry leaves from pier 9")), qPrintable(sent.left(400)));
+        QVERIFY(!sent.contains(QStringLiteral("Filler turn 2 ")));
+        const QVariantMap manifest = contextRunFor(question).value(QStringLiteral("manifest")).toMap();
+        QVERIFY(manifest.value(QStringLiteral("memoryRetrieval")).toMap().value(QStringLiteral("compactionMemories")).toInt() >= 1);
         qunsetenv("OPENAI_BASE_URL");
         qunsetenv("OPENAI_API_KEY");
     }
