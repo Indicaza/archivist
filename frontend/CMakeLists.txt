@@ -117,6 +117,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Lab/lab_fixtures.h
     src/Core/Domains/Lab/lab_formation.cpp
     src/Core/Domains/Lab/lab_formation.h
+    src/Core/Domains/Lab/lab_retrieval.cpp
+    src/Core/Domains/Lab/lab_retrieval.h
     src/Core/Domains/Lab/lab_trial.cpp
     src/Core/Domains/Lab/lab_trial.h
     src/Core/Domains/Lab/lab_engine.cpp
@@ -144,6 +146,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Context/context_sources.h
     src/Core/Domains/Context/token_estimator.h
     src/Core/Domains/Retrieval/embedding_client.cpp
+    src/Core/Domains/Retrieval/embedding_settings.cpp
+    src/Core/Domains/Retrieval/embedding_settings.h
     src/Core/Domains/Retrieval/embedding_client.h
     src/Core/Domains/Retrieval/embedding_config.h
     src/Core/Domains/Retrieval/embedding_index.cpp
@@ -674,6 +678,8 @@ qt_add_qml_module(archivist-qt
         qml/App/Tutorials/TutorialTarget.qml
         qml/App/Settings/AIProviders/AIConnectionPanel.qml
         qml/App/Settings/Account/AccountPanel.qml
+        qml/App/Settings/Search/EmbeddingSettingsPanel.qml
+        qml/App/Settings/Search/SettingsField.qml
         qml/App/Workbench/WorkbenchShell/WorkbenchShell.qml
         qml/App/Workbench/WorkbenchShell/EdgeSpring.qml
         qml/App/Workbench/WorkbenchShell/ActivityRail/ActivityRail.qml

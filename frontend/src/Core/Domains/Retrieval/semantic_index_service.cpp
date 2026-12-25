@@ -2,6 +2,7 @@
 
 #include "embedding_index.h"
 #include "embedding_indexer.h"
+#include "embedding_settings.h"
 
 #include "Core/Database/core_database.h"
 #include "Core/Domains/AI/ai_provider.h"
@@ -114,6 +115,10 @@ public:
     void cancel(const QString &libraryId) { guard([&]() { m_indexer->cancel(libraryId); }); queueStatus(libraryId); }
     void sync(const QString &libraryId) { guard([&]() { m_indexer->sync(libraryId); }); }
     void refresh(const QString &libraryId) { queueStatus(libraryId); }
+    // Settings > Embeddings, on this thread's connection.
+    QVariantMap storedEmbeddingSettings() { return EmbeddingSettings::load(m_database).toVariant(); }
+    QVariantMap saveEmbeddingSettings(const QVariantMap &input) { return EmbeddingSettings::save(m_database, input); }
+
     void setMemoryConsent(const QString &libraryId, bool granted)
     {
         guard([&]() {
@@ -236,6 +241,51 @@ void SemanticIndexService::setMemoryConsent(const QString &libraryId, bool grant
     if (SemanticIndexWorker *worker = m_worker; worker && !libraryId.isEmpty()) {
         QMetaObject::invokeMethod(worker, [worker, libraryId, granted]() { worker->setMemoryConsent(libraryId, granted); });
     }
+}
+
+QVariantMap SemanticIndexService::embeddingSettings()
+{
+    QVariantMap stored = EmbeddingSettings::applied().toVariant();
+    if (SemanticIndexWorker *worker = m_worker) {
+        QMetaObject::invokeMethod(worker, [worker, &stored]() {
+            try {
+                stored = worker->storedEmbeddingSettings();
+            } catch (const std::exception &error) {
+                qWarning().noquote() << "[Embeddings] Settings unreadable:" << error.what();
+            }
+        }, Qt::BlockingQueuedConnection);
+    }
+    EmbeddingSettings::Settings chosen;
+    chosen.provider = stored.value(QStringLiteral("provider")).toString();
+    chosen.localUrl = stored.value(QStringLiteral("localUrl")).toString();
+    chosen.model = stored.value(QStringLiteral("model")).toString();
+    chosen.dimensions = stored.value(QStringLiteral("dimensions")).toInt();
+    const EmbeddingConfig next = EmbeddingSettings::configFor(chosen);
+    const EmbeddingConfig running = currentEmbeddingConfig();
+    const bool overrides = EmbeddingSettings::environmentOverrides();
+    return {{QStringLiteral("stored"), stored},
+            {QStringLiteral("running"), QVariantMap{{QStringLiteral("provider"), running.provider},
+                                                    {QStringLiteral("model"), running.model},
+                                                    {QStringLiteral("dimensions"), running.dimensions},
+                                                    {QStringLiteral("destination"), running.destination},
+                                                    {QStringLiteral("prefixed"), !running.documentPrefix.isEmpty() || !running.queryPrefix.isEmpty()}}},
+            {QStringLiteral("environmentOverrides"), overrides},
+            {QStringLiteral("pendingRestart"), !overrides && !(next == running && next.destination == running.destination)}};
+}
+
+QVariantMap SemanticIndexService::saveEmbeddingSettings(const QVariantMap &input)
+{
+    QVariantMap result{{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("Semantic indexing isn't running.")}};
+    if (SemanticIndexWorker *worker = m_worker) {
+        QMetaObject::invokeMethod(worker, [worker, &input, &result]() {
+            try {
+                result = worker->saveEmbeddingSettings(input);
+            } catch (const std::exception &error) {
+                result = {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QString::fromUtf8(error.what())}};
+            }
+        }, Qt::BlockingQueuedConnection);
+    }
+    return result;
 }
 
 bool SemanticIndexService::start(const QString &databasePath)

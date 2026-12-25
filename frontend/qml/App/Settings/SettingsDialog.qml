@@ -6,6 +6,7 @@ import "../Topbar"
 import "../Dialogs"
 import "AIProviders"
 import "Account"
+import "Search"
 import "../Workbench/Dock"
 import "../Tutorials"
 
@@ -20,6 +21,7 @@ AppDialog {
     readonly property var sections: [
         { id: "appearance", label: "Appearance", summary: "How code and the interface look." },
         { id: "ai-providers", label: "AI Providers", summary: "Connect OpenAI or a model server on this computer." },
+        { id: "search", label: "Search", summary: "How Libraries are searched by meaning." },
         { id: "account", label: "Account", summary: "Sign in, or keep using Archivist locally. Switch local profiles." },
     ]
     readonly property var currentSection: {
@@ -197,6 +199,15 @@ AppDialog {
                     Layout.rightMargin: 20
                     Layout.fillWidth: true
                     visible: root.section === "ai-providers"
+                    theme: root.theme
+                }
+
+                // Search: the embedding model.
+                EmbeddingSettingsPanel {
+                    Layout.leftMargin: 20
+                    Layout.rightMargin: 20
+                    Layout.fillWidth: true
+                    visible: root.section === "search"
                     theme: root.theme
                 }
 

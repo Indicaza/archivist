@@ -2,6 +2,8 @@
 
 #include <QUrl>
 
+#include <algorithm>
+
 #include <QString>
 #include <QtGlobal>
 
@@ -30,6 +32,11 @@ struct EmbeddingConfig
     // destination (EmbeddingIndex consents), so pointing the same provider
     // somewhere else never inherits consent.
     QString destination = QStringLiteral("openai");
+    // What some models need in front of the text (preprocessingFor): nomic
+    // and e5 tell documents from queries by a prefix. Part of the input
+    // version, so adding one re-indexes.
+    QString documentPrefix;
+    QString queryPrefix;
 
     // Text sent here stays on this computer.
     [[nodiscard]] bool staysOnDevice() const
@@ -50,12 +57,46 @@ struct EmbeddingConfig
 
 inline const QString localEmbeddingProvider = QStringLiteral("local");
 
-// The configuration new vectors are made with. OpenAI by default;
-// ARCHIVIST_EMBEDDING_PROVIDER=local uses a local server instead
-// (ARCHIVIST_LOCAL_EMBEDDING_URL, else the local model server's URL) with
-// ARCHIVIST_EMBEDDING_MODEL (default nomic-embed-text-v1.5) and
-// ARCHIVIST_EMBEDDING_DIMENSIONS (default 768). Changing any of them
-// re-indexes, because vectors carry model, dimensions and input version.
+// Documents are indexed, queries are searched with; some models want each
+// marked (EmbeddingConfig prefixes).
+enum class EmbeddingRole
+{
+    Document,
+    Query,
+};
+
+// The preprocessing a model family documents for retrieval, applied to
+// `config` (prefixes and the input version they imply). Unknown models get
+// none. nomic-embed-text: "search_document: " / "search_query: ";
+// e5: "passage: " / "query: "; bge and mxbai: an instruction before queries.
+inline void applyPreprocessing(EmbeddingConfig &config)
+{
+    const QString model = config.model.toLower();
+    config.documentPrefix.clear();
+    config.queryPrefix.clear();
+    if (model.contains(QStringLiteral("nomic-embed"))) {
+        config.documentPrefix = QStringLiteral("search_document: ");
+        config.queryPrefix = QStringLiteral("search_query: ");
+    } else if (model.contains(QStringLiteral("e5-"))) {
+        config.documentPrefix = QStringLiteral("passage: ");
+        config.queryPrefix = QStringLiteral("query: ");
+    } else if (model.contains(QStringLiteral("bge-")) || model.contains(QStringLiteral("mxbai-embed"))) {
+        config.queryPrefix = QStringLiteral("Represent this sentence for searching relevant passages: ");
+    }
+    // Vectors made without the prefix (input version 1) don't match ones
+    // made with it: a prefixed model starts at version 2.
+    if (!config.documentPrefix.isEmpty() || !config.queryPrefix.isEmpty()) {
+        config.inputVersion = std::max(config.inputVersion, 2);
+    }
+}
+
+// The text a model is sent for `text` in `role`.
+[[nodiscard]] inline QString embeddingInput(const EmbeddingConfig &config, const QString &text, EmbeddingRole role)
+{
+    const QString prefix = role == EmbeddingRole::Query ? config.queryPrefix : config.documentPrefix;
+    return (prefix + text).left(config.maxInputCharacters);
+}
+
 // "local" when `url` is this computer (loopback), else "<provider>@<host>";
 // the default OpenAI endpoint is plain "openai".
 [[nodiscard]] inline QString destinationFor(const QString &provider, const QString &url)
@@ -73,31 +114,19 @@ inline const QString localEmbeddingProvider = QStringLiteral("local");
     return provider + QLatin1Char('@') + host;
 }
 
-[[nodiscard]] inline EmbeddingConfig currentEmbeddingConfig()
-{
-    EmbeddingConfig config;
-    config.destination = destinationFor(QStringLiteral("openai"), qEnvironmentVariable("OPENAI_BASE_URL"));
-    if (qEnvironmentVariable("ARCHIVIST_EMBEDDING_PROVIDER").trimmed().toLower() == localEmbeddingProvider) {
-        config.provider = localEmbeddingProvider;
-        config.model = QStringLiteral("nomic-embed-text-v1.5");
-        config.dimensions = 768;
-        // Local models take a few thousand tokens at most.
-        config.maxInputCharacters = 6000;
-        // The local model server runs on this computer unless pointed
-        // elsewhere.
-        config.destination = destinationFor(localEmbeddingProvider, qEnvironmentVariable("ARCHIVIST_LOCAL_EMBEDDING_URL"));
-    }
-    const QString model = qEnvironmentVariable("ARCHIVIST_EMBEDDING_MODEL").trimmed();
-    if (!model.isEmpty()) {
-        config.model = model;
-    }
-    bool ok = false;
-    const int dimensions = qEnvironmentVariableIntValue("ARCHIVIST_EMBEDDING_DIMENSIONS", &ok);
-    if (ok && dimensions > 0 && dimensions <= 8192) {
-        config.dimensions = dimensions;
-    }
-    return config;
-}
+// The configuration new vectors are made with. OpenAI by default;
+// ARCHIVIST_EMBEDDING_PROVIDER=local uses a local server instead
+// (ARCHIVIST_LOCAL_EMBEDDING_URL, else the local model server's URL) with
+// ARCHIVIST_EMBEDDING_MODEL (default nomic-embed-text-v1.5) and
+// ARCHIVIST_EMBEDDING_DIMENSIONS (default 768). Changing any of them
+// re-indexes, because vectors carry model, dimensions and input version.
+// The person's choice in Settings > Embeddings is used when none of these is
+// set (embedding_settings.h).
+[[nodiscard]] EmbeddingConfig currentEmbeddingConfig();
+
+// The local embedding server's URL: ARCHIVIST_LOCAL_EMBEDDING_URL, else the
+// one chosen in Settings; empty means the local model server.
+[[nodiscard]] QString localEmbeddingUrl();
 
 // Source types and scopes. A source is anything with text that can be
 // embedded; the scope decides who may retrieve it.

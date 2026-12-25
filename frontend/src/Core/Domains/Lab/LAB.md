@@ -231,6 +231,34 @@ An agent can't spend money or raise a limit. `lab_start` refuses any paid provid
 
 It ends with `ACCEPTANCE PASSED` or `ACCEPTANCE FAILED`. It measures the pipeline, not a real model.
 
+## Formation benchmark
+
+`archivist-lab formation --dataset lab/datasets/archivist-formation/dev.json
+--strategies static,local,adaptive --url http://127.0.0.1:8091/v1 --model
+<id> [--reps N]` runs memory formation over short conversations with the
+production contract (`Memory::extract`, `Memory::ModelFormation`) and scores
+recall and precision of the expected memories, type accuracy, leaks of
+forbidden text, whether quiet conversations stayed quiet, requests and
+latency. Loopback servers only. The record (`<root>/formation/<runId>.json`)
+carries the contract version, the prompt's sha256, the dataset's sha256 and
+the model the server reported; tokens are null when any request went
+unreported. Tune on `dev.json`; `heldout.json` is for confirming.
+
+## Retrieval benchmark
+
+`archivist-lab retrieval --queries lab/datasets/archivist-retrieval/queries.json
+--embedding-url http://127.0.0.1:8092/v1 [--embedding-model <id>]
+[--dimensions N] [--k 3]` builds each named dataset's snapshot profile
+(Lab::Fixtures), embeds every chunk through the production embedding client,
+and searches with `Retrieval::searchLibrary` in three modes: keyword (no
+vector), semantic (keyword weight 0, vector hits only) and hybrid (the
+default policy). Documents kept for history are set aside as a chat does.
+It reports hit@k, hit@1, MRR, the share of paraphrased questions found, how
+often an outdated file outranks the current one, and latency including the
+query's embedding. When the model has prefixes it runs with and without
+them. Records go to `<root>/retrieval/<runId>.json`; tokens the server did
+not report are null. Results so far are in RETRIEVAL.md.
+
 ## Limits of this version
 
 - Scripted models measure the pipeline, not intelligence. Real-model runs work through the gateway, but none has been run with a paid budget yet.

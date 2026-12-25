@@ -1417,7 +1417,7 @@ void ChatRunJob::embedQueryThenPrepare()
     );
     m_queryEmbedder = embedder;
     const quint64 span = LiveEvents::begin(QStringLiteral("ai"), QStringLiteral("query-embedding"), {}, m_traceRun);
-    embedder->embed({userContent}, Retrieval::currentEmbeddingConfig(), [this, embedder, span](const Retrieval::EmbeddingResult &result) {
+    embedder->embed({Retrieval::embeddingInput(Retrieval::currentEmbeddingConfig(), userContent, Retrieval::EmbeddingRole::Query)}, Retrieval::currentEmbeddingConfig(), [this, embedder, span](const Retrieval::EmbeddingResult &result) {
         LiveEvents::end(span, result.ok() ? 1 : 0, {{QStringLiteral("tokens"), result.promptTokens}});
         embedder->deleteLater();
         guarded([this, result]() {

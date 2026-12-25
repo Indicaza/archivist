@@ -3474,6 +3474,15 @@ Module {
             Parameter { name: "libraryId"; type: "QString" }
             Parameter { name: "granted"; type: "bool" }
         }
+        Method {
+            name: "embeddingSettings"
+            type: "QVariantMap"
+        }
+        Method {
+            name: "saveEmbeddingSettings"
+            type: "QVariantMap"
+            Parameter { name: "input"; type: "QVariantMap" }
+        }
     }
 
     Component {

@@ -252,6 +252,54 @@ request omits `dimensions` (only OpenAI shortens vectors) and the reply check
 still requires the configured size. Tried with llama.cpp's `llama-server
 --embeddings` serving nomic-embed-text-v1.5 (768 dimensions).
 
+## Choosing the embedding model
+
+Settings > Search stores the choice in the profile (`user_profile`
+settings `embedding`: provider `openai` or `local`, the server's URL, model
+and dimensions; `embedding_settings.h`). `CoreRuntime::start` applies it
+before the indexing thread starts, so a change takes effect on the next
+start: the indexer and every stored vector carry the model they were made
+with, and switching mid-run would mix two models' vectors in one search. The
+page says when a restart is pending. The `ARCHIVIST_EMBEDDING_*` variables
+still win when set (the Lab and tests rely on them), and the page says that
+too. A server on another host is its own destination (`local@<host>`), so
+consent given for this computer never covers it.
+
+### Per-model preprocessing
+
+Some models are trained to tell documents from questions by a prefix
+(`applyPreprocessing`): nomic-embed-text gets `search_document: ` and
+`search_query: `, e5 gets `passage: ` and `query: `, and bge and mxbai get
+their query instruction. The indexer embeds `embeddingInput(config, text,
+Document)` and chat-time queries use `Query`. A prefixed model starts at
+input version 2, so vectors made before the prefix are never compared with
+vectors made with it; the Library re-indexes once.
+
+Measured (Lab retrieval benchmark, 32 queries, nomic-embed-text-v1.5 on
+llama.cpp, Dec 25 2026): prefixes made no measurable difference on this set
+(hit@3 0.969 both ways; hit@1 0.938 with, 0.969 without, one query apart).
+They stay because they are the model's documented use, not because this run
+showed a gain; the benchmark keeps measuring both.
+
+### Keyword, semantic and hybrid, measured
+
+Same run, with the runtime's handling of documents kept for history:
+
+| mode | hit@3 | hit@1 | MRR | paraphrased questions hit@3 |
+| --- | --- | --- | --- | --- |
+| keyword | 0.813 | 0.750 | 0.781 | 0.714 |
+| semantic | 0.969 | 0.969 | 0.977 | 0.952 |
+| hybrid (default policy) | 0.969 | 0.906 | 0.945 | 0.952 |
+
+Semantic search finds what keyword search misses when the question shares no
+words with the file. Hybrid matches semantic at three results but is behind
+at the first one: in two queries a keyword-only distractor ("order" in a
+breakfast note for "what decides the order tasks run in") ties the semantic
+first hit under reciprocal rank fusion and wins the tie on keyword rank.
+Hybrid stays the default because exact names and identifiers (which this
+set barely tests) need keyword search; the fusion weights were not tuned
+on these 32 queries, which have no held-out split yet.
+
 ## Adding a source type
 
 1. Pick a `SourceType` and a scope (`library` with the Library id, or a new

@@ -420,7 +420,7 @@ bool EmbeddingIndexer::advance(const QVariantMap &startingJob)
         QStringList inputs;
 
         for (const QString &hash : std::as_const(batch->hashes)) {
-            inputs.append(textByHash.value(hash));
+            inputs.append(embeddingInput(m_config, textByHash.value(hash), EmbeddingRole::Document));
         }
 
         batch->client = m_clientFactory();

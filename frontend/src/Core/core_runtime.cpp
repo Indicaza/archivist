@@ -1,5 +1,6 @@
 #include "core_runtime.h"
 
+#include "Core/Domains/Retrieval/embedding_settings.h"
 #include "Core/Domains/Memory/memory_store.h"
 
 #include "core_error.h"
@@ -237,6 +238,9 @@ bool CoreRuntime::start(const QString &databasePath)
         } catch (const std::exception &error) {
             qWarning() << "[Memory] Upgrade skipped:" << error.what();
         }
+        // The embedding model chosen in Settings, before anything embeds
+        // (embedding_settings.h): a later change waits for the next start.
+        Retrieval::EmbeddingSettings::apply(Retrieval::EmbeddingSettings::load(m_reader));
         m_schemaVersion = m_reader.userVersion();
     } catch (const CoreError &error) {
         fail(error.message());

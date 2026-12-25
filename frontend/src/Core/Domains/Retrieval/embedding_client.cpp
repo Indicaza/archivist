@@ -52,7 +52,7 @@ AIProvider::OpenAIConfig embeddingConnection(const EmbeddingConfig &config, cons
     // Through configFor, so a connection override (the Intelligence Lab's
     // gateway) applies to local embeddings too.
     AIProvider::OpenAIConfig connection = AIProvider::configFor(AIProvider::localProvider, databasePath);
-    const QString url = qEnvironmentVariable("ARCHIVIST_LOCAL_EMBEDDING_URL").trimmed();
+    const QString url = localEmbeddingUrl();
     if (!url.isEmpty() && connection.baseUrl == AIProvider::localConfig().baseUrl) {
         connection.baseUrl = QUrl(url);
     }

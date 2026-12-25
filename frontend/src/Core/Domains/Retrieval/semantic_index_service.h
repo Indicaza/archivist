@@ -69,6 +69,12 @@ public:
     // the current destination (files' consent never covers them).
     Q_INVOKABLE void setMemoryConsent(const QString &libraryId, bool granted);
 
+    // Settings > Embeddings (embedding_settings.h): {stored, running{provider,
+    // model, dimensions, destination}, environmentOverrides, pendingRestart}.
+    Q_INVOKABLE QVariantMap embeddingSettings();
+    // Stores the choice; it applies on the next start. -> {ok, error, restartNeeded}
+    Q_INVOKABLE QVariantMap saveEmbeddingSettings(const QVariantMap &input);
+
 signals:
     void readyChanged();
     void statusChanged(const QString &libraryId);
