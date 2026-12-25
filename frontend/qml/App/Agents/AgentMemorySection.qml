@@ -77,6 +77,34 @@ Column {
         }
     }
 
+    // How it decides what to look up (Context/context_planner.h). Planning
+    // costs one short model request before the answer.
+    Column {
+        width: parent.width
+        spacing: root.theme.px(4)
+        visible: root.assembly
+
+        Text {
+            text: "SEARCHES"
+            color: root.theme.mutedText
+            font.family: root.theme.bodyFontFamily
+            font.pixelSize: root.theme.typeEyebrow
+            font.letterSpacing: root.theme.textTrackingCaps
+        }
+        StudioSegmented {
+            theme: root.theme
+            width: parent.width
+            enabled: !root.readOnly
+            current: ["assisted", "adaptive"].indexOf(String(root.config.strategy || "")) >= 0 ? String(root.config.strategy) : "static"
+            options: [
+                { id: "static", label: "Directly", tip: "Searches with your words. Fastest" },
+                { id: "adaptive", label: "When unsure", tip: "Plans its searches only when the first search falls short" },
+                { id: "assisted", label: "Plans first", tip: "Plans its searches before every answer. One extra request" }
+            ]
+            onChosen: function(id) { root.setContext("context-assembly", { strategy: id }) }
+        }
+    }
+
     StudioToggleRow {
         theme: root.theme
         width: parent.width
