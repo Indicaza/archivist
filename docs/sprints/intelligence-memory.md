@@ -32,10 +32,10 @@ Archivist's existing `local` provider. No paid API was used in this sprint.
 
 ## Status
 
-Phase: memory, strategies and historical-document handling built and measured
-(dev split). Next: UI (memory inspector, strategy picker), local embeddings for
-memories, Wiki aliases and supersession, librarian curation, held-out
-confirmation, Mac verification.
+Phase: integration. Every milestone below is built, tested in the cloud
+(check:fast passed, 70 of 70 native tests) and measured. Remaining: Mac
+verification of the final commit, a migration test on a copy of Zach's
+database, the unified PR to main.
 
 ## Milestones
 
@@ -48,12 +48,17 @@ confirmation, Mac verification.
 - [x] M2 Compiler strategies: static / assisted / adaptive behind one contract.
 - [x] M2 Compaction without forgetting: memories formed from trimmed history stand in.
 - [x] M3 Historical documents set aside unless the past is asked about.
-- [ ] M3 Retrieval: local embedding provider for memories, contextual chunk text, reranking.
-- [ ] M5 Wiki: supersession and bounded relation expansion.
-- [ ] M6 Librarians: memory curation and index maintenance.
-- [ ] M7 Experiments: candidates vs baseline (dev), confirm on held-out.
-- [ ] UI: memory inspector, compiler strategy, why-retrieved.
-- [ ] Final: integration, tests, docs, Mac verification, unified PR.
+- [x] M3 Local embedding provider (`ARCHIVIST_EMBEDDING_PROVIDER=local`), memories embedded with their Library.
+- [x] M5 One bounded document hop for dependency questions (`linkedDocuments`).
+- [x] M6 Maintenance librarian flags repeated memories (migration 37), changes none.
+- [x] M7 Experiments: candidates vs baseline on dev, confirmed on held-out (mock and real local model).
+- [x] UI: Remembered list per Agent (correct, history, set aside, forget), why-retrieved in the context inspector, strategy picker in the agent editor, "Repeated memory" in the librarian panel.
+- [ ] Final: Mac verification, migration test on a DB copy, unified PR.
+
+Not done (deliberately, see Limitations in the PR): Wiki aliases (the
+`knowledge_aliases` table of migration 36 is unused), contextual chunk text
+and reranking, a model-based librarian consolidation, a real local-embedding
+Lab measurement (Lab snapshots still use mock vectors).
 
 ## Audit (2026-12-25)
 
@@ -109,6 +114,16 @@ Evidence-based weaknesses (from the Lab's memory baseline on Dec 25 and code rea
 - D9. Default strategy stays `static` (evidence: real-cont-v2). Defaults
   that change: `memoryRetrieval` auto (absent = on), `historicalDocuments`
   auto.
+- D10. Multi-hop is one bounded document hop, not a graph: for a dependency
+  question (`Context::asksAboutDependencies`), documents of the same Library
+  that name a retrieved file (by its file name) are added, at most 3 from 3
+  seeds, scored at half their seed, producer `library-linked`. Same Library
+  search, so the same access rules. Baselines pin `linkedDocuments: "off"`.
+- D11. Librarian memory curation is deterministic and read-only: word-overlap
+  duplicates become a finding; the person chooses. A CHECK constraint on
+  finding kinds forced a table rebuild (migration 37, foreign keys checked).
+- D12. The strategy picker labels: Directly (static), When unsure (adaptive),
+  Plans first (assisted).
 - D8. The assisted planner sees the request and the last four turns as quoted
   data, returns JSON only, is validated (≤3 queries, ≤160 chars), and can only
   add queries and narrow sources. 300 output tokens, 20 s timeout, any failure
@@ -128,7 +143,14 @@ Lab's scripted reader (pipeline facts, not model intelligence).
 | real-cont-dev | llama3.2-3b local | 0.421 | memory 0.650 (+26.3) | incomplete (59/63 trials, run time limit); leaks 0 |
 | real-cont-v2 | llama3.2-3b local | 0.278 | memory+aside 0.579 (+33.3, CI +9.2..+57.5); +assisted 0.579 | incomplete (56/63, CPU contention); assisted: TTFT +3.6 s, 2.6 requests/turn, more tool failures; leaks 0 |
 
-Run ids: memory-baseline lab-20261225T045201-26a413, evidence lab-20261225T045210-f1a3f2,
+| cont-v3 (sprint defaults) | mock | 0.381 | memory+aside+hops 0.667 (+28.6) | source recall 0.944 → 1.0 with hops; no correctness change; leaks 0 |
+| cont-v2 held-out | mock | 0.375 | memory+aside 0.875 (+50, CI +5.3..+94.7) | confirmatory |
+| real held-out (1 rep) | llama3.2-3b local | 0.250 | memory+aside 0.625 (+37.5, CI −5.8..+80.8) | no clear difference at n=8 |
+| real held-out (3 reps) | llama3.2-3b local | 0.250 | memory+aside 0.708 (+45.8, CI +3.9..+87.8) | confirmatory; 47 of 48 trials (1 hit the trial time limit); 4 cases better, 0 worse; leaks 0 |
+
+Run ids: cont-v3 lab-20261225T062426-a0497e (labroot2), real held-out
+lab-20261225T062054-65ccb2 and lab-20261225T062453-ffa0e1 (labroot).
+memory-baseline lab-20261225T045201-26a413, evidence lab-20261225T045210-f1a3f2,
 mem-v1 lab-20261225T050634-e6c085, cont-v2 lab-20261225T053747-73f7d4 (labroot2),
 real lab-20261225T051613-7b7ae6, real v2 lab-20261225T054248-566155. Experiment files: `lab/experiments/memory-v1.yaml`, `continuity-v2.yaml`,
 `continuity-real-local.yaml`, `continuity-real-local-v2.yaml` (the real ones
@@ -138,7 +160,11 @@ need a local OpenAI-compatible server at `ARCHIVIST_LOCAL_AI_URL`).
 
 - H1 memory answers cross-conversation questions: supported (mock and real).
 - H2 setting aside historical documents removes outdated facts: supported on
-  mock (exclusion 0 → 1). Real-model run real-continuity-v2 in progress.
+  mock (exclusion 0 → 1) and with llama3.2-3b (held-out +45.8, CI +3.9..+87.8,
+  memory and aside together).
+- H4 one document hop helps dependency questions: source recall 0.944 → 1.0 on
+  mock dev, correctness unchanged (the reader already answered from the seed).
+  Needs a real-model run to show an answer-level effect.
 - H3 the assisted strategy helps reference and multi-part questions: not
   supported with a 3B local planner (same correctness, +3.6 s to first token,
   more tool failures). Default stays `static`; `adaptive` escalates only on
@@ -164,6 +190,7 @@ need a local OpenAI-compatible server at `ARCHIVIST_LOCAL_AI_URL`).
 - `b24bd3a` main at sprint start.
 - `214ab90` strategies + compaction rescue (core-memory 13, assembly 20, ai-runtime 46, lab 45, user-intelligence 20 pass in the cloud).
 - `33de1d5` historical documents (ai-runtime 47, retrieval 17, knowledge 17 pass).
+- `3020972` all milestones: check:fast passed, 70 of 70 native tests pass in the cloud (Qt 6.12, Linux).
 
 ## Outstanding bugs
 

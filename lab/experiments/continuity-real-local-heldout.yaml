@@ -4,7 +4,7 @@ id: real-continuity-heldout
 title: Memory and historical documents with a real local model (continuity, held-out confirmation)
 hypothesis: With a real model, memory plus setting aside historical documents raises correctness without leaks, and the assisted strategy's planned queries help multi-part and reference questions.
 dataset: { id: archivist-continuity, version: 1, split: heldout }
-repetitions: 1
+repetitions: 3
 seed: 11
 baseline:
   label: Pre-sprint defaults
