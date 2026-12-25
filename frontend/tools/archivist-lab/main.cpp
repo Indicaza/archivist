@@ -922,6 +922,11 @@ int main(int argc, char **argv)
                 testCase = item.toMap();
             }
         }
+        // A held-out case copied into development cases would leak the
+        // held-out set into the cases people tune against.
+        if (testCase.value(QStringLiteral("split")).toString() != QStringLiteral("dev")) {
+            return fail({QStringLiteral("HELD_OUT"), QStringLiteral("%1 is a held-out case; feedback can only turn development cases into new cases.").arg(testCase.value(QStringLiteral("id")).toString()), {}, {}}, 2);
+        }
         const QVariantMap feedbackCase{
             {QStringLiteral("id"), slug(QStringLiteral("feedback-%1-%2").arg(testCase.value(QStringLiteral("id")).toString(), argument(2)), 64)},
             {QStringLiteral("domain"), testCase.value(QStringLiteral("domain"))},

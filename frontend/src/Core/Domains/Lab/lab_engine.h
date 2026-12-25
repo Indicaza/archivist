@@ -127,6 +127,7 @@ private:
     void stopAdmitting(const QString &reason);
     void pairwisePhase(std::function<void()> done);
     void complete();
+    [[nodiscard]] int unfinishedTrials() const;
     [[nodiscard]] QString limitReason() const;
 
     QString m_root;

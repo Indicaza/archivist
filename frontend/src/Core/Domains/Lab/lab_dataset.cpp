@@ -520,13 +520,36 @@ QString appendFeedbackCase(const QString &directory, const QVariantMap &input, Q
         tags.append(QStringLiteral("human-feedback"));
     }
     testCase.insert(QStringLiteral("tags"), tags);
+    // Case ids are unique across the dataset, or it stops loading. Feedback
+    // given again on the same trial replaces its earlier case.
+    QSet<QString> taken;
+    if (const auto dataset = loadDataset(directory)) {
+        for (const QVariant &item : dataset->cases) {
+            if (!item.toMap().value(QStringLiteral("caseFile")).toString().endsWith(QStringLiteral("feedback.yaml"))) {
+                taken.insert(item.toMap().value(QStringLiteral("id")).toString());
+            }
+        }
+    }
     QString id = testCase.value(QStringLiteral("id")).toString();
     if (id.isEmpty()) {
-        id = QStringLiteral("feedback-%1").arg(cases.size() + 1);
+        int next = cases.size() + 1;
+        while (id.isEmpty() || taken.contains(id) || std::any_of(cases.cbegin(), cases.cend(), [&id](const QVariant &item) { return item.toMap().value(QStringLiteral("id")) == id; })) {
+            id = QStringLiteral("feedback-%1").arg(next++);
+        }
+    } else if (taken.contains(id)) {
+        if (error) {
+            *error = QStringLiteral("The dataset already has a case %1 outside its feedback cases.").arg(id);
+        }
+        return {};
     }
     testCase.insert(QStringLiteral("id"), id);
     testCase.remove(QStringLiteral("caseFile"));
-    cases.append(testCase);
+    const auto same = std::find_if(cases.begin(), cases.end(), [&id](const QVariant &item) { return item.toMap().value(QStringLiteral("id")) == id; });
+    if (same != cases.end()) {
+        *same = testCase;
+    } else {
+        cases.append(testCase);
+    }
     content.insert(QStringLiteral("cases"), cases);
     QDir().mkpath(QFileInfo(path).absolutePath());
     QSaveFile file(path);

@@ -447,6 +447,7 @@ void Gateway::dispatch(QTcpSocket *socket, const QByteArray &method, const QStri
         ++m_inFlight;
         if (route == QStringLiteral("mock")) {
             guarded->setProperty("labReservedTokens", reservation.tokens);
+            guarded->setProperty("labHoldsSlot", true);
             serveMock(guarded, trial, endpoint, body);
         } else {
             guarded->setProperty("labReservation", reservation.micros);
@@ -624,13 +625,16 @@ void Gateway::serveMock(QTcpSocket *socket, const QString &trial, const QString 
     const QByteArray head = httpHead(result.status, result.contentType, total);
     request.firstByteMs = firstMs;
     const Reservation reservation{0, socket->property("labReservedTokens").toLongLong()};
-    auto finish = [this, guarded, trial, request, counted, timer, reservation, model = body.value(QStringLiteral("model")).toString()]() mutable {
+    // Any admitted request holds a slot and a reservation until it ends,
+    // whatever its endpoint: an unknown one is answered 404 and settled at zero.
+    const bool holdsSlot = socket->property("labHoldsSlot").toBool();
+    auto finish = [this, guarded, trial, request, holdsSlot, timer, reservation, model = body.value(QStringLiteral("model")).toString()]() mutable {
         request.durationMs = timer->elapsed();
         if (guarded) {
             guarded->disconnectFromHost();
         }
         record(trial, request);
-        if (counted) {
+        if (holdsSlot) {
             settle(reservation, request.inputTokens, request.outputTokens, 0, QStringLiteral("mock"), model);
             releaseSlot();
         }
@@ -801,11 +805,17 @@ void Gateway::judge(const QString &trialToken, const QString &route, const QJson
             }
             return;
         }
-        QNetworkReply *reply = post(providerRequest(QUrl(upstream.baseUrl.toString() + QStringLiteral("/responses")), upstream.apiKey),
-                                    QJsonDocument(withOutputCap(body, QStringLiteral("responses"))).toJson(QJsonDocument::Compact));
-        connect(reply, &QNetworkReply::finished, this, [this, reply, request, trialToken, reservation, route, body, guardedContext, done]() mutable {
+        // A chat-shaped judge request (a local server) goes to chat
+        // completions; anything else to the Responses API.
+        const bool chat = body.contains(QStringLiteral("messages"));
+        const QString endpoint = chat ? QStringLiteral("chat/completions") : QStringLiteral("responses");
+        request.endpoint = endpoint;
+        QNetworkReply *reply = post(providerRequest(QUrl(upstream.baseUrl.toString() + QLatin1Char('/') + endpoint), upstream.apiKey),
+                                    QJsonDocument(withOutputCap(body, endpoint)).toJson(QJsonDocument::Compact));
+        connect(reply, &QNetworkReply::finished, this, [this, reply, request, trialToken, reservation, route, body, guardedContext, done, chat]() mutable {
             const QJsonObject json = QJsonDocument::fromJson(reply->readAll()).object();
-            QString text = json.value(QStringLiteral("output_text")).toString();
+            QString text = chat ? json.value(QStringLiteral("choices")).toArray().first().toObject().value(QStringLiteral("message")).toObject().value(QStringLiteral("content")).toString()
+                                : json.value(QStringLiteral("output_text")).toString();
             for (const QJsonValue &item : json.value(QStringLiteral("output")).toArray()) {
                 for (const QJsonValue &part : item.toObject().value(QStringLiteral("content")).toArray()) {
                     if (text.isEmpty()) {
@@ -816,8 +826,8 @@ void Gateway::judge(const QString &trialToken, const QString &route, const QJson
             const QJsonObject usage = json.value(QStringLiteral("usage")).toObject();
             request.status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
             request.text = text;
-            request.inputTokens = usage.value(QStringLiteral("input_tokens")).toInt();
-            request.outputTokens = usage.value(QStringLiteral("output_tokens")).toInt();
+            request.inputTokens = usage.value(chat ? QStringLiteral("prompt_tokens") : QStringLiteral("input_tokens")).toInt();
+            request.outputTokens = usage.value(chat ? QStringLiteral("completion_tokens") : QStringLiteral("output_tokens")).toInt();
             record(trialToken, request);
             settle(reservation, request.inputTokens, request.outputTokens, 0, route, body.value(QStringLiteral("model")).toString(),
                    request.inputTokens > 0 || request.outputTokens > 0);

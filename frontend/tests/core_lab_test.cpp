@@ -16,6 +16,7 @@
 #include "Core/Domains/Agents/agent_policy.h"
 
 #include <QDir>
+#include <QDirIterator>
 #include <QElapsedTimer>
 #include <functional>
 #include <QJsonArray>
@@ -84,6 +85,64 @@ public:
     }
     [[nodiscard]] QString url() const { return QStringLiteral("http://127.0.0.1:%1/v1").arg(serverPort()); }
     int requests = 0;
+};
+
+// A local (chat completions) judge that answers every request with scores,
+// or, while `hang` is set, accepts requests and never answers.
+class ChatJudge : public QTcpServer
+{
+public:
+    ChatJudge()
+    {
+        listen(QHostAddress::LocalHost, 0);
+        connect(this, &QTcpServer::newConnection, this, [this]() {
+            while (QTcpSocket *socket = nextPendingConnection()) {
+                auto buffer = std::make_shared<QByteArray>();
+                connect(socket, &QTcpSocket::readyRead, socket, [this, socket, buffer]() {
+                    *buffer += socket->readAll();
+                    const qsizetype end = buffer->indexOf("\r\n\r\n");
+                    if (end < 0) {
+                        return;
+                    }
+                    const QByteArray head = buffer->left(end);
+                    qsizetype length = 0;
+                    for (const QByteArray &line : head.split('\n')) {
+                        if (line.toLower().startsWith("content-length:")) {
+                            length = line.mid(15).trimmed().toLongLong();
+                        }
+                    }
+                    if (buffer->size() < end + 4 + length) {
+                        return;
+                    }
+                    ++requests;
+                    seen << QString::fromUtf8(head.left(head.indexOf(' ', 5))) + QLatin1Char(' ')
+                            + (QJsonDocument::fromJson(buffer->mid(end + 4, length)).object().contains(QStringLiteral("messages")) ? QStringLiteral("messages") : QStringLiteral("input"));
+                    buffer->clear();
+                    if (hang) {
+                        return;
+                    }
+                    const QJsonObject verdict{{QStringLiteral("winner"), QStringLiteral("A")}, {QStringLiteral("reason"), QStringLiteral("r")},
+                                              {QStringLiteral("scores"), QJsonObject{{QStringLiteral("relevance"), 4}, {QStringLiteral("groundedness"), 4}, {QStringLiteral("completeness"), 4}, {QStringLiteral("clarity"), 4}}}};
+                    const QJsonObject message{{QStringLiteral("role"), QStringLiteral("assistant")}, {QStringLiteral("content"), QString::fromUtf8(QJsonDocument(verdict).toJson(QJsonDocument::Compact))}};
+                    const QByteArray reply = QJsonDocument(QJsonObject{{QStringLiteral("choices"), QJsonArray{QJsonObject{{QStringLiteral("message"), message}}}},
+                                                                       {QStringLiteral("usage"), QJsonObject{{QStringLiteral("prompt_tokens"), 10}, {QStringLiteral("completion_tokens"), 5}}}})
+                                                 .toJson(QJsonDocument::Compact);
+                    socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + QByteArray::number(reply.size()) + "\r\nConnection: close\r\n\r\n" + reply);
+                    socket->disconnectFromHost();
+                });
+            }
+        });
+    }
+    [[nodiscard]] AIProvider::OpenAIConfig config() const
+    {
+        AIProvider::OpenAIConfig local;
+        local.baseUrl = QUrl(QStringLiteral("http://127.0.0.1:%1/v1").arg(serverPort()));
+        local.chatCompletions = true;
+        return local;
+    }
+    bool hang = false;
+    int requests = 0;
+    QStringList seen;
 };
 
 QStringList codes(const QVariantList &issues)
@@ -396,6 +455,184 @@ private slots:
         const int judged = run.value(QStringLiteral("usage")).toMap().value(QStringLiteral("judgeRequests")).toInt();
         QVERIFY2(judged <= 16 + 8 + 1, qPrintable(QStringLiteral("%1 judge requests for 16 answers and 8 pairs").arg(judged)));
 #endif
+    }
+
+    // A trial the trial time limit ends hasn't finished: the run stops (not
+    // "completed") and a resume runs just those trials, once each.
+    void timedOutTrialsLeaveTheRunResumable()
+    {
+        QTemporaryDir root;
+        QString error;
+        const QString runId = createRun(root.path(), definition({}, QStringLiteral("[sw-error-code, sw-billing-phone, wb-capital, sw-batch-size]")),
+                                        QStringLiteral("test"), Authorization{}, &error);
+        QVERIFY2(!runId.isEmpty(), qPrintable(error));
+        EngineOptions options;
+        options.mockLatencyScale = 3.0;
+        options.trialTimeoutMs = 400;
+        {
+            Engine engine(root.path(), runId, options);
+            QSignalSpy finished(&engine, &Engine::finished);
+            QVERIFY2(engine.start(&error), qPrintable(error));
+            QVERIFY(finished.wait(60000));
+        }
+        QVariantMap run = *Records::readRun(root.path(), runId);
+        QCOMPARE(run.value(QStringLiteral("status")).toString(), Records::stopped);
+        QVERIFY2(run.value(QStringLiteral("stopReason")).toString().contains(QStringLiteral("trial time limit")), qPrintable(run.value(QStringLiteral("stopReason")).toString()));
+        QCOMPARE(execute(root.path(), runId), Records::completed);
+        QStringList ids;
+        for (const QVariant &item : Records::trialSummaries(root.path(), runId)) {
+            QCOMPARE(item.toMap().value(QStringLiteral("status")).toString(), QStringLiteral("completed"));
+            ids << item.toMap().value(QStringLiteral("trialId")).toString();
+        }
+        QCOMPARE(ids.size(), 8);
+        QCOMPARE(QSet<QString>(ids.cbegin(), ids.cend()).size(), 8);
+    }
+
+    // A cancel sent while a run waits for its runner (`run --detach`, then
+    // `cancel` or lab_cancel) isn't lost when the runner starts.
+    void aCancelBeforeTheRunnerStartsHolds()
+    {
+        QTemporaryDir root;
+        QString error;
+        const QString runId = createRun(root.path(), definition(), QStringLiteral("test"), Authorization{}, &error);
+        QVERIFY2(!runId.isEmpty(), qPrintable(error));
+        Records::requestCancel(root.path(), runId);
+        QCOMPARE(execute(root.path(), runId), Records::cancelled);
+        QCOMPARE(Records::trialSummaries(root.path(), runId).size(), 0);
+        // Resuming it is a new request: it runs.
+        QCOMPARE(execute(root.path(), runId), Records::completed);
+    }
+
+    // An admitted request to a scripted endpoint other than /responses gives
+    // its slot and reservation back, so it can't block the next request.
+    void anUnknownScriptedEndpointFreesItsSlot()
+    {
+        Gateway gateway;
+        QVERIFY(gateway.start());
+        Limits limits;
+        limits.maxConcurrent = 1;
+        gateway.setLimits(limits);
+        gateway.setMockLatency(0);
+        const auto config = gateway.connectionFor(QStringLiteral("t0001"), QStringLiteral("mock"));
+        QNetworkAccessManager network;
+        const auto post = [&](const QString &endpoint, const QJsonObject &body) {
+            QNetworkRequest request(QUrl(config.baseUrl.toString() + QLatin1Char('/') + endpoint));
+            request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+            request.setRawHeader("Authorization", "Bearer " + config.apiKey.toUtf8());
+            request.setTransferTimeout(3000);
+            return network.post(request, QJsonDocument(body).toJson());
+        };
+        QNetworkReply *stray = post(QStringLiteral("chat/completions"), QJsonObject{{QStringLiteral("model"), QStringLiteral("mock-extractive")}});
+        QSignalSpy strayDone(stray, &QNetworkReply::finished);
+        QVERIFY(strayDone.wait(5000));
+        QCOMPARE(gateway.usage().reservedTokens, 0);
+        QNetworkReply *next = post(QStringLiteral("responses"), QJsonObject{{QStringLiteral("model"), QStringLiteral("mock-extractive")}, {QStringLiteral("input"), QStringLiteral("hi")}});
+        QSignalSpy nextDone(next, &QNetworkReply::finished);
+        QVERIFY(nextDone.wait(5000));
+        QCOMPARE(next->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(), 200);
+    }
+
+    // A local judge (chat completions) gets chat requests at the chat
+    // endpoint, for both per-answer and side-by-side judging.
+    void aLocalJudgeIsSpokenToInChat()
+    {
+        ChatJudge judge;
+        QTemporaryDir root;
+        QString error;
+        const QString runId = createRun(root.path(), definition(QStringLiteral("evaluation:\n  judge:\n    enabled: true\n    pairwise: true\n    engine: { provider: local, model: judge-x }\n"),
+                                                                QStringLiteral("[sw-error-code]")),
+                                        QStringLiteral("test"), Authorization{}, &error);
+        QVERIFY2(!runId.isEmpty(), qPrintable(error));
+        EngineOptions options;
+        options.mockLatencyScale = 0;
+        options.authorization.upstreams.insert(QStringLiteral("local"), judge.config());
+        Engine engine(root.path(), runId, options);
+        QSignalSpy finished(&engine, &Engine::finished);
+        QVERIFY2(engine.start(&error), qPrintable(error));
+        QVERIFY(finished.wait(60000));
+        QCOMPARE(judge.seen.size(), 3); // two answers and one pair
+        for (const QString &line : std::as_const(judge.seen)) {
+            QCOMPARE(line, QStringLiteral("POST /v1/chat/completions messages"));
+        }
+        const QVariantMap usage = Records::readRun(root.path(), runId)->value(QStringLiteral("usage")).toMap();
+        QCOMPARE(usage.value(QStringLiteral("unreportedUsage")).toInt(), 0); // chat usage is read, not guessed
+    }
+
+    // Judging a stop cut off is done on resume: an answer whose judge was
+    // aborted (or never asked) runs again and is judged, so judged metrics
+    // don't stay partial for good.
+    void anAbortedJudgeIsJudgedOnResume()
+    {
+        ChatJudge judge;
+        judge.hang = true;
+        QTemporaryDir root;
+        QString error;
+        const QString runId = createRun(root.path(), definition(QStringLiteral("evaluation:\n  judge:\n    enabled: true\n    pairwise: false\n    engine: { provider: local, model: judge-x }\n"),
+                                                                QStringLiteral("[sw-error-code, sw-billing-phone]")),
+                                        QStringLiteral("test"), Authorization{}, &error);
+        QVERIFY2(!runId.isEmpty(), qPrintable(error));
+        EngineOptions options;
+        options.mockLatencyScale = 0;
+        options.authorization.upstreams.insert(QStringLiteral("local"), judge.config());
+        {
+            Engine engine(root.path(), runId, options);
+            QSignalSpy finished(&engine, &Engine::finished);
+            QVERIFY2(engine.start(&error), qPrintable(error));
+            QTRY_VERIFY_WITH_TIMEOUT(judge.requests >= 1, 30000);
+            Records::requestCancel(root.path(), runId);
+            QVERIFY(finished.wait(10000));
+        }
+        QCOMPARE(Records::readRun(root.path(), runId)->value(QStringLiteral("status")).toString(), Records::cancelled);
+        judge.hang = false;
+        Engine again(root.path(), runId, options);
+        QSignalSpy finished(&again, &Engine::finished);
+        QVERIFY2(again.start(&error), qPrintable(error));
+        QVERIFY(finished.wait(60000));
+        QCOMPARE(Records::readRun(root.path(), runId)->value(QStringLiteral("status")).toString(), Records::completed);
+        const QVariantList trials = Records::trialSummaries(root.path(), runId);
+        QCOMPARE(trials.size(), 4);
+        for (const QVariant &item : trials) {
+            const QVariantMap trial = item.toMap();
+            QVERIFY2(trial.value(QStringLiteral("metrics")).toMap().contains(QStringLiteral("quality.judge.relevance")),
+                     qPrintable(trial.value(QStringLiteral("trialId")).toString() + QStringLiteral(" has no judge score")));
+            QVERIFY(!trial.value(QStringLiteral("judgePending")).toBool());
+        }
+    }
+
+    // Feedback given twice on one trial replaces its case instead of adding
+    // a second case with the same id, which would stop the dataset loading.
+    void feedbackTwiceKeepsTheDatasetLoadable()
+    {
+        QTemporaryDir copy;
+        const QString source = findDataset(m_root.path(), QStringLiteral("archivist-bench"));
+        QVERIFY(!source.isEmpty());
+        QDirIterator files(source, QDir::Files, QDirIterator::Subdirectories);
+        while (files.hasNext()) {
+            const QString from = files.next();
+            const QString to = QDir(copy.path()).filePath(QDir(source).relativeFilePath(from));
+            QDir().mkpath(QFileInfo(to).absolutePath());
+            QVERIFY(QFile::copy(from, to));
+            QFile::setPermissions(to, QFile::ReadOwner | QFile::WriteOwner);
+        }
+        QFile::remove(QDir(copy.path()).filePath(QStringLiteral("cases/feedback.yaml")));
+        const auto before = loadDataset(copy.path());
+        QVERIFY(before);
+        QVariantMap testCase = before->cases.first().toMap();
+        testCase.insert(QStringLiteral("id"), QStringLiteral("feedback-sw-error-code-t0001"));
+        testCase.insert(QStringLiteral("expected"), QVariantMap{{QStringLiteral("answers"), QVariantList{QStringLiteral("first")}}});
+        QString error;
+        QCOMPARE(appendFeedbackCase(copy.path(), testCase, &error), QStringLiteral("feedback-sw-error-code-t0001"));
+        testCase.insert(QStringLiteral("expected"), QVariantMap{{QStringLiteral("answers"), QVariantList{QStringLiteral("second")}}});
+        QCOMPARE(appendFeedbackCase(copy.path(), testCase, &error), QStringLiteral("feedback-sw-error-code-t0001"));
+        QString loadError;
+        const auto after = loadDataset(copy.path(), &loadError);
+        QVERIFY2(after, qPrintable(loadError));
+        QCOMPARE(after->cases.size(), before->cases.size() + 1);
+        QCOMPARE(after->cases.last().toMap().value(QStringLiteral("expected")).toMap().value(QStringLiteral("answers")).toStringList(), QStringList{QStringLiteral("second")});
+        // A case id the dataset already uses elsewhere is refused.
+        testCase.insert(QStringLiteral("id"), before->cases.first().toMap().value(QStringLiteral("id")));
+        QVERIFY(appendFeedbackCase(copy.path(), testCase, &error).isEmpty());
+        QVERIFY(loadDataset(copy.path()));
     }
 
     void hugeFactorialsAreRefusedBeforeExpanding()

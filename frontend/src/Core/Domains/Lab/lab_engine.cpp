@@ -107,7 +107,10 @@ QVariantMap estimate(const QVariantMap &normalized, const QVariantList &variantL
                 continue;
             }
             const qint64 maxOut = engine.value(QStringLiteral("maxOutputTokens"), reserve).toLongLong();
-            worstMicros += qint64(perVariant * rounds) * ((qint64(total - reserve) * price->input + maxOut * price->output) / 1'000'000);
+            // The worst case, not the typical one: with library tools the
+            // runtime may take up to 12 tool rounds plus a final answer.
+            const qint64 worstRounds = tools ? 13 : 1;
+            worstMicros += qint64(perVariant) * worstRounds * ((qint64(total - reserve) * price->input + maxOut * price->output) / 1'000'000);
         }
     }
     const int trials = perVariant * variantList.size();
@@ -124,7 +127,17 @@ QVariantMap estimate(const QVariantMap &normalized, const QVariantList &variantL
         }
     }
     if (pairwise) {
-        requests += perVariant * std::max<qsizetype>(0, variantList.size() - 1);
+        const qint64 pairs = perVariant * std::max<qsizetype>(0, variantList.size() - 1);
+        requests += pairs;
+        tokens += pairs * 3000.0;
+        const QVariantMap engine = judge.value(QStringLiteral("engine")).toMap();
+        if (isPaidEngine(engine)) {
+            if (const auto price = ModelPrices::find(engine.value(QStringLiteral("provider")).toString(), engine.value(QStringLiteral("model")).toString())) {
+                worstMicros += pairs * ((12000LL * price->input + 300LL * price->output) / 1'000'000);
+            } else {
+                unknownPrice = true;
+            }
+        }
     }
     const int concurrency = std::max(1, normalized.value(QStringLiteral("limits")).toMap().value(QStringLiteral("maxConcurrent")).toInt());
     const QVariantMap limits = normalized.value(QStringLiteral("limits")).toMap();
@@ -205,6 +218,7 @@ QVariantMap trialSummary(const QVariantMap &trial)
         {QStringLiteral("metrics"), trial.value(QStringLiteral("metrics"))},
         {QStringLiteral("answer"), trial.value(QStringLiteral("answer")).toString().left(400)},
         {QStringLiteral("failedChecks"), trial.value(QStringLiteral("failedChecks"))},
+        {QStringLiteral("judgePending"), trial.value(QStringLiteral("judgePending")).toBool()},
     };
 }
 
@@ -984,8 +998,10 @@ bool Engine::start(QString *error)
         provenance.insert(QStringLiteral("plannedBy"), m_run.value(QStringLiteral("provenance")));
         m_run.insert(QStringLiteral("provenance"), provenance);
     }
-    // Resuming a cancelled or stopped run is a new request to finish it.
-    if (status == Records::cancelled || status == Records::stopped) {
+    // Resuming a run that already started is a new request to finish it, so
+    // an earlier cancel is spent. A queued run keeps a cancel sent before
+    // its runner began (see the end of start()).
+    if (status != Records::queued) {
         QFile::remove(QDir(m_directory).filePath(QStringLiteral("cancel-requested")));
     }
     m_run.remove(QStringLiteral("cancelled"));
@@ -1006,7 +1022,8 @@ bool Engine::start(QString *error)
     for (const QVariant &item : latestSummaries(m_root, m_runId)) {
         const QVariantMap summary = item.toMap();
         const QString trialStatus = summary.value(QStringLiteral("status")).toString();
-        if (trialStatus == QStringLiteral("completed") || trialStatus == QStringLiteral("failed")) {
+        // A trial whose judging a stop cut off runs again.
+        if ((trialStatus == QStringLiteral("completed") || trialStatus == QStringLiteral("failed")) && !summary.value(QStringLiteral("judgePending")).toBool()) {
             m_done.insert(summary.value(QStringLiteral("trialId")).toString(), summary);
         }
     }
@@ -1015,7 +1032,6 @@ bool Engine::start(QString *error)
             m_pending.append(item);
         }
     }
-    QFile::remove(QDir(m_directory).filePath(QStringLiteral("cancel-requested")));
 
     m_clock.start();
     if (!m_run.contains(QStringLiteral("startedAt"))) {
@@ -1119,6 +1135,12 @@ bool Engine::start(QString *error)
     m_deadline.start(runtime * 1000);
     m_poll.start();
     setStatus(Records::running);
+    // A cancel sent while the run waited to start (queued, or between
+    // `run --detach` and the runner) still counts.
+    if (Records::cancelRequested(m_root, m_runId)) {
+        cancel(QStringLiteral("Cancelled before it started."));
+        return true;
+    }
     QTimer::singleShot(0, this, &Engine::schedule);
     return true;
 }
@@ -1259,6 +1281,28 @@ void Engine::trialFinished(TrialRunner *runner, QVariantMap trial)
     });
 }
 
+namespace {
+// A judge request in the shape its provider speaks: chat completions for a
+// local server, the Responses API otherwise. The gateway sends it to the
+// matching endpoint.
+QJsonObject judgeBody(const EngineRoute &route, const QString &model, int maxOutputTokens, const QVariantMap &request)
+{
+    const QString instructions = request.value(QStringLiteral("instructions")).toString();
+    const QString input = request.value(QStringLiteral("input")).toString();
+    QJsonObject body{{QStringLiteral("model"), model}};
+    if (route.chatCompletions) {
+        body.insert(QStringLiteral("max_tokens"), maxOutputTokens);
+        body.insert(QStringLiteral("messages"), QJsonArray{QJsonObject{{QStringLiteral("role"), QStringLiteral("system")}, {QStringLiteral("content"), instructions}},
+                                                           QJsonObject{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), input}}});
+    } else {
+        body.insert(QStringLiteral("max_output_tokens"), maxOutputTokens);
+        body.insert(QStringLiteral("instructions"), instructions);
+        body.insert(QStringLiteral("input"), QJsonArray{QJsonObject{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), input}}});
+    }
+    return body;
+}
+} // namespace
+
 void Engine::evaluateTrial(QVariantMap trial, std::function<void(QVariantMap)> done)
 {
     const QVariantMap testCase = findById(m_plan.value(QStringLiteral("cases")).toList(), trial.value(QStringLiteral("caseId")).toString());
@@ -1333,22 +1377,23 @@ void Engine::evaluateTrial(QVariantMap trial, std::function<void(QVariantMap)> d
     };
 
     const QVariantMap judge = evaluation.value(QStringLiteral("judge")).toMap();
-    if (!judge.value(QStringLiteral("enabled")).toBool() || status != QStringLiteral("completed") || !m_stopReason.isEmpty()) {
+    if (!judge.value(QStringLiteral("enabled")).toBool() || status != QStringLiteral("completed")) {
         done(finalize(findings));
+        return;
+    }
+    if (!m_stopReason.isEmpty()) {
+        // The run stopped before this answer was judged: kept, but a resume
+        // runs it again so it is judged like every other.
+        QVariantMap unjudged = finalize(findings);
+        unjudged.insert(QStringLiteral("judgePending"), true);
+        done(unjudged);
         return;
     }
     const QStringList dimensions = judge.value(QStringLiteral("dimensions")).toStringList();
     const QVariantMap engine = judge.value(QStringLiteral("engine")).toMap();
     const QVariantMap request = judgeRequest(testCase, trial, dimensions, trial.value(QStringLiteral("hat")).toMap());
     const EngineRoute route = engineRoute(engine);
-    QJsonObject body{{QStringLiteral("model"), engine.value(QStringLiteral("model")).toString()}, {QStringLiteral("max_output_tokens"), 600}};
-    if (route.chatCompletions) {
-        body.insert(QStringLiteral("messages"), QJsonArray{QJsonObject{{QStringLiteral("role"), QStringLiteral("system")}, {QStringLiteral("content"), request.value(QStringLiteral("instructions")).toString()}},
-                                                           QJsonObject{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), request.value(QStringLiteral("input")).toString()}}});
-    } else {
-        body.insert(QStringLiteral("instructions"), request.value(QStringLiteral("instructions")).toString());
-        body.insert(QStringLiteral("input"), QJsonArray{QJsonObject{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), request.value(QStringLiteral("input")).toString()}}});
-    }
+    const QJsonObject body = judgeBody(route, engine.value(QStringLiteral("model")).toString(), 600, request);
     const QString token = QStringLiteral("judge-") + trial.value(QStringLiteral("trialId")).toString();
     m_gateway->judge(token, route.route, body, this, [this, findings, finalize, dimensions, engine, token, done](const QString &text, const QString &failure) mutable {
         QList<Finding> all = findings;
@@ -1368,6 +1413,9 @@ void Engine::evaluateTrial(QVariantMap trial, std::function<void(QVariantMap)> d
             all.append(error);
         }
         QVariantMap trial = finalize(all);
+        if (!failure.isEmpty() && !m_stopReason.isEmpty()) {
+            trial.insert(QStringLiteral("judgePending"), true); // cut off by the stop: judged on resume
+        }
         QVariantList judgeRequests;
         for (const RecordedRequest &record : m_gateway->takeRecords(token)) {
             judgeRequests.append(QVariantMap{{QStringLiteral("route"), record.route}, {QStringLiteral("status"), record.status},
@@ -1486,9 +1534,7 @@ void Engine::pairwisePhase(std::function<void()> done)
         }
         const QVariantMap testCase = findById(m_plan.value(QStringLiteral("cases")).toList(), candidateTrial->value(QStringLiteral("caseId")).toString());
         const QVariantMap request = pairwiseJudgeRequest(testCase, *baselineTrial, *candidateTrial, pair.seed);
-        QJsonObject body{{QStringLiteral("model"), engine.value(QStringLiteral("model")).toString()}, {QStringLiteral("max_output_tokens"), 300},
-                         {QStringLiteral("instructions"), request.value(QStringLiteral("instructions")).toString()},
-                         {QStringLiteral("input"), QJsonArray{QJsonObject{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), request.value(QStringLiteral("input")).toString()}}}}};
+        const QJsonObject body = judgeBody(route, engine.value(QStringLiteral("model")).toString(), 300, request);
         const QString token = QStringLiteral("pair-") + pair.candidateId;
         const QString candidateId = pair.candidateId;
         const QString baselineId = pair.baselineId;
@@ -1550,6 +1596,15 @@ void Engine::pairwisePhase(std::function<void()> done)
     }
 }
 
+int Engine::unfinishedTrials() const
+{
+    int unfinished = 0;
+    for (const QVariant &item : m_plan.value(QStringLiteral("trials")).toList()) {
+        unfinished += m_done.contains(item.toMap().value(QStringLiteral("trialId")).toString()) ? 0 : 1;
+    }
+    return unfinished;
+}
+
 void Engine::complete()
 {
     m_completed = true;
@@ -1563,6 +1618,12 @@ void Engine::complete()
     if (m_run.value(QStringLiteral("cancelled")).toBool()) {
         final = Records::cancelled;
     } else if (!m_stopReason.isEmpty()) {
+        final = Records::stopped;
+    } else if (const int unfinished = unfinishedTrials(); unfinished > 0) {
+        // Trials the trial time limit ended: the run isn't finished, and a
+        // resume retries just those.
+        m_stopReason = QStringLiteral("%1 of %2 trials didn't finish within the trial time limit. Resume the run to retry them.")
+                           .arg(unfinished).arg(m_plan.value(QStringLiteral("trials")).toList().size());
         final = Records::stopped;
     } else {
         int completed = 0;

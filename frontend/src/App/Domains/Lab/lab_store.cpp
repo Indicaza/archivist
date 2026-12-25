@@ -213,7 +213,7 @@ QString LabStore::start(const QString &text, double maxSpendUsd)
         return {};
     }
     Lab::Authorization authorization;
-    if (maxSpendUsd > 0) {
+    if (maxSpendUsd > 0 && qRound64(qMin(maxSpendUsd, 1000.0) * 1e6) > 0) {
         authorization.paid = true;
         authorization.maxSpendMicros = qRound64(qMin(maxSpendUsd, 1000.0) * 1e6);
     }
@@ -225,7 +225,7 @@ QString LabStore::start(const QString &text, double maxSpendUsd)
     }
     QStringList extra;
     if (authorization.paid) {
-        extra << QStringLiteral("--allow-paid") << QStringLiteral("--max-spend") << QString::number(maxSpendUsd, 'f', 2);
+        extra << QStringLiteral("--allow-paid") << QStringLiteral("--max-spend") << QString::number(double(authorization.maxSpendMicros) / 1e6, 'f', 6); // exactly what run.json records
     }
     if (!spawn(runId, extra)) {
         return {};
