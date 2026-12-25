@@ -57,6 +57,7 @@ Context Assembly depends on it through one adapter in `context_sources`.
 embedding_vectors           content_hash + model + dimensions + input_version → vector BLOB
 embedding_sources           (source_type, source_id) → scope, content_hash, citation metadata
 semantic_library_settings   library_id → enabled, consented_at, paused
+semantic_source_consents    library_id + source class (files|wiki|memories) + destination → consented_at
 embedding_jobs              one row per indexing run; at most one active per scope
 embedding_usage             tokens and requests per UTC day
 ```
@@ -223,6 +224,20 @@ normalized hash, so a restated memory reuses its vector. Who may read a
 memory is still decided by Memory's scope rules at search time; the vector
 only finds it. Forgetting a memory deletes its source row by trigger. See
 `Core/Domains/Memory/MEMORY.md`.
+
+## Consent per source and destination
+
+Enabling a Library's index records consent for its files and wiki at the
+current destination (migration 38, `semantic_source_consents`). Memories need
+their own consent ("Include…" in the index strip, `setMemoryConsent`).
+Consent belongs to a destination: `openai`, `local` (a loopback model) or
+`provider@host` for any other server, so pointing the embedder somewhere else
+never carries consent along; the strip says where text goes
+(`destinationLabel`). A model on this computer (`staysOnDevice`) needs no
+extra consent beyond enabling the index, and it is the only destination that
+embeds memories marked personal. Withdrawing consent removes that class's
+sources at the next sync, and garbage collection drops their vectors. A local
+embedding provider needs no OpenAI key.
 
 ## Local embeddings
 

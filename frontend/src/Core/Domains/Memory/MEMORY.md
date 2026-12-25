@@ -2,9 +2,12 @@
 
 What Archivist remembers from conversations, so a later conversation (or a
 long one that no longer fits) can use it. Core domain `Memory`; plain Qt,
-SQLite through `CoreDatabase`. Migration 36 adds the tables.
+SQLite through `CoreDatabase`. Migration 36 adds the tables; migration 38
+adds timelines, suppressions and formation pauses.
 
 ```text
+memory_admission   what may be stored at all (credentials, personal details)
+memory_identity    exact identity (content hash) and the property a statement sets
 memory_formation   person's messages → rules → NewMemory   (after each reply)
 memory_store       remember / supersede / correct / archive / forget / history
 memory_retrieval   FTS5 (+ vectors) over readable memories → Hits
@@ -23,7 +26,15 @@ dot product is local, so no include loop forms.
 | Field | Meaning |
 | --- | --- |
 | `kind` | `semantic` (a fact), `procedural` (a rule or procedure), `episodic` (one summary per conversation and owner), `working` (a plan for this conversation) |
-| `scope` | `agent` (one Agent under one Hat), `hat`, `user`, `library`, `shared` |
+| `agent_id` | the owner: the Agent whose conversation formed it |
+| `hat_id`, `library_id`, `chat_id` | restrictions. When set they apply to every scope: a memory formed in a private Library is never read outside it, whatever its scope |
+| `scope` | who may read it within those restrictions: `agent` (the owner only), `hat` (any Agent under the Hat), `library` (any Agent in the Library), `user` (any Agent), `shared` (any Agent, once approved) |
+| `subject`, `property` | the slot a statement fills: "the party ship" + `name`, "Atlas" + `lead`. Two statements about one subject but different properties never replace each other |
+| `statement_type` | `fact`, `decision`, `preference`, `plan`, `observation`, `assumption`, `hypothetical`, `inference`, `fiction` |
+| `sensitivity` | `normal` or `personal` (only when the person explicitly asked to keep it; never leaves the device) |
+| `formed_by` | which formation strategy wrote it (`static`, `person`, …) |
+| `derived` | built from other content (an episode summary): deleting any source message deletes it |
+| `hash_version` | the content hash's version; older rows are upgraded at startup |
 | `origin` | `person` (the person said it), `observed`, `inferred`, `summary`. Kept apart; an inferred memory ranks lower |
 | `status` | `active`, `superseded` (kept for history, with `valid_until` and `superseded_by`), `archived` (set aside, never used) |
 | `review_status` | `unreviewed`, `approved`, `rejected` (never reaches a model) |
@@ -34,16 +45,49 @@ dot product is local, so no include loop forms.
 | `retention`, `expires_at` | `normal`, `pinned`, `expiring` |
 | `access_count`, `last_accessed_at` | how often it reached a model |
 
-`memory_search` is an FTS5 index kept by triggers. Deleting a message or a
-chat deletes the memories formed only from it; deleting a memory removes its
-search row and vector source and puts back anything it had superseded.
+`memory_search` is an FTS5 index keyed by `memory_search_rows` (so a delete
+removes exactly its row) and kept by triggers. Deleting a message deletes the
+memories formed only from it and every derived memory that cites it; deleting
+a memory removes its search row and vector source and splices its timeline, so
+what it had replaced becomes current again.
+
+## Admission
+
+`Memory::Admission::admit` is the one gate. `remember`, `correct` and the
+episode summary all pass through it, whatever strategy formed the text.
+Credentials are refused on every path, including a person's own correction:
+keyword-and-value pairs, provider key shapes (sk-, gh*_, glpat-, xox, AKIA,
+AIza, JWTs, PEM blocks, URL passwords, bearer tokens, env lines), long random
+tokens and Luhn-valid card numbers. Ordinary prose that only mentions a
+password is not a credential. Personal details (health, beliefs, finances and
+the other sensitive traits of `UserObservations`) are refused when formed
+automatically and kept as `sensitivity: personal` only when the person asked.
+`redacted` drops the unsafe sentences from a summary instead of refusing the
+whole episode. The gate runs on the device; nothing is sent to a model to
+find out whether it is sensitive.
+
+## Identity and timelines
+
+`Identity::contentHash` is SHA-256 over versioned, Unicode-normalized,
+case-folded text, so "1.25" and "125", or "C" and "C++", stay different
+memories. Normalized search (FTS), meaning (vectors), the slot
+(subject + property) and validity are separate questions.
+
+Each slot (subject, property, kind, scope, owner, restrictions) is one
+timeline. `reconcileSlot` orders its usable rows by `valid_from`: the last is
+active and each earlier one is superseded with `valid_until` = the next
+row's `valid_from`. So Heron → Raven → Heron leaves one current Heron and a
+history of three; an out-of-order statement lands in its place; repeating
+the current value merges sources and never raises confidence. A correction
+takes the corrected row's interval and the original becomes `rejected`.
+Archiving, restoring, rejecting and deleting reconcile the slot again.
 
 ## Formation (deterministic)
 
 `formFromChat` runs after each settled reply when "Remember from
 conversations" is on (`user_profile.settings_json.memoryEnabled`, default on).
-It reads the conversation's unread messages (`messages.memory_read_at`),
-groups them by Agent and Hat, and runs sentence rules over **the person's own
+It reads the conversation's unread messages (`messages.memory_read_at`)
+outside formation pauses, groups them by Agent and Hat, and runs sentence rules over **the person's own
 messages only**: explicit ("remember that", "for the record"), procedures
 ("from now on", "always", "never"), decisions ("we decided"), changes
 ("is now", "renamed to"), plans (working memory for this conversation) and
@@ -60,6 +104,26 @@ subject, scope, owner and kind, ordered by `valid_from`, so a memory formed
 out of order never replaces a newer one. The same content in the same scope
 merges sources and never raises confidence by repetition.
 
+### Remembering turned off
+
+Turning "Remember from conversations" off opens a pause
+(`memory_formation_pauses`); turning it on closes it. Messages written during
+a pause are marked read and never formed, summarized, consolidated or
+re-indexed, also after a restart or when remembering is on again, unless the
+person includes that period (`includePause`). That is separate from turning
+retrieval off (the compiler's `memoryRetrieval: off`, which forms but never
+reads) and from forgetting (which deletes).
+
+## Forgetting
+
+`Memory::forget` deletes the memory, its earlier revisions, their search and
+vector rows, and records a suppression (owner, restrictions, kind and content
+hash). A later statement with the same content in the same place is not
+formed again, after a restart, a re-index or new activity, until the person
+says it again themselves (`personAuthored`). Deleting a conversation is a
+different action: it deletes the messages, and with them the memories formed
+only from them and the derived summaries, but records no suppression.
+
 ## Retrieval
 
 `Memory::search` binds a `Reader {agentId, hatId, libraryId, chatId}` and
@@ -71,7 +135,11 @@ recency`; superseded memories count only when the request asks about the
 past (`asksAboutThePast`) or the compiler says `memoryHistory: always`.
 Episodic summaries are searched only when the request asks about episodes.
 With a query vector, memories embedded with the Library (see
-`Retrieval/RETRIEVAL.md`) are found by meaning too.
+`Retrieval/RETRIEVAL.md`) are found by meaning too, but only when the Library
+has consent for memories at the embedding destination; personal memories are
+embedded only by a model on this device. Lookups of what replaced a memory go
+through the same reader rule, so history never quotes a memory the reader may
+not see.
 
 In Context Assembly memories are `Kind::Memory` candidates (priority 75, 400
 tokens, 8 items) rendered as quoted reference material with

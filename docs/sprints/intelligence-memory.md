@@ -144,9 +144,9 @@ Lab's scripted reader (pipeline facts, not model intelligence).
 | real-cont-v2 | llama3.2-3b local | 0.278 | memory+aside 0.579 (+33.3, CI +9.2..+57.5); +assisted 0.579 | incomplete (56/63, CPU contention); assisted: TTFT +3.6 s, 2.6 requests/turn, more tool failures; leaks 0 |
 
 | cont-v3 (sprint defaults) | mock | 0.381 | memory+aside+hops 0.667 (+28.6) | source recall 0.944 → 1.0 with hops; no correctness change; leaks 0 |
-| cont-v2 held-out | mock | 0.375 | memory+aside 0.875 (+50, CI +5.3..+94.7) | confirmatory |
+| cont-v2 held-out | mock | 0.375 | memory+aside 0.875 (+50, CI +5.3..+94.7) | held-out, complete; mock reader, so a pipeline fact only |
 | real held-out (1 rep) | llama3.2-3b local | 0.250 | memory+aside 0.625 (+37.5, CI −5.8..+80.8) | no clear difference at n=8 |
-| real held-out (3 reps) | llama3.2-3b local | 0.250 | memory+aside 0.708 (+45.8, CI +3.9..+87.8) | confirmatory; 47 of 48 trials (1 hit the trial time limit); 4 cases better, 0 worse; leaks 0 |
+| real held-out (3 reps) | llama3.2-3b local | 0.250 | memory+aside 0.708 (+45.8, CI +3.9..+87.8) | **incomplete**, not confirmatory: 47 of 48 trials (1 hit the trial time limit), and the Lab's verdict is incomplete; 4 cases better, 0 worse; leaks 0 |
 
 Run ids: cont-v3 lab-20261225T062426-a0497e (labroot2), real held-out
 lab-20261225T062054-65ccb2 and lab-20261225T062453-ffa0e1 (labroot).
@@ -160,8 +160,10 @@ need a local OpenAI-compatible server at `ARCHIVIST_LOCAL_AI_URL`).
 
 - H1 memory answers cross-conversation questions: supported (mock and real).
 - H2 setting aside historical documents removes outdated facts: supported on
-  mock (exclusion 0 → 1) and with llama3.2-3b (held-out +45.8, CI +3.9..+87.8,
-  memory and aside together).
+  mock (exclusion 0 → 1). With llama3.2-3b the held-out run points the same
+  way (+45.8, CI +3.9..+87.8, memory and aside together) but is incomplete
+  (47 of 48 trials), so it is not a confirmation. Corrected in the second
+  pass; the first-pass PR text called it confirmatory.
 - H4 one document hop helps dependency questions: source recall 0.944 → 1.0 on
   mock dev, correctness unchanged (the reader already answered from the seed).
   Needs a real-model run to show an answer-level effect.
@@ -194,5 +196,52 @@ need a local OpenAI-compatible server at `ARCHIVIST_LOCAL_AI_URL`).
 
 ## Outstanding bugs
 
-- llama-server's streamed replies carry no usage, so real-model runs show 0
-  input/output tokens (context estimate is still recorded).
+- llama-server's streamed replies carry no usage, so real-model runs showed 0
+  input/output tokens (context estimate is still recorded). Zero is wrong:
+  unreported usage must read as unknown (second pass, Part IV).
+
+## Second pass (Zach's brief, 2026-12-25 16:46Z)
+
+Same branch and PR (216). Migrations 36 and 37 are treated as shipped (Zach
+may have run them); new schema is in 38+. Order: Part I correctness and
+privacy first, then intelligence, then performance and UX, then Lab
+integrity.
+
+### Part I: correctness and privacy
+
+- [x] §3 One admission gate (`Memory::Admission`) on every write path:
+  formation, person corrections, episode summaries, the startup upgrade of
+  old rows. Adversarial fixtures in `credentialsAreRecognisedWithoutFalseAlarms`
+  and `formationNeverStoresSecretsOrPrivateOpenings`.
+- [x] §4 Owner vs visibility: `agent_id` owns; Hat, Library and chat are
+  restrictions on every scope. Tests: `scopeRuleAndSqlAgree` over two
+  Libraries, `oneAgentAndHatInTwoLibrariesKeepsThemApart` (one Agent and Hat
+  in a shared and a private Library), `historyLookupsNeverQuoteWhatIsSetAside`.
+- [x] §5 Embedding consent per Library × source class × destination
+  (migration 38). The index strip shows where text goes and asks separately
+  for memories. Personal memories embed only on this device. Local embeddings
+  need no OpenAI key.
+- [x] §6 Formation pauses: messages written while remembering is off are
+  never formed, also after a restart (`messagesWrittenWhileOffStayOutAfterARestart`).
+- [x] §7 Forgetting propagates (revisions, search, vectors) and is durable
+  through suppressions (`forgottenMemoriesStayForgotten`); deleting a message
+  removes the summary built from it (`deletingAMessageRemovesTheSummaryBuiltFromIt`).
+- [x] §8 Timelines per slot (subject + property): Heron/Raven/Heron, out of
+  order, corrections, restore and delete. Exact identity no longer conflates
+  1.25/125 or C/C++ (`exactIdentityKeepsDifferentValuesApart`); complementary
+  facts don't conflict (`complementaryFactsDoNotReplaceEachOther`).
+
+Mutation checks: removing the Library restriction fails two tests; making
+redaction refuse the whole episode failed the episode test (which first
+passed vacuously; fixed).
+
+Decisions:
+
+- D13. Restrictions (Hat, Library, chat) apply to every scope, so a
+  `user`-scoped memory formed in a private Library stays in it.
+- D14. Forgetting a correction also forgets the original it replaced; a
+  rejected correction makes the predecessor current again.
+- D15. Consent belongs to a destination; changing provider or host never
+  broadens it.
+- D16. Old rows (hash version 1) are upgraded at startup, at most 5,000 per
+  start, and old episode summaries become `derived` with message sources.
