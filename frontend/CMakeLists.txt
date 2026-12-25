@@ -587,6 +587,8 @@ qt_add_executable(archivist-qt
     src/App/Domains/Account/account_store.h
     src/App/Domains/Account/hat_store.cpp
     src/App/Domains/Account/hat_store.h
+    src/App/Domains/Account/memory_inspector_store.cpp
+    src/App/Domains/Account/memory_inspector_store.h
     src/App/Domains/Lab/lab_store.cpp
     src/App/Domains/Lab/lab_store.h
     src/App/Domains/Capabilities/capability_store.cpp
@@ -771,6 +773,7 @@ qt_add_qml_module(archivist-qt
         qml/App/Agents/AgentPortrait.qml
         qml/App/Hats/HatEditor.qml
         qml/App/Hats/HatKnowledge.qml
+        qml/App/Hats/HatMemories.qml
         qml/App/Hats/HatButton.qml
         qml/App/Hats/HatPicker.qml
         qml/App/Hats/HatPortrait.qml

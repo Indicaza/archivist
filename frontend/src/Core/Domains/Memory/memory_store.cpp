@@ -595,7 +595,7 @@ void noteAccess(CoreDatabase &database, const QStringList &ids)
         .run();
 }
 
-QVariantMap stats(CoreDatabase &database)
+QVariantMap stats(CoreDatabase &database, const QString &hatId)
 {
     QVariantMap result;
     QVariantMap byKind;
@@ -605,10 +605,14 @@ QVariantMap stats(CoreDatabase &database)
     int active = 0;
     int superseded = 0;
     int archived = 0;
-    for (const QVariantMap &row : database.prepare(QStringLiteral(
-                                                       "SELECT kind, scope, origin, status, COUNT(*) AS n FROM memories GROUP BY kind, scope, origin, status"
-                                                   ))
-                                      .all()) {
+    auto statement = database.prepare(
+        QStringLiteral("SELECT kind, scope, origin, status, COUNT(*) AS n FROM memories %1 GROUP BY kind, scope, origin, status")
+            .arg(hatId.isEmpty() ? QString() : QStringLiteral("WHERE hat_id = ?"))
+    );
+    if (!hatId.isEmpty()) {
+        statement.bind(1, hatId);
+    }
+    for (const QVariantMap &row : statement.all()) {
         const int n = row.value(QStringLiteral("n")).toInt();
         total += n;
         const QString status = row.value(QStringLiteral("status")).toString();

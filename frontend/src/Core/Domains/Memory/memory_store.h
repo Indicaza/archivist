@@ -128,8 +128,9 @@ int forgetDerivedFrom(CoreDatabase &database, const QStringList &messageIds);
 // Records that memories reached a model.
 void noteAccess(CoreDatabase &database, const QStringList &ids);
 
-// Counts for the inspector: {total, active, superseded, archived, byKind{}, byScope{}, byOrigin{}}.
-[[nodiscard]] QVariantMap stats(CoreDatabase &database);
+// Counts for the inspector: {total, active, superseded, archived, byKind{}, byScope{}, byOrigin{}},
+// for one Hat's memories when hatId is given.
+[[nodiscard]] QVariantMap stats(CoreDatabase &database, const QString &hatId = {});
 
 [[nodiscard]] QString contentHash(const QString &content);
 }

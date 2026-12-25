@@ -2178,6 +2178,17 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
         {QStringLiteral("warnings"), compiled.warnings.size()},
     });
 
+    // Memories that reached the model: the inspector shows how often each is used.
+    QStringList usedMemories;
+    for (const Context::Outcome &outcome : compiled.outcomes) {
+        if (outcome.included && outcome.item.kind == Context::Kind::Memory && outcome.item.ref.sourceType == QStringLiteral("memory")) {
+            usedMemories.append(outcome.item.ref.sourceId);
+        }
+    }
+    if (!usedMemories.isEmpty()) {
+        Memory::noteAccess(db(), usedMemories);
+    }
+
     // The Context Inspector shows each note as the ledger decided.
     QHash<QString, QString> noteOutcomes;
     for (const Context::Outcome &outcome : compiled.outcomes) {
@@ -2219,6 +2230,30 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
     if (!memories.diagnostics.isEmpty() || compactionMemories > 0) {
         QVariantMap diagnostics = memories.diagnostics;
         diagnostics.insert(QStringLiteral("compactionMemories"), compactionMemories);
+        // Each memory the compiler considered, with why it was retrieved and
+        // what became of it, for the Context Inspector.
+        QVariantList memoryItems;
+        for (const Context::Outcome &outcome : compiled.outcomes) {
+            if (outcome.item.kind != Context::Kind::Memory || outcome.item.ref.sourceType != QStringLiteral("memory")) {
+                continue;
+            }
+            const QVariantMap attributes = outcome.item.ref.attributes;
+            const QString producer = outcome.item.ref.producer;
+            memoryItems.append(QVariantMap{
+                {QStringLiteral("memoryId"), outcome.item.ref.sourceId},
+                {QStringLiteral("excerpt"), outcome.item.content.simplified().left(240)},
+                {QStringLiteral("kind"), attributes.value(QStringLiteral("memory-kind"))},
+                {QStringLiteral("origin"), attributes.value(QStringLiteral("origin"))},
+                {QStringLiteral("current"), attributes.value(QStringLiteral("status")).toString() != QStringLiteral("superseded")},
+                {QStringLiteral("why"), producer == QStringLiteral("memory-compaction") ? QStringLiteral("stands in for older messages that didn't fit")
+                                        : producer == QStringLiteral("memory-hybrid") ? QStringLiteral("matches your words or their meaning")
+                                                                                       : QStringLiteral("matches your words")},
+                {QStringLiteral("status"), outcome.included ? QStringLiteral("included") : QStringLiteral("omitted")},
+                {QStringLiteral("reason"), outcome.included ? QString() : outcome.reason},
+                {QStringLiteral("tokens"), outcome.tokens},
+            });
+        }
+        diagnostics.insert(QStringLiteral("items"), memoryItems);
         m_contextManifest.insert(QStringLiteral("memoryRetrieval"), diagnostics);
     }
     if (!wiki.diagnostics.isEmpty()) {

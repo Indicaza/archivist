@@ -100,6 +100,7 @@ Popup {
         workField.setText(String(source.workingStyle || ""))
         communicationField.setText(String(source.communication || ""))
         knowledgeSection.expanded = section === "knowledge"
+        memorySection.expanded = section === "memory"
         moreSection.expanded = section === "access"
         flick.contentY = 0
         // open() also cancels a close still animating, so reopening at once works.
@@ -121,7 +122,7 @@ Popup {
     }
     // Brings the section asked for into view once the page has laid out.
     function scrollToSection() {
-        var target = section === "knowledge" ? knowledgeSection : section === "access" ? moreSection : null
+        var target = section === "knowledge" ? knowledgeSection : section === "memory" ? memorySection : section === "access" ? moreSection : null
         if (!target) return
         flick.contentY = Math.max(0, Math.min(target.y + page.y - theme.px(12), flick.contentHeight - flick.height))
     }
@@ -550,6 +551,25 @@ Popup {
                         }
                     }
 
+                    // ---- what Archivist remembers from conversations ----
+                    AgentDisclosure {
+                        id: memorySection
+
+                        theme: root.theme
+                        width: parent.width
+                        visible: !root.isNew
+                        title: "Remembered"
+                        summary: memories.summary
+
+                        HatMemories {
+                            id: memories
+
+                            theme: root.theme
+                            width: memorySection.width - root.theme.px(8)
+                            hatId: root.isProfile ? "" : root.hatId
+                        }
+                    }
+
                     // ---- the rest ----
                     AgentDisclosure {
                         id: moreSection
@@ -559,6 +579,14 @@ Popup {
                         title: "More"
                         summary: !Hats.learningEnabled ? "Learning off" : root.isProfile || root.draftLearning ? "Learning on" : "Learning off here"
 
+                        StudioToggleRow {
+                            theme: root.theme
+                            width: moreSection.width - root.theme.px(8)
+                            title: "Remember from conversations"
+                            summary: "Facts, decisions and rules you state. Applies to every Hat."
+                            checked: Memories.formationEnabled
+                            onToggled: function(checked) { Memories.setFormationEnabled(checked) }
+                        }
                         StudioToggleRow {
                             theme: root.theme
                             width: moreSection.width - root.theme.px(8)

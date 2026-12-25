@@ -3260,6 +3260,76 @@ Module {
     }
 
     Component {
+        name: "MemoryInspectorStore"
+        prototype: "QObject"
+        exports: ["Archivist.Services/Memories 1.0"]
+        exportMetaObjectRevisions: [256]
+        isSingleton: true
+        isCreatable: false
+        Property { name: "memories"; type: "QVariantList"; isReadonly: true; notify: "memoriesChanged" }
+        Property { name: "hatId"; type: "QString"; isReadonly: true; notify: "memoriesChanged" }
+        Property { name: "view"; type: "QString"; notify: "memoriesChanged" }
+        Property { name: "query"; type: "QString"; notify: "memoriesChanged" }
+        Property { name: "counts"; type: "QVariantMap"; isReadonly: true; notify: "memoriesChanged" }
+        Property { name: "formationEnabled"; type: "bool"; isReadonly: true; notify: "formationEnabledChanged" }
+        Property { name: "busy"; type: "bool"; isReadonly: true; notify: "busyChanged" }
+        Property { name: "errorMessage"; type: "QString"; isReadonly: true; notify: "errorMessageChanged" }
+        Signal {
+            name: "memoriesChanged"
+        }
+        Signal {
+            name: "formationEnabledChanged"
+        }
+        Signal {
+            name: "busyChanged"
+        }
+        Signal {
+            name: "errorMessageChanged"
+        }
+        Method {
+            name: "load"
+            Parameter { name: "hatId"; type: "QString" }
+        }
+        Method {
+            name: "reload"
+        }
+        Method {
+            name: "history"
+            type: "QVariantList"
+            Parameter { name: "id"; type: "QString" }
+        }
+        Method {
+            name: "correct"
+            Parameter { name: "id"; type: "QString" }
+            Parameter { name: "content"; type: "QString" }
+        }
+        Method {
+            name: "archive"
+            Parameter { name: "id"; type: "QString" }
+        }
+        Method {
+            name: "restore"
+            Parameter { name: "id"; type: "QString" }
+        }
+        Method {
+            name: "review"
+            Parameter { name: "id"; type: "QString" }
+            Parameter { name: "reviewStatus"; type: "QString" }
+        }
+        Method {
+            name: "forget"
+            Parameter { name: "id"; type: "QString" }
+        }
+        Method {
+            name: "setFormationEnabled"
+            Parameter { name: "enabled"; type: "bool" }
+        }
+        Method {
+            name: "clearError"
+        }
+    }
+
+    Component {
         name: "MessageBlockParser"
         prototype: "QObject"
         exports: ["Archivist.Services/MessageBlocks 1.0"]

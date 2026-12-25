@@ -24,6 +24,7 @@
 
 #include "App/Domains/Account/account_store.h"
 #include "App/Domains/Account/hat_store.h"
+#include "App/Domains/Account/memory_inspector_store.h"
 #include "App/Domains/Lab/lab_store.h"
 #include "Core/Domains/Lab/lab_tools.h"
 #include "App/Domains/Agent/agent_draft_store.h"
@@ -344,6 +345,8 @@ int main(int argc, char *argv[])
     AgentStore agentStore;
     HatStore hatStore;
     hatStore.refresh();
+    // What Archivist remembers from conversations, read when the Hat editor asks.
+    MemoryInspectorStore memoryStore;
     // The Intelligence Lab reads its records (files) only when its view asks.
     LabStore labStore;
     QObject::connect(&aiRuntime, &AIRuntime::learningEvent, &hatStore, &HatStore::handleLearningEvent);
@@ -517,6 +520,7 @@ int main(int argc, char *argv[])
     registerQmlService(&accountStore);
     registerQmlService(&agentStore);
     registerQmlService(&hatStore);
+    registerQmlService(&memoryStore);
     registerQmlService(&labStore);
     registerQmlService(&agentDraftStore);
     registerQmlService(&studioStore);

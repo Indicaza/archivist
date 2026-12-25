@@ -1633,7 +1633,22 @@ private slots:
         QVERIFY2(sent.contains(QStringLiteral("ferry leaves from pier 9")), qPrintable(sent.left(400)));
         QVERIFY(!sent.contains(QStringLiteral("Filler turn 2 ")));
         const QVariantMap manifest = contextRunFor(question).value(QStringLiteral("manifest")).toMap();
-        QVERIFY(manifest.value(QStringLiteral("memoryRetrieval")).toMap().value(QStringLiteral("compactionMemories")).toInt() >= 1);
+        const QVariantMap memoryRetrieval = manifest.value(QStringLiteral("memoryRetrieval")).toMap();
+        QVERIFY(memoryRetrieval.value(QStringLiteral("compactionMemories")).toInt() >= 1);
+        // The Context Inspector says why the memory came back, and its use is counted.
+        const QVariantList memoryItems = memoryRetrieval.value(QStringLiteral("items")).toList();
+        QVERIFY(!memoryItems.isEmpty());
+        QCOMPARE(memoryItems.first().toMap().value(QStringLiteral("status")).toString(), QStringLiteral("included"));
+        QVERIFY(memoryItems.first().toMap().value(QStringLiteral("why")).toString().contains(QStringLiteral("older messages")));
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            const auto used = database.prepare(QStringLiteral("SELECT access_count FROM memories WHERE id = ?"))
+                                  .bind(1, memoryItems.first().toMap().value(QStringLiteral("memoryId")))
+                                  .one();
+            QVERIFY(used);
+            QCOMPARE(used->value(QStringLiteral("access_count")).toInt(), 1);
+        }
         qunsetenv("OPENAI_BASE_URL");
         qunsetenv("OPENAI_API_KEY");
     }
