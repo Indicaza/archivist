@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QUrl>
+
 #include <QString>
 #include <QtGlobal>
 
@@ -23,6 +25,17 @@ struct EmbeddingConfig
     // Inputs are cut to this many characters (about 6000 tokens), under the
     // model's 8191-token input limit. Chunks are far smaller in practice.
     int maxInputCharacters = 24000;
+    // Where the text goes: "openai", "local" (this computer), or
+    // "<provider>@<host>" for any other endpoint. Consent is recorded per
+    // destination (EmbeddingIndex consents), so pointing the same provider
+    // somewhere else never inherits consent.
+    QString destination = QStringLiteral("openai");
+
+    // Text sent here stays on this computer.
+    [[nodiscard]] bool staysOnDevice() const
+    {
+        return destination == QStringLiteral("local");
+    }
 
     [[nodiscard]] QString key() const
     {
@@ -43,15 +56,36 @@ inline const QString localEmbeddingProvider = QStringLiteral("local");
 // ARCHIVIST_EMBEDDING_MODEL (default nomic-embed-text-v1.5) and
 // ARCHIVIST_EMBEDDING_DIMENSIONS (default 768). Changing any of them
 // re-indexes, because vectors carry model, dimensions and input version.
+// "local" when `url` is this computer (loopback), else "<provider>@<host>";
+// the default OpenAI endpoint is plain "openai".
+[[nodiscard]] inline QString destinationFor(const QString &provider, const QString &url)
+{
+    const QString host = QUrl(url).host().toLower();
+    if (host.isEmpty()) {
+        return provider == localEmbeddingProvider ? QStringLiteral("local") : provider;
+    }
+    if (host == QStringLiteral("localhost") || host == QStringLiteral("::1") || host.startsWith(QStringLiteral("127."))) {
+        return QStringLiteral("local");
+    }
+    if (provider == QStringLiteral("openai") && host == QStringLiteral("api.openai.com")) {
+        return QStringLiteral("openai");
+    }
+    return provider + QLatin1Char('@') + host;
+}
+
 [[nodiscard]] inline EmbeddingConfig currentEmbeddingConfig()
 {
     EmbeddingConfig config;
+    config.destination = destinationFor(QStringLiteral("openai"), qEnvironmentVariable("OPENAI_BASE_URL"));
     if (qEnvironmentVariable("ARCHIVIST_EMBEDDING_PROVIDER").trimmed().toLower() == localEmbeddingProvider) {
         config.provider = localEmbeddingProvider;
         config.model = QStringLiteral("nomic-embed-text-v1.5");
         config.dimensions = 768;
         // Local models take a few thousand tokens at most.
         config.maxInputCharacters = 6000;
+        // The local model server runs on this computer unless pointed
+        // elsewhere.
+        config.destination = destinationFor(localEmbeddingProvider, qEnvironmentVariable("ARCHIVIST_LOCAL_EMBEDDING_URL"));
     }
     const QString model = qEnvironmentVariable("ARCHIVIST_EMBEDDING_MODEL").trimmed();
     if (!model.isEmpty()) {

@@ -422,18 +422,51 @@ private slots:
         Memory::NewMemory elsewhere = fact(QStringLiteral("The bakery opens at seven."), QStringLiteral("opening time"));
         const QString elsewhereId = Memory::remember(database, elsewhere).memory.value(QStringLiteral("id")).toString();
 
-        const Retrieval::EmbeddingConfig config;
-        const QList<EmbeddingIndex::SourceText> pending = EmbeddingIndex::pendingLibrarySources(database, libraryId, config, 100);
-        QStringList memoryIds;
-        for (const EmbeddingIndex::SourceText &source : pending) {
-            if (source.sourceType == Retrieval::SourceType::memory) {
-                memoryIds.append(source.sourceId);
-                QCOMPARE(source.scopeId, libraryId);
-                QCOMPARE(source.contentHash, Memory::contentHash(source.content));
+        Memory::NewMemory personal = fact(QStringLiteral("The party's healer keeps my medication list."), QStringLiteral("healer"));
+        personal.libraryId = libraryId;
+        personal.personAuthored = true;
+        const QString personalId = Memory::remember(database, personal).memory.value(QStringLiteral("id")).toString();
+        QVERIFY(!personalId.isEmpty());
+
+        const Retrieval::EmbeddingConfig config; // OpenAI: leaves the computer
+        QCOMPARE(config.destination, QStringLiteral("openai"));
+        const auto memoriesPending = [&](const Retrieval::EmbeddingConfig &with) {
+            QStringList ids;
+            for (const EmbeddingIndex::SourceText &source : EmbeddingIndex::pendingLibrarySources(database, libraryId, with, 100)) {
+                if (source.sourceType == Retrieval::SourceType::memory) {
+                    ids.append(source.sourceId);
+                    if (source.scopeId != libraryId || source.contentHash != Memory::contentHash(source.content)) {
+                        return QStringList{QStringLiteral("bad source")};
+                    }
+                }
             }
-        }
-        // Only the memory formed in this Library.
-        QCOMPARE(memoryIds, QStringList{heronId});
+            ids.sort();
+            return ids;
+        };
+        // Not indexed at all until the Library's index is on; then its
+        // files' consent does not cover conversations.
+        QVERIFY(memoriesPending(config).isEmpty());
+        EmbeddingIndex::setLibraryEnabled(database, libraryId, true, config.destination);
+        QVERIFY(memoriesPending(config).isEmpty());
+        QVERIFY(EmbeddingIndex::allowedSources(database, libraryId, config).files);
+        // Consent for memories to OpenAI: the Library's memory, never the
+        // personal one.
+        EmbeddingIndex::setConsent(database, libraryId, EmbeddingIndex::SourceClass::memories, config.destination, true);
+        QCOMPARE(memoriesPending(config), QStringList{heronId});
+        // Another endpoint for the same provider inherits nothing.
+        Retrieval::EmbeddingConfig elsewhereConfig = config;
+        elsewhereConfig.destination = Retrieval::destinationFor(QStringLiteral("openai"), QStringLiteral("https://proxy.example.com/v1"));
+        QCOMPARE(elsewhereConfig.destination, QStringLiteral("openai@proxy.example.com"));
+        QVERIFY(memoriesPending(elsewhereConfig).isEmpty());
+        QVERIFY(!EmbeddingIndex::allowedSources(database, libraryId, elsewhereConfig).files);
+        // On this computer: everything of the Library, personal included.
+        Retrieval::EmbeddingConfig onDevice = config;
+        onDevice.destination = Retrieval::destinationFor(QStringLiteral("local"), QStringLiteral("http://127.0.0.1:8092/v1"));
+        QVERIFY(onDevice.staysOnDevice());
+        QStringList both{heronId, personalId};
+        both.sort();
+        QCOMPARE(memoriesPending(onDevice), both);
+        const QList<EmbeddingIndex::SourceText> pending = EmbeddingIndex::pendingLibrarySources(database, libraryId, config, 100);
 
         // A vector along one axis; the query points the same way and shares no word.
         QVector<float> vector(config.dimensions, 0.0f);
@@ -444,10 +477,9 @@ private slots:
                 EmbeddingIndex::upsertSource(database, source);
             }
         }
-        QVERIFY(EmbeddingIndex::pendingLibrarySources(database, libraryId, config, 100).isEmpty()
-                || std::none_of(EmbeddingIndex::pendingLibrarySources(database, libraryId, config, 100).cbegin(),
-                                EmbeddingIndex::pendingLibrarySources(database, libraryId, config, 100).cend(),
-                                [](const EmbeddingIndex::SourceText &source) { return source.sourceType == Retrieval::SourceType::memory; }));
+        const QList<EmbeddingIndex::SourceText> afterIndexing = EmbeddingIndex::pendingLibrarySources(database, libraryId, config, 100);
+        QVERIFY(std::none_of(afterIndexing.cbegin(), afterIndexing.cend(),
+                             [](const EmbeddingIndex::SourceText &source) { return source.sourceType == Retrieval::SourceType::memory; }));
 
         Memory::SearchPolicy policy;
         policy.embeddingModel = config.model;
@@ -459,6 +491,18 @@ private slots:
         QCOMPARE(found.hits.first().memory.value(QStringLiteral("id")).toString(), heronId);
         QVERIFY(Memory::search(database, QStringLiteral("vessel name"), reader).hits.isEmpty()); // no shared words without the vector
 
+        // Consent withdrawn after indexing: the memory's index row goes and
+        // the memory is no longer found by meaning.
+        EmbeddingIndex::setConsent(database, libraryId, EmbeddingIndex::SourceClass::memories, config.destination, false);
+        QVERIFY(EmbeddingIndex::removeStaleLibrarySources(database, libraryId, config) >= 1);
+        QCOMPARE(database.prepare(QStringLiteral("SELECT COUNT(*) FROM embedding_sources WHERE source_type = 'memory'")).scalar().toInt(), 0);
+        QVERIFY(Memory::search(database, QStringLiteral("vessel name"), reader, policy, vector).hits.isEmpty());
+        EmbeddingIndex::setConsent(database, libraryId, EmbeddingIndex::SourceClass::memories, config.destination, true);
+        for (const EmbeddingIndex::SourceText &source : EmbeddingIndex::pendingLibrarySources(database, libraryId, config, 100)) {
+            if (source.sourceType == Retrieval::SourceType::memory) {
+                EmbeddingIndex::upsertSource(database, source);
+            }
+        }
         Memory::forget(database, heronId);
         QCOMPARE(database.prepare(QStringLiteral("SELECT COUNT(*) FROM embedding_sources WHERE source_type = 'memory'")).scalar().toInt(), 0);
         Q_UNUSED(elsewhereId);

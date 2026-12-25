@@ -79,7 +79,7 @@ int EmbeddingIndexer::recover()
 
 void EmbeddingIndexer::enable(const QString &libraryId)
 {
-    m_database.transaction([&]() { setLibraryEnabled(m_database, libraryId, true); });
+    m_database.transaction([&]() { setLibraryEnabled(m_database, libraryId, true, m_config.destination); });
     emit libraryChanged(libraryId);
     sync(libraryId);
 }
@@ -176,7 +176,7 @@ void EmbeddingIndexer::sync(const QString &libraryId)
             // Chunk deletions remove their source rows through a trigger; this
             // catches the rest (unavailable files, moved chunks) and then drops
             // vectors nothing points at any more. Both are index lookups.
-            const int removed = removeStaleLibrarySources(m_database, libraryId);
+            const int removed = removeStaleLibrarySources(m_database, libraryId, m_config);
             const int collected = collectGarbage(m_database, m_config);
 
             if (removed > 0 || collected > 0) {
@@ -323,7 +323,7 @@ bool EmbeddingIndexer::advance(const QVariantMap &startingJob)
 
             if (job.value(QStringLiteral("startedAt")).typeId() != QMetaType::QString) {
                 // A fresh job: forget sources whose chunks are gone and size the work.
-                const int removed = removeStaleLibrarySources(m_database, libraryId);
+                const int removed = removeStaleLibrarySources(m_database, libraryId, m_config);
                 const PendingSummary summary = pendingLibrarySummary(m_database, libraryId, m_config);
                 fields.insert(QStringLiteral("startedAt"), JsCompat::isoTimestamp(now()));
                 fields.insert(QStringLiteral("removedItems"), job.value(QStringLiteral("removedItems")).toInt() + removed);
@@ -557,7 +557,7 @@ void EmbeddingIndexer::stopRequest(const QString &libraryId)
 void EmbeddingIndexer::complete(const QString &jobId, const QString &libraryId)
 {
     m_database.transaction([&]() {
-        const int removed = removeStaleLibrarySources(m_database, libraryId);
+        const int removed = removeStaleLibrarySources(m_database, libraryId, m_config);
         const QVariantMap job = *EmbeddingIndex::job(m_database, jobId);
         collectGarbage(m_database, m_config);
         updateJob(m_database, jobId, {
