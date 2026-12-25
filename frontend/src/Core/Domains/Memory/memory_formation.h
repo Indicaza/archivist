@@ -64,6 +64,24 @@ struct FormationResult
     QStringList memoryIds;
 };
 
+// The conversation's unread messages outside formation pauses, grouped by
+// owner (Agent + Hat). Messages written during a pause are marked read here
+// and never returned. Empty when remembering is off.
+struct Batch
+{
+    QString chatId;
+    QList<Conversation> owners;
+    QStringList messageIds; // every unread message, owned or not
+    int owned = 0;
+};
+[[nodiscard]] Batch collect(CoreDatabase &database, const QString &chatId);
+
+// Stores candidates[i] for batch.owners[i] (each through remember(), so
+// through Admission), refreshes each owner's episode and marks the batch
+// read. A strategy forms the candidates; this is the one place they land.
+FormationResult store(CoreDatabase &database, const Batch &batch, const QList<QList<Candidate>> &candidates);
+
+// collect + extract + store: the static strategy.
 // Reads the conversation's unread messages (messages.memory_read_at), stores
 // what extract() keeps, refreshes the conversation's episodic memory, and
 // marks the messages read. Without an Agent, nothing is formed (there is no

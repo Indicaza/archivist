@@ -247,6 +247,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Memory/memory_formation.h
     src/Core/Domains/Memory/memory_identity.cpp
     src/Core/Domains/Memory/memory_identity.h
+    src/Core/Domains/Memory/memory_model_formation.cpp
+    src/Core/Domains/Memory/memory_model_formation.h
     src/Core/Domains/Memory/memory_retrieval.cpp
     src/Core/Domains/Memory/memory_retrieval.h
     src/Core/Domains/Memory/memory_store.cpp

@@ -9,6 +9,7 @@
 #include "Core/Domains/Context/context_sources.h"
 #include "Core/Domains/Libraries/library_repository.h"
 #include "Core/Domains/Memory/memory_formation.h"
+#include "Core/Domains/Memory/memory_model_formation.h"
 #include "Core/Domains/Models/model_catalog_cache.h"
 #include "Core/Domains/Models/model_retirements.h"
 #include "Core/Domains/Observatory/live_events.h"
@@ -752,6 +753,15 @@ public:
     QVariantMap learnNow(const QString &hatId);
     void learningFinished(const QString &chatId, const QString &hatId, int written, const QString &error, const QString &discarded = {}, const QVariantMap &usage = {});
 
+    // Memory formation after a reply, with the person's strategy
+    // (Memory/memory_model_formation.h). Rules run at once; a model, when
+    // the strategy asks for one, runs asynchronously and its candidates are
+    // stored with the rules' when it answers. One pass per chat at a time:
+    // messages that arrive meanwhile stay unread for the next pass.
+    // -> {strategy, model ("" when rules only), reason, read, created}
+    QVariantMap formMemories(const QString &chatId);
+    void formingFinished(const QString &chatId) { m_forming.remove(chatId); }
+
 signals:
     void runEvent(const QVariantMap &event);
     // A learning pass ended: new suggestions (written > 0) or an error.
@@ -766,6 +776,7 @@ private:
     QStringList m_pendingOrder;
     QHash<QString, QPointer<ChatRunJob>> m_jobs;
     QSet<QString> m_learning;            // chats with a pass in flight
+    QSet<QString> m_forming;             // chats with model-assisted memory formation in flight
     QHash<QString, qint64> m_learnBackoff; // chat -> earliest next try after a failure (ms since epoch)
 };
 
@@ -3019,12 +3030,10 @@ void ChatRunJob::finish(const QString &text)
     // Never in the way of the reply: queued after it settled, and only
     // when the person opted in.
     QMetaObject::invokeMethod(&m_worker, [worker = &m_worker, chatId = m_chatId, hatId = m_hatId]() {
-        // Memory formation is local and deterministic: cheap enough to run
-        // after every reply, off the reply's path.
+        // Rules are cheap enough to run after every reply, off the reply's
+        // path; a model, when the person chose one, answers later.
         try {
-            LiveEvents::Step formation(QStringLiteral("ai"), QStringLiteral("memory-formation"));
-            const Memory::FormationResult formed = Memory::formFromChat(worker->database(), chatId);
-            formation.done(1, {{QStringLiteral("read"), formed.read}, {QStringLiteral("created"), formed.created}, {QStringLiteral("superseded"), formed.superseded}});
+            worker->formMemories(chatId);
         } catch (const std::exception &error) {
             qWarning() << "[Memory] Skipped formation:" << error.what();
         }
@@ -3252,6 +3261,257 @@ private:
     StreamStats m_stats;
     quint64 m_span = 0;
 };
+
+// Model-assisted memory formation for one chat (memory_model_formation.h):
+// one request per owner that has messages for the model, one after the
+// other, then everything is stored at once with the rules' candidates.
+class MemoryFormationJob final : public QObject
+{
+public:
+    struct Request
+    {
+        int owner = 0;
+        Memory::ModelFormation::Prepared prepared;
+    };
+
+    MemoryFormationJob(AIWorker &worker, Memory::Batch batch, QList<QList<Memory::Candidate>> rules, QList<Request> requests,
+                       AIProvider::OpenAIConfig config, QString provider, QString model, QString formedBy, Memory::ModelFormation::Settings settings)
+        : QObject(&worker)
+        , m_worker(worker)
+        , m_batch(std::move(batch))
+        , m_candidates(std::move(rules))
+        , m_requests(std::move(requests))
+        , m_config(std::move(config))
+        , m_provider(std::move(provider))
+        , m_model(std::move(model))
+        , m_formedBy(std::move(formedBy))
+        , m_settings(std::move(settings))
+    {
+        m_span = LiveEvents::begin(QStringLiteral("ai"), QStringLiteral("memory-formation"), {
+            {QStringLiteral("strategy"), m_settings.strategy},
+            {QStringLiteral("provider"), m_provider},
+            {QStringLiteral("model"), m_model},
+            {QStringLiteral("requests"), m_requests.size()},
+            {QStringLiteral("contract"), Memory::ModelFormation::contractVersion},
+        });
+    }
+
+    void start() { next(); }
+
+private:
+    void next()
+    {
+        if (m_requests.isEmpty()) {
+            finish();
+            return;
+        }
+        // The daily budget is taken request by request, so a long backlog
+        // stops at the cap instead of running past it.
+        if (!Memory::ModelFormation::reserveRequest(m_worker.database(), m_settings)) {
+            m_failures.append(QStringLiteral("daily request limit reached"));
+            m_requests.clear();
+            finish();
+            return;
+        }
+        const Request request = m_requests.takeFirst();
+        QJsonObject body;
+        if (m_config.chatCompletions) {
+            body = {
+                {QStringLiteral("model"), m_model},
+                {QStringLiteral("messages"), QJsonArray{
+                    QJsonObject{{QStringLiteral("role"), QStringLiteral("system")}, {QStringLiteral("content"), Memory::ModelFormation::instructions()}},
+                    QJsonObject{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), request.prepared.text}},
+                }},
+                {QStringLiteral("stream"), true},
+                {QStringLiteral("stream_options"), QJsonObject{{QStringLiteral("include_usage"), true}}},
+                {QStringLiteral("max_tokens"), m_settings.maxOutputTokens},
+            };
+        } else {
+            body = {
+                {QStringLiteral("model"), m_model},
+                {QStringLiteral("instructions"), Memory::ModelFormation::instructions()},
+                {QStringLiteral("input"), QJsonArray{QJsonObject{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), request.prepared.text}}}},
+                {QStringLiteral("stream"), true},
+                {QStringLiteral("store"), false},
+                {QStringLiteral("max_output_tokens"), m_settings.maxOutputTokens},
+            };
+            if (AIProvider::isReasoningModel(m_provider, m_model)) {
+                body.insert(QStringLiteral("reasoning"), QJsonObject{{QStringLiteral("effort"), QStringLiteral("low")}});
+            }
+        }
+        auto *stream = new OpenAIResponseStream(m_worker.network(), m_config, body, this);
+        auto text = std::make_shared<QString>();
+        auto settled = std::make_shared<bool>(false);
+        const auto conclude = [this, stream, text, settled, request](const QString &failure) {
+            if (*settled) {
+                return;
+            }
+            *settled = true;
+            const StreamStats stats = stream->stats();
+            stream->deleteLater();
+            try {
+                if (stats.reachedProvider) {
+                    Memory::ModelFormation::recordUsage(m_worker.database(), stats.inputTokens, stats.outputTokens);
+                }
+                if (failure.isEmpty()) {
+                    const Memory::ModelFormation::Parsed parsed =
+                        Memory::ModelFormation::parse(*text, m_batch.owners.at(request.owner), request.prepared, m_formedBy);
+                    m_proposed += parsed.proposed;
+                    m_rejected += parsed.rejected;
+                    if (!parsed.error.isEmpty()) {
+                        m_failures.append(parsed.error);
+                    }
+                    m_candidates[request.owner] = Memory::ModelFormation::merged(m_candidates.value(request.owner), parsed.candidates);
+                    m_accepted += static_cast<int>(parsed.candidates.size());
+                } else {
+                    m_failures.append(failure.left(200));
+                }
+            } catch (const std::exception &error) {
+                m_failures.append(QString::fromUtf8(error.what()).left(200));
+            }
+            next();
+        };
+        connect(stream, &OpenAIResponseStream::textDelta, this, [text](const QString &delta) { text->append(delta); });
+        connect(stream, &OpenAIResponseStream::finished, this, [conclude](const QString &) { conclude({}); });
+        connect(stream, &OpenAIResponseStream::failed, this, [conclude](const QString &message) { conclude(message); });
+        // A slow model never holds memory formation forever: the rules'
+        // candidates are stored and the pass ends.
+        QTimer::singleShot(90000, this, [stream = QPointer<OpenAIResponseStream>(stream), conclude]() {
+            if (stream) {
+                stream->abort();
+                conclude(QStringLiteral("timed out"));
+            }
+        });
+        stream->start();
+    }
+
+    void finish()
+    {
+        Memory::FormationResult formed;
+        try {
+            formed = Memory::store(m_worker.database(), m_batch, m_candidates);
+        } catch (const std::exception &error) {
+            m_failures.append(QString::fromUtf8(error.what()).left(200));
+        }
+        LiveEvents::end(std::exchange(m_span, 0), m_failures.isEmpty() ? 1 : 0, {
+            {QStringLiteral("read"), formed.read},
+            {QStringLiteral("created"), formed.created},
+            {QStringLiteral("superseded"), formed.superseded},
+            {QStringLiteral("skipped"), formed.skipped},
+            {QStringLiteral("proposed"), m_proposed},
+            {QStringLiteral("accepted"), m_accepted},
+            {QStringLiteral("rejected"), m_rejected},
+            {QStringLiteral("fallback"), m_failures.join(QStringLiteral("; "))},
+        });
+        if (!m_failures.isEmpty()) {
+            qInfo() << "[Memory] Model formation fell back to rules:" << m_failures.join(QStringLiteral("; "));
+        }
+        m_worker.formingFinished(m_batch.chatId);
+        deleteLater();
+    }
+
+    AIWorker &m_worker;
+    Memory::Batch m_batch;
+    QList<QList<Memory::Candidate>> m_candidates;
+    QList<Request> m_requests;
+    AIProvider::OpenAIConfig m_config;
+    QString m_provider;
+    QString m_model;
+    QString m_formedBy;
+    Memory::ModelFormation::Settings m_settings;
+    QStringList m_failures;
+    int m_proposed = 0;
+    int m_accepted = 0;
+    int m_rejected = 0;
+    quint64 m_span = 0;
+};
+
+QVariantMap AIWorker::formMemories(const QString &chatId)
+{
+    namespace MF = Memory::ModelFormation;
+    QVariantMap outcome{{QStringLiteral("model"), QString()}, {QStringLiteral("reason"), QString()}};
+    if (m_forming.contains(chatId)) {
+        outcome.insert(QStringLiteral("reason"), QStringLiteral("running"));
+        return outcome;
+    }
+    const MF::Settings settings = MF::settings(m_database);
+    outcome.insert(QStringLiteral("strategy"), settings.strategy);
+    const Memory::Batch batch = Memory::collect(m_database, chatId);
+    QList<QList<Memory::Candidate>> rules;
+    for (const Memory::Conversation &conversation : batch.owners) {
+        rules.append(Memory::extract(conversation));
+    }
+    const auto rulesOnly = [&](const QString &reason) {
+        LiveEvents::Step step(QStringLiteral("ai"), QStringLiteral("memory-formation"));
+        const Memory::FormationResult formed = Memory::store(m_database, batch, rules);
+        step.done(1, {{QStringLiteral("read"), formed.read}, {QStringLiteral("created"), formed.created},
+                      {QStringLiteral("superseded"), formed.superseded}, {QStringLiteral("strategy"), settings.strategy},
+                      {QStringLiteral("fallback"), reason}});
+        outcome.insert(QStringLiteral("reason"), reason);
+        outcome.insert(QStringLiteral("read"), formed.read);
+        outcome.insert(QStringLiteral("created"), formed.created);
+        return outcome;
+    };
+    if (batch.owners.isEmpty() || settings.strategy == MF::Strategy::staticRules) {
+        return rulesOnly({});
+    }
+
+    // Which model: a local one unless the strategy is cloud; cloud only with
+    // consent for that provider, and adaptive falls to cloud only then.
+    const auto chat = ChatRepository::chatById(m_database, chatId);
+    const auto agent = chat ? AgentRepository::agentById(m_database, chat->value(QStringLiteral("agentId")).toString()) : std::nullopt;
+    const QVariantMap generation = agent ? agent->value(QStringLiteral("generation")).toMap() : QVariantMap();
+    QString localModel = settings.localModel;
+    if (localModel.isEmpty() && generation.value(QStringLiteral("provider")).toString() == AIProvider::localProvider) {
+        localModel = generation.value(QStringLiteral("model")).toString();
+    }
+    const bool cloudConsented = !settings.cloudModel.isEmpty() && settings.cloudConsentProvider == AIProvider::openAIProvider
+        && !settings.cloudConsentedAt.isEmpty();
+    QString provider;
+    QString model;
+    if (settings.strategy == MF::Strategy::cloud || (settings.strategy == MF::Strategy::adaptive && localModel.isEmpty())) {
+        if (!cloudConsented) {
+            return rulesOnly(settings.strategy == MF::Strategy::cloud ? QStringLiteral("no consent for a cloud model") : QStringLiteral("no local model chosen"));
+        }
+        provider = AIProvider::openAIProvider;
+        model = settings.cloudModel;
+    } else {
+        if (localModel.isEmpty()) {
+            return rulesOnly(QStringLiteral("no local model chosen"));
+        }
+        provider = AIProvider::localProvider;
+        model = localModel;
+    }
+    const AIProvider::OpenAIConfig config = AIProvider::configFor(provider, m_databasePath);
+    if (config.apiKey.isEmpty() && !config.chatCompletions) {
+        return rulesOnly(QStringLiteral("no provider connection"));
+    }
+    const bool leavesDevice = provider != AIProvider::localProvider;
+    QList<MemoryFormationJob::Request> requests;
+    for (int owner = 0; owner < batch.owners.size(); ++owner) {
+        const Memory::Conversation &conversation = batch.owners.at(owner);
+        QList<int> only;
+        if (settings.strategy == MF::Strategy::adaptive) {
+            only = MF::needsModel(conversation, rules.at(owner));
+            if (only.isEmpty()) {
+                continue;
+            }
+        }
+        MemoryFormationJob::Request request{owner, MF::input(conversation, leavesDevice, settings.maxInputCharacters, only)};
+        if (!request.prepared.isEmpty()) {
+            requests.append(request);
+        }
+    }
+    if (requests.isEmpty()) {
+        return rulesOnly(QStringLiteral("nothing for the model"));
+    }
+    m_forming.insert(chatId);
+    const QString formedBy = leavesDevice ? QStringLiteral("cloud-ai") : QStringLiteral("local-ai");
+    auto *job = new MemoryFormationJob(*this, batch, rules, requests, config, provider, model, formedBy, settings);
+    job->start();
+    outcome.insert(QStringLiteral("model"), model);
+    return outcome;
+}
 
 QVariantMap AIWorker::maybeLearn(const QString &chatId, const QString &hatId, bool force)
 {

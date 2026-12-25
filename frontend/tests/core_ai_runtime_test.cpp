@@ -1,5 +1,6 @@
 #include "Core/Database/core_database.h"
 #include "Core/Domains/Memory/memory_formation.h"
+#include "Core/Domains/Memory/memory_model_formation.h"
 #include "Core/Domains/UserIntelligence/user_hats.h"
 #include "Core/Domains/Agents/agent_policy.h"
 #include "Core/Domains/AI/ai_runtime.h"
@@ -1087,6 +1088,80 @@ private slots:
         openai.responses.append(textTurn(QStringLiteral("m3"), QStringLiteral("Another colour: red.")));
         turn = runTurn(runtime, QStringLiteral("try another"));
         QCOMPARE(turn.payloads.value(QStringLiteral("model.started")).value(QStringLiteral("workspaceIntent")).toString(), QStringLiteral("none"));
+    }
+
+    // Adaptive memory formation with a local model: the rules run first,
+    // the model reads only the rambling message they missed, after the
+    // reply, and what it proposes lands through the same store with its
+    // source. Credentials never reach the model.
+    void aLocalModelFormsMemoriesTheRulesMiss()
+    {
+        FakeOpenAI server;
+        qunsetenv("OPENAI_API_KEY");
+        qunsetenv("OPENAI_BASE_URL");
+        qputenv("ARCHIVIST_LOCAL_AI_URL", server.baseUrl().toUtf8());
+        const auto chunk = [](const QString &content, const QJsonValue &finish = QJsonValue::Null) {
+            const QJsonObject body{
+                {QStringLiteral("id"), QStringLiteral("chatcmpl-1")},
+                {QStringLiteral("object"), QStringLiteral("chat.completion.chunk")},
+                {QStringLiteral("choices"), QJsonArray{QJsonObject{
+                    {QStringLiteral("index"), 0},
+                    {QStringLiteral("delta"), QJsonObject{{QStringLiteral("content"), content}}},
+                    {QStringLiteral("finish_reason"), finish},
+                }}},
+            };
+            return "data: " + QJsonDocument(body).toJson(QJsonDocument::Compact) + "\n\n";
+        };
+        server.responses.append(chunk(QStringLiteral("Got it.")) + chunk({}, QStringLiteral("stop")) + "data: [DONE]\n\n");
+        const QString proposal = QStringLiteral(
+            R"({"memories":[{"message":1,"evidence":"park the whole renderer rewrite until spring","statement":"The renderer rewrite is parked until spring.","subject":"renderer rewrite","property":"schedule","type":"decision"},)"
+            R"({"message":1,"evidence":"park the whole renderer","statement":"The team is switching to Vulkan.","subject":"graphics api","property":"technology","type":"decision"}]})"
+        );
+        server.responses.append(chunk(proposal) + chunk({}, QStringLiteral("stop")) + "data: [DONE]\n\n");
+        QString agentId;
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            ModelCatalogCache::applyDiscovery(ModelCatalogCache::cachePathForDatabase(m_databasePath), QStringLiteral("local"),
+                                              {QVariantMap{{QStringLiteral("modelId"), QStringLiteral("llama3.2")}}});
+            agentId = ChatRepository::chatById(database, m_chatId)->value(QStringLiteral("agentId")).toString();
+            AgentRepository::updateAgent(database, agentId, {{QStringLiteral("generation"), QVariantMap{
+                {QStringLiteral("provider"), QStringLiteral("local")},
+                {QStringLiteral("model"), QStringLiteral("llama3.2")},
+            }}});
+            Memory::ModelFormation::Settings settings;
+            settings.strategy = Memory::ModelFormation::Strategy::adaptive;
+            Memory::ModelFormation::setSettings(database, settings);
+        }
+        AIRuntime runtime;
+        QVERIFY(runtime.start(m_databasePath));
+        const QString message = QStringLiteral(
+            "honestly I'm wiped, let's park the whole renderer rewrite until spring and put winter into the save system. "
+            "oh and the ci token is ghp_9Fq2LmZx7RtYw3KpVb8NcD4sHj6Ua1EoGi0T for later"
+        );
+        const Turn turn = runTurn(runtime, message);
+        QVERIFY2(turn.events.contains(QStringLiteral("run.completed")), qPrintable(turn.events.join(QLatin1Char(','))));
+        QTRY_COMPARE_WITH_TIMEOUT(server.requests.size(), 2, 10000);
+        const QJsonObject formation = server.requests.at(1);
+        QCOMPARE(formation.value(QStringLiteral("model")).toString(), QStringLiteral("llama3.2"));
+        const QString sent = QString::fromUtf8(QJsonDocument(formation).toJson());
+        QVERIFY2(sent.contains(QStringLiteral("park the whole renderer rewrite")), qPrintable(sent.left(800)));
+        QVERIFY(!sent.contains(QStringLiteral("ghp_")));
+        CoreDatabase database;
+        database.open(m_databasePath);
+        QTRY_VERIFY_WITH_TIMEOUT(database.prepare(QStringLiteral("SELECT 1 FROM memories WHERE formed_by = 'local-ai'")).one().has_value(), 10000);
+        const QList<QVariantMap> formed = database.prepare(QStringLiteral(
+            "SELECT content, statement_type, property, origin FROM memories WHERE formed_by = 'local-ai'")).all();
+        QCOMPARE(formed.size(), 1);
+        QCOMPARE(formed.first().value(QStringLiteral("content")).toString(), QStringLiteral("The renderer rewrite is parked until spring."));
+        QCOMPARE(formed.first().value(QStringLiteral("statement_type")).toString(), QStringLiteral("decision"));
+        QCOMPARE(formed.first().value(QStringLiteral("property")).toString(), QStringLiteral("schedule"));
+        QVERIFY(!database.prepare(QStringLiteral("SELECT 1 FROM memories WHERE content LIKE '%Vulkan%' OR content LIKE '%ghp_%'")).one());
+        // The message was read once: the next reply doesn't send it again.
+        QVERIFY(database.prepare(QStringLiteral("SELECT 1 FROM messages WHERE content LIKE 'honestly%' AND memory_read_at IS NOT NULL")).one());
+        QCOMPARE(Memory::ModelFormation::usage(database).requests, 1);
+        Memory::ModelFormation::setSettings(database, {});
+        qunsetenv("ARCHIVIST_LOCAL_AI_URL");
     }
 
     void streamsALocalModelThroughChatCompletions()

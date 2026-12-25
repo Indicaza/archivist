@@ -3,6 +3,7 @@
 #include "Core/Database/core_database.h"
 #include "Core/Domains/Memory/memory_admission.h"
 #include "Core/Domains/Memory/memory_formation.h"
+#include "Core/Domains/Memory/memory_model_formation.h"
 #include "Core/Domains/Memory/memory_retrieval.h"
 #include "Core/Domains/Memory/memory_store.h"
 #include "Core/Domains/Retrieval/embedding_config.h"
@@ -14,6 +15,23 @@
 #include <QtTest>
 
 using namespace CoreValues;
+
+// A model answer for modelProposalsMustBeGroundedInThePersonsWords: prose
+// and a fence around the JSON, as small models write it.
+static const char *const groundingAnswer =
+    "Here you go:\n"
+    "```json\n"
+    "{\"memories\":[\n"
+    " {\"message\":1,\"evidence\":\"park all of the renderer work till spring\",\"statement\":\"Renderer work is parked till spring.\",\"subject\":\"renderer work\",\"property\":\"schedule\",\"type\":\"decision\"},\n"
+    " {\"message\":1,\"evidence\":\"we'll put the winter into the save system\",\"statement\":\"The winter goes into the save system.\",\"subject\":\"save system\",\"property\":\"schedule\",\"type\":\"plan\"},\n"
+    " {\"message\":1,\"evidence\":\"the renderer is written in Rust\",\"statement\":\"The renderer is written in Rust.\",\"subject\":\"renderer\",\"property\":\"technology\",\"type\":\"fact\"},\n"
+    " {\"message\":1,\"evidence\":\"park all of the renderer work\",\"statement\":\"The studio is moving to Unreal Engine next quarter.\",\"subject\":\"engine\",\"property\":\"technology\",\"type\":\"decision\"},\n"
+    " {\"message\":2,\"evidence\":\"what if the save files were just sqlite\",\"statement\":\"Save files could be SQLite.\",\"subject\":\"save files\",\"property\":\"technology\",\"type\":\"hypothetical\"},\n"
+    " {\"message\":7,\"evidence\":\"anything\",\"statement\":\"Something unrelated entirely.\",\"subject\":\"x\",\"property\":\"\",\"type\":\"fact\"},\n"
+    " {\"message\":1,\"evidence\":\"park all of the renderer work till spring\",\"statement\":\"Renderer work is parked till spring.\",\"subject\":\"renderer work\",\"property\":\"schedule\",\"type\":\"decision\"}\n"
+    "]}\n"
+    "```";
+
 
 class CoreMemoryTest final : public QObject
 {
@@ -288,6 +306,124 @@ private slots:
         const auto afterReject = Memory::search(database, QStringLiteral("What is the ship called?"), reader);
         QCOMPARE(afterReject.hits.size(), 1);
         QVERIFY(!afterReject.hits.first().memory.value(QStringLiteral("content")).toString().contains(QStringLiteral("Heron")));
+    }
+
+    // A model's answer is a proposal: every item must quote the person's
+    // own words and say nothing the message doesn't. Rambling speech is
+    // understood by the model; what it makes up is dropped here.
+    void modelProposalsMustBeGroundedInThePersonsWords()
+    {
+        namespace MF = Memory::ModelFormation;
+        Memory::Conversation conversation;
+        conversation.chatId = QStringLiteral("chat-1");
+        conversation.title = QStringLiteral("Engine roadmap");
+        conversation.agentId = QStringLiteral("agent-a");
+        conversation.hatId = QStringLiteral("hat-1");
+        const auto add = [&](const QString &role, const QString &content) {
+            conversation.messages.append({newId(), role, content, QStringLiteral("2026-12-01T10:00:00.000Z")});
+        };
+        add(QStringLiteral("assistant"), QStringLiteral("Want me to keep pushing on the shadow pass?"));
+        add(QStringLiteral("user"), QStringLiteral("ugh honestly no, the renderer has eaten my whole autumn, park all of the renderer work till spring and "
+                                                   "we'll put the winter into the save system instead"));
+        add(QStringLiteral("user"), QStringLiteral("what if the save files were just sqlite though"));
+        const MF::Prepared prepared = MF::input(conversation, false, 6000);
+        QCOMPARE(prepared.messageIndexes, (QList<int>{1, 2}));
+        QVERIFY(prepared.text.contains(QStringLiteral("[1] ugh honestly no")));
+        QVERIFY(prepared.text.contains(QStringLiteral("for context only")));
+
+        const QString answer = QString::fromUtf8(groundingAnswer);
+        const MF::Parsed parsed = MF::parse(answer, conversation, prepared, QStringLiteral("local-ai"));
+        QVERIFY2(parsed.error.isEmpty(), qPrintable(parsed.error));
+        QCOMPARE(parsed.proposed, 7);
+        QCOMPARE(parsed.candidates.size(), 2);
+        QCOMPARE(parsed.rejected, 5);
+        QVERIFY(parsed.reasons.contains(QStringLiteral("evidence not in the message")));
+        QVERIFY(parsed.reasons.contains(QStringLiteral("statement not grounded in the message")));
+        QVERIFY(parsed.reasons.contains(QStringLiteral("not stated by the person")));
+        QVERIFY(parsed.reasons.contains(QStringLiteral("unknown message")));
+        QVERIFY(parsed.reasons.contains(QStringLiteral("repeated")));
+        const Memory::NewMemory &decision = parsed.candidates.at(0).memory;
+        QCOMPARE(decision.statementType, Memory::StatementType::decision);
+        QCOMPARE(decision.property, QStringLiteral("schedule"));
+        QCOMPARE(decision.formedBy, QStringLiteral("local-ai"));
+        QCOMPARE(decision.origin, Memory::Origin::observed);
+        QCOMPARE(decision.sources.first().toMap().value(QStringLiteral("messageId")).toString(), conversation.messages.at(1).id);
+        QCOMPARE(parsed.candidates.at(1).memory.kind, Memory::Kind::working);
+        QCOMPARE(parsed.candidates.at(1).memory.chatId, QStringLiteral("chat-1"));
+
+        QVERIFY(!MF::parse(QStringLiteral("I couldn't find anything."), conversation, prepared, QStringLiteral("local-ai")).error.isEmpty());
+        QVERIFY(!MF::parse(QStringLiteral(R"({"items":[]})"), conversation, prepared, QStringLiteral("local-ai")).error.isEmpty());
+        QVERIFY(MF::parse(QStringLiteral(R"({"memories":[]})"), conversation, prepared, QStringLiteral("local-ai")).error.isEmpty());
+
+        // Admission still has the last word: a model can't smuggle a credential.
+        Memory::Conversation secret = conversation;
+        secret.messages = {{newId(), QStringLiteral("user"), QStringLiteral("ok the staging deploy token is ghp_9Fq2LmZx7RtYw3KpVb8NcD4sHj6Ua1EoGi0T, keep it handy"),
+                            QStringLiteral("2026-12-01T10:00:00.000Z")}};
+        const MF::Prepared redacted = MF::input(secret, true, 6000);
+        QVERIFY(!redacted.text.contains(QStringLiteral("ghp_")));
+        QVERIFY(redacted.isEmpty());
+        const MF::Prepared forced{QStringLiteral("x"), {0}, 0};
+        const MF::Parsed smuggled = MF::parse(QStringLiteral(R"({"memories":[{"message":1,"evidence":"the staging deploy token is ghp_9Fq2LmZx7RtYw3KpVb8NcD4sHj6Ua1EoGi0T","statement":"The staging deploy token is ghp_9Fq2LmZx7RtYw3KpVb8NcD4sHj6Ua1EoGi0T.","subject":"staging deploy token","property":"","type":"fact"}]})"),
+                                              secret, forced, QStringLiteral("cloud-ai"));
+        QCOMPARE(smuggled.candidates.size(), 0);
+        QVERIFY(smuggled.reasons.contains(QStringLiteral("refused by admission")));
+    }
+
+    // Adaptive sends a model only what the rules couldn't handle.
+    void adaptiveFormationAsksOnlyAboutWhatRulesMissed()
+    {
+        namespace MF = Memory::ModelFormation;
+        Memory::Conversation conversation;
+        conversation.chatId = QStringLiteral("chat-1");
+        conversation.agentId = QStringLiteral("agent-a");
+        conversation.hatId = QStringLiteral("hat-1");
+        const auto add = [&](const QString &role, const QString &content) {
+            conversation.messages.append({newId(), role, content, QStringLiteral("2026-12-01T10:00:00.000Z")});
+        };
+        add(QStringLiteral("user"), QStringLiteral("Remember that the release train is called Larkspur."));
+        add(QStringLiteral("user"), QStringLiteral("thanks!"));
+        add(QStringLiteral("user"), QStringLiteral("How do I rebase onto main?"));
+        add(QStringLiteral("user"), QStringLiteral("eh scratch the Tuesday standup, mornings are dead for me, let's just do async notes in the channel"));
+        add(QStringLiteral("assistant"), QStringLiteral("Sure, from now on we use async notes."));
+        const QList<Memory::Candidate> rules = Memory::extract(conversation);
+        QCOMPARE(MF::needsModel(conversation, rules), QList<int>{3});
+        const MF::Prepared prepared = MF::input(conversation, false, 6000, {3});
+        QCOMPARE(prepared.messageIndexes, QList<int>{3});
+        QVERIFY(!prepared.text.contains(QStringLiteral("Larkspur")));
+
+        // Merging keeps one copy of what both found.
+        Memory::Candidate same = rules.first();
+        same.rule = QStringLiteral("local-ai");
+        QCOMPARE(MF::merged(rules, {same}).size(), rules.size());
+    }
+
+    // The daily budget holds, and usage a provider never reported is
+    // counted as unreported, not as zero tokens.
+    void formationBudgetHoldsAndUnknownUsageStaysUnknown()
+    {
+        namespace MF = Memory::ModelFormation;
+        CoreDatabase database;
+        freshDatabase(database);
+        MF::Settings settings = MF::settings(database);
+        QCOMPARE(settings.strategy, MF::Strategy::staticRules);
+        settings.strategy = MF::Strategy::adaptive;
+        settings.dailyRequestLimit = 2;
+        MF::setSettings(database, settings);
+        QCOMPARE(MF::settings(database).strategy, MF::Strategy::adaptive);
+        QVERIFY(Memory::formationEnabled(database));
+        QVERIFY(MF::reserveRequest(database, MF::settings(database)));
+        QVERIFY(MF::reserveRequest(database, MF::settings(database)));
+        QVERIFY(!MF::reserveRequest(database, MF::settings(database)));
+        MF::recordUsage(database, 120, 30);
+        MF::recordUsage(database, -1, -1);
+        const MF::Usage used = MF::usage(database);
+        QCOMPARE(used.requests, 2);
+        QCOMPARE(used.inputTokens, 120);
+        QCOMPARE(used.unreportedRequests, 1);
+        // Changing the strategy kept the other profile settings.
+        Memory::setFormationEnabled(database, false);
+        QCOMPARE(MF::settings(database).strategy, MF::Strategy::adaptive);
+        Memory::setFormationEnabled(database, true);
     }
 
     void extractionKeepsWhatMatters()

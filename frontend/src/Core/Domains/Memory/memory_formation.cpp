@@ -298,25 +298,25 @@ void setFormationEnabled(CoreDatabase &database, bool enabled)
         .run();
 }
 
-FormationResult formFromChat(CoreDatabase &database, const QString &chatId)
+Batch collect(CoreDatabase &database, const QString &chatId)
 {
-    FormationResult result;
+    Batch batch;
+    batch.chatId = chatId;
     if (!formationEnabled(database)) {
         // Remembering is off: a pause is open, and what is written now
         // stays out for good unless the person includes it later.
-        return result;
+        return batch;
     }
     const auto chat = database.prepare(QStringLiteral("SELECT id, title, library_id FROM chats WHERE id = ?")).bind(1, chatId).one();
     if (!chat) {
-        return result;
+        return batch;
     }
-    const QString now = nowIso();
     // Written while remembering was off: never read. Marked so they aren't
     // looked at again; including the pause clears the mark.
     database.prepare(QStringLiteral("UPDATE messages SET memory_read_at = ? WHERE id IN (SELECT msg.id FROM messages msg "
                                     "WHERE msg.chat_id = ? AND msg.memory_read_at IS NULL AND NOT %1)")
                          .arg(outsidePausesSql()))
-        .bindAll({now, chatId})
+        .bindAll({nowIso(), chatId})
         .run();
     // Only messages not read yet: a long conversation is not read again
     // after every reply.
@@ -326,38 +326,60 @@ FormationResult formFromChat(CoreDatabase &database, const QString &chatId)
     ).arg(outsidePausesSql()));
     statement.bind(1, chatId);
     const QList<QVariantMap> rows = statement.all();
-    if (rows.isEmpty()) {
-        return result;
-    }
 
     // Group by owner (Agent, Hat): a conversation that changed Hat forms
     // each part's memories under its own Hat.
-    QHash<QString, Conversation> byOwner;
-    QStringList read;
-    int owned = 0;
+    QHash<QString, int> index;
     for (const QVariantMap &row : rows) {
         const QString id = row.value(QStringLiteral("id")).toString();
-        read.append(id);
+        batch.messageIds.append(id);
         const QString agentId = row.value(QStringLiteral("agent_id")).toString();
         const QString hatId = row.value(QStringLiteral("hat_id")).toString();
         if (agentId.isEmpty() || hatId.isEmpty() || hatId == QStringLiteral("none")) {
             continue; // no owner: nothing is formed from it
         }
-        ++owned;
-        Conversation &conversation = byOwner[agentId + QLatin1Char('|') + hatId];
-        conversation.chatId = chatId;
-        conversation.title = chat->value(QStringLiteral("title")).toString();
-        conversation.agentId = agentId;
-        conversation.hatId = hatId;
-        conversation.libraryId = chat->value(QStringLiteral("library_id")).toString();
-        conversation.messages.append(Message{id, row.value(QStringLiteral("role")).toString(), row.value(QStringLiteral("content")).toString(),
-                                             row.value(QStringLiteral("created_at")).toString()});
+        ++batch.owned;
+        const QString key = agentId + QLatin1Char('|') + hatId;
+        if (!index.contains(key)) {
+            index.insert(key, static_cast<int>(batch.owners.size()));
+            Conversation conversation;
+            conversation.chatId = chatId;
+            conversation.title = chat->value(QStringLiteral("title")).toString();
+            conversation.agentId = agentId;
+            conversation.hatId = hatId;
+            conversation.libraryId = chat->value(QStringLiteral("library_id")).toString();
+            batch.owners.append(conversation);
+        }
+        batch.owners[index.value(key)].messages.append(Message{id, row.value(QStringLiteral("role")).toString(), row.value(QStringLiteral("content")).toString(),
+                                                               row.value(QStringLiteral("created_at")).toString()});
     }
+    return batch;
+}
 
+FormationResult store(CoreDatabase &database, const Batch &batch, const QList<QList<Candidate>> &candidates)
+{
+    FormationResult result;
+    if (batch.messageIds.isEmpty()) {
+        return result;
+    }
+    const QString now = nowIso();
     database.transaction([&]() {
-        for (auto it = byOwner.cbegin(); it != byOwner.cend(); ++it) {
-            const Conversation &conversation = it.value();
-            for (const Candidate &candidate : extract(conversation)) {
+        for (qsizetype owner = 0; owner < batch.owners.size(); ++owner) {
+            const Conversation &conversation = batch.owners.at(owner);
+            for (const Candidate &candidate : candidates.value(owner)) {
+                // A model may answer after a message was deleted: what was
+                // formed from it is not stored (its trigger already ran).
+                bool sourcesExist = true;
+                for (const QVariant &source : candidate.memory.sources) {
+                    const QString messageId = source.toMap().value(QStringLiteral("messageId")).toString();
+                    if (!messageId.isEmpty() && !database.prepare(QStringLiteral("SELECT 1 FROM messages WHERE id = ?")).bind(1, messageId).one()) {
+                        sourcesExist = false;
+                    }
+                }
+                if (!sourcesExist) {
+                    ++result.skipped;
+                    continue;
+                }
                 const Remembered remembered = remember(database, candidate.memory);
                 if (remembered.outcome == QStringLiteral("merged")) {
                     ++result.merged;
@@ -372,12 +394,24 @@ FormationResult formFromChat(CoreDatabase &database, const QString &chatId)
             }
             refreshEpisode(database, conversation);
         }
-        for (const QString &id : read) {
-            database.prepare(QStringLiteral("UPDATE messages SET memory_read_at = ? WHERE id = ?")).bindAll({now, id}).run();
+        // A message deleted or edited away while a model read it is
+        // simply gone: nothing to mark.
+        for (const QString &id : batch.messageIds) {
+            database.prepare(QStringLiteral("UPDATE messages SET memory_read_at = ? WHERE id = ? AND memory_read_at IS NULL")).bindAll({now, id}).run();
         }
-        result.read = owned;
+        result.read = batch.owned;
     });
     return result;
+}
+
+FormationResult formFromChat(CoreDatabase &database, const QString &chatId)
+{
+    const Batch batch = collect(database, chatId);
+    QList<QList<Candidate>> candidates;
+    for (const Conversation &conversation : batch.owners) {
+        candidates.append(extract(conversation));
+    }
+    return store(database, batch, candidates);
 }
 
 void refreshEpisode(CoreDatabase &database, const Conversation &conversation)
