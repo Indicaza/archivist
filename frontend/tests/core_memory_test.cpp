@@ -4,6 +4,8 @@
 #include "Core/Domains/Memory/memory_formation.h"
 #include "Core/Domains/Memory/memory_retrieval.h"
 #include "Core/Domains/Memory/memory_store.h"
+#include "Core/Domains/Retrieval/embedding_config.h"
+#include "Core/Domains/Retrieval/embedding_index.h"
 #include "Core/Support/core_values.h"
 #include "Core/core_error.h"
 
@@ -382,6 +384,83 @@ private slots:
         QVERIFY(Memory::looksLikeCredential(QStringLiteral("The deploy passphrase is Tamarind.")));
         QVERIFY(Memory::looksLikeCredential(QStringLiteral("My key is sk-abcdefghijklmnopqrstuvwxyz")));
         QVERIFY(!Memory::looksLikeCredential(QStringLiteral("The staging bridge number is 4471.")));
+    }
+    // Memories formed in a Library's conversations ride along with its
+    // semantic index: they are embedded like Wiki records, found by meaning,
+    // and their vectors' source rows go when they are forgotten.
+    void memoriesAreEmbeddedWithTheirLibrary()
+    {
+        CoreDatabase database;
+        freshDatabase(database);
+        const QString libraryId = newId();
+        database.prepare(QStringLiteral("INSERT INTO libraries (id, name, root_path) VALUES (?, 'Ember', ?)"))
+            .bindAll({libraryId, m_directory.filePath(QStringLiteral("ember-%1").arg(m_counter))})
+            .run();
+        Memory::NewMemory heron = fact(QStringLiteral("After the refit the party's ship is called the Heron."), QStringLiteral("party ship"));
+        heron.libraryId = libraryId;
+        const QString heronId = Memory::remember(database, heron).memory.value(QStringLiteral("id")).toString();
+        Memory::NewMemory elsewhere = fact(QStringLiteral("The bakery opens at seven."), QStringLiteral("opening time"));
+        const QString elsewhereId = Memory::remember(database, elsewhere).memory.value(QStringLiteral("id")).toString();
+
+        const Retrieval::EmbeddingConfig config;
+        const QList<EmbeddingIndex::SourceText> pending = EmbeddingIndex::pendingLibrarySources(database, libraryId, config, 100);
+        QStringList memoryIds;
+        for (const EmbeddingIndex::SourceText &source : pending) {
+            if (source.sourceType == Retrieval::SourceType::memory) {
+                memoryIds.append(source.sourceId);
+                QCOMPARE(source.scopeId, libraryId);
+                QCOMPARE(source.contentHash, Memory::contentHash(source.content));
+            }
+        }
+        // Only the memory formed in this Library.
+        QCOMPARE(memoryIds, QStringList{heronId});
+
+        // A vector along one axis; the query points the same way and shares no word.
+        QVector<float> vector(config.dimensions, 0.0f);
+        vector[3] = 1.0f;
+        for (const EmbeddingIndex::SourceText &source : pending) {
+            if (source.sourceType == Retrieval::SourceType::memory) {
+                EmbeddingIndex::storeVector(database, source.contentHash, config, vector, 12);
+                EmbeddingIndex::upsertSource(database, source);
+            }
+        }
+        QVERIFY(EmbeddingIndex::pendingLibrarySources(database, libraryId, config, 100).isEmpty()
+                || std::none_of(EmbeddingIndex::pendingLibrarySources(database, libraryId, config, 100).cbegin(),
+                                EmbeddingIndex::pendingLibrarySources(database, libraryId, config, 100).cend(),
+                                [](const EmbeddingIndex::SourceText &source) { return source.sourceType == Retrieval::SourceType::memory; }));
+
+        Memory::SearchPolicy policy;
+        policy.embeddingModel = config.model;
+        policy.embeddingDimensions = config.dimensions;
+        policy.embeddingInputVersion = config.inputVersion;
+        const Memory::Reader reader{QStringLiteral("agent-a"), QStringLiteral("hat-1"), libraryId, QString()};
+        const Memory::SearchResult found = Memory::search(database, QStringLiteral("vessel name"), reader, policy, vector);
+        QVERIFY(!found.hits.isEmpty());
+        QCOMPARE(found.hits.first().memory.value(QStringLiteral("id")).toString(), heronId);
+        QVERIFY(Memory::search(database, QStringLiteral("vessel name"), reader).hits.isEmpty()); // no shared words without the vector
+
+        Memory::forget(database, heronId);
+        QCOMPARE(database.prepare(QStringLiteral("SELECT COUNT(*) FROM embedding_sources WHERE source_type = 'memory'")).scalar().toInt(), 0);
+        Q_UNUSED(elsewhereId);
+    }
+
+    void aLocalEmbeddingModelHasItsOwnIdentity()
+    {
+        const Retrieval::EmbeddingConfig openai = Retrieval::currentEmbeddingConfig();
+        QCOMPARE(openai.provider, QStringLiteral("openai"));
+        qputenv("ARCHIVIST_EMBEDDING_PROVIDER", "local");
+        const Retrieval::EmbeddingConfig local = Retrieval::currentEmbeddingConfig();
+        QCOMPARE(local.provider, QStringLiteral("local"));
+        QCOMPARE(local.model, QStringLiteral("nomic-embed-text-v1.5"));
+        QCOMPARE(local.dimensions, 768);
+        QVERIFY(!(local == openai)); // switching re-indexes
+        qputenv("ARCHIVIST_EMBEDDING_DIMENSIONS", "384");
+        qputenv("ARCHIVIST_EMBEDDING_MODEL", "all-minilm");
+        QCOMPARE(Retrieval::currentEmbeddingConfig().dimensions, 384);
+        QCOMPARE(Retrieval::currentEmbeddingConfig().model, QStringLiteral("all-minilm"));
+        qunsetenv("ARCHIVIST_EMBEDDING_PROVIDER");
+        qunsetenv("ARCHIVIST_EMBEDDING_DIMENSIONS");
+        qunsetenv("ARCHIVIST_EMBEDDING_MODEL");
     }
 };
 

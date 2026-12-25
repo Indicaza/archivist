@@ -1317,7 +1317,7 @@ void ChatRunJob::embedQueryThenPrepare()
     const QString databasePath = m_worker.databasePath();
     auto *embedder = new Retrieval::OpenAIEmbeddingClient(
         m_worker.network(),
-        [databasePath]() { return AIProvider::openAIConfig(databasePath); },
+        [databasePath]() { return Retrieval::embeddingConnection(Retrieval::currentEmbeddingConfig(), databasePath); },
         8000,
         this
     );

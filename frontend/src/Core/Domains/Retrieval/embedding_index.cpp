@@ -64,7 +64,14 @@ const QString knowledgeSources = QStringLiteral(
     "SELECT 'wiki-page' AS sourceType, p.id AS sourceId, p.library_id AS scopeId, p.content_hash AS contentHash, "
     "p.title || char(10) || char(10) || p.content AS content, NULL AS parentId, p.slug AS locator, "
     "(length(p.title) + length(p.content) + 5) / 4 AS estimatedTokens "
-    "FROM knowledge_pages p WHERE p.library_id = ?4 AND p.status = 'active'"
+    "FROM knowledge_pages p WHERE p.library_id = ?4 AND p.status = 'active' "
+    // Persistent memories formed in this Library's conversations: current
+    // and replaced ones (history questions), never rejected or archived.
+    // Who may read one is decided by Memory's own scope rules at search time.
+    "UNION ALL "
+    "SELECT 'memory' AS sourceType, m.id AS sourceId, m.library_id AS scopeId, m.content_hash AS contentHash, "
+    "m.content AS content, NULL AS parentId, m.subject AS locator, (length(m.content) + 3) / 4 AS estimatedTokens "
+    "FROM memories m WHERE m.library_id = ?4 AND m.status IN ('active', 'superseded') AND m.review_status != 'rejected'"
 );
 
 const QString knowledgePending = QStringLiteral(
@@ -229,6 +236,8 @@ QString currentContentHash(CoreDatabase &database, const SourceText &source)
         sql = QStringLiteral("SELECT content_hash FROM knowledge_claims WHERE id = ? AND library_id = ?");
     } else if (source.sourceType == Retrieval::SourceType::wikiPage) {
         sql = QStringLiteral("SELECT content_hash FROM knowledge_pages WHERE id = ? AND library_id = ?");
+    } else if (source.sourceType == Retrieval::SourceType::memory) {
+        sql = QStringLiteral("SELECT content_hash FROM memories WHERE id = ? AND library_id = ?");
     } else {
         return {};
     }
@@ -310,7 +319,7 @@ int removeStaleLibrarySources(CoreDatabase &database, const QString &libraryId)
     // merged, or changed text since they were embedded.
     database
         .prepare(QStringLiteral(
-            "DELETE FROM embedding_sources WHERE source_type IN ('wiki-claim', 'wiki-page') AND scope_type = 'library' AND scope_id = ?4 "
+            "DELETE FROM embedding_sources WHERE source_type IN ('wiki-claim', 'wiki-page', 'memory') AND scope_type = 'library' AND scope_id = ?4 "
             "AND NOT EXISTS (SELECT 1 FROM (%1) w WHERE w.sourceType = embedding_sources.source_type "
             "AND w.sourceId = embedding_sources.source_id AND w.contentHash = embedding_sources.content_hash)"
         ).arg(knowledgeSources))

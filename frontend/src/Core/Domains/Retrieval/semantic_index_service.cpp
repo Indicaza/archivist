@@ -32,7 +32,7 @@ public:
     AIProvider::OpenAIConfig get()
     {
         if (!m_readAt.isValid() || m_readAt.elapsed() > 60 * 1000) {
-            m_config = AIProvider::openAIConfig(m_databasePath);
+            m_config = embeddingConnection(currentEmbeddingConfig(), m_databasePath);
             m_readAt.start();
         }
 

@@ -44,12 +44,28 @@ void OpenAIEmbeddingClient::deliver(const EmbeddingResult &result)
     }
 }
 
+AIProvider::OpenAIConfig embeddingConnection(const EmbeddingConfig &config, const QString &databasePath)
+{
+    if (config.provider != localEmbeddingProvider) {
+        return AIProvider::openAIConfig(databasePath);
+    }
+    // Through configFor, so a connection override (the Intelligence Lab's
+    // gateway) applies to local embeddings too.
+    AIProvider::OpenAIConfig connection = AIProvider::configFor(AIProvider::localProvider, databasePath);
+    const QString url = qEnvironmentVariable("ARCHIVIST_LOCAL_EMBEDDING_URL").trimmed();
+    if (!url.isEmpty() && connection.baseUrl == AIProvider::localConfig().baseUrl) {
+        connection.baseUrl = QUrl(url);
+    }
+    return connection;
+}
+
 void OpenAIEmbeddingClient::embed(const QStringList &inputs, const EmbeddingConfig &config, Callback done)
 {
     m_done = std::move(done);
     const AIProvider::OpenAIConfig provider = m_configSource ? m_configSource() : AIProvider::OpenAIConfig{};
 
-    if (provider.apiKey.isEmpty()) {
+    const bool local = config.provider == localEmbeddingProvider;
+    if (provider.apiKey.isEmpty() && !local) {
         QTimer::singleShot(0, this, [this]() {
             EmbeddingResult result;
             result.error = EmbeddingResult::Error::NotConfigured;
@@ -65,12 +81,16 @@ void OpenAIEmbeddingClient::embed(const QStringList &inputs, const EmbeddingConf
         input.append(text.left(config.maxInputCharacters));
     }
 
-    const QJsonObject body{
+    QJsonObject body{
         {QStringLiteral("model"), config.model},
         {QStringLiteral("input"), input},
-        {QStringLiteral("dimensions"), config.dimensions},
         {QStringLiteral("encoding_format"), QStringLiteral("float")},
     };
+    // Only OpenAI's models shorten vectors on request; a local model answers
+    // in its own size, which the reply check below compares.
+    if (!local) {
+        body.insert(QStringLiteral("dimensions"), config.dimensions);
+    }
     const int expected = static_cast<int>(inputs.size());
     const int dimensions = config.dimensions;
     m_reply = m_network->post(AIProvider::jsonRequest(provider, QStringLiteral("embeddings"), m_timeoutMs), QJsonDocument(body).toJson(QJsonDocument::Compact));

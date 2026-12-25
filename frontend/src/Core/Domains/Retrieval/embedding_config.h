@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QString>
+#include <QtGlobal>
 
 // Which embedding a vector is. Two vectors are comparable only when every
 // field matches, so changing any of them (another model, other dimensions, a
@@ -9,6 +10,11 @@ namespace Retrieval
 {
 struct EmbeddingConfig
 {
+    // Where vectors are made: "openai" (the person's OpenAI connection) or
+    // "local" (an OpenAI-compatible /v1/embeddings server on this machine,
+    // e.g. llama.cpp or Ollama serving nomic-embed-text). Not part of the
+    // identity: the model name and dimensions are.
+    QString provider = QStringLiteral("openai");
     QString model = QStringLiteral("text-embedding-3-small");
     int dimensions = 1536;
     // Bump when the text sent for a given content hash changes (truncation,
@@ -29,10 +35,34 @@ struct EmbeddingConfig
     }
 };
 
-// The configuration new vectors are made with.
+inline const QString localEmbeddingProvider = QStringLiteral("local");
+
+// The configuration new vectors are made with. OpenAI by default;
+// ARCHIVIST_EMBEDDING_PROVIDER=local uses a local server instead
+// (ARCHIVIST_LOCAL_EMBEDDING_URL, else the local model server's URL) with
+// ARCHIVIST_EMBEDDING_MODEL (default nomic-embed-text-v1.5) and
+// ARCHIVIST_EMBEDDING_DIMENSIONS (default 768). Changing any of them
+// re-indexes, because vectors carry model, dimensions and input version.
 [[nodiscard]] inline EmbeddingConfig currentEmbeddingConfig()
 {
-    return EmbeddingConfig{};
+    EmbeddingConfig config;
+    if (qEnvironmentVariable("ARCHIVIST_EMBEDDING_PROVIDER").trimmed().toLower() == localEmbeddingProvider) {
+        config.provider = localEmbeddingProvider;
+        config.model = QStringLiteral("nomic-embed-text-v1.5");
+        config.dimensions = 768;
+        // Local models take a few thousand tokens at most.
+        config.maxInputCharacters = 6000;
+    }
+    const QString model = qEnvironmentVariable("ARCHIVIST_EMBEDDING_MODEL").trimmed();
+    if (!model.isEmpty()) {
+        config.model = model;
+    }
+    bool ok = false;
+    const int dimensions = qEnvironmentVariableIntValue("ARCHIVIST_EMBEDDING_DIMENSIONS", &ok);
+    if (ok && dimensions > 0 && dimensions <= 8192) {
+        config.dimensions = dimensions;
+    }
+    return config;
 }
 
 // Source types and scopes. A source is anything with text that can be
@@ -44,7 +74,8 @@ inline const QString libraryChunk = QStringLiteral("library-chunk");
 // and body, and one claim's statement.
 inline const QString wikiPage = QStringLiteral("wiki-page");
 inline const QString wikiClaim = QStringLiteral("wiki-claim");
-// Reserved for personal memories; nothing produces them yet.
+// Persistent memories (Core/Domains/Memory) formed in a Library's
+// conversations; they ride along with the Library's index.
 inline const QString memory = QStringLiteral("memory");
 }
 
