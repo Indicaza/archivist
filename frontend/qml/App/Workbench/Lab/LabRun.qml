@@ -518,7 +518,10 @@ Item {
                                     if (coverage.planned !== undefined && !coverage.complete) {
                                         parts.push("<font color='" + root.theme.warning + "'>" + Number(coverage.evaluated || 0) + " of " + Number(coverage.planned) + " trials evaluated</font>")
                                     }
-                                    parts.push(c.evidence === "confirmatory" ? "confirmatory" : "exploratory")
+                                    // From the cases the run evaluated (Lab evidenceOf): a mixed or
+                                    // unknown selection is never shown as exploratory.
+                                    parts.push(c.evidence === "confirmatory" || c.evidence === "exploratory" || c.evidence === "diagnostic"
+                                               || c.evidence === "incomplete" ? String(c.evidence) : "unknown standing")
                                     return parts.join(" · ")
                                 }
                                 color: root.theme.mutedText

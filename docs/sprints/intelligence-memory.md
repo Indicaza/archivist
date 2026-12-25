@@ -579,3 +579,23 @@ Found on the way, not fixed (recorded for the roadmap): the admission rules
 miss some private wording ("my bank account is overdrawn"); an explicit
 "Remember that <personal detail>" is refused, although the doc says the
 person asking keeps it as personal (formation never sets personAuthored).
+
+### P1 Lab: mixed selections could drive tuning: confirmed, fixed
+
+Root cause: `proposeFollowUp` and `aggregate` read the selection's split
+label. `split: all` (or a case list crossing splits) was reported
+"exploratory (development cases)" and could produce follow-ups tuned on
+held-out results. Fix: `Lab::evidenceOf(cases)` judges the cases the run
+actually evaluated, each by its own split: exploratory, confirmatory,
+diagnostic (a mix) or unknown (fails closed). Results, report text, the run
+view (LabRun.qml) and `proposeFollowUp` (CLI `propose`, app, `lab_propose`
+tool) all use it. Explicit `split: all` with only development cases stays
+exploratory, so existing development experiments are unaffected.
+
+Evidence: core-lab `onlyDevelopmentCasesDriveFollowUps` (dev and picked-dev
+allowed; mixed, "all", held-out, confirmation, a dev-labelled record with a
+held-out case, a case with no split and an empty selection refused; the
+agent tool refuses too; scripted results say they measure no model's
+intelligence; incomplete and unmeasured runs are covered by the existing
+tests). With `proposeFollowUp` reading the label again (the audited code) it
+fails: a mixed run gets a proposal. core-lab 51/51.

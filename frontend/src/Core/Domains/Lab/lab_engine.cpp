@@ -530,7 +530,7 @@ bool writeResults(const QString &labRoot, const QString &runId, QString *error)
     }
     const QVariantMap definition = planned->value(QStringLiteral("definition")).toMap();
     QVariantMap aggregated = aggregate(planned->value(QStringLiteral("variants")).toList(), trials, definition.value(QStringLiteral("evaluation")).toMap(),
-                                       planned->value(QStringLiteral("trials")).toList(), definition.value(QStringLiteral("dataset")).toMap().value(QStringLiteral("split")).toString());
+                                       planned->value(QStringLiteral("trials")).toList(), evidenceOf(planned->value(QStringLiteral("cases")).toList()));
     const bool mockOnly = !usesPaidProviders(definition) && [&]() {
         for (const QVariant &item : planned->value(QStringLiteral("variants")).toList()) {
             if (item.toMap().value(QStringLiteral("config")).toMap().value(QStringLiteral("engine")).toMap().value(QStringLiteral("provider")).toString() != QStringLiteral("mock")) {
@@ -824,8 +824,20 @@ QVariantMap proposeFollowUp(const QString &labRoot, const QString &runId, QStrin
     }
     // Held-out results confirm or refute; tuning against them would spend the
     // held-out cases. What to do with a confirmed change is a person's call.
-    if (const QString usedSplit = definition.value(QStringLiteral("dataset")).toMap().value(QStringLiteral("split")).toString();
-        usedSplit == QStringLiteral("heldout") || usedSplit == QStringLiteral("confirm")) {
+    // Judged from the cases the run actually evaluated, never the split
+    // label: "all", a mix, or a case of unknown split is not development
+    // data (evidenceOf).
+    if (const QString evidence = evidenceOf(planned->value(QStringLiteral("cases")).toList()); evidence != evidenceExploratory) {
+        if (evidence != evidenceConfirmatory) {
+            if (error) {
+                *error = evidence == evidenceDiagnostic
+                    ? QStringLiteral("Run %1 mixed development and held-out cases, so its verdicts are diagnostic. The Lab proposes no tuning from them: "
+                                     "that would tune on held-out data. Run the idea on development cases (split: dev).")
+                          .arg(runId)
+                    : QStringLiteral("Run %1 includes cases whose split isn't known (dev, heldout or confirm), so the Lab proposes no tuning from it.").arg(runId);
+            }
+            return {};
+        }
         QStringList outcomes;
         for (const QVariant &item : results->value(QStringLiteral("comparisons")).toList()) {
             outcomes.append(QStringLiteral("%1: %2").arg(item.toMap().value(QStringLiteral("label")).toString(), item.toMap().value(QStringLiteral("verdict")).toString()));

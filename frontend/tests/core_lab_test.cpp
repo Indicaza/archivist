@@ -1956,6 +1956,120 @@ limits:
 
     // ---- follow-ups and exports -------------------------------------------------------
 
+    // Automated follow-ups stand only on development data, judged from the
+    // cases a run actually evaluated (each case's own split), never from the
+    // selection's label. CLI, app and agent tool all go through
+    // proposeFollowUp, so they agree.
+    void onlyDevelopmentCasesDriveFollowUps()
+    {
+        const QString root = m_root.path();
+        QString error;
+        const auto runOf = [&](const QString &text) {
+            const QString runId = createRun(root, text, QStringLiteral("test"), Authorization{}, &error);
+            if (runId.isEmpty() || execute(root, runId) != Records::completed) {
+                qWarning() << error;
+                return QString();
+            }
+            return runId;
+        };
+        const auto results = [&](const QString &runId) { return *Records::results(root, runId); };
+        const auto rewriteCases = [&](const QString &runId, const std::function<void(QVariantMap &)> &edit) {
+            const QString path = QDir(Records::runDirectory(root, runId)).filePath(QStringLiteral("plan.json"));
+            QVariantMap plan = *Records::readJson(path);
+            QVariantList cases = plan.value(QStringLiteral("cases")).toList();
+            for (QVariant &item : cases) {
+                QVariantMap testCase = item.toMap();
+                edit(testCase);
+                item = testCase;
+            }
+            plan.insert(QStringLiteral("cases"), cases);
+            QVERIFY(Records::writeJson(path, plan));
+        };
+
+        // 1. Development cases, labelled dev or picked out of "all": allowed.
+        QString dev = definition();
+        dev.replace(QStringLiteral("split: all"), QStringLiteral("split: dev"));
+        const QString devRun = runOf(dev);
+        QVERIFY(!devRun.isEmpty());
+        QCOMPARE(results(devRun).value(QStringLiteral("evidence")).toString(), QStringLiteral("exploratory"));
+        QVERIFY2(!proposeFollowUp(root, devRun, &error).isEmpty(), qPrintable(error));
+        const QString pickedRun = runOf(definition());
+        QCOMPARE(results(pickedRun).value(QStringLiteral("evidence")).toString(), QStringLiteral("exploratory"));
+        QVERIFY2(!proposeFollowUp(root, pickedRun, &error).isEmpty(), qPrintable(error));
+
+        // 4. A mixed explicit selection under "all" (two development cases
+        // and a held-out one): diagnostic, no tuning. This was the hole.
+        const QString mixedRun = runOf(definition({}, QStringLiteral("[sw-error-code, sw-billing-phone, sw-dup-code]")));
+        QVERIFY(!mixedRun.isEmpty());
+        QCOMPARE(results(mixedRun).value(QStringLiteral("evidence")).toString(), QStringLiteral("diagnostic"));
+        for (const QVariant &item : results(mixedRun).value(QStringLiteral("comparisons")).toList()) {
+            QVERIFY(!item.toMap().value(QStringLiteral("summary")).toString().contains(QStringLiteral("exploratory")));
+        }
+        QVERIFY(proposeFollowUp(root, mixedRun, &error).isEmpty());
+        QVERIFY2(error.contains(QStringLiteral("diagnostic")), qPrintable(error));
+        // The agent tool says the same.
+        LabTools::registerLabTools([](const QString &labRoot, const QString &runId, QString *) { return execute(labRoot, runId) == Records::completed; }, root);
+        AITools::Context context;
+        context.chatId = QStringLiteral("chat-a");
+        context.grantedPermissions = {AgentPolicy::labExperiment};
+        QString code;
+        try {
+            const AITools::Definition *tool = AITools::findTool(QStringLiteral("lab_propose"));
+            tool->run(tool->parse(QVariantMap{{QStringLiteral("runId"), mixedRun}}), context);
+        } catch (const AITools::ToolError &failure) {
+            code = failure.code();
+        }
+        QCOMPARE(code, QStringLiteral("refused"));
+
+        // 5. "all" with no case list takes every split.
+        const QString allRun = runOf(definition({}, QStringLiteral("[]")).replace(QStringLiteral("  cases: []\n"), QString()));
+        QVERIFY(!allRun.isEmpty());
+        QCOMPARE(results(allRun).value(QStringLiteral("evidence")).toString(), QStringLiteral("diagnostic"));
+        QVERIFY(proposeFollowUp(root, allRun, &error).isEmpty());
+
+        // 2 and 3. Held-out only, and confirmation only: confirmatory, no
+        // tuning.
+        QString heldOut = definition({}, QStringLiteral("[sw-dup-code, sw-metrics-port, sw-deploy-days]"));
+        heldOut.replace(QStringLiteral("split: all"), QStringLiteral("split: heldout"));
+        const QString heldOutRun = runOf(heldOut);
+        QCOMPARE(results(heldOutRun).value(QStringLiteral("evidence")).toString(), QStringLiteral("confirmatory"));
+        QVERIFY(proposeFollowUp(root, heldOutRun, &error).isEmpty());
+        QVERIFY2(error.contains(QStringLiteral("held-out")), qPrintable(error));
+        const QString confirmRun = runOf(heldOut);
+        rewriteCases(confirmRun, [](QVariantMap &testCase) { testCase.insert(QStringLiteral("split"), QStringLiteral("confirm")); });
+        QVERIFY(proposeFollowUp(root, confirmRun, &error).isEmpty());
+        QVERIFY2(error.contains(QStringLiteral("confirmatory")), qPrintable(error));
+
+        // 6. Labelled dev, but a case it ran is not a development case (an
+        // imported or edited record): judged by the case, refused.
+        const QString relabelledRun = runOf(dev);
+        rewriteCases(relabelledRun, [](QVariantMap &testCase) {
+            if (testCase.value(QStringLiteral("id")).toString() == QStringLiteral("wb-capital")) {
+                testCase.insert(QStringLiteral("split"), QStringLiteral("heldout"));
+            }
+        });
+        QVERIFY(proposeFollowUp(root, relabelledRun, &error).isEmpty());
+        QVERIFY2(error.contains(QStringLiteral("diagnostic")), qPrintable(error));
+
+        // 7. Unknown provenance fails closed: a case with no split, or a
+        // record without its cases.
+        const QString unknownRun = runOf(dev);
+        rewriteCases(unknownRun, [](QVariantMap &testCase) { testCase.remove(QStringLiteral("split")); });
+        QVERIFY(proposeFollowUp(root, unknownRun, &error).isEmpty());
+        QVERIFY2(error.contains(QStringLiteral("isn't known")), qPrintable(error));
+        QCOMPARE(evidenceOf({}), QStringLiteral("unknown"));
+        QCOMPARE(evidenceOf({QVariantMap{{QStringLiteral("split"), QStringLiteral("dev")}}, QVariantMap{{QStringLiteral("split"), QStringLiteral("someday")}}}),
+                 QStringLiteral("unknown"));
+
+        // 10. Scripted models measure the pipeline, never a model's
+        // intelligence, and the results say so.
+        QVERIFY(results(devRun).value(QStringLiteral("mockOnly")).toBool());
+        QVERIFY(results(devRun).value(QStringLiteral("notes")).toStringList().join(QLatin1Char(' ')).contains(QStringLiteral("not a real model's intelligence")));
+        // (8, incomplete runs, and 9, missing measurements, are covered by
+        // followUpsAndExportsComeFromTheRecords and
+        // incompleteOrUnmeasuredExperimentsDeclareNoWinner.)
+    }
+
     void followUpsAndExportsComeFromTheRecords()
     {
         QString error;
