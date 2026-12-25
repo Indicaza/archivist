@@ -135,6 +135,46 @@ QPair<QString, QString> decisionSlot(const QString &statement)
     return {subjectOf(body), QString()};
 }
 
+// "The Lantern Guild controls Port Ilse": Port Ilse's controller.
+// "The party has 340 gold": the party's gold.
+QPair<QString, QString> relationSlot(const QString &statement)
+{
+    static const QRegularExpression pattern(QStringLiteral("^.{2,60}?\\s+(?:controls|rules|governs|runs|leads|owns|holds)\\s+(.+?)(?:\\s+(?:now|again|today))?[.!]*$"),
+                                            QRegularExpression::CaseInsensitiveOption);
+    const auto match = pattern.match(statement);
+    return match.hasMatch() ? QPair<QString, QString>{Memory::normalizeSubject(match.captured(1)), QStringLiteral("controller")} : QPair<QString, QString>{};
+}
+
+QPair<QString, QString> countSlot(const QString &statement)
+{
+    static const QRegularExpression pattern(
+        QStringLiteral("^(.{2,60}?)\\s+(?:has|have|holds|owns)\\s+(?:about\\s+|roughly\\s+|exactly\\s+)?[$€£]?\\d[\\d,.]*\\s*([\\w-]+)"),
+        QRegularExpression::CaseInsensitiveOption);
+    const auto match = pattern.match(statement);
+    if (!match.hasMatch()) {
+        return {};
+    }
+    return {Memory::normalizeSubject(match.captured(1) + QLatin1Char(' ') + match.captured(2)), QStringLiteral("amount")};
+}
+
+// "Worldbuilding: the Lantern Guild ...", "After the heist the party ...":
+// a short lead-in before the sentence's own subject. Empty when there is
+// none.
+QString withoutLeadIn(const QString &sentence)
+{
+    static const QRegularExpression labelled(QStringLiteral("^([^:]{1,40}):\\s+(?=\\S)"));
+    static const QRegularExpression framed(
+        QStringLiteral("^(?:after|before|during|since|following|last|this|at|in|on)\\s+(?:\\S+\\s+){1,3}(?=(?:the|our|my|their)\\s)"),
+        QRegularExpression::CaseInsensitiveOption);
+    if (const auto match = labelled.match(sentence); match.hasMatch() && match.captured(1).split(QLatin1Char(' '), Qt::SkipEmptyParts).size() <= 5) {
+        return sentence.mid(match.capturedLength());
+    }
+    if (const auto match = framed.match(sentence); match.hasMatch()) {
+        return sentence.mid(match.capturedLength());
+    }
+    return {};
+}
+
 struct Rule
 {
     QString name;
@@ -183,10 +223,25 @@ const QList<Rule> &rules()
              QRE::CaseInsensitiveOption),
          Memory::Kind::working,
          0.6},
-        // A plain short statement of fact: "The staging bridge number is 4471."
-        {QStringLiteral("statement"),
-         QRE(QStringLiteral("^((?:the|our|my|their|his|her)\\s+.{2,70}?\\s+(?:is|are|is\\s+called|are\\s+called|lives\\s+in|belongs\\s+to)\\s+.{2,120})$"),
+        // Who controls something: "The Lantern Guild controls Port Ilse." is
+        // about Port Ilse, so "the Black Tide controls Port Ilse" replaces it.
+        {QStringLiteral("relation"),
+         QRE(QStringLiteral("^((?:the|our|my|their)\\s+.{2,60}?\\s+(?:controls|rules|governs|runs|leads|owns|holds)\\s+\\S.{1,80})$"),
              QRE::CaseInsensitiveOption),
+         Memory::Kind::semantic,
+         0.5},
+        // A count: "The party has 340 gold."
+        {QStringLiteral("count"),
+         QRE(QStringLiteral("^((?:the|our|my|their)\\s+.{2,60}?\\s+(?:has|have|holds|owns)\\s+(?:about\\s+|roughly\\s+|exactly\\s+)?[$€£]?\\d[\\d,.]*\\s*\\w.{0,60})$"),
+             QRE::CaseInsensitiveOption),
+         Memory::Kind::semantic,
+         0.5},
+        // A plain short statement of fact: "The staging bridge number is 4471.",
+        // "Mira Vale's brother is named Tobin."
+        {QStringLiteral("statement"),
+         QRE(QStringLiteral("^((?:(?:the|our|my|their|his|her)\\s+|\\p{Lu}[\\w-]*(?:\\s+\\p{Lu}[\\w-]*){0,2}['’]s\\s+).{2,70}?\\s+"
+                            "(?:is|are|is\\s+called|are\\s+called|is\\s+named|lives\\s+in|belongs\\s+to)\\s+.{2,120})$"),
+             QRE::CaseInsensitiveOption | QRE::UseUnicodePropertiesOption),
          Memory::Kind::semantic,
          0.45},
     };
@@ -263,23 +318,44 @@ QList<Candidate> extract(const Conversation &conversation)
                 || Admission::admit(raw, Admission::Purpose::Automatic).verdict == Admission::Verdict::Refuse) {
                 continue;
             }
-            for (const Rule &rule : rules()) {
-                const auto match = rule.pattern.match(raw);
-                if (!match.hasMatch()) {
+            // The sentence as written, else without its lead-in; what is
+            // stored is still what the person wrote.
+            const Rule *matched = nullptr;
+            QString core;
+            bool afterLeadIn = false;
+            for (const QString &text : {raw, withoutLeadIn(raw)}) {
+                if (text.isEmpty()) {
                     continue;
                 }
-                QString statement = match.captured(1).trimmed();
+                for (const Rule &rule : rules()) {
+                    if (const auto match = rule.pattern.match(text); match.hasMatch()) {
+                        matched = &rule;
+                        core = match.captured(1).trimmed();
+                        break;
+                    }
+                }
+                if (matched) {
+                    break;
+                }
+                afterLeadIn = true;
+            }
+            if (!matched) {
+                continue;
+            }
+            {
+                const Rule &rule = *matched;
+                QString statement = afterLeadIn ? raw.trimmed() : core;
                 // "Remember: which room?" is still a question.
                 if (isQuestion(statement) || isQuestion(raw)) {
-                    break;
+                    continue;
                 }
                 const bool uncertain = hedged(statement);
                 if (uncertain && rule.name != QStringLiteral("explicit")) {
-                    break;
+                    continue;
                 }
                 statement = capitalized(statement);
                 if (statement.size() > contentLimit || seen.contains(statement.toLower())) {
-                    break;
+                    continue;
                 }
                 seen.insert(statement.toLower());
                 Candidate candidate;
@@ -294,11 +370,19 @@ QList<Candidate> extract(const Conversation &conversation)
                 if (rule.kind == Kind::procedural) {
                     memory.subject.clear();
                 } else if (rule.name == QStringLiteral("decision")) {
-                    const auto [subject, property] = decisionSlot(statement);
+                    const auto [subject, property] = decisionSlot(core);
+                    memory.subject = subject;
+                    memory.property = property;
+                } else if (rule.name == QStringLiteral("relation")) {
+                    const auto [subject, property] = relationSlot(core);
+                    memory.subject = subject;
+                    memory.property = property;
+                } else if (rule.name == QStringLiteral("count")) {
+                    const auto [subject, property] = countSlot(core);
                     memory.subject = subject;
                     memory.property = property;
                 } else {
-                    memory.subject = subjectOf(statement);
+                    memory.subject = subjectOf(core);
                 }
                 if (rule.kind == Kind::working && memory.subject.isEmpty()) {
                     memory.subject = QStringLiteral("plan");
@@ -316,7 +400,6 @@ QList<Candidate> extract(const Conversation &conversation)
                     {QStringLiteral("messageId"), message.id},
                 }};
                 result.append(candidate);
-                break;
             }
         }
     }

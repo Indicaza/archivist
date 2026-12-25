@@ -866,6 +866,45 @@ private slots:
         QVERIFY2(now.contains(QStringLiteral("We decided to buy the flour from Millbrook.")), qPrintable(now.join(QLatin1Char('\n'))));
     }
 
+    void relationsCountsAndLeadInsFillTheirSlots()
+    {
+        // Found by the longitudinal simulation: who controls a place, a
+        // running count, a possessive name and a sentence behind a short
+        // lead-in were never formed, so nothing replaced the old value.
+        CoreDatabase database;
+        freshDatabase(database);
+        const QString chat = insertChat(database, QStringLiteral("Campaign"));
+        const auto say = [&](const QString &text, const QString &at) {
+            insertMessage(database, chat, QStringLiteral("user"), text, QStringLiteral("agent-a"), QStringLiteral("hat-1"), at);
+            Memory::formFromChat(database, chat);
+        };
+        say(QStringLiteral("Worldbuilding: the Lantern Guild controls Port Ilse."), QStringLiteral("2026-06-01T10:00:00.000Z"));
+        say(QStringLiteral("After the heist the party has 340 gold."), QStringLiteral("2026-06-02T10:00:00.000Z"));
+        say(QStringLiteral("Mira Vale's brother is named Tobin."), QStringLiteral("2026-06-03T10:00:00.000Z"));
+        say(QStringLiteral("The party has 3 horses."), QStringLiteral("2026-06-04T10:00:00.000Z"));
+        QStringList now = activeContents(database);
+        const auto holds = [&now](const QString &text) {
+            return std::any_of(now.cbegin(), now.cend(), [&text](const QString &memory) { return memory == text; });
+        };
+        // What the person wrote is kept, lead-in and all.
+        QVERIFY2(holds(QStringLiteral("Worldbuilding: the Lantern Guild controls Port Ilse.")), qPrintable(now.join(QLatin1Char('\n'))));
+        QVERIFY2(holds(QStringLiteral("After the heist the party has 340 gold.")), qPrintable(now.join(QLatin1Char('\n'))));
+        QVERIFY2(holds(QStringLiteral("Mira Vale's brother is named Tobin.")), qPrintable(now.join(QLatin1Char('\n'))));
+
+        say(QStringLiteral("Last session went badly. The Black Tide controls Port Ilse now."), QStringLiteral("2026-07-01T10:00:00.000Z"));
+        say(QStringLiteral("After selling the pearls the party has 1,250 gold."), QStringLiteral("2026-07-02T10:00:00.000Z"));
+        say(QStringLiteral("Mira Vale's brother is now named Corin."), QStringLiteral("2026-07-03T10:00:00.000Z"));
+        now = activeContents(database);
+        const QString all = now.join(QLatin1Char('\n'));
+        QVERIFY2(holds(QStringLiteral("The Black Tide controls Port Ilse now.")), qPrintable(all));
+        QVERIFY2(holds(QStringLiteral("After selling the pearls the party has 1,250 gold.")), qPrintable(all));
+        QVERIFY2(!holds(QStringLiteral("Worldbuilding: the Lantern Guild controls Port Ilse.")), qPrintable(all));
+        QVERIFY2(!holds(QStringLiteral("After the heist the party has 340 gold.")), qPrintable(all));
+        QVERIFY2(!holds(QStringLiteral("Mira Vale's brother is named Tobin.")), qPrintable(all));
+        // A count of something else is a different slot.
+        QVERIFY2(holds(QStringLiteral("The party has 3 horses.")), qPrintable(all));
+    }
+
     void exactIdentityKeepsDifferentValuesApart()
     {
         CoreDatabase database;

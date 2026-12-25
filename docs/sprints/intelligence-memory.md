@@ -265,6 +265,7 @@ without a wrong value are counted, not scored):
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Baseline (before §19 fixes) | 8/8 | 8/13 | 4/8 | 20/29 | 14/19 | 2/1 | 0 failures |
 | E1 decision slots + identity property | 8/8 | 10/13 | 4/8 | 22/29 | 15/19 | 0/0 | 0 failures |
+| E2 relations, counts, lead-ins, possessive names (on E1) | 8/8 | 11/13 | 6/8 | 25/29 | 18/19 | 0/0 | 0 failures |
 
 Evaluator note: a current memory that names the expected answer as well as
 the old value ("moved the event store from Postgres to SQLite") describes the
@@ -280,6 +281,26 @@ replaces it while `X is fast` stays. Test
 No regression: formation benchmark static recall 0.167 on dev and held-out
 (unchanged), core-memory 31/31, core-knowledge 18/18, core-retrieval 19/19,
 core-lab 49/49.
+
+E2 (on top of E1): "the X controls Y" fills Y's controller; "the X has
+<number> <unit>" fills X's unit count; a short lead-in ("Worldbuilding:",
+"After the heist") is skipped to find the sentence's subject, while the
+memory keeps the person's whole sentence; possessive names ("Mira Vale's
+brother is named Tobin") count as statements. Test
+`relationsCountsAndLeadInsFillTheirSlots` (fails with lead-ins or the
+controller slot disabled). Formation benchmark static: dev recall 0.167 →
+0.222 (the new find is a fiction fact the rules type as a plain fact, so
+type accuracy over found memories reads 0.75), held-out unchanged at 0.167.
+
+Caution on the held-out numbers: E1 and E2 were designed from dev failures,
+but held-out failures were read during the same diagnosis, so the held-out
+split is no longer untouched. The unseen `confirm` cases (written after the
+rules are frozen, run once) are the real check.
+
+Still failing after E2: a rename stated about the queue but asked about
+through the ingest service (relation hop, not formation), a rambling
+deferral, a plot ending decided in a non-standard frame, the global
+metric-units preference, and an oath (non-copula event).
 
 Still failing after E1, all formation gaps: relation verbs ("Lantern Guild
 controls Port Ilse"), counts ("the party has 340 gold"), lead-ins ("Twist for
