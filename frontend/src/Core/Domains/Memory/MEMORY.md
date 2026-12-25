@@ -229,6 +229,23 @@ each source message still there, unchanged, outside every pause and not
 withheld. Anything else is skipped; an edited message stays unread so it is
 read as it is now.
 
+A pass with several requests (one per owner) also checks each request
+before it is sent (`ModelFormation::whyNotSend`, `MemoryFormationJob`):
+remembering still on, the conversation still there and in its Library,
+each message the request carries still there, unchanged, outside every
+pause and not withheld; and the destination still the one chosen at the
+start (the formation settings, consent, the Agent's model when formation
+borrows it, and the provider's address). A request whose messages changed
+is dropped; a changed destination or remembering turned off stops the
+pass. Either way the rules' candidates and the answers already received
+are stored through the same commit checks. A request already in flight
+can't be recalled; its answer is judged at commit.
+
+Shutdown and restart: a pass that hasn't committed stores nothing and
+marks nothing read (one transaction at the end), so its messages are read
+again the next time the conversation forms; a pass never resumes with
+the settings it started under.
+
 ## Retrieval
 
 `Memory::search` binds a `Reader {agentId, hatId, libraryId, chatId}` and

@@ -2,6 +2,7 @@
 
 #include "memory_admission.h"
 #include "memory_identity.h"
+#include "memory_store.h"
 
 #include <QDateTime>
 #include <QJsonArray>
@@ -785,6 +786,35 @@ QString instructions()
         "Use type fiction for facts inside a story, game or campaign world, hypothetical for what-ifs, assumption for what the "
         "person isn't sure of. At most 10 items; {\"memories\":[]} when nothing is worth keeping."
     );
+}
+
+QString whyNotSend(CoreDatabase &database, const Conversation &conversation, const Prepared &prepared)
+{
+    if (!formationEnabled(database)) {
+        return QStringLiteral("remembering was turned off");
+    }
+    const auto chat = database.prepare(QStringLiteral("SELECT IFNULL(library_id, '') AS library FROM chats WHERE id = ?")).bind(1, conversation.chatId).one();
+    if (!chat) {
+        return QStringLiteral("the conversation was deleted");
+    }
+    if (chat->value(QStringLiteral("library")).toString() != conversation.libraryId) {
+        return QStringLiteral("the conversation moved to another Library");
+    }
+    auto current = database.prepare(QStringLiteral("SELECT msg.content FROM messages msg WHERE msg.id = ? AND msg.status = 'complete' AND %1 AND NOT %2")
+                                        .arg(outsidePausesSql(), withheldMessageSql(QStringLiteral("msg.id"))));
+    for (const int index : prepared.messageIndexes) {
+        if (index < 0 || index >= conversation.messages.size()) {
+            return QStringLiteral("a message is out of range");
+        }
+        const Message &message = conversation.messages.at(index);
+        current.reset();
+        current.bind(1, message.id);
+        const auto row = current.one();
+        if (!row || row->value(QStringLiteral("content")).toString() != message.content) {
+            return QStringLiteral("a message was deleted, changed, paused or withheld");
+        }
+    }
+    return {};
 }
 
 Prepared input(const Conversation &conversation, bool leavesDevice, int maxCharacters, const QList<int> &only)

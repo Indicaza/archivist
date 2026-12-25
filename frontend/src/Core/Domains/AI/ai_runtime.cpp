@@ -3495,6 +3495,23 @@ private:
             finish();
             return;
         }
+        // Checked before each request goes, not only at commit: a request
+        // queued behind another must not carry a message the person deleted,
+        // forgot or paused meanwhile, or go to a destination they no longer
+        // chose (MEMORY.md, "Late answers").
+        if (const QString changed = destinationChanged(); !changed.isEmpty()) {
+            m_failures.append(changed);
+            m_requests.clear();
+            finish();
+            return;
+        }
+        if (const QString reason = Memory::ModelFormation::whyNotSend(m_worker.database(), m_batch.owners.at(m_requests.first().owner), m_requests.first().prepared);
+            !reason.isEmpty()) {
+            m_failures.append(QStringLiteral("not sent: ") + reason);
+            m_requests.removeFirst();
+            next();
+            return;
+        }
         // The daily budget is taken request by request, so a long backlog
         // stops at the cap instead of running past it.
         if (!Memory::ModelFormation::reserveRequest(m_worker.database(), m_settings)) {
@@ -3573,6 +3590,35 @@ private:
             }
         });
         stream->start();
+    }
+
+    // Why the destination chosen at the start no longer holds: the
+    // formation settings (strategy, models, consent) changed, or the
+    // provider's address now resolves elsewhere. Empty when unchanged.
+    QString destinationChanged()
+    {
+        const Memory::ModelFormation::Settings now = Memory::ModelFormation::settings(m_worker.database());
+        if (now.strategy != m_settings.strategy || now.localModel != m_settings.localModel || now.cloudModel != m_settings.cloudModel
+            || now.cloudConsentProvider != m_settings.cloudConsentProvider || now.cloudConsentedAt != m_settings.cloudConsentedAt) {
+            return QStringLiteral("formation settings changed; stopped sending");
+        }
+        // The Agent's own local model, when formation borrows it.
+        if (m_provider == AIProvider::localProvider && m_settings.localModel.isEmpty()) {
+            const auto chat = ChatRepository::chatById(m_worker.database(), m_batch.chatId);
+            if (!chat) {
+                return {}; // whyNotSend says so
+            }
+            const auto agent = AgentRepository::agentById(m_worker.database(), chat->value(QStringLiteral("agentId")).toString());
+            const QVariantMap generation = agent ? agent->value(QStringLiteral("generation")).toMap() : QVariantMap();
+            if (generation.value(QStringLiteral("provider")).toString() != AIProvider::localProvider || generation.value(QStringLiteral("model")).toString() != m_model) {
+                return QStringLiteral("the Agent's model changed; stopped sending");
+            }
+        }
+        const AIProvider::OpenAIConfig config = AIProvider::configFor(m_provider, m_worker.databasePath());
+        if (config.baseUrl != m_config.baseUrl || AIProvider::staysOnDevice(config) != AIProvider::staysOnDevice(m_config)) {
+            return QStringLiteral("the model's address changed; stopped sending");
+        }
+        return {};
     }
 
     void finish()

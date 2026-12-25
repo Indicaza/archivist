@@ -1217,6 +1217,108 @@ private slots:
         qunsetenv("ARCHIVIST_LOCAL_AI_URL");
     }
 
+    // A pass that sends several requests checks each one before it goes:
+    // after the person turns remembering off, deletes or changes a message,
+    // deletes the conversation, or changes where formation may send, the
+    // queued request is not sent (the answer already in flight is checked
+    // again when it is stored).
+    void aQueuedFormationRequestIsCheckedBeforeItIsSent_data()
+    {
+        QTest::addColumn<QString>("change");
+        QTest::newRow("remembering off") << QStringLiteral("pause");
+        QTest::newRow("message deleted") << QStringLiteral("delete-message");
+        QTest::newRow("message edited") << QStringLiteral("edit-message");
+        QTest::newRow("conversation deleted") << QStringLiteral("delete-chat");
+        QTest::newRow("formation settings changed") << QStringLiteral("settings");
+        QTest::newRow("agent model changed") << QStringLiteral("agent-model");
+    }
+
+    void aQueuedFormationRequestIsCheckedBeforeItIsSent()
+    {
+        QFETCH(QString, change);
+        FakeOpenAI server;
+        qunsetenv("OPENAI_API_KEY");
+        qunsetenv("OPENAI_BASE_URL");
+        qputenv("ARCHIVIST_LOCAL_AI_URL", server.baseUrl().toUtf8());
+        const auto chunk = [](const QString &content, const QJsonValue &finish = QJsonValue::Null) {
+            const QJsonObject body{
+                {QStringLiteral("id"), QStringLiteral("chatcmpl-1")},
+                {QStringLiteral("object"), QStringLiteral("chat.completion.chunk")},
+                {QStringLiteral("choices"), QJsonArray{QJsonObject{
+                    {QStringLiteral("index"), 0},
+                    {QStringLiteral("delta"), QJsonObject{{QStringLiteral("content"), content}}},
+                    {QStringLiteral("finish_reason"), finish},
+                }}},
+            };
+            return "data: " + QJsonDocument(body).toJson(QJsonDocument::Compact) + "\n\n";
+        };
+        server.responses.append(chunk(QStringLiteral("Got it.")) + chunk({}, QStringLiteral("stop")) + "data: [DONE]\n\n");
+        // The first formation answer streams slowly: the change lands while
+        // it is in flight.
+        QByteArray slow;
+        for (const QString &piece : {QStringLiteral(R"({"memo)"), QStringLiteral(R"(ries")"), QStringLiteral(R"(:)"), QStringLiteral(R"([)"),
+                                     QStringLiteral(R"(])"), QStringLiteral(R"(})")}) {
+            slow += chunk(piece);
+        }
+        server.responses.append(slow + chunk({}, QStringLiteral("stop")) + "data: [DONE]\n\n");
+        server.responses.append(chunk(QStringLiteral(R"({"memories":[]})")) + chunk({}, QStringLiteral("stop")) + "data: [DONE]\n\n");
+        server.gapMs = 300;
+        QString agentId;
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            ModelCatalogCache::applyDiscovery(ModelCatalogCache::cachePathForDatabase(m_databasePath), QStringLiteral("local"),
+                                              {QVariantMap{{QStringLiteral("modelId"), QStringLiteral("llama3.2")}}, QVariantMap{{QStringLiteral("modelId"), QStringLiteral("qwen3")}}});
+            agentId = ChatRepository::chatById(database, m_chatId)->value(QStringLiteral("agentId")).toString();
+            AgentRepository::updateAgent(database, agentId, {{QStringLiteral("generation"), QVariantMap{
+                {QStringLiteral("provider"), QStringLiteral("local")},
+                {QStringLiteral("model"), QStringLiteral("llama3.2")},
+            }}});
+            Memory::ModelFormation::Settings settings;
+            settings.strategy = Memory::ModelFormation::Strategy::adaptive;
+            Memory::ModelFormation::setSettings(database, settings);
+            // An earlier message under another Hat: its own request, sent first.
+            database.prepare(QStringLiteral("INSERT INTO messages (id, chat_id, role, content, status, agent_id, hat_id, created_at) "
+                                            "VALUES ('earlier-message', ?, 'user', ?, 'complete', ?, 'hat-elsewhere', '2026-01-01T00:00:00.000Z')"))
+                .bindAll({m_chatId, QStringLiteral("ugh ok so the greenhouse thing, we kind of landed on moving the seedlings to the north bench for the winter months"), agentId})
+                .run();
+        }
+        AIRuntime runtime;
+        QVERIFY(runtime.start(m_databasePath));
+        const Turn turn = runTurn(runtime, QStringLiteral("honestly I'm wiped, let's park the whole renderer rewrite until spring and put winter into the save system."));
+        QVERIFY2(turn.events.contains(QStringLiteral("run.completed")), qPrintable(turn.events.join(QLatin1Char(','))));
+        QTRY_COMPARE_WITH_TIMEOUT(server.requests.size(), 2, 10000);
+        QVERIFY(QString::fromUtf8(QJsonDocument(server.requests.at(1)).toJson()).contains(QStringLiteral("greenhouse")));
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            if (change == QStringLiteral("pause")) {
+                Memory::setFormationEnabled(database, false);
+            } else if (change == QStringLiteral("delete-message")) {
+                database.prepare(QStringLiteral("DELETE FROM messages WHERE content LIKE 'honestly%'")).run();
+            } else if (change == QStringLiteral("edit-message")) {
+                database.prepare(QStringLiteral("UPDATE messages SET content = 'never mind' WHERE content LIKE 'honestly%'")).run();
+            } else if (change == QStringLiteral("delete-chat")) {
+                ChatRepository::deleteChat(database, m_chatId);
+            } else if (change == QStringLiteral("settings")) {
+                Memory::ModelFormation::setSettings(database, {});
+            } else {
+                AgentRepository::updateAgent(database, agentId, {{QStringLiteral("generation"), QVariantMap{
+                    {QStringLiteral("provider"), QStringLiteral("local")},
+                    {QStringLiteral("model"), QStringLiteral("qwen3")},
+                }}});
+            }
+        }
+        // The slow answer finishes; nothing else is sent.
+        QTest::qWait(3500);
+        QCOMPARE(server.requests.size(), 2);
+        CoreDatabase database;
+        database.open(m_databasePath);
+        Memory::setFormationEnabled(database, true);
+        Memory::ModelFormation::setSettings(database, {});
+        qunsetenv("ARCHIVIST_LOCAL_AI_URL");
+    }
+
     void streamsALocalModelThroughChatCompletions()
     {
         FakeOpenAI server;

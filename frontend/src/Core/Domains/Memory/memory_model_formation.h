@@ -91,6 +91,12 @@ struct Prepared
 // only: indexes of conversation.messages to include (empty: every user message).
 [[nodiscard]] Prepared input(const Conversation &conversation, bool leavesDevice, int maxCharacters, const QList<int> &only = {});
 [[nodiscard]] QString instructions();
+// Checked before each request is sent, not only when its answer is stored
+// (MEMORY.md, "Late answers"): remembering still on, the conversation still
+// in its Library, and every message the request carries still there,
+// unchanged, outside every pause and not withheld. Empty when it may go;
+// otherwise why not.
+[[nodiscard]] QString whyNotSend(CoreDatabase &database, const Conversation &conversation, const Prepared &prepared);
 
 // Adaptive: the person's messages the rules formed nothing from, leaving
 // out short questions, thanks and one-liners. Indexes into
