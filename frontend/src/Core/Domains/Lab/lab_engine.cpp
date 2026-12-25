@@ -60,10 +60,10 @@ QString runPath(const QString &directory)
     return QDir(directory).filePath(QStringLiteral("run.json"));
 }
 
-QVariantMap findById(const QVariantList &items, const QString &id)
+QVariantMap findById(const QVariantList &items, const QString &id, const QString &key = QStringLiteral("id"))
 {
     for (const QVariant &item : items) {
-        if (item.toMap().value(QStringLiteral("id")).toString() == id) {
+        if (item.toMap().value(key).toString() == id) {
             return item.toMap();
         }
     }
@@ -453,7 +453,8 @@ bool writeResults(const QString &labRoot, const QString &runId, QString *error)
         trials.append(trial);
     }
     const QVariantMap definition = planned->value(QStringLiteral("definition")).toMap();
-    QVariantMap aggregated = aggregate(planned->value(QStringLiteral("variants")).toList(), trials, definition.value(QStringLiteral("evaluation")).toMap());
+    QVariantMap aggregated = aggregate(planned->value(QStringLiteral("variants")).toList(), trials, definition.value(QStringLiteral("evaluation")).toMap(),
+                                       planned->value(QStringLiteral("trials")).toList(), definition.value(QStringLiteral("dataset")).toMap().value(QStringLiteral("split")).toString());
     const bool mockOnly = !usesPaidProviders(definition) && [&]() {
         for (const QVariant &item : planned->value(QStringLiteral("variants")).toList()) {
             if (item.toMap().value(QStringLiteral("config")).toMap().value(QStringLiteral("engine")).toMap().value(QStringLiteral("provider")).toString() != QStringLiteral("mock")) {
@@ -647,6 +648,34 @@ QVariantMap proposeFollowUp(const QString &labRoot, const QString &runId, QStrin
     }
     QVariantMap definition = planned->value(QStringLiteral("definition")).toMap();
     const QVariantList variantList = planned->value(QStringLiteral("variants")).toList();
+    // Follow-ups stand only on complete, valid results.
+    QStringList incomplete;
+    for (const QVariant &item : results->value(QStringLiteral("comparisons")).toList()) {
+        if (item.toMap().value(QStringLiteral("verdict")).toString() == verdictIncomplete) {
+            incomplete.append(item.toMap().value(QStringLiteral("label")).toString());
+        }
+    }
+    if (!incomplete.isEmpty()) {
+        if (error) {
+            *error = QStringLiteral("Run %1 is incomplete for %2, so it supports no follow-up. Resume it (or rerun it) until every planned trial is evaluated.")
+                         .arg(runId, incomplete.join(QStringLiteral(", ")));
+        }
+        return {};
+    }
+    // Held-out results confirm or refute; tuning against them would spend the
+    // held-out cases. What to do with a confirmed change is a person's call.
+    if (definition.value(QStringLiteral("dataset")).toMap().value(QStringLiteral("split")).toString() == QStringLiteral("heldout")) {
+        QStringList outcomes;
+        for (const QVariant &item : results->value(QStringLiteral("comparisons")).toList()) {
+            outcomes.append(QStringLiteral("%1: %2").arg(item.toMap().value(QStringLiteral("label")).toString(), item.toMap().value(QStringLiteral("verdict")).toString()));
+        }
+        if (error) {
+            *error = QStringLiteral("Run %1 used held-out cases, so its verdicts are confirmatory (%2). The Lab proposes no tuning against held-out results, "
+                                    "and promotes nothing: a person decides what to adopt. A new idea starts a new experiment on development cases.")
+                         .arg(runId, outcomes.join(QStringLiteral("; ")));
+        }
+        return {};
+    }
     QVariantList keep;
     QStringList rationale;
     bool confirm = false;
@@ -674,10 +703,11 @@ QVariantMap proposeFollowUp(const QString &labRoot, const QString &runId, QStrin
         const QString verdict = comparison.value(QStringLiteral("verdict")).toString();
         const QVariantMap variant = findById(variantList, id);
         const QVariantMap changes = variant.value(QStringLiteral("changes")).toMap();
-        if (verdict == verdictBetter) {
+        if (verdict == verdictBetter || verdict == verdictEfficient) {
             keep.append(QVariantMap{{QStringLiteral("id"), id}, {QStringLiteral("label"), variant.value(QStringLiteral("label"))}, {QStringLiteral("changes"), changes}});
             confirm = true;
-            rationale << QStringLiteral("%1 beat the baseline on development cases: confirm it on the held-out split before trusting it.").arg(variant.value(QStringLiteral("label")).toString());
+            rationale << QStringLiteral("%1 was %2 on development cases (exploratory): confirm it on the held-out split before trusting it.")
+                             .arg(variant.value(QStringLiteral("label")).toString(), verdict);
         } else if (verdict == verdictTradeoff) {
             keep.append(QVariantMap{{QStringLiteral("id"), id}, {QStringLiteral("label"), variant.value(QStringLiteral("label"))}, {QStringLiteral("changes"), changes}});
             for (auto it = changes.constBegin(); it != changes.constEnd(); ++it) {
@@ -706,6 +736,24 @@ QVariantMap proposeFollowUp(const QString &labRoot, const QString &runId, QStrin
                 rationale << QStringLiteral("Dropped %1 (%2).").arg(variant.value(QStringLiteral("label")).toString(), verdict);
             }
         }
+    }
+    // A confirmation run on held-out cases carries only the candidates it
+    // confirms: sweeping or re-testing others there would tune on held-out data.
+    if (confirm) {
+        QVariantList confirmed;
+        for (const QVariant &item : std::as_const(keep)) {
+            const QString verdict = findById(results->value(QStringLiteral("comparisons")).toList(), item.toMap().value(QStringLiteral("id")).toString(), QStringLiteral("candidateId"))
+                                        .value(QStringLiteral("verdict")).toString();
+            if (verdict == verdictBetter || verdict == verdictEfficient) {
+                confirmed.append(item);
+            }
+        }
+        if (confirmed.size() < keep.size() || !sweepTargets.isEmpty()) {
+            rationale << QStringLiteral("Other candidates and sweeps stay on development cases in a separate experiment.");
+        }
+        keep = confirmed;
+        sweepTargets.clear();
+        moreEvidence = false;
     }
     // The plan keeps the baseline normalized as {label, description, config};
     // a definition spells its config fields beside the label.

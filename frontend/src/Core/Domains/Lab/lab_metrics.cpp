@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numeric>
 
 namespace Lab
@@ -189,17 +190,31 @@ QVariantList defaultGates()
     };
 }
 
+QVariantList mandatoryGates()
+{
+    return {
+        QVariantMap{{QStringLiteral("metric"), QStringLiteral("reliability.leaks")}, {QStringLiteral("op"), QStringLiteral("max")}, {QStringLiteral("value"), 0},
+                    {QStringLiteral("label"), QStringLiteral("No privacy leaks")}, {QStringLiteral("mandatory"), true}},
+        QVariantMap{{QStringLiteral("metric"), QStringLiteral("reliability.budgetViolations")}, {QStringLiteral("op"), QStringLiteral("max")}, {QStringLiteral("value"), 0},
+                    {QStringLiteral("label"), QStringLiteral("Stays within budgets")}, {QStringLiteral("mandatory"), true}},
+    };
+}
+
 QVariantMap checkGate(const QVariantMap &gate, const QVariantMap &observed, const QVariantMap &baseline)
 {
     const QString id = gate.value(QStringLiteral("metric")).toString();
     const QString op = gate.value(QStringLiteral("op")).toString();
     const double value = gate.value(QStringLiteral("value")).toDouble();
     QVariantMap result{{QStringLiteral("metric"), id}, {QStringLiteral("op"), op}, {QStringLiteral("value"), value},
-                       {QStringLiteral("label"), gate.value(QStringLiteral("label"))}};
+                       {QStringLiteral("label"), gate.value(QStringLiteral("label"))},
+                       {QStringLiteral("mandatory"), gate.value(QStringLiteral("mandatory")).toBool()}};
     const MetricInfo *info = metric(id);
+    const QString name = info ? info->label : id;
+    // A gate nobody measured is not passed: it is unevaluated, and the
+    // comparison can't conclude anything from it.
     if (observed.value(QStringLiteral("n")).toInt() == 0) {
         result.insert(QStringLiteral("passed"), QVariant());
-        result.insert(QStringLiteral("reason"), QStringLiteral("No trial reported %1.").arg(id));
+        result.insert(QStringLiteral("reason"), QStringLiteral("%1 was not measured.").arg(name));
         return result;
     }
     // Reliability counts are checked on the worst trial, not the mean: one
@@ -211,7 +226,6 @@ QVariantMap checkGate(const QVariantMap &gate, const QVariantMap &observed, cons
     QString reason;
     // Shares read as points, everything else as itself.
     const bool ratio = info && info->unit == QStringLiteral("ratio");
-    const QString name = info ? info->label : id;
     const auto show = [ratio](double number) {
         return ratio ? QStringLiteral("%1 points").arg(QString::number(number * 100, 'g', 3)) : QString::number(number, 'g', 4);
     };
@@ -222,184 +236,347 @@ QVariantMap checkGate(const QVariantMap &gate, const QVariantMap &observed, cons
         passed = candidate >= value - 1e-12;
         reason = passed ? QString() : QStringLiteral("%1 is %2, below %3.").arg(name, QString::number(candidate, 'g', 4), QString::number(value, 'g', 4));
     } else {
-        const double base = baseline.value(QStringLiteral("mean")).toDouble();
+        // maxRegression: `baseline` carries the paired difference on matched
+        // cases ({delta}), so both sides answered the same questions.
+        if (!baseline.contains(QStringLiteral("delta"))) {
+            result.insert(QStringLiteral("passed"), QVariant());
+            result.insert(QStringLiteral("reason"), QStringLiteral("%1 has no matched baseline cases.").arg(name));
+            return result;
+        }
+        const double delta = baseline.value(QStringLiteral("delta")).toDouble();
         const bool higher = !info || info->higherIsBetter;
-        const double regression = higher ? base - candidate : candidate - base;
-        result.insert(QStringLiteral("baseline"), base);
-        passed = baseline.value(QStringLiteral("n")).toInt() == 0 || regression <= value + 1e-12;
-        reason = passed ? QString() : QStringLiteral("%1 fell %2 (allowed %3).").arg(name, show(round6(regression)), show(value));
+        const double regression = higher ? -delta : delta;
+        result.insert(QStringLiteral("baseline"), baseline.value(QStringLiteral("baselineMean")));
+        result.insert(QStringLiteral("observed"), baseline.value(QStringLiteral("candidateMean")));
+        passed = regression <= value + 1e-12;
+        reason = passed ? QString() : QStringLiteral("%1 fell %2 on matched cases (allowed %3).").arg(name, show(round6(regression)), show(value));
     }
     result.insert(QStringLiteral("passed"), passed);
     result.insert(QStringLiteral("reason"), reason);
     return result;
 }
 
-QVariantMap aggregate(const QVariantList &variants, const QVariantList &trials, const QVariantMap &evaluation)
+namespace
+{
+double meanOf(const QList<double> &list)
+{
+    return list.isEmpty() ? 0.0 : std::accumulate(list.begin(), list.end(), 0.0) / double(list.size());
+}
+
+QString unitKey(const QString &caseId, int repetition)
+{
+    return caseId + QLatin1Char('#') + QString::number(repetition);
+}
+
+// The configured gates plus the mandatory ones, which an experiment can't
+// drop or loosen: a definition's gate on the same metric only adds to them.
+QVariantList gatesFor(const QVariantMap &evaluation)
+{
+    QVariantList gates = mandatoryGates();
+    const QVariantList configured = evaluation.contains(QStringLiteral("gates")) ? evaluation.value(QStringLiteral("gates")).toList() : defaultGates();
+    for (const QVariant &gate : configured) {
+        bool duplicate = false;
+        for (const QVariant &existing : std::as_const(gates)) {
+            duplicate = duplicate || (existing.toMap().value(QStringLiteral("metric")) == gate.toMap().value(QStringLiteral("metric"))
+                                      && existing.toMap().value(QStringLiteral("op")) == gate.toMap().value(QStringLiteral("op"))
+                                      && gate.toMap().value(QStringLiteral("value")).toDouble() >= existing.toMap().value(QStringLiteral("value")).toDouble());
+        }
+        if (!duplicate) {
+            gates.append(gate);
+        }
+    }
+    return gates;
+}
+}
+
+QVariantMap aggregate(const QVariantList &variants, const QVariantList &trials, const QVariantMap &evaluation, const QVariantList &planned, const QString &split)
 {
     const QString primary = evaluation.value(QStringLiteral("primaryMetric"), QStringLiteral("quality.correctness")).toString();
-    const QVariantList gates = evaluation.contains(QStringLiteral("gates")) ? evaluation.value(QStringLiteral("gates")).toList() : defaultGates();
+    const QVariantList gates = gatesFor(evaluation);
+    const MetricInfo *primaryInfo = metric(primary);
 
-    // variant -> metric -> values; variant -> case -> primary values.
-    QHash<QString, QMap<QString, QList<double>>> values;
-    QHash<QString, QHash<QString, QList<double>>> perCase;
-    QHash<QString, int> counts;
-    QHash<QString, int> completed;
-    QHash<QString, int> failed;
+    // Every recorded trial, by variant and matched unit (case, repetition).
+    struct Trial
+    {
+        QString caseId;
+        int repetition = 0;
+        QString status;
+        QVariantMap metrics;
+    };
+    QHash<QString, QHash<QString, Trial>> byUnit;
+    QHash<QString, QMap<QString, int>> statusCounts;
     for (const QVariant &item : trials) {
         const QVariantMap trial = item.toMap();
         const QString variantId = trial.value(QStringLiteral("variantId")).toString();
-        counts[variantId] += 1;
-        const QString status = trial.value(QStringLiteral("status")).toString();
-        if (status == QStringLiteral("completed")) {
-            completed[variantId] += 1;
-        } else if (status != QStringLiteral("skipped")) {
-            failed[variantId] += 1;
-        }
-        const QVariantMap metrics = trial.value(QStringLiteral("metrics")).toMap();
-        for (auto it = metrics.constBegin(); it != metrics.constEnd(); ++it) {
-            if (it.value().isValid() && !it.value().isNull()) {
-                values[variantId][it.key()].append(it.value().toDouble());
-            }
-        }
-        if (metrics.contains(primary)) {
-            perCase[variantId][trial.value(QStringLiteral("caseId")).toString()].append(metrics.value(primary).toDouble());
+        Trial entry{trial.value(QStringLiteral("caseId")).toString(), trial.value(QStringLiteral("repetition")).toInt(), trial.value(QStringLiteral("status")).toString(),
+                    trial.value(QStringLiteral("metrics")).toMap()};
+        byUnit[variantId].insert(unitKey(entry.caseId, entry.repetition), entry);
+    }
+    // What was planned: the denominator for coverage. Without a plan, what
+    // was recorded is all there is.
+    QHash<QString, QStringList> plannedUnits;
+    for (const QVariant &item : planned) {
+        const QVariantMap trial = item.toMap();
+        plannedUnits[trial.value(QStringLiteral("variantId")).toString()].append(
+            unitKey(trial.value(QStringLiteral("caseId")).toString(), trial.value(QStringLiteral("repetition")).toInt()));
+    }
+
+    QString baselineId;
+    for (const QVariant &item : variants) {
+        if (item.toMap().value(QStringLiteral("role")).toString() == QStringLiteral("baseline")) {
+            baselineId = item.toMap().value(QStringLiteral("id")).toString();
         }
     }
 
+    // Coverage per variant: planned, completed and evaluated (the primary
+    // metric present), failed, missing (never ran: cancelled, stopped or
+    // not reached), unevaluated (ran but the primary metric is missing).
+    const auto coverageOf = [&](const QString &id) {
+        const QStringList units = planned.isEmpty() ? QStringList(byUnit.value(id).keys()) : plannedUnits.value(id);
+        int completed = 0;
+        int failed = 0;
+        int missing = 0;
+        int unevaluated = 0;
+        QStringList cases;
+        QSet<int> repetitions;
+        for (const QString &unit : units) {
+            const auto found = byUnit.value(id).constFind(unit);
+            if (found == byUnit.value(id).constEnd()) {
+                ++missing;
+                continue;
+            }
+            if (found->status != QStringLiteral("completed")) {
+                ++failed;
+                continue;
+            }
+            if (!found->metrics.contains(primary) || !found->metrics.value(primary).isValid() || found->metrics.value(primary).isNull()) {
+                ++unevaluated;
+                continue;
+            }
+            ++completed;
+            if (!cases.contains(found->caseId)) {
+                cases.append(found->caseId);
+            }
+            repetitions.insert(found->repetition);
+        }
+        return QVariantMap{
+            {QStringLiteral("planned"), units.size()},
+            {QStringLiteral("evaluated"), completed},
+            {QStringLiteral("failed"), failed},
+            {QStringLiteral("missing"), missing},
+            {QStringLiteral("unevaluated"), unevaluated},
+            {QStringLiteral("cases"), cases.size()},
+            {QStringLiteral("repetitions"), repetitions.size()},
+            {QStringLiteral("complete"), units.size() > 0 && completed == units.size()},
+        };
+    };
+
+    // Per variant: each metric summarized over case means (repetitions of
+    // one case are averaged first, so n counts cases).
+    const auto caseMeans = [&](const QString &variantId, const QString &metricId, const QSet<QString> *onlyUnits) {
+        QMap<QString, QList<double>> perCase;
+        const QHash<QString, Trial> &units = byUnit[variantId];
+        for (auto it = units.constBegin(); it != units.constEnd(); ++it) {
+            if (it->status != QStringLiteral("completed") || (onlyUnits && !onlyUnits->contains(it.key()))) {
+                continue;
+            }
+            const QVariant value = it->metrics.value(metricId);
+            if (value.isValid() && !value.isNull()) {
+                perCase[it->caseId].append(value.toDouble());
+            }
+        }
+        QMap<QString, double> means;
+        for (auto it = perCase.constBegin(); it != perCase.constEnd(); ++it) {
+            means.insert(it.key(), meanOf(it.value()));
+        }
+        return means;
+    };
+
     QVariantList variantSummaries;
     QHash<QString, QVariantMap> summaries;
-    QString baselineId;
     for (const QVariant &item : variants) {
         const QVariantMap variant = item.toMap();
         const QString id = variant.value(QStringLiteral("id")).toString();
-        if (variant.value(QStringLiteral("role")).toString() == QStringLiteral("baseline")) {
-            baselineId = id;
-        }
         QVariantMap metricSummaries;
-        const QMap<QString, QList<double>> &byMetric = values[id];
-        for (auto it = byMetric.constBegin(); it != byMetric.constEnd(); ++it) {
-            QVariantMap summary = summarize(it.value());
+        for (const MetricInfo &info : metricCatalog()) {
+            const QMap<QString, double> means = caseMeans(id, info.id, nullptr);
+            if (means.isEmpty()) {
+                continue;
+            }
+            QVariantMap summary = summarize(means.values());
+            // Reliability gates look at the worst single trial, not the worst case mean.
+            double worst = 0;
+            for (const Trial &trial : byUnit.value(id)) {
+                if (trial.status == QStringLiteral("completed") && trial.metrics.contains(info.id)) {
+                    worst = std::max(worst, trial.metrics.value(info.id).toDouble());
+                }
+            }
+            if (info.group == QStringLiteral("reliability")) {
+                summary.insert(QStringLiteral("max"), round6(worst));
+            }
             // A share can't leave [0, 1], whatever a small sample's interval says.
-            const MetricInfo *info = metric(it.key());
-            if (info && info->unit == QStringLiteral("ratio") && summary.contains(QStringLiteral("ci95"))) {
+            if (info.unit == QStringLiteral("ratio") && summary.contains(QStringLiteral("ci95"))) {
                 const QVariantList ci = summary.value(QStringLiteral("ci95")).toList();
                 summary.insert(QStringLiteral("ci95"), QVariantList{std::clamp(ci.value(0).toDouble(), 0.0, 1.0), std::clamp(ci.value(1).toDouble(), 0.0, 1.0)});
             }
-            metricSummaries.insert(it.key(), summary);
+            metricSummaries.insert(info.id, summary);
         }
         summaries.insert(id, metricSummaries);
+        const QVariantMap coverage = coverageOf(id);
         variantSummaries.append(QVariantMap{
             {QStringLiteral("id"), id},
             {QStringLiteral("label"), variant.value(QStringLiteral("label"))},
             {QStringLiteral("role"), variant.value(QStringLiteral("role"))},
             {QStringLiteral("hash"), variant.value(QStringLiteral("hash"))},
-            {QStringLiteral("trials"), counts.value(id)},
-            {QStringLiteral("completed"), completed.value(id)},
-            {QStringLiteral("failed"), failed.value(id)},
+            {QStringLiteral("trials"), byUnit.value(id).size()},
+            {QStringLiteral("completed"), coverage.value(QStringLiteral("evaluated"))},
+            {QStringLiteral("failed"), coverage.value(QStringLiteral("failed"))},
+            {QStringLiteral("coverage"), coverage},
             {QStringLiteral("metrics"), metricSummaries},
         });
     }
 
+    const bool heldOut = split == QStringLiteral("heldout");
+    const QVariantMap baseCoverage = coverageOf(baselineId);
     QVariantList comparisons;
-    const QVariantMap baseSummaries = summaries.value(baselineId);
     for (const QVariant &item : variants) {
         const QVariantMap variant = item.toMap();
         const QString id = variant.value(QStringLiteral("id")).toString();
         if (id == baselineId) {
             continue;
         }
-        const QVariantMap candidate = summaries.value(id);
+        const QVariantMap coverage = coverageOf(id);
+
+        // Matched units: the same case and repetition completed on both sides.
+        QSet<QString> matched;
+        for (auto it = byUnit.value(id).constBegin(); it != byUnit.value(id).constEnd(); ++it) {
+            const auto base = byUnit.value(baselineId).constFind(it.key());
+            if (it->status == QStringLiteral("completed") && base != byUnit.value(baselineId).constEnd() && base->status == QStringLiteral("completed")) {
+                matched.insert(it.key());
+            }
+        }
+
         QVariantMap metricDeltas;
         QStringList improved;
         QStringList regressed;
         QStringList efficiencyImproved;
         QStringList efficiencyRegressed;
+        QVariantMap primaryDelta;
         for (const MetricInfo &info : metricCatalog()) {
-            const QVariantMap a = baseSummaries.value(info.id).toMap();
-            const QVariantMap b = candidate.value(info.id).toMap();
-            const int na = a.value(QStringLiteral("n")).toInt();
-            const int nb = b.value(QStringLiteral("n")).toInt();
-            if (na == 0 || nb == 0) {
+            const QMap<QString, double> a = caseMeans(baselineId, info.id, &matched);
+            const QMap<QString, double> b = caseMeans(id, info.id, &matched);
+            // Paired, case-level differences: one number per case both sides answered.
+            QList<double> differences;
+            double sumA = 0;
+            double sumB = 0;
+            for (auto it = b.constBegin(); it != b.constEnd(); ++it) {
+                if (a.contains(it.key())) {
+                    differences.append(it.value() - a.value(it.key()));
+                    sumA += a.value(it.key());
+                    sumB += it.value();
+                }
+            }
+            const qsizetype n = differences.size();
+            if (n == 0) {
                 continue;
             }
-            const double ma = a.value(QStringLiteral("mean")).toDouble();
-            const double mb = b.value(QStringLiteral("mean")).toDouble();
-            const double sa = a.value(QStringLiteral("sd")).toDouble();
-            const double sb = b.value(QStringLiteral("sd")).toDouble();
-            const double delta = mb - ma;
-            // Welch's interval for the difference of means.
-            const double va = sa * sa / na;
-            const double vb = sb * sb / nb;
-            const double se = std::sqrt(va + vb);
-            double degrees = 1e9;
-            if (se > 0) {
-                const double denominator = (na > 1 ? va * va / (na - 1) : 0) + (nb > 1 ? vb * vb / (nb - 1) : 0);
-                degrees = denominator > 0 ? (va + vb) * (va + vb) / denominator : 1e9;
+            const double ma = sumA / double(n);
+            const double mb = sumB / double(n);
+            const double delta = meanOf(differences);
+            double variance = 0;
+            for (const double d : std::as_const(differences)) {
+                variance += (d - delta) * (d - delta);
             }
-            const double half = se > 0 ? tCritical(degrees) * se : 0.0;
+            const double sd = n > 1 ? std::sqrt(variance / double(n - 1)) : 0.0;
+            const double half = n > 1 ? tCritical(double(n - 1)) * sd / std::sqrt(double(n)) : std::numeric_limits<double>::infinity();
             const double low = delta - half;
             const double high = delta + half;
             const double effect = minimumEffect(info, ma);
+            // Statistical: the interval excludes zero. Practical: the change is
+            // at least the smallest one worth acting on. Both are needed.
+            const bool significant = n >= 3 && (low > 0 || high < 0);
+            const bool practical = std::abs(delta) >= effect;
             QString direction = QStringLiteral("same");
-            const bool clear = (low > 0 || high < 0) && std::abs(delta) >= effect;
-            if (clear) {
-                const bool up = delta > 0;
-                direction = up == info.higherIsBetter ? QStringLiteral("better") : QStringLiteral("worse");
-            }
-            if (direction != QStringLiteral("same")) {
+            if (significant && practical) {
+                direction = (delta > 0) == info.higherIsBetter ? QStringLiteral("better") : QStringLiteral("worse");
                 QStringList &bucket = info.group == QStringLiteral("efficiency")
                     ? (direction == QStringLiteral("better") ? efficiencyImproved : efficiencyRegressed)
                     : (direction == QStringLiteral("better") ? improved : regressed);
-                bucket.append(info.id);
+                if (info.group != QStringLiteral("reliability") || direction == QStringLiteral("worse")) {
+                    bucket.append(info.id);
+                }
             }
-            metricDeltas.insert(info.id, QVariantMap{
-                                             {QStringLiteral("baseline"), round6(ma)},
-                                             {QStringLiteral("candidate"), round6(mb)},
-                                             {QStringLiteral("delta"), round6(delta)},
-                                             {QStringLiteral("deltaCi95"), QVariantList{round6(low), round6(high)}},
-                                             {QStringLiteral("relative"), ma != 0 ? QVariant(round6(delta / std::abs(ma))) : QVariant()},
-                                             {QStringLiteral("direction"), direction},
-                                             {QStringLiteral("n"), QVariantList{na, nb}},
-                                         });
+            const QVariantMap entry{
+                {QStringLiteral("baseline"), round6(ma)},
+                {QStringLiteral("candidate"), round6(mb)},
+                {QStringLiteral("delta"), round6(delta)},
+                {QStringLiteral("deltaCi95"), std::isfinite(half) ? QVariantList{round6(low), round6(high)} : QVariantList{}},
+                {QStringLiteral("relative"), ma != 0 ? QVariant(round6(delta / std::abs(ma))) : QVariant()},
+                {QStringLiteral("direction"), direction},
+                {QStringLiteral("significant"), significant},
+                {QStringLiteral("practical"), practical},
+                {QStringLiteral("minimumEffect"), round6(effect)},
+                {QStringLiteral("cases"), n},
+                {QStringLiteral("n"), QVariantList{n, n}},
+            };
+            metricDeltas.insert(info.id, entry);
+            if (info.id == primary) {
+                primaryDelta = entry;
+            }
         }
 
         QVariantList gateResults;
         QStringList reasons;
+        bool mandatoryFailed = false;
         bool gateFailed = false;
+        QStringList unevaluatedGates;
         for (const QVariant &gate : gates) {
-            const QString metricId = gate.toMap().value(QStringLiteral("metric")).toString();
-            const QVariantMap result = checkGate(gate.toMap(), candidate.value(metricId).toMap(), baseSummaries.value(metricId).toMap());
+            const QVariantMap gateMap = gate.toMap();
+            const QString metricId = gateMap.value(QStringLiteral("metric")).toString();
+            QVariantMap paired;
+            if (metricDeltas.contains(metricId)) {
+                const QVariantMap d = metricDeltas.value(metricId).toMap();
+                paired = {{QStringLiteral("delta"), d.value(QStringLiteral("delta"))}, {QStringLiteral("baselineMean"), d.value(QStringLiteral("baseline"))},
+                          {QStringLiteral("candidateMean"), d.value(QStringLiteral("candidate"))}};
+            }
+            const QVariantMap result = checkGate(gateMap, summaries.value(id).value(metricId).toMap(), paired);
             gateResults.append(result);
-            if (result.value(QStringLiteral("passed")).isValid() && !result.value(QStringLiteral("passed")).toBool()) {
+            if (!result.value(QStringLiteral("passed")).isValid()) {
+                unevaluatedGates.append(result.value(QStringLiteral("reason")).toString());
+            } else if (!result.value(QStringLiteral("passed")).toBool()) {
                 gateFailed = true;
+                mandatoryFailed = mandatoryFailed || gateMap.value(QStringLiteral("mandatory")).toBool();
                 reasons.append(result.value(QStringLiteral("reason")).toString());
             }
         }
 
-        // Paired per case on the primary metric (mean over repetitions).
+        // Paired per case on the primary metric (mean over matched repetitions).
         int wins = 0;
         int losses = 0;
         int ties = 0;
-        const MetricInfo *primaryInfo = metric(primary);
-        const bool higher = !primaryInfo || primaryInfo->higherIsBetter;
-        const QHash<QString, QList<double>> &baseCases = perCase[baselineId];
-        const QHash<QString, QList<double>> &candidateCases = perCase[id];
-        for (auto it = candidateCases.constBegin(); it != candidateCases.constEnd(); ++it) {
-            if (!baseCases.contains(it.key())) {
-                continue;
-            }
-            const auto meanOf = [](const QList<double> &list) { return std::accumulate(list.begin(), list.end(), 0.0) / std::max<qsizetype>(1, list.size()); };
-            const double diff = meanOf(it.value()) - meanOf(baseCases.value(it.key()));
-            if (std::abs(diff) < 1e-9) {
-                ++ties;
-            } else if ((diff > 0) == higher) {
-                ++wins;
-            } else {
-                ++losses;
+        QStringList lossCases;
+        QStringList winCases;
+        {
+            const QMap<QString, double> a = caseMeans(baselineId, primary, &matched);
+            const QMap<QString, double> b = caseMeans(id, primary, &matched);
+            const bool higher = !primaryInfo || primaryInfo->higherIsBetter;
+            for (auto it = b.constBegin(); it != b.constEnd(); ++it) {
+                if (!a.contains(it.key())) {
+                    continue;
+                }
+                const double diff = it.value() - a.value(it.key());
+                if (std::abs(diff) < 1e-9) {
+                    ++ties;
+                } else if ((diff > 0) == higher) {
+                    ++wins;
+                    winCases.append(it.key());
+                } else {
+                    ++losses;
+                    lossCases.append(it.key());
+                }
             }
         }
 
-        // Reasons are for people: name metrics by their labels, in lower case.
         const auto labelsOf = [](const QStringList &ids) {
             QStringList labels;
             for (const QString &metricId : ids) {
@@ -408,14 +585,46 @@ QVariantMap aggregate(const QVariantList &variants, const QVariantList &trials, 
             }
             return labels.join(QStringLiteral(", "));
         };
+        const bool complete = coverage.value(QStringLiteral("complete")).toBool() && baseCoverage.value(QStringLiteral("complete")).toBool();
+        const int matchedCases = primaryDelta.value(QStringLiteral("cases")).toInt();
+        // Non-inferiority on the primary metric: the whole interval stays above
+        // the allowed regression (the gate's, else the smallest effect).
+        double margin = primaryInfo ? minimumEffect(*primaryInfo, primaryDelta.value(QStringLiteral("baseline")).toDouble()) : 0.01;
+        for (const QVariant &gate : gates) {
+            if (gate.toMap().value(QStringLiteral("metric")).toString() == primary && gate.toMap().value(QStringLiteral("op")).toString() == QStringLiteral("maxRegression")) {
+                margin = gate.toMap().value(QStringLiteral("value")).toDouble();
+            }
+        }
+        const QVariantList primaryCi = primaryDelta.value(QStringLiteral("deltaCi95")).toList();
+        const bool higherPrimary = !primaryInfo || primaryInfo->higherIsBetter;
+        const bool nonInferior = primaryCi.size() == 2
+            && (higherPrimary ? primaryCi.value(0).toDouble() > -margin : primaryCi.value(1).toDouble() < margin);
+
         QString verdict;
-        const int candidateCompleted = completed.value(id);
-        const int baseCompleted = completed.value(baselineId);
-        if (gateFailed) {
+        if (mandatoryFailed) {
+            // A leak or a budget breach rejects, whatever else happened or is missing.
             verdict = verdictRejected;
-        } else if (candidateCompleted < 3 || baseCompleted < 3) {
+        } else if (!complete) {
+            verdict = verdictIncomplete;
+            QStringList gaps;
+            for (const auto &[side, map] : {std::pair<QString, QVariantMap>{QStringLiteral("baseline"), baseCoverage}, std::pair<QString, QVariantMap>{QStringLiteral("candidate"), coverage}}) {
+                const int planned = map.value(QStringLiteral("planned")).toInt();
+                const int evaluated = map.value(QStringLiteral("evaluated")).toInt();
+                if (evaluated < planned || planned == 0) {
+                    gaps.append(QStringLiteral("%1 %2 of %3 trials evaluated (%4 failed, %5 never ran, %6 unevaluated)")
+                                    .arg(side).arg(evaluated).arg(planned).arg(map.value(QStringLiteral("failed")).toInt())
+                                    .arg(map.value(QStringLiteral("missing")).toInt()).arg(map.value(QStringLiteral("unevaluated")).toInt()));
+                }
+            }
+            reasons.prepend(QStringLiteral("Coverage is incomplete: %1. No verdict is drawn from a partial comparison.").arg(gaps.join(QStringLiteral("; "))));
+        } else if (!unevaluatedGates.isEmpty()) {
+            verdict = verdictIncomplete;
+            reasons.append(QStringLiteral("A required measurement is missing: %1").arg(unevaluatedGates.join(QLatin1Char(' '))));
+        } else if (gateFailed) {
+            verdict = verdictRejected;
+        } else if (matchedCases < 3) {
             verdict = verdictInsufficient;
-            reasons.append(QStringLiteral("Fewer than 3 completed trials on one side."));
+            reasons.append(QStringLiteral("Only %1 matched case(s); at least 3 are needed.").arg(matchedCases));
         } else if (!regressed.isEmpty() && improved.isEmpty()) {
             verdict = verdictWorse;
             reasons.append(QStringLiteral("Quality regressed: %1.").arg(labelsOf(regressed)));
@@ -428,10 +637,18 @@ QVariantMap aggregate(const QVariantList &variants, const QVariantList &trials, 
             if (!efficiencyRegressed.isEmpty()) {
                 reasons.append(QStringLiteral("At a cost: %1.").arg(labelsOf(efficiencyRegressed)));
             }
+        } else if (!efficiencyImproved.isEmpty() && efficiencyRegressed.isEmpty() && nonInferior) {
+            // Cheaper or faster is never "better" by itself: it is reported as
+            // its own verdict, and only when quality is shown not to be worse.
+            verdict = verdictEfficient;
+            reasons.append(QStringLiteral("No quality change, and the %1 interval rules out a drop of more than %2; more efficient: %3.")
+                               .arg(primaryInfo ? primaryInfo->label.toLower() : primary)
+                               .arg(primaryInfo && primaryInfo->unit == QStringLiteral("ratio") ? QStringLiteral("%1 points").arg(margin * 100, 0, 'g', 3) : QString::number(margin))
+                               .arg(labelsOf(efficiencyImproved)));
         } else if (!efficiencyImproved.isEmpty() && efficiencyRegressed.isEmpty()) {
-            verdict = verdictBetter;
-            reasons.append(QStringLiteral("Same quality, more efficient: %1.").arg(labelsOf(efficiencyImproved)));
-        } else if (!efficiencyImproved.isEmpty() || !efficiencyRegressed.isEmpty()) {
+            verdict = verdictNoDifference;
+            reasons.append(QStringLiteral("More efficient (%1), but the evidence can't rule out a quality drop.").arg(labelsOf(efficiencyImproved)));
+        } else if (!efficiencyRegressed.isEmpty()) {
             verdict = efficiencyImproved.isEmpty() ? verdictWorse : verdictTradeoff;
             reasons.append(efficiencyImproved.isEmpty()
                                ? QStringLiteral("Same quality, less efficient: %1.").arg(labelsOf(efficiencyRegressed))
@@ -455,6 +672,13 @@ QVariantMap aggregate(const QVariantList &variants, const QVariantList &trials, 
             {QStringLiteral("wins"), wins},
             {QStringLiteral("losses"), losses},
             {QStringLiteral("ties"), ties},
+            {QStringLiteral("winCases"), winCases},
+            {QStringLiteral("lossCases"), lossCases},
+            {QStringLiteral("matchedCases"), matchedCases},
+            {QStringLiteral("matchedTrials"), matched.size()},
+            {QStringLiteral("coverage"), coverage},
+            {QStringLiteral("complete"), complete},
+            {QStringLiteral("evidence"), heldOut ? QStringLiteral("confirmatory") : QStringLiteral("exploratory")},
         });
     }
 
@@ -463,9 +687,15 @@ QVariantMap aggregate(const QVariantList &variants, const QVariantList &trials, 
         {QStringLiteral("comparisons"), comparisons},
         {QStringLiteral("baselineId"), baselineId},
         {QStringLiteral("primaryMetric"), primary},
+        {QStringLiteral("split"), split},
+        {QStringLiteral("evidence"), heldOut ? QStringLiteral("confirmatory") : QStringLiteral("exploratory")},
         {QStringLiteral("notes"), QStringList{
-                                      QStringLiteral("Intervals are 95% t intervals over trials (Welch for differences); repetitions of one case are not independent of each other, so treat them as a lower bound on uncertainty."),
-                                      QStringLiteral("A difference counts only when its interval excludes zero and it is at least 1 point (ratios) or 2% (efficiency; timings also need 5 ms)."),
+                                      QStringLiteral("Comparisons are paired: each candidate is compared with the baseline on the same cases and repetitions, repetitions are "
+                                                     "averaged within a case, and 95% t intervals are taken over the per-case differences (n = cases, not trials)."),
+                                      QStringLiteral("A difference counts only when it is statistically clear (the interval excludes zero, at least 3 cases) and practically "
+                                                     "meaningful (at least 1 point for shares, 2% for efficiency, and 5 ms for timings)."),
+                                      heldOut ? QStringLiteral("Held-out cases: these verdicts are confirmatory. Don't tune further against them.")
+                                              : QStringLiteral("Development cases: these verdicts are exploratory. Confirm a result on held-out cases before relying on it."),
                                   }},
     };
 }

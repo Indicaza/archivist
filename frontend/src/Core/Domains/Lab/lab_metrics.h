@@ -43,6 +43,8 @@ struct MetricInfo
 // value, observed, passed, reason}.
 [[nodiscard]] QVariantMap checkGate(const QVariantMap &gate, const QVariantMap &observed, const QVariantMap &baseline);
 [[nodiscard]] QVariantList defaultGates();
+// Gates no experiment can drop or loosen: no privacy leaks, no budget breach.
+[[nodiscard]] QVariantList mandatoryGates();
 
 // Aggregates trial records (lab_trial.h shape, with `metrics` and
 // `variantId`, `caseId`, `status`) per variant, compares each candidate with
@@ -52,7 +54,10 @@ struct MetricInfo
 //     deltaCi95, relative, betterOrWorse}}, gates [], verdict, reasons[],
 //     wins, losses, ties (paired per case on the primary metric)}],
 //  primaryMetric, notes[]}
-[[nodiscard]] QVariantMap aggregate(const QVariantList &variants, const QVariantList &trials, const QVariantMap &evaluation);
+// `planned` ([{variantId, caseId, repetition}]) is the coverage denominator;
+// `split` marks the verdicts exploratory (dev) or confirmatory (held-out).
+[[nodiscard]] QVariantMap aggregate(const QVariantList &variants, const QVariantList &trials, const QVariantMap &evaluation,
+                                    const QVariantList &planned = {}, const QString &split = {});
 
 // Verdicts, strongest first.
 inline const QString verdictBetter = QStringLiteral("better");
@@ -61,4 +66,8 @@ inline const QString verdictTradeoff = QStringLiteral("trade-off");
 inline const QString verdictNoDifference = QStringLiteral("no clear difference");
 inline const QString verdictRejected = QStringLiteral("rejected");
 inline const QString verdictInsufficient = QStringLiteral("not enough evidence");
+// Coverage is incomplete or a required measurement is missing: no verdict.
+inline const QString verdictIncomplete = QStringLiteral("incomplete");
+// Quality shown not to be worse, and cheaper or faster. Never "better".
+inline const QString verdictEfficient = QStringLiteral("more efficient");
 }

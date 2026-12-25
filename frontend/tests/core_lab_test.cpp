@@ -16,6 +16,7 @@
 #include "Core/Domains/Agents/agent_policy.h"
 
 #include <QDir>
+#include <functional>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
@@ -435,7 +436,8 @@ private slots:
                                    {QStringLiteral("status"), QStringLiteral("completed")},
                                    {QStringLiteral("metrics"), QVariantMap{{QStringLiteral("quality.correctness"), correctness},
                                                                           {QStringLiteral("efficiency.inputTokens"), tokens},
-                                                                          {QStringLiteral("reliability.leaks"), leaks}}}};
+                                                                          {QStringLiteral("reliability.leaks"), leaks},
+                                                                          {QStringLiteral("reliability.budgetViolations"), 0}}}};
             };
             trials.append(trial(QStringLiteral("baseline"), 1.0, 1000 + index, 0));
             trials.append(trial(QStringLiteral("lean"), index % 2 == 0 ? 0.0 : 1.0, 300 + index, 0));
@@ -466,7 +468,9 @@ private slots:
                 return QVariantMap{{QStringLiteral("variantId"), variant}, {QStringLiteral("caseId"), QStringLiteral("c%1").arg(index)}, {QStringLiteral("repetition"), 0},
                                    {QStringLiteral("status"), QStringLiteral("completed")},
                                    {QStringLiteral("metrics"), QVariantMap{{QStringLiteral("quality.correctness"), 1.0},
-                                                                          {QStringLiteral("efficiency.retrievalMs"), retrievalMs}}}};
+                                                                          {QStringLiteral("efficiency.retrievalMs"), retrievalMs},
+                                                                          {QStringLiteral("reliability.leaks"), 0},
+                                                                          {QStringLiteral("reliability.budgetViolations"), 0}}}};
             };
             // 4 ms against 2 ms: a steady difference, but jitter-sized.
             trials.append(trial(QStringLiteral("baseline"), 4.0 + (index % 2) * 0.1));
@@ -476,6 +480,141 @@ private slots:
         const QVariantMap comparison = results.value(QStringLiteral("comparisons")).toList().value(0).toMap();
         QVERIFY(comparison.value(QStringLiteral("efficiencyImproved")).toList().isEmpty());
         QCOMPARE(comparison.value(QStringLiteral("verdict")).toString(), verdictNoDifference);
+    }
+
+    // Trials for synthetic comparisons: `value(case, rep)` is the candidate's
+    // correctness; the baseline is always 1.
+    static QVariantList syntheticTrials(int cases, int repetitions, const std::function<QVariantMap(int, int)> &candidateMetrics,
+                                        const std::function<QVariantMap(int, int)> &baselineMetrics = {})
+    {
+        QVariantList trials;
+        for (int c = 0; c < cases; ++c) {
+            for (int r = 0; r < repetitions; ++r) {
+                const auto make = [&](const QString &variant, QVariantMap metrics) {
+                    for (const QString &key : {QStringLiteral("reliability.leaks"), QStringLiteral("reliability.budgetViolations")}) {
+                        if (!metrics.contains(key)) {
+                            metrics.insert(key, 0);
+                        }
+                    }
+                    return QVariantMap{{QStringLiteral("variantId"), variant}, {QStringLiteral("caseId"), QStringLiteral("c%1").arg(c)},
+                                       {QStringLiteral("repetition"), r}, {QStringLiteral("status"), QStringLiteral("completed")}, {QStringLiteral("metrics"), metrics}};
+                };
+                trials.append(make(QStringLiteral("baseline"), baselineMetrics ? baselineMetrics(c, r) : QVariantMap{{QStringLiteral("quality.correctness"), 1.0}}));
+                trials.append(make(QStringLiteral("cand"), candidateMetrics(c, r)));
+            }
+        }
+        return trials;
+    }
+
+    static QVariantList twoVariants()
+    {
+        return {QVariantMap{{QStringLiteral("id"), QStringLiteral("baseline")}, {QStringLiteral("role"), QStringLiteral("baseline")}},
+                QVariantMap{{QStringLiteral("id"), QStringLiteral("cand")}, {QStringLiteral("role"), QStringLiteral("candidate")}}};
+    }
+
+    static QVariantList plannedUnits(int cases, int repetitions)
+    {
+        QVariantList planned;
+        for (const QString &variant : {QStringLiteral("baseline"), QStringLiteral("cand")}) {
+            for (int c = 0; c < cases; ++c) {
+                for (int r = 0; r < repetitions; ++r) {
+                    planned.append(QVariantMap{{QStringLiteral("variantId"), variant}, {QStringLiteral("caseId"), QStringLiteral("c%1").arg(c)}, {QStringLiteral("repetition"), r}});
+                }
+            }
+        }
+        return planned;
+    }
+
+    static QVariantMap onlyComparison(const QVariantMap &results)
+    {
+        return results.value(QStringLiteral("comparisons")).toList().value(0).toMap();
+    }
+
+    void comparisonsArePairedAndCountCasesNotRepetitions()
+    {
+        const QVariantMap evaluation{{QStringLiteral("primaryMetric"), QStringLiteral("quality.correctness")}};
+        // 4 cases x 5 repetitions, each case a little better: n is 4 cases.
+        // Treating 20 repetitions as independent would make this "better".
+        const QVariantList trials = syntheticTrials(4, 5, [](int c, int) { return QVariantMap{{QStringLiteral("quality.correctness"), c == 0 ? 1.0 : 1.0}}; },
+                                                    [](int c, int) { return QVariantMap{{QStringLiteral("quality.correctness"), c == 0 ? 0.5 : 1.0}}; });
+        const QVariantMap comparison = onlyComparison(aggregate(twoVariants(), trials, evaluation, plannedUnits(4, 5), QStringLiteral("dev")));
+        const QVariantMap correctness = comparison.value(QStringLiteral("metrics")).toMap().value(QStringLiteral("quality.correctness")).toMap();
+        QCOMPARE(correctness.value(QStringLiteral("cases")).toInt(), 4);
+        QCOMPARE(comparison.value(QStringLiteral("matchedTrials")).toInt(), 20);
+        // One case of four moved: not statistically clear on 4 cases.
+        QVERIFY(!correctness.value(QStringLiteral("significant")).toBool());
+        QCOMPARE(comparison.value(QStringLiteral("verdict")).toString(), verdictNoDifference);
+        QCOMPARE(comparison.value(QStringLiteral("evidence")).toString(), QStringLiteral("exploratory"));
+    }
+
+    void incompleteOrUnmeasuredExperimentsDeclareNoWinner()
+    {
+        const QVariantMap evaluation{{QStringLiteral("primaryMetric"), QStringLiteral("quality.correctness")}};
+        const auto better = [](int, int) { return QVariantMap{{QStringLiteral("quality.correctness"), 1.0}, {QStringLiteral("quality.facts"), 1.0}}; };
+        const auto base = [](int, int) { return QVariantMap{{QStringLiteral("quality.correctness"), 1.0}, {QStringLiteral("quality.facts"), 0.4}}; };
+
+        // Complete: a clear quality win.
+        QVariantList trials = syntheticTrials(8, 2, better, base);
+        QCOMPARE(onlyComparison(aggregate(twoVariants(), trials, evaluation, plannedUnits(8, 2))).value(QStringLiteral("verdict")).toString(), verdictBetter);
+
+        // Half the candidate's trials never ran (cancelled): no verdict.
+        QVariantList partial;
+        for (const QVariant &trial : trials) {
+            const QVariantMap map = trial.toMap();
+            if (map.value(QStringLiteral("variantId")) == QStringLiteral("cand") && map.value(QStringLiteral("caseId")).toString() >= QStringLiteral("c4")) {
+                continue;
+            }
+            partial.append(trial);
+        }
+        QVariantMap comparison = onlyComparison(aggregate(twoVariants(), partial, evaluation, plannedUnits(8, 2)));
+        QCOMPARE(comparison.value(QStringLiteral("verdict")).toString(), verdictIncomplete);
+        QCOMPARE(comparison.value(QStringLiteral("coverage")).toMap().value(QStringLiteral("missing")).toInt(), 8);
+        QVERIFY(!comparison.value(QStringLiteral("complete")).toBool());
+
+        // A failed trial counts against coverage too.
+        QVariantList failed = trials;
+        QVariantMap broken = failed.at(1).toMap();
+        broken.insert(QStringLiteral("status"), QStringLiteral("failed"));
+        failed[1] = broken;
+        QCOMPARE(onlyComparison(aggregate(twoVariants(), failed, evaluation, plannedUnits(8, 2))).value(QStringLiteral("verdict")).toString(), verdictIncomplete);
+
+        // A mandatory measurement missing is not a pass.
+        QVariantList unmeasured;
+        for (const QVariant &trial : trials) {
+            QVariantMap map = trial.toMap();
+            QVariantMap metrics = map.value(QStringLiteral("metrics")).toMap();
+            metrics.remove(QStringLiteral("reliability.leaks"));
+            map.insert(QStringLiteral("metrics"), metrics);
+            unmeasured.append(map);
+        }
+        comparison = onlyComparison(aggregate(twoVariants(), unmeasured, evaluation, plannedUnits(8, 2)));
+        QCOMPARE(comparison.value(QStringLiteral("verdict")).toString(), verdictIncomplete);
+
+        // A leak rejects even when coverage is incomplete, and a definition
+        // can't drop the leak gate.
+        QVariantList leaky = partial;
+        QVariantMap leak = leaky.at(1).toMap();
+        QVariantMap metrics = leak.value(QStringLiteral("metrics")).toMap();
+        metrics.insert(QStringLiteral("reliability.leaks"), 1);
+        leak.insert(QStringLiteral("metrics"), metrics);
+        leaky[1] = leak;
+        QVariantMap noGates = evaluation;
+        noGates.insert(QStringLiteral("gates"), QVariantList{});
+        QCOMPARE(onlyComparison(aggregate(twoVariants(), leaky, noGates, plannedUnits(8, 2))).value(QStringLiteral("verdict")).toString(), verdictRejected);
+    }
+
+    void cheaperIsNeverBetterByItself()
+    {
+        const QVariantMap evaluation{{QStringLiteral("primaryMetric"), QStringLiteral("quality.correctness")}};
+        // Same correctness everywhere, half the tokens: "more efficient", not "better".
+        const QVariantList same = syntheticTrials(10, 1, [](int c, int) { return QVariantMap{{QStringLiteral("quality.correctness"), 1.0}, {QStringLiteral("efficiency.inputTokens"), 500.0 + c}}; },
+                                                  [](int c, int) { return QVariantMap{{QStringLiteral("quality.correctness"), 1.0}, {QStringLiteral("efficiency.inputTokens"), 1000.0 + c}}; });
+        QCOMPARE(onlyComparison(aggregate(twoVariants(), same, evaluation, plannedUnits(10, 1))).value(QStringLiteral("verdict")).toString(), verdictEfficient);
+        // Cheaper with noisy correctness that can't rule out a drop: no claim.
+        const QVariantList noisy = syntheticTrials(10, 1, [](int c, int) { return QVariantMap{{QStringLiteral("quality.correctness"), c % 3 == 0 ? 0.0 : 1.0}, {QStringLiteral("efficiency.inputTokens"), 500.0 + c}}; },
+                                                   [](int c, int) { return QVariantMap{{QStringLiteral("quality.correctness"), c % 3 == 1 ? 0.0 : 1.0}, {QStringLiteral("efficiency.inputTokens"), 1000.0 + c}}; });
+        const QString verdict = onlyComparison(aggregate(twoVariants(), noisy, evaluation, plannedUnits(10, 1))).value(QStringLiteral("verdict")).toString();
+        QVERIFY2(verdict != verdictBetter && verdict != verdictEfficient, qPrintable(verdict));
     }
 
     void humanRatingsFeedTheResults()
@@ -583,6 +722,20 @@ private slots:
         QVERIFY2(!proposal.isEmpty(), qPrintable(error));
         const QVariantMap next = proposal.value(QStringLiteral("definition")).toMap();
         QCOMPARE(next.value(QStringLiteral("derivedFrom")).toMap().value(QStringLiteral("runId")).toString(), runId);
+
+        // No follow-up from a cancelled, incomplete run...
+        const QString partialRun = createRun(m_root.path(), definition(), QStringLiteral("test"), Authorization{}, &error);
+        QCOMPARE(execute(m_root.path(), partialRun, 2, 0.5), Records::cancelled);
+        QVERIFY(proposeFollowUp(m_root.path(), partialRun, &error).isEmpty());
+        QVERIFY2(error.contains(QStringLiteral("incomplete")), qPrintable(error));
+        // ...and no tuning against held-out results.
+        QString heldOut = definition();
+        heldOut.replace(QStringLiteral("split: all"), QStringLiteral("split: heldout")).replace(QStringLiteral("  cases: [sw-error-code, sw-billing-phone, wb-capital]\n"), QString());
+        const QString heldOutRun = createRun(m_root.path(), heldOut, QStringLiteral("test"), Authorization{}, &error);
+        QVERIFY2(!heldOutRun.isEmpty(), qPrintable(error));
+        QCOMPARE(execute(m_root.path(), heldOutRun), Records::completed);
+        QVERIFY(proposeFollowUp(m_root.path(), heldOutRun, &error).isEmpty());
+        QVERIFY2(error.contains(QStringLiteral("held-out")), qPrintable(error));
         // The proposal is itself a valid experiment.
         QVERIFY2(plan(writeYaml(next), m_root.path()).ok, qPrintable(writeYaml(next)));
 

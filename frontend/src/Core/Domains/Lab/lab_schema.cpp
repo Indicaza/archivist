@@ -993,6 +993,13 @@ Validation validate(const QVariantMap &definition, const QVariantList &datasetCa
     if (evaluatorIds.isEmpty()) {
         evaluatorIds = defaultEvaluatorIds();
     }
+    // The mandatory gates (no leaks, no budget breach) need their evaluators,
+    // whatever the definition lists: an experiment can't switch them off.
+    for (const QString &required : {QStringLiteral("privacy-isolation"), QStringLiteral("token-budget")}) {
+        if (!evaluatorIds.contains(required)) {
+            evaluatorIds.append(required);
+        }
+    }
     for (const QString &evaluatorId : std::as_const(evaluatorIds)) {
         if (!Lab::evaluator(evaluatorId)) {
             check.error(QStringLiteral("evaluation.evaluators"), QStringLiteral("UNKNOWN_EVALUATOR"), QStringLiteral("\"%1\" isn't an evaluator.").arg(evaluatorId),
