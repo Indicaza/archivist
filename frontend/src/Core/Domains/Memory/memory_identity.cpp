@@ -52,7 +52,7 @@ QString inferProperty(const QString &subject, const QString &content)
              QRE::CaseInsensitiveOption)},
         {QStringLiteral("location"),
          QRE(QStringLiteral("\\b(?:lives\\s+(?:in|at)|located\\s+(?:in|at)|based\\s+in|headquartered\\s+in|(?:moved|relocated)\\s+to|"
-                            "(?:is|are|was)\\s+(?:now\\s+)?(?:in|at)\\s+(?:the\\s+)?[A-Z])"),
+                            "(?:is|are|was)\\s+(?:now\\s+)?(?:in|at)\\s+(?:the\\s+)?[A-Z]|(?:recorded|held|hosted|filmed|kept|stored)\\s+(?:in|at)\\b)"),
              QRE::CaseInsensitiveOption)},
         {QStringLiteral("colour"),
          QRE(QStringLiteral("\\b(?:is|are|was|painted|now)\\s+(?:now\\s+)?(?:red|orange|yellow|green|blue|purple|violet|pink|black|white|grey|gray|brown|silver|gold|teal|crimson|navy)\\b"),
@@ -82,6 +82,11 @@ QString inferProperty(const QString &subject, const QString &content)
                               QRE::UseUnicodePropertiesOption);
     if (identity.match(predicate).hasMatch()) {
         return QStringLiteral("identity");
+    }
+    // "The countertop will be quartz": what it is going to be.
+    static const QRE planned(QStringLiteral("^\\s*will\\s+(?:now\\s+)?be\\s+"), QRE::CaseInsensitiveOption);
+    if (planned.match(predicate).hasMatch()) {
+        return QStringLiteral("plan");
     }
     static const QRE change(QStringLiteral("\\b(?:is|are)\\s+now\\b|\\b(?:changed|switched)\\s+to\\b|\\bno\\s+longer\\b"), QRE::CaseInsensitiveOption);
     return change.match(predicate).hasMatch() ? QStringLiteral("state") : QString();

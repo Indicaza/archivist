@@ -934,6 +934,34 @@ private slots:
         QCOMPARE(contents(Memory::search(database, question, reader, flat)), (QStringList{QStringLiteral("The ingest service depends on the Ripple queue.")}));
     }
 
+    void everydayChangesReplaceWhatTheyChange()
+    {
+        // The confirmation runs showed the rules finding new values without
+        // replacing old ones when a change is said the everyday way.
+        CoreDatabase database;
+        freshDatabase(database);
+        const QString chat = insertChat(database, QStringLiteral("Bakery"));
+        const auto say = [&](const QString &text, const QString &at) {
+            insertMessage(database, chat, QStringLiteral("user"), text, QStringLiteral("agent-a"), QStringLiteral("hat-1"), at);
+            Memory::formFromChat(database, chat);
+        };
+        say(QStringLiteral("Our night baker is Ruth Hale."), QStringLiteral("2026-01-01T10:00:00.000Z"));
+        say(QStringLiteral("The sign will be painted wood."), QStringLiteral("2026-01-02T10:00:00.000Z"));
+        say(QStringLiteral("The tasting is held at the back room."), QStringLiteral("2026-01-03T10:00:00.000Z"));
+        say(QStringLiteral("Kestrel is the rogue."), QStringLiteral("2026-01-04T10:00:00.000Z"));
+        say(QStringLiteral("Ruth moved away, so Omar Diaz is our night baker now."), QStringLiteral("2026-02-01T10:00:00.000Z"));
+        say(QStringLiteral("The sign will be neon instead."), QStringLiteral("2026-02-02T10:00:00.000Z"));
+        say(QStringLiteral("The tasting is held at Corner Hall now."), QStringLiteral("2026-02-03T10:00:00.000Z"));
+        const QStringList now = activeContents(database);
+        const QString all = now.join(QLatin1Char('\n'));
+        QVERIFY2(now.contains(QStringLiteral("Ruth moved away, so Omar Diaz is our night baker now.")), qPrintable(all));
+        QVERIFY2(!now.contains(QStringLiteral("Our night baker is Ruth Hale.")), qPrintable(all));
+        QVERIFY2(now.contains(QStringLiteral("The sign will be neon instead.")) && !now.contains(QStringLiteral("The sign will be painted wood.")), qPrintable(all));
+        QVERIFY2(now.contains(QStringLiteral("The tasting is held at Corner Hall now.")) && !now.contains(QStringLiteral("The tasting is held at the back room.")), qPrintable(all));
+        // An unrelated role stays.
+        QVERIFY2(now.contains(QStringLiteral("Kestrel is the rogue.")), qPrintable(all));
+    }
+
     void exactIdentityKeepsDifferentValuesApart()
     {
         CoreDatabase database;

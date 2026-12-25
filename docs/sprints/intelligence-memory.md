@@ -299,8 +299,9 @@ Decisions:
 
 ### Second pass: outstanding
 
-- Change detection as its own step (the confirmation runs show supersession,
-  not extraction, is the bottleneck), judged on a fresh confirmation set.
+- Change detection beyond phrasing rules: compare a new memory with the
+  current ones that share its words and ask (by rule or model) whether it
+  replaces one; judge it on confirmation cases written by someone else.
 - §10 missing-evidence detection, bounded extra retrieval, dynamic budgets.
 - §12 contextual chunk text.
 - Real-model runs with more repetitions (continuity v4, the day-120
@@ -426,6 +427,29 @@ input and 0 output tokens", which is now reported as unknown (fixed in
 lab_engine.cpp, the CLI status and the Lab view, checked by
 `unreportedUsageIsUnknownNotZero`). One repetition with a 3B model on dev
 cases: a direction, not a result.
+
+E6, change detection in everyday phrasing (static rules, on E5): the fact
+after a reason (", so …", "; …") is formed; "<Name> is our <role> [now]"
+fills the role's identity, replacing "our <role> is <Name>"; "X will be Y"
+fills X's plan; "recorded / held at" is a location; "meets on" a statement.
+Test `everydayChangesReplaceWhatTheyChange` (fails with the reason clause or
+the plan property disabled). No change on dev (26/29), held-out (18/19) or
+the formation benchmark (0.222 / 0.167); all focused tests pass.
+
+Judged once on a second unseen set, `archivist-longitudinal-confirm2` (10
+cases, written and committed to before E6 was built; baseline run first):
+
+| Candidate | passed | answer recall | stale as current | privacy |
+| --- | --- | --- | --- | --- |
+| E1–E5 (d3b9a60) | 4/10 | 33% | 4 | 0 failures |
+| E6 | 8/10 | 89% | 2 | 0 failures |
+
+Caveat: the same author wrote these cases after reading the first
+confirmation failures, so the phrasing families overlap with what E6 was
+built for; this confirms the rules on new sentences, not on an independent
+writer's. Still failing: "Dev Patel beat Iris and is the club champion now"
+(a role after "and"), and "meets on Thursday evenings now" alongside
+"Wednesday evenings" (a meeting day is a statement with no slot).
 
 Not done, by decision: widening a memory to every Hat and Library because
 the person said "for every chat, everywhere" (d180-global-units). That

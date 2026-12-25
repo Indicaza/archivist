@@ -1,0 +1,19 @@
+# Second longitudinal confirmation set (src/Core/Domains/Lab/LAB.md,
+# "Longitudinal simulation"). Written before the change-detection experiment
+# was built, for judging it; never tune on it. Synthetic: no real person's data.
+schema: "archivist.lab-dataset"
+schemaVersion: 1
+id: "archivist-longitudinal-confirm2"
+version: 1
+title: "Archivist longitudinal confirmation 2: three months of use"
+description: "Unseen confirmation timeline for change detection: a podcast, a kitchen renovation and a chess club, with changes stated in everyday phrasing."
+libraries:
+  - { id: "podcast", title: "The Slow Signal podcast", path: "libraries/podcast", domain: "creative", access: "open" }
+  - { id: "reno", title: "Kitchen renovation", path: "libraries/reno", domain: "home", access: "open" }
+  - { id: "chess", title: "Northgate chess club", path: "libraries/chess", domain: "community", access: "open" }
+hats:
+  - { id: "host", name: "Host", communication: "Keep it friendly." }
+  - { id: "owner", name: "Homeowner", communication: "Be practical." }
+timeline: "timeline.yaml"
+caseFiles:
+  - "cases/confirm.yaml"

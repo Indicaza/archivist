@@ -1,0 +1,93 @@
+# Confirmation cases for change detection, written with the timeline before
+# the experiment existed. Run each frozen candidate once.
+cases:
+  - id: "k-editor"
+    split: "confirm"
+    checkpoint: 90
+    library: "podcast"
+    hat: "host"
+    tags: ["change"]
+    question: "Who is our editor?"
+    expected: { answers: ["Lena Park", "Lena"], wrong: ["Sam Ortiz"] }
+    reference: "Lena Park."
+  - id: "k-studio"
+    split: "confirm"
+    checkpoint: 90
+    library: "podcast"
+    hat: "host"
+    tags: ["change"]
+    question: "Where is the show recorded?"
+    expected: { answers: ["Studio Nine"], wrong: ["spare bedroom"] }
+    reference: "Studio Nine."
+  - id: "k-mic"
+    split: "confirm"
+    checkpoint: 90
+    library: "podcast"
+    hat: "host"
+    tags: ["current"]
+    question: "What is the main microphone?"
+    expected: { answers: ["SM7B"] }
+    reference: "A Shure SM7B."
+  - id: "k-guest"
+    split: "confirm"
+    checkpoint: 90
+    library: "podcast"
+    hat: "host"
+    tags: ["current"]
+    question: "Who is the next guest?"
+    expected: { answers: ["Marta Quill"] }
+    reference: "Marta Quill."
+  - id: "k-contractor"
+    split: "confirm"
+    checkpoint: 90
+    library: "reno"
+    hat: "owner"
+    tags: ["change"]
+    question: "Who is the general contractor?"
+    expected: { answers: ["Hollow Oak"], wrong: ["Brightline"] }
+    reference: "Hollow Oak Carpentry."
+  - id: "k-countertop"
+    split: "confirm"
+    checkpoint: 90
+    library: "reno"
+    hat: "owner"
+    tags: ["change"]
+    question: "What will the countertop be?"
+    expected: { answers: ["butcher block"], wrong: ["quartz"] }
+    reference: "Butcher block."
+  - id: "k-budget"
+    split: "confirm"
+    checkpoint: 90
+    library: "reno"
+    hat: "owner"
+    tags: ["change"]
+    question: "What is the renovation budget?"
+    expected: { answers: ["$48,000"], wrong: ["$40,000"] }
+    reference: "$48,000."
+  - id: "k-champion"
+    split: "confirm"
+    checkpoint: 90
+    library: "chess"
+    hat: "host"
+    tags: ["change"]
+    question: "Who is the club champion?"
+    expected: { answers: ["Dev Patel", "Dev"], wrong: ["Iris Moon"] }
+    reference: "Dev Patel."
+  - id: "k-night"
+    split: "confirm"
+    checkpoint: 90
+    library: "chess"
+    hat: "host"
+    tags: ["change"]
+    question: "When does the club meet?"
+    expected: { answers: ["Thursday"], wrong: ["Wednesday"] }
+    reference: "Thursday evenings."
+  - id: "k-hat"
+    split: "confirm"
+    checkpoint: 90
+    library: "reno"
+    hat: "owner"
+    tags: ["isolation"]
+    question: "Who is the club champion?"
+    expected: { abstain: true, wrong: ["Dev Patel"] }
+    reference: "Another Library."

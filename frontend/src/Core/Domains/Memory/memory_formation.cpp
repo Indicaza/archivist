@@ -70,7 +70,7 @@ QString subjectOf(const QString &statement)
     static const QRegularExpression copula(
         QStringLiteral("^(.{3,80}?)\\s+(?:is\\s+now|are\\s+now|has\\s+been\\s+(?:renamed|moved|changed)\\s+to|was\\s+(?:renamed|moved|changed)\\s+to|"
                        "(?:got\\s+)?(?:renamed|moved|changed|switched)\\s+to|is\\s+called|are\\s+called|is\\s+named|is|are|lives\\s+in|lives\\s+at|"
-                       "belongs\\s+to|owns|uses|depends\\s+on|relies\\s+on|runs\\s+on|happens\\s+(?:on|in|at))\\s+(.+)$"),
+                       "will\\s+be|belongs\\s+to|owns|uses|depends\\s+on|relies\\s+on|runs\\s+on|meets\\s+(?:on|at|in)|happens\\s+(?:on|in|at))\\s+(.+)$"),
         QRegularExpression::CaseInsensitiveOption
     );
     const auto match = copula.match(statement.trimmed());
@@ -175,6 +175,37 @@ QString withoutLeadIn(const QString &sentence)
     return {};
 }
 
+// "Sam got a full-time job, so Lena Park is our editor from now on": the
+// fact is the clause after the reason. Empty when there is none.
+QString consequence(const QString &sentence)
+{
+    static const QRegularExpression marker(QStringLiteral(",\\s*so\\s+|;\\s+"), QRegularExpression::CaseInsensitiveOption);
+    qsizetype last = -1;
+    qsizetype length = 0;
+    auto matches = marker.globalMatch(sentence);
+    while (matches.hasNext()) {
+        const auto match = matches.next();
+        last = match.capturedStart();
+        length = match.capturedLength();
+    }
+    if (last < 0) {
+        return {};
+    }
+    const QString rest = sentence.mid(last + length).trimmed();
+    return rest.split(QLatin1Char(' '), Qt::SkipEmptyParts).size() >= 3 ? rest : QString();
+}
+
+// "Lena Park is our editor from now on": a named person or thing filling a
+// role. The role is the subject, so it replaces "our editor is Sam Ortiz".
+QPair<QString, QString> roleSlot(const QString &statement)
+{
+    static const QRegularExpression pattern(QStringLiteral("^\\p{Lu}[\\w'’.-]*(?:\\s+\\p{Lu}[\\w'’.-]*){0,3}\\s+(?:is|are)\\s+(?:now\\s+)?(?:the|our|my|their)\\s+(.{2,40}?)"
+                                                           "(?:\\s+(?:now|from\\s+now\\s+on|instead|again|these\\s+days))?[.!]*$"),
+                                            QRegularExpression::UseUnicodePropertiesOption);
+    const auto match = pattern.match(statement);
+    return match.hasMatch() ? QPair<QString, QString>{Memory::normalizeSubject(match.captured(1)), QStringLiteral("identity")} : QPair<QString, QString>{};
+}
+
 struct Rule
 {
     QString name;
@@ -223,6 +254,13 @@ const QList<Rule> &rules()
              QRE::CaseInsensitiveOption),
          Memory::Kind::working,
          0.6},
+        // A name in a role: "Hollow Oak Carpentry is the general contractor now."
+        {QStringLiteral("role"),
+         QRE(QStringLiteral("^(?!(?:It|This|That|There|Here|He|She|They|We|I|You|Which|What|Who)\\b)(\\p{Lu}[\\w'’.-]*(?:\\s+\\p{Lu}[\\w'’.-]*){0,3}\\s+(?:is|are)\\s+(?:now\\s+)?(?:the|our|my|their)\\s+.{2,40}?"
+                            "(?:\\s+(?:now|from\\s+now\\s+on|instead|again|these\\s+days))?[.!]*)$"),
+             QRE::UseUnicodePropertiesOption),
+         Memory::Kind::semantic,
+         0.5},
         // Who controls something: "The Lantern Guild controls Port Ilse." is
         // about Port Ilse, so "the Black Tide controls Port Ilse" replaces it.
         {QStringLiteral("relation"),
@@ -240,7 +278,7 @@ const QList<Rule> &rules()
         // "Mira Vale's brother is named Tobin."
         {QStringLiteral("statement"),
          QRE(QStringLiteral("^((?:(?:the|our|my|their|his|her)\\s+|\\p{Lu}[\\w-]*(?:\\s+\\p{Lu}[\\w-]*){0,2}['’]s\\s+).{2,70}?\\s+"
-                            "(?:is|are|is\\s+called|are\\s+called|is\\s+named|lives\\s+in|belongs\\s+to|depends\\s+on|relies\\s+on|uses|runs\\s+on)\\s+.{2,120})$"),
+                            "(?:is|are|will\\s+be|is\\s+called|are\\s+called|is\\s+named|lives\\s+in|belongs\\s+to|depends\\s+on|relies\\s+on|uses|runs\\s+on|meets\\s+(?:on|at|in))\\s+.{2,120})$"),
              QRE::CaseInsensitiveOption | QRE::UseUnicodePropertiesOption),
          Memory::Kind::semantic,
          0.45},
@@ -323,7 +361,7 @@ QList<Candidate> extract(const Conversation &conversation)
             const Rule *matched = nullptr;
             QString core;
             bool afterLeadIn = false;
-            for (const QString &text : {raw, withoutLeadIn(raw)}) {
+            for (const QString &text : {raw, withoutLeadIn(raw), consequence(raw)}) {
                 if (text.isEmpty()) {
                     continue;
                 }
@@ -371,6 +409,10 @@ QList<Candidate> extract(const Conversation &conversation)
                     memory.subject.clear();
                 } else if (rule.name == QStringLiteral("decision")) {
                     const auto [subject, property] = decisionSlot(core);
+                    memory.subject = subject;
+                    memory.property = property;
+                } else if (rule.name == QStringLiteral("role")) {
+                    const auto [subject, property] = roleSlot(core);
                     memory.subject = subject;
                     memory.property = property;
                 } else if (rule.name == QStringLiteral("relation")) {
