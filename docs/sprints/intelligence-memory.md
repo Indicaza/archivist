@@ -32,18 +32,23 @@ Archivist's existing `local` provider. No paid API was used in this sprint.
 
 ## Status
 
-Phase: audit done, baseline in progress.
+Phase: memory, strategies and historical-document handling built and measured
+(dev split). Next: UI (memory inspector, strategy picker), local embeddings for
+memories, Wiki aliases and supersession, librarian curation, held-out
+confirmation, Mac verification.
 
 ## Milestones
 
 - [x] Audit the existing stack (see "Audit").
-- [ ] M1 Baseline: build lab in cloud, run existing experiments, preserve results.
-- [ ] M1 Expanded corpus: new continuity dataset (dev + held-out).
-- [ ] M4 Memory store (migration 36), scopes, kinds, provenance, supersession.
-- [ ] M4 Memory retrieval into Context Assembly (Kind::Memory), scope enforcement.
-- [ ] M4 Extraction from completed conversations (deterministic + optional model).
-- [ ] M2 Compiler strategies: static / assisted / adaptive behind one contract.
-- [ ] M3 Retrieval: local embedding provider, contextual chunk text, reranking.
+- [x] M1 Baseline: build lab in cloud, run existing experiments, preserve results.
+- [x] M1 Expanded corpus: new continuity dataset (dev 21 cases + held-out 8).
+- [x] M4 Memory store (migration 36), scopes, kinds, provenance, supersession.
+- [x] M4 Memory retrieval into Context Assembly (Kind::Memory), scope enforcement.
+- [x] M4 Extraction from completed conversations (deterministic rules; no model call).
+- [x] M2 Compiler strategies: static / assisted / adaptive behind one contract.
+- [x] M2 Compaction without forgetting: memories formed from trimmed history stand in.
+- [x] M3 Historical documents set aside unless the past is asked about.
+- [ ] M3 Retrieval: local embedding provider for memories, contextual chunk text, reranking.
 - [ ] M5 Wiki: supersession and bounded relation expansion.
 - [ ] M6 Librarians: memory curation and index maintenance.
 - [ ] M7 Experiments: candidates vs baseline (dev), confirm on held-out.
@@ -88,23 +93,73 @@ Evidence-based weaknesses (from the Lab's memory baseline on Dec 25 and code rea
   candidates; it can never add instructions, change scope, or exceed the budget.
 - D4. Embeddings stay derived: a local provider plugs into `EmbeddingClient` with its
   own model identity in `EmbeddingConfig`, so switching models re-indexes.
+- D5. Memory formation is deterministic (sentence rules over the person's own
+  messages: explicit "remember", procedures, decisions, changes, plans,
+  statements). Nothing the model said becomes a memory; credentials and
+  sensitive traits are never stored. Deletion of a message or chat removes the
+  memories formed only from it (SQL triggers), which keeps Memory free of a
+  Chats dependency.
+- D6. Every new behaviour has a v3 config switch so Lab baselines reproduce the
+  pre-sprint compiler exactly: `memoryRetrieval: "off"`, `historicalDocuments:
+  include`, `strategy: static`.
+- D7. Historical documents (archive-like folder, or a head that says outdated /
+  superseded / replaced) are taken out *before* keyword ranking when a current
+  document matches, not after: subject balancing otherwise lets the archived copy
+  crowd out the current one (seen in a test: filename matches won).
+- D8. The assisted planner sees the request and the last four turns as quoted
+  data, returns JSON only, is validated (≤3 queries, ≤160 chars), and can only
+  add queries and narrow sources. 300 output tokens, 20 s timeout, any failure
+  falls back to static and is recorded in the manifest's `strategy`.
 
 ## Benchmarks
 
-(filled in as runs complete)
+All on the dev split; exploratory until confirmed on held-out. Mock = the
+Lab's scripted reader (pipeline facts, not model intelligence).
+
+| Run | Model | Baseline | Candidate | Notes |
+| --- | --- | --- | --- | --- |
+| memory-baseline (pre-sprint replication) | mock | 0.667 | recall all-chats 0.933 | matches PR 215's numbers |
+| evidence-retrieval (replication) | mock | 0.955 | lean −13.6, no-evidence −59.1 | matches PR 215 |
+| mem-v1 (archivist-memory) | mock | 0.667 | memory 0.867, memory+recall 0.933 | leaks 0 |
+| cont-v2 (archivist-continuity) | mock | 0.381 | memory+aside 0.667 (+28.6, CI +3.1..+54.1) | exclusion 0 → 1.0, precision 0.56 → 0.72, leaks 0 |
+| real-cont-dev | llama3.2-3b local | 0.421 | memory 0.650 (+26.3) | incomplete (59/63 trials, run time limit); leaks 0 |
+
+Run ids: memory-baseline lab-20261225T045201-26a413, evidence lab-20261225T045210-f1a3f2,
+mem-v1 lab-20261225T050634-e6c085, cont-v2 lab-20261225T053747-73f7d4 (labroot2),
+real lab-20261225T051613-7b7ae6. Experiment files: `lab/experiments/memory-v1.yaml`, `continuity-v2.yaml`,
+`continuity-real-local.yaml`, `continuity-real-local-v2.yaml` (the real ones
+need a local OpenAI-compatible server at `ARCHIVIST_LOCAL_AI_URL`).
 
 ## Experiments and hypotheses
 
-(filled in as runs complete)
+- H1 memory answers cross-conversation questions: supported (mock and real).
+- H2 setting aside historical documents removes outdated facts: supported on
+  mock (exclusion 0 → 1). Real-model run real-continuity-v2 in progress.
+- H3 the assisted strategy helps reference and multi-part questions: tests
+  pass; real-model measurement in real-continuity-v2.
+- Known trade-off: ct-price-now gets worse with memory (a "$6 at the market
+  stall" decision memory outranks the shop price document for the mock and
+  for llama3.2-3b). Candidate fix: memories rank below a current Library
+  document that answers the same subject.
 
 ## Failed approaches
 
-(none yet)
+- Rendering memory metadata in the memory text: the reader copied headers into
+  answers. Metadata moved to source attributes.
+- Episodic summaries retrieved for every question duplicated facts; now only
+  when the request asks about episodes ("last session", "what happened").
+- Filtering historical documents after search: the archived copies had already
+  crowded out the current one (D7).
+- Real-model engine with `temperature: 0`: the Lab refuses controls a local
+  model doesn't declare.
 
 ## Known-good commits
 
 - `b24bd3a` main at sprint start.
+- `214ab90` strategies + compaction rescue (core-memory 13, assembly 20, ai-runtime 46, lab 45, user-intelligence 20 pass in the cloud).
+- `33de1d5` historical documents (ai-runtime 47, retrieval 17, knowledge 17 pass).
 
 ## Outstanding bugs
 
-(none yet)
+- llama-server's streamed replies carry no usage, so real-model runs show 0
+  input/output tokens (context estimate is still recorded).

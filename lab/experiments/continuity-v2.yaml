@@ -1,0 +1,33 @@
+schema: archivist.experiment
+schemaVersion: 1
+id: continuity-v2
+title: Persistent memory and historical documents vs the preserved baseline
+hypothesis: Memories answer cross-conversation questions, and setting aside documents kept for history stops outdated facts reaching the model, without crossing Hat or Agent boundaries.
+dataset: { id: archivist-continuity, version: 1, split: dev }
+repetitions: 2
+seed: 17
+baseline:
+  label: Pre-sprint defaults
+  context:
+    config:
+      totalTokens: 16000
+      responseTokenReserve: 2000
+      memoryRetrieval: "off"
+      historicalDocuments: include
+candidates:
+  - id: historical-aside
+    label: Historical documents set aside
+    changes:
+      context.config.historicalDocuments: auto
+  - id: memory
+    label: Persistent memory
+    changes:
+      context.config.memoryRetrieval: auto
+  - id: memory-aside
+    label: Memory + historical documents set aside
+    changes:
+      context.config.memoryRetrieval: auto
+      context.config.historicalDocuments: auto
+evaluation:
+  primaryMetric: quality.correctness
+limits: { maxRequests: 1000, maxConcurrent: 4, maxSpendUsd: 0, maxRuntimeSeconds: 900 }
