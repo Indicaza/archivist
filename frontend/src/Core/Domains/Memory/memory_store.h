@@ -197,11 +197,16 @@ void archive(CoreDatabase &database, const QString &id);
 void restore(CoreDatabase &database, const QString &id);
 // approved | rejected | unreviewed. A rejected memory never reaches a model.
 void review(CoreDatabase &database, const QString &id, const QString &reviewStatus);
-// Deletes it and every derived trace (search row, semantic index source,
-// summaries built on it are not affected: they cite messages, not
-// memories), and records a suppression so it isn't formed again from the
-// same conversation. The conversation itself is untouched.
+// Deletes it, its earlier revisions and every derived trace (search row,
+// semantic index source), and withholds its source messages (MEMORY.md,
+// "Forgetting"): the summaries of those conversations are rebuilt without
+// them, formation never reads them again and recall into other
+// conversations skips them. The conversation itself is untouched.
 void forget(CoreDatabase &database, const QString &id);
+// An SQL condition over a message id column: the message is withheld from
+// memory material, because a memory formed from it was forgotten, or is
+// archived or rejected (for as long as it stays so).
+[[nodiscard]] QString withheldMessageSql(const QString &messageIdColumn);
 // Whether automatic formation must skip this memory: forgotten before, in
 // the same owner and place (exact text, or a conversation's summary).
 [[nodiscard]] bool suppressed(CoreDatabase &database, const NewMemory &memory);

@@ -1,6 +1,7 @@
 #include "memory_formation.h"
 
 #include "memory_admission.h"
+#include "memory_retrieval.h"
 
 #include "Core/Domains/UserIntelligence/user_observations.h"
 
@@ -468,6 +469,32 @@ void setFormationEnabled(CoreDatabase &database, bool enabled)
         .run();
 }
 
+namespace
+{
+// The conversation's title, as memory material. It is the person's, but
+// it can name what a withheld message said ("Odo Venn handover"): left out
+// when it shares a content word with one. Lexical, so a paraphrase is not
+// caught (MEMORY.md, "Forgetting"). The placeholder title says nothing.
+QString usableTitle(CoreDatabase &database, const QString &chatId, const QString &title)
+{
+    if (title.trimmed().isEmpty() || title.trimmed().compare(QStringLiteral("New Chat"), Qt::CaseInsensitive) == 0) {
+        return {};
+    }
+    const QStringList titleTerms = queryTerms(title);
+    for (const QVariantMap &row : database
+                                      .prepare(QStringLiteral("SELECT msg.content FROM messages msg WHERE msg.chat_id = ? AND %1")
+                                                   .arg(withheldMessageSql(QStringLiteral("msg.id"))))
+                                      .bind(1, chatId)
+                                      .all()) {
+        const QStringList withheld = queryTerms(row.value(QStringLiteral("content")).toString());
+        if (std::any_of(titleTerms.cbegin(), titleTerms.cend(), [&](const QString &term) { return withheld.contains(term); })) {
+            return {};
+        }
+    }
+    return title;
+}
+}
+
 Batch collect(CoreDatabase &database, const QString &chatId)
 {
     Batch batch;
@@ -492,8 +519,8 @@ Batch collect(CoreDatabase &database, const QString &chatId)
     // after every reply.
     auto statement = database.prepare(QStringLiteral(
         "SELECT msg.id, msg.role, msg.content, msg.created_at, msg.agent_id, msg.hat_id FROM messages msg "
-        "WHERE msg.chat_id = ? AND msg.status = 'complete' AND msg.memory_read_at IS NULL AND %1 ORDER BY msg.created_at, msg.rowid"
-    ).arg(outsidePausesSql()));
+        "WHERE msg.chat_id = ? AND msg.status = 'complete' AND msg.memory_read_at IS NULL AND %1 AND NOT %2 ORDER BY msg.created_at, msg.rowid"
+    ).arg(outsidePausesSql(), withheldMessageSql(QStringLiteral("msg.id"))));
     statement.bind(1, chatId);
     const QList<QVariantMap> rows = statement.all();
 
@@ -514,7 +541,7 @@ Batch collect(CoreDatabase &database, const QString &chatId)
             index.insert(key, static_cast<int>(batch.owners.size()));
             Conversation conversation;
             conversation.chatId = chatId;
-            conversation.title = chat->value(QStringLiteral("title")).toString();
+            conversation.title = usableTitle(database, chatId, chat->value(QStringLiteral("title")).toString());
             conversation.agentId = agentId;
             conversation.hatId = hatId;
             conversation.libraryId = chat->value(QStringLiteral("library_id")).toString();
@@ -533,20 +560,54 @@ FormationResult store(CoreDatabase &database, const Batch &batch, const QList<QL
         return result;
     }
     const QString now = nowIso();
+    // What each message said when it was read: a model's answer may arrive
+    // after the person changed something.
+    QHash<QString, QString> readAs;
+    for (const Conversation &conversation : batch.owners) {
+        for (const Message &message : conversation.messages) {
+            readAs.insert(message.id, message.content);
+        }
+    }
     database.transaction([&]() {
+        // Checked again at commit (MEMORY.md, "Late answers"): remembering
+        // turned off, or the conversation deleted or moved to another
+        // Library, stores nothing and leaves the messages unread for the
+        // next pass to judge afresh.
+        if (!formationEnabled(database)) {
+            return;
+        }
+        const auto chat = database.prepare(QStringLiteral("SELECT library_id FROM chats WHERE id = ?")).bind(1, batch.chatId).one();
+        if (!chat) {
+            return;
+        }
+        for (const Conversation &conversation : batch.owners) {
+            if (chat->value(QStringLiteral("library_id")).toString() != conversation.libraryId) {
+                return;
+            }
+        }
+        // A source must still exist, read as it did, be outside every
+        // pause and not be withheld (a memory from it forgotten, archived
+        // or rejected meanwhile).
+        auto stillValid = database.prepare(QStringLiteral(
+            "SELECT msg.content FROM messages msg WHERE msg.id = ? AND msg.status = 'complete' AND %1 AND NOT %2"
+        ).arg(outsidePausesSql(), withheldMessageSql(QStringLiteral("msg.id"))));
         for (qsizetype owner = 0; owner < batch.owners.size(); ++owner) {
             const Conversation &conversation = batch.owners.at(owner);
             for (const Candidate &candidate : candidates.value(owner)) {
-                // A model may answer after a message was deleted: what was
-                // formed from it is not stored (its trigger already ran).
-                bool sourcesExist = true;
+                bool sourcesValid = true;
                 for (const QVariant &source : candidate.memory.sources) {
                     const QString messageId = source.toMap().value(QStringLiteral("messageId")).toString();
-                    if (!messageId.isEmpty() && !database.prepare(QStringLiteral("SELECT 1 FROM messages WHERE id = ?")).bind(1, messageId).one()) {
-                        sourcesExist = false;
+                    if (messageId.isEmpty()) {
+                        continue;
+                    }
+                    stillValid.reset();
+                    stillValid.bind(1, messageId);
+                    const auto row = stillValid.one();
+                    if (!row || (readAs.contains(messageId) && row->value(QStringLiteral("content")).toString() != readAs.value(messageId))) {
+                        sourcesValid = false;
                     }
                 }
-                if (!sourcesExist) {
+                if (!sourcesValid) {
                     ++result.skipped;
                     continue;
                 }
@@ -564,10 +625,12 @@ FormationResult store(CoreDatabase &database, const Batch &batch, const QList<QL
             }
             refreshEpisode(database, conversation);
         }
-        // A message deleted or edited away while a model read it is
-        // simply gone: nothing to mark.
+        // A message deleted while a model read it is simply gone; one
+        // edited since is left unread, to be read as it is now.
         for (const QString &id : batch.messageIds) {
-            database.prepare(QStringLiteral("UPDATE messages SET memory_read_at = ? WHERE id = ? AND memory_read_at IS NULL")).bindAll({now, id}).run();
+            database.prepare(QStringLiteral("UPDATE messages SET memory_read_at = ? WHERE id = ? AND memory_read_at IS NULL AND (? = 0 OR content = ?)"))
+                .bindAll({now, id, readAs.contains(id) ? 1 : 0, readAs.value(id)})
+                .run();
         }
         result.read = batch.owned;
     });
@@ -590,11 +653,22 @@ void refreshEpisode(CoreDatabase &database, const Conversation &conversation)
     // decisions, from what is stored: nothing is read twice.
     auto opening = database.prepare(QStringLiteral(
         "SELECT msg.id, msg.content, msg.created_at FROM messages msg WHERE msg.chat_id = ? AND msg.role = 'user' AND msg.status = 'complete' "
-        "AND msg.agent_id = ? AND msg.hat_id = ? AND %1 ORDER BY msg.created_at, msg.rowid LIMIT 1"
-    ).arg(outsidePausesSql()));
+        "AND msg.agent_id = ? AND msg.hat_id = ? AND %1 AND NOT %2 ORDER BY msg.created_at, msg.rowid LIMIT 1"
+    ).arg(outsidePausesSql(), withheldMessageSql(QStringLiteral("msg.id"))));
     opening.bindAll({conversation.chatId, conversation.agentId, conversation.hatId});
     const auto first = opening.one();
+    NewMemory memory;
+    memory.kind = Kind::episodic;
+    memory.scope = Scope::agent;
+    memory.agentId = conversation.agentId;
+    memory.hatId = conversation.hatId;
+    memory.libraryId = conversation.libraryId;
+    memory.subject = QStringLiteral("conversation ") + conversation.chatId;
+    memory.derived = true;
     if (!first) {
+        // Nothing left to quote: the summary goes (refreshSummary removes
+        // one it may not keep).
+        (void)refreshSummary(database, memory);
         return;
     }
     const int messages = database
@@ -617,7 +691,7 @@ void refreshEpisode(CoreDatabase &database, const Conversation &conversation)
                                       .prepare(QStringLiteral(
                                           "SELECT DISTINCT m.id, m.content, ms.source_id FROM memories m JOIN memory_sources ms ON ms.memory_id = m.id "
                                           "WHERE ms.source_type = 'chat-message' AND ms.chat_id = ? AND m.agent_id = ? AND IFNULL(m.hat_id, '') = ? "
-                                          "AND m.status = 'active' AND m.kind <> 'episodic' AND m.statement_type = 'decision' "
+                                          "AND m.status = 'active' AND m.review_status <> 'rejected' AND m.kind <> 'episodic' AND m.statement_type = 'decision' "
                                           "ORDER BY m.valid_from DESC, m.id LIMIT 3"
                                       ))
                                       .bindAll({conversation.chatId, conversation.agentId, conversation.hatId})
@@ -629,18 +703,9 @@ void refreshEpisode(CoreDatabase &database, const Conversation &conversation)
             {QStringLiteral("messageId"), row.value(QStringLiteral("source_id"))},
         });
     }
-    const QString text = episode(first->value(QStringLiteral("created_at")).toString().left(10), conversation.title,
+    const QString title = usableTitle(database, conversation.chatId, conversation.title);
+    const QString text = episode(first->value(QStringLiteral("created_at")).toString().left(10), title,
                                  first->value(QStringLiteral("content")).toString(), outcomes);
-    if (text.isEmpty()) {
-        return;
-    }
-    NewMemory memory;
-    memory.kind = Kind::episodic;
-    memory.scope = Scope::agent;
-    memory.agentId = conversation.agentId;
-    memory.hatId = conversation.hatId;
-    memory.libraryId = conversation.libraryId;
-    memory.subject = QStringLiteral("conversation ") + conversation.chatId;
     memory.content = text;
     memory.statementType = StatementType::observation;
     memory.origin = Origin::summary;
@@ -648,7 +713,31 @@ void refreshEpisode(CoreDatabase &database, const Conversation &conversation)
     memory.confidence = 0.7;
     memory.validFrom = first->value(QStringLiteral("created_at")).toString();
     memory.sources = sources;
-    memory.derived = true;
     refreshSummary(database, memory);
+}
+
+void refreshEpisodes(CoreDatabase &database, const QStringList &chatIds)
+{
+    for (const QString &chatId : QSet<QString>(chatIds.cbegin(), chatIds.cend())) {
+        const auto chat = database.prepare(QStringLiteral("SELECT id, title, library_id FROM chats WHERE id = ?")).bind(1, chatId).one();
+        if (!chat) {
+            continue;
+        }
+        for (const QVariantMap &owner : database
+                                            .prepare(QStringLiteral(
+                                                "SELECT DISTINCT m.agent_id, IFNULL(m.hat_id, '') AS hat_id FROM memories m JOIN memory_sources ms ON ms.memory_id = m.id "
+                                                "WHERE m.kind = 'episodic' AND m.derived = 1 AND ms.chat_id = ?"
+                                            ))
+                                            .bind(1, chatId)
+                                            .all()) {
+            Conversation conversation;
+            conversation.chatId = chatId;
+            conversation.title = chat->value(QStringLiteral("title")).toString();
+            conversation.agentId = owner.value(QStringLiteral("agent_id")).toString();
+            conversation.hatId = owner.value(QStringLiteral("hat_id")).toString();
+            conversation.libraryId = chat->value(QStringLiteral("library_id")).toString();
+            refreshEpisode(database, conversation);
+        }
+    }
 }
 }

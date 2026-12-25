@@ -116,13 +116,47 @@ reads) and from forgetting (which deletes).
 
 ## Forgetting
 
-`Memory::forget` deletes the memory, its earlier revisions, their search and
-vector rows, and records a suppression (owner, restrictions, kind and content
-hash). A later statement with the same content in the same place is not
-formed again, after a restart, a re-index or new activity, until the person
-says it again themselves (`personAuthored`). Deleting a conversation is a
-different action: it deletes the messages, and with them the memories formed
-only from them and the derived summaries, but records no suppression.
+What each action does, from the person's side:
+
+| Action | The memory | Its source messages | Summaries built from them | The conversation |
+| --- | --- | --- | --- | --- |
+| Forget (a card) | deleted, with its earlier revisions, search row and index entry | kept, but withheld for good | rebuilt without them | untouched |
+| Archive | kept, never read | withheld while it stays archived | rebuilt without them; rebuilt again on restore | untouched |
+| Reject (review) | kept, never read | withheld while it stays rejected | rebuilt without them | untouched |
+| Correct | the wrong revision is rejected, the correction takes its place | the wrong one's are withheld | rebuilt without them | untouched |
+| Delete a message | memories formed only from it, and every summary citing it, are deleted (triggers) | gone | gone with it | the rest stays |
+| Delete a conversation | everything formed from it is deleted | gone | gone | gone |
+| Forget a summary | the summary is deleted and not formed again for that conversation | not withheld | — | untouched |
+
+A *withheld* message (`withheldMessageSql`) stays in its conversation, where
+it is history the person can read and the model sees when that conversation
+continues, but is no longer memory material: summaries don't quote it,
+formation never reads it again (rules or a model, so a paraphrase can't come
+back from it), and recall into other conversations skips it. A title that
+shares a content word with a withheld message is left out of summaries and
+of what formation reads. Forget records the source messages durably
+(`memory_suppressions.source_type/source_id`, migration 40); archive and
+reject withhold from their own state, so restoring undoes it. Each of these
+actions rebuilds the summaries of the conversations the memory came from
+(`refreshEpisodes`): a summary with several facts keeps the others; one with
+nothing left is removed.
+
+Forget also records the exact text (content hash), so the same statement in
+the same place is not formed again from new messages until the person asks
+in so many words ("Remember that ...", made after the forgetting).
+
+What this can't guarantee: the rule is about provenance and exact text. The
+same fact written again in a new message in other words, or a different
+memory that happens to mention the same name, is not recognised as the
+forgotten fact. Archivist doesn't claim semantic forgetting.
+
+### Late answers
+
+Formation that reads with a model commits later. At commit `store()` checks
+again: remembering still on, the conversation still in the same Library, and
+each source message still there, unchanged, outside every pause and not
+withheld. Anything else is skipped; an edited message stays unread so it is
+read as it is now.
 
 ## Retrieval
 

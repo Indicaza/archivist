@@ -1,6 +1,7 @@
 #include "memory_store.h"
 
 #include "memory_admission.h"
+#include "memory_formation.h"
 #include "memory_identity.h"
 
 #include "Core/core_error.h"
@@ -42,6 +43,23 @@ auto atomically(CoreDatabase &database, Work &&work) -> decltype(work())
 QString nowIso()
 {
     return QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+}
+
+// The conversations a memory came from, for rebuilding their summaries.
+QStringList sourceChats(CoreDatabase &database, const QStringList &ids)
+{
+    QStringList chats;
+    for (const QVariantMap &row : database
+                                      .prepare(QStringLiteral(
+                                          "SELECT DISTINCT chat_id FROM memory_sources WHERE memory_id IN (SELECT value FROM json_each(?)) AND chat_id IS NOT NULL "
+                                          "UNION SELECT chat_id FROM memories WHERE id IN (SELECT value FROM json_each(?)) AND chat_id IS NOT NULL"
+                                      ))
+                                      .bindAll({QString::fromUtf8(QJsonDocument(QJsonArray::fromStringList(ids)).toJson(QJsonDocument::Compact)),
+                                                QString::fromUtf8(QJsonDocument(QJsonArray::fromStringList(ids)).toJson(QJsonDocument::Compact))})
+                                      .all()) {
+        chats.append(row.value(QStringLiteral("chat_id")).toString());
+    }
+    return chats;
 }
 
 QVariantList parseList(const QVariant &value)
@@ -544,7 +562,7 @@ Remembered remember(CoreDatabase &database, const NewMemory &input)
         database.prepare(QStringLiteral(
                              "INSERT INTO memories (id, kind, scope, agent_id, hat_id, library_id, chat_id, subject, property, content, statement_type, "
                              "sensitivity, formed_by, derived, origin, review_status, importance, confidence, valid_from, sources_json, content_hash, "
-                             "hash_version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 2, ?, ?)"
+                             "hash_version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 3, ?, ?)"
                          ))
             .bindAll({id, input.kind, input.scope, orNull(input.agentId), orNull(input.hatId), orNull(input.libraryId), orNull(input.chatId), subject,
                       property, content, input.statementType, sensitivity, input.formedBy, input.derived ? 1 : 0, input.origin, input.reviewStatus,
@@ -734,13 +752,25 @@ QVariantList history(CoreDatabase &database, const QString &id)
 Remembered refreshSummary(CoreDatabase &database, const NewMemory &input)
 {
     Remembered result;
-    const QString content = cleanContent(input.content);
-    if (Admission::admit(content, Admission::Purpose::Automatic).verdict == Admission::Verdict::Refuse) {
+    const QString content = input.content.simplified().isEmpty() ? QString() : cleanContent(input.content);
+    // A summary that may not be kept as it now reads is not kept as it read
+    // before either.
+    const auto removeExisting = [&]() {
+        database.prepare(QStringLiteral(
+                             "DELETE FROM memories WHERE kind = ? AND subject = ? AND derived = 1 AND IFNULL(agent_id, '') = ? AND IFNULL(hat_id, '') = ? "
+                             "AND IFNULL(library_id, '') = ?"
+                         ))
+            .bindAll({input.kind, normalizeSubject(input.subject), input.agentId, input.hatId, input.libraryId})
+            .run();
+    };
+    if (content.isEmpty() || Admission::admit(content, Admission::Purpose::Automatic).verdict == Admission::Verdict::Refuse) {
+        atomically(database, removeExisting);
         result.outcome = QStringLiteral("refused");
         return result;
     }
     return atomically(database, [&]() {
         if (suppressed(database, input)) {
+            removeExisting();
             result.outcome = QStringLiteral("suppressed");
             return result;
         }
@@ -760,7 +790,7 @@ Remembered refreshSummary(CoreDatabase &database, const NewMemory &input)
             result.outcome = QStringLiteral("merged");
             return result;
         }
-        database.prepare(QStringLiteral("UPDATE memories SET content = ?, content_hash = ?, hash_version = 2, sources_json = ?, derived = ?, updated_at = ? WHERE id = ?"))
+        database.prepare(QStringLiteral("UPDATE memories SET content = ?, content_hash = ?, hash_version = 3, sources_json = ?, derived = ?, updated_at = ? WHERE id = ?"))
             .bindAll({content, contentHash(content), toJson(input.sources), input.derived ? 1 : 0, nowIso(), id})
             .run();
         database.prepare(QStringLiteral("DELETE FROM memory_sources WHERE memory_id = ?")).bind(1, id).run();
@@ -789,7 +819,7 @@ QVariantMap correct(CoreDatabase &database, const QString &id, const QString &co
                              "sensitivity, formed_by, derived, origin, status, review_status, importance, confidence, valid_from, valid_until, revision, "
                              "previous_id, sources_json, content_hash, hash_version, retention, expires_at, created_at, updated_at) "
                              "SELECT ?, kind, scope, agent_id, hat_id, library_id, chat_id, subject, property, ?, statement_type, ?, 'person', 0, 'person', "
-                             "'active', 'approved', importance, MAX(confidence, 0.9), valid_from, NULL, revision + 1, id, sources_json, ?, 2, retention, "
+                             "'active', 'approved', importance, MAX(confidence, 0.9), valid_from, NULL, revision + 1, id, sources_json, ?, 3, retention, "
                              "expires_at, ?, ? FROM memories WHERE id = ?"
                          ))
             .bindAll({newIdValue, cleaned, sensitivity, contentHash(cleaned), now, now, id})
@@ -806,6 +836,8 @@ QVariantMap correct(CoreDatabase &database, const QString &id, const QString &co
             .bindAll({newIdValue, old.value(QStringLiteral("id")), newIdValue})
             .run();
         reconcileSlot(database, newIdValue);
+        // The wrong text's conversations: their summaries stop quoting it.
+        refreshEpisodes(database, sourceChats(database, {old.value(QStringLiteral("id")).toString()}));
         return requireMemory(database, newIdValue);
     });
 }
@@ -829,6 +861,7 @@ void archive(CoreDatabase &database, const QString &id)
         if (neighbour) {
             reconcileSlot(database, neighbour->value(QStringLiteral("id")).toString());
         }
+        refreshEpisodes(database, sourceChats(database, {id}));
     });
 }
 
@@ -838,6 +871,7 @@ void restore(CoreDatabase &database, const QString &id)
         requireMemory(database, id);
         database.prepare(QStringLiteral("UPDATE memories SET status = 'active', updated_at = ? WHERE id = ?")).bindAll({nowIso(), id}).run();
         reconcileSlot(database, id);
+        refreshEpisodes(database, sourceChats(database, {id}));
     });
 }
 
@@ -850,6 +884,7 @@ void review(CoreDatabase &database, const QString &id, const QString &reviewStat
         requireMemory(database, id);
         database.prepare(QStringLiteral("UPDATE memories SET review_status = ?, updated_at = ? WHERE id = ?")).bindAll({reviewStatus, nowIso(), id}).run();
         reconcileSlot(database, id);
+        refreshEpisodes(database, sourceChats(database, {id}));
     });
 }
 
@@ -898,6 +933,21 @@ void forget(CoreDatabase &database, const QString &id)
                                    .prepare(QStringLiteral("SELECT id FROM memories WHERE superseded_by = ? LIMIT 1"))
                                    .bind(1, id)
                                    .one();
+        // Its source messages (and its revisions') stop being memory
+        // material. A summary forgotten withholds nothing: the person set
+        // aside the summary, not what it was built from.
+        const QStringList chats = sourceChats(database, doomed);
+        if (found.value(QStringLiteral("kind")).toString() != Kind::episodic) {
+            database.prepare(QStringLiteral(
+                                 "INSERT INTO memory_suppressions (id, agent_id, hat_id, library_id, kind, chat_id, reason, created_at, source_type, source_id) "
+                                 "SELECT lower(hex(randomblob(16))), ?, ?, ?, ?, ms.chat_id, 'forgotten', ?, 'chat-message', ms.source_id FROM "
+                                 "(SELECT DISTINCT source_id, chat_id FROM memory_sources WHERE source_type = 'chat-message' "
+                                 "AND memory_id IN (SELECT value FROM json_each(?))) ms"
+                             ))
+                .bindAll({found.value(QStringLiteral("agentId")), found.value(QStringLiteral("hatId")), found.value(QStringLiteral("libraryId")),
+                          found.value(QStringLiteral("kind")), nowIso(), toJson(toVariantList(doomed))})
+                .run();
+        }
         for (const QString &doomedId : doomed) {
             // The delete trigger removes the search row and index source,
             // and splices the timeline around it.
@@ -906,7 +956,18 @@ void forget(CoreDatabase &database, const QString &id)
         if (neighbour) {
             reconcileSlot(database, neighbour->value(QStringLiteral("id")).toString());
         }
+        refreshEpisodes(database, chats);
     });
+}
+
+QString withheldMessageSql(const QString &column)
+{
+    return QStringLiteral(
+               "(EXISTS (SELECT 1 FROM memory_suppressions wsup WHERE wsup.source_type = 'chat-message' AND wsup.source_id = %1) "
+               "OR EXISTS (SELECT 1 FROM memory_sources wsrc JOIN memories wmem ON wmem.id = wsrc.memory_id WHERE wsrc.source_type = 'chat-message' "
+               "AND wsrc.source_id = %1 AND wmem.kind <> 'episodic' AND (wmem.status = 'archived' OR wmem.review_status = 'rejected')))"
+    )
+        .arg(column);
 }
 
 int forgetDerivedFrom(CoreDatabase &database, const QStringList &messageIds)
@@ -1030,9 +1091,14 @@ QString outsidePausesSql()
 
 int upgrade(CoreDatabase &database)
 {
+    // hash_version records which checks a row has been through: 2 exact
+    // content hashes and properties; 3 the admission rules again, with
+    // their sensitivity kept (before 3, an eligible personal memory stayed
+    // "normal", the column's default from migration 38). Rows at 3 are not
+    // looked at again, so this is cheap on every start and safe to repeat.
     const QList<QVariantMap> rows = database
                                         .prepare(QStringLiteral(
-                                            "SELECT id, kind, subject, property, content, origin FROM memories WHERE hash_version < 2 LIMIT 5000"
+                                            "SELECT id, kind, subject, property, content, origin, sensitivity, hash_version FROM memories WHERE hash_version < 3 LIMIT 5000"
                                         ))
                                         .all();
     if (rows.isEmpty()) {
@@ -1043,24 +1109,43 @@ int upgrade(CoreDatabase &database)
         QStringList slotted;
         for (const QVariantMap &row : rows) {
             const QString id = row.value(QStringLiteral("id")).toString();
-            const QString content = row.value(QStringLiteral("content")).toString();
-            // Stored before the admission rules covered every path (a
-            // summary quoted the opening message as it was).
-            const bool person = row.value(QStringLiteral("origin")).toString() == Origin::person
-                && row.value(QStringLiteral("kind")).toString() != Kind::episodic;
-            if (Admission::admit(content, person ? Admission::Purpose::Person : Admission::Purpose::Automatic).verdict == Admission::Verdict::Refuse) {
+            QString content = row.value(QStringLiteral("content")).toString();
+            const bool episodic = row.value(QStringLiteral("kind")).toString() == Kind::episodic;
+            // Already stored: a personal detail is kept and becomes
+            // device-only rather than being deleted (new automatic formation
+            // still refuses one). Credentials are deleted.
+            const bool person = !episodic;
+            const QString subject = row.value(QStringLiteral("subject")).toString();
+            // As remember() judges it: the text and its subject.
+            Admission::Result admitted =
+                Admission::admit(content + QLatin1Char('\n') + subject, person ? Admission::Purpose::Person : Admission::Purpose::Automatic);
+            if (admitted.verdict == Admission::Verdict::Refuse && episodic) {
+                // A summary keeps what is safe in it (it was quoting the
+                // opening message as it was).
+                content = Admission::redacted(content).simplified();
+                admitted = content.isEmpty() ? admitted : Admission::admit(content + QLatin1Char('\n') + subject, Admission::Purpose::Automatic);
+            }
+            if (admitted.verdict == Admission::Verdict::Refuse) {
                 database.prepare(QStringLiteral("DELETE FROM memories WHERE id = ?")).bind(1, id).run();
                 ++changed;
                 continue;
             }
+            // Never less restrictive than it was.
+            const bool personal = admitted.verdict == Admission::Verdict::AdmitPersonal
+                || row.value(QStringLiteral("sensitivity")).toString() == QStringLiteral("personal");
             QString property = row.value(QStringLiteral("property")).toString();
-            if (property.isEmpty() && row.value(QStringLiteral("kind")).toString() != Kind::episodic) {
+            if (row.value(QStringLiteral("hash_version")).toInt() < 2 && property.isEmpty() && !episodic) {
                 property = Identity::inferProperty(row.value(QStringLiteral("subject")).toString(), content);
             }
-            database.prepare(QStringLiteral("UPDATE memories SET content_hash = ?, property = ?, hash_version = 2 WHERE id = ?"))
-                .bindAll({contentHash(content), property, id})
+            database.prepare(QStringLiteral("UPDATE memories SET content = ?, content_hash = ?, property = ?, sensitivity = ?, hash_version = 3 WHERE id = ?"))
+                .bindAll({content, contentHash(content), property, personal ? QStringLiteral("personal") : QStringLiteral("normal"), id})
                 .run();
-            if (!property.isEmpty()) {
+            if (personal && row.value(QStringLiteral("sensitivity")).toString() != QStringLiteral("personal")) {
+                // Indexed while it counted as normal: the index entry goes,
+                // and only an on-device embedder indexes it again.
+                database.prepare(QStringLiteral("DELETE FROM embedding_sources WHERE source_type = 'memory' AND source_id = ?")).bind(1, id).run();
+            }
+            if (!property.isEmpty() && (row.value(QStringLiteral("hash_version")).toInt() < 2 || property != row.value(QStringLiteral("property")).toString())) {
                 slotted.append(id);
             }
             ++changed;

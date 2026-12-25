@@ -3,6 +3,7 @@
 #include "Core/Domains/Agents/agent_defaults.h"
 
 #include "Core/Domains/Agents/context_compiler_catalog.h"
+#include "Core/Domains/Memory/memory_store.h"
 #include "Core/Domains/Observatory/live_events.h"
 #include "Core/Support/core_values.h"
 #include "Core/Support/js_compat.h"
@@ -1133,7 +1134,12 @@ QVariantMap searchChatMessages(CoreDatabase &database, const QString &query, con
         // which Hat a conversation wears today: what was said under one Hat
         // never surfaces under another, and a message with no Hat reaches
         // no other conversation.
-        ? QStringLiteral("AND (message_search.chat_id = ?2 OR message_search.message_id IN (SELECT id FROM messages WHERE agent_id = ?4 AND hat_id = ?5))")
+        // A message whose memory the person forgot, archived or rejected
+        // is not brought into another conversation (Memory/MEMORY.md,
+        // "Forgetting"); in its own conversation it is history.
+        ? QStringLiteral("AND (message_search.chat_id = ?2 OR (message_search.message_id IN (SELECT id FROM messages WHERE agent_id = ?4 AND hat_id = ?5) "
+                         "AND NOT %1))")
+              .arg(Memory::withheldMessageSql(QStringLiteral("message_search.message_id")))
         : QStringLiteral("AND message_search.chat_id = ?2");
     auto statement = database.prepare(QStringLiteral(
         "SELECT message_search.message_id AS messageId, message_search.chat_id AS chatId, chats.title AS chatTitle, "

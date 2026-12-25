@@ -509,3 +509,73 @@ network address stands in for another computer; requests captured as sent):
 Decision D17: the current message and this conversation's own history are
 what the person is sending to the model they chose, and are not filtered;
 retrieved or reconstructed material from elsewhere is.
+
+### P0 single-record forgetting: confirmed, fixed (migration 40)
+
+Root cause: summaries cite messages, not memories. `forget()` deleted the
+fact and recorded its exact text, but the conversation's summary still quoted
+the opening message, `archive`/`review` didn't touch summaries at all, and a
+rebuilt summary quoted the same message again. The existing test forgot every
+memory of the conversation, as the longitudinal simulation did; the Memory
+card forgets one.
+
+Fix (Memory/MEMORY.md, "Forgetting", with the table of what forget, archive,
+reject, correct, delete message, delete conversation and forget summary each
+do): a forgotten, archived or rejected memory *withholds* its source messages
+(`withheldMessageSql`; forget records them in `memory_suppressions`
+source_type/source_id, migration 40). Withheld messages stay in their
+conversation but are not quoted by summaries, not read again by formation
+(so a model paraphrase can't come back) and not recalled into other
+conversations. The single-record actions rebuild the affected summaries
+(`refreshEpisodes`), keeping their other facts; a summary that may no longer
+be kept as it reads is removed instead of left stale (`refreshSummary`). A
+title that shares a content word with a withheld message is left out. Late
+model answers are checked again at commit (remembering on, same Library,
+sources unchanged, outside pauses, not withheld).
+
+Evidence (all failed on the audited code, run with the source reverted;
+output in the project files, memory-corrective/evidence/):
+- core-memory: `forgettingOneMemoryReachesWhatWasBuiltFromIt`,
+  `archivingOneMemoryKeepsItOutOfItsSummary`,
+  `rejectingOneMemoryKeepsItOutOfItsSummary`,
+  `correctingOneMemoryKeepsTheWrongTextOutOfItsSummary` (each: one card by
+  id, then search, history, episodes, restart, a new message, the
+  conversation read again, maintenance; the message stays; the unrelated
+  decision survives; explicit re-remember after forget; restore after archive
+  gives one current fact and one summary), `forgettingReachesEveryConversationItCameFrom`,
+  `aTitleNamingWhatWasForgottenIsLeftOut`,
+  `forgettingADecisionTakesItOutOfTheOutcome`,
+  `aLateAnswerCannotBringBackWhatChangedMeanwhile`.
+- core-ai-runtime `forgettingOneCardKeepsItOutOfEveryLaterRequest`: the
+  captured request in another conversation has no "Odo" (memory, summary or
+  recalled message) and still has the unrelated decision. With only the recall
+  filter removed it fails.
+- Limits stated, not hidden: lexical and provenance-based, not semantic.
+
+### P1 existing memories' sensitivity: confirmed, fixed (no migration needed)
+
+Root cause: `Memory::upgrade` re-checked rows below hash_version 2 and kept
+nothing of the AdmitPersonal verdict; rows already at 2 (every database that
+ran 38/39) were never looked at again. Fix: hash_version 3 means "admission
+re-checked with sensitivity kept"; every row below 3 is checked once (on the
+next start, also for databases already at 39 or 40), personal ones are marked
+personal and lose any index entry made while they counted as normal,
+credentials are deleted, summaries are redacted or removed, and sensitivity
+never becomes less restrictive. New rows are written at 3, so nothing is
+reprocessed. Existing personal memories are kept (device-only) rather than
+deleted; new automatic formation still refuses them.
+
+Evidence: core-database `existingMemoriesAreClassifiedOnUpgrade` with a
+synthetic schema-39 profile (tests/fixtures/memories-v39.sql on top of
+database-v23.sql: facts, typed and corrected personal memories, a rejected
+revision, archived, superseded, a credential, a summary quoting a private
+opening, several Agents, Hats and Libraries, FTS rows, index entries,
+vectors and consent): upgrade from 39, schema equal to a fresh one,
+integrity_check ok, foreign_key_check empty, reader eligibility, nothing to
+do after a restart. Fails with the old row selection and with the verdict
+dropped (the audited bug).
+
+Found on the way, not fixed (recorded for the roadmap): the admission rules
+miss some private wording ("my bank account is overdrawn"); an explicit
+"Remember that <personal detail>" is refused, although the doc says the
+person asking keeps it as personal (formation never sets personAuthored).

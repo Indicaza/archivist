@@ -2042,6 +2042,73 @@ private slots:
         qunsetenv("OPENAI_API_KEY");
     }
 
+    // The person forgets one memory card. In another conversation, nothing
+    // sent to the model brings it back: not the memory, the earlier
+    // conversation's summary, nor the message itself through recall.
+    // Unrelated knowledge from the same conversation still goes.
+    void forgettingOneCardKeepsItOutOfEveryLaterRequest()
+    {
+        FakeOpenAI server;
+        useContextAssembly({{QStringLiteral("totalTokens"), 10000}, {QStringLiteral("responseTokenReserve"), 300}, {QStringLiteral("recallTokens"), 2000},
+                            {QStringLiteral("recallScope"), QStringLiteral("all-chats")}});
+        QString factId;
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            const QString hatId = UserHats::defaultHatId(database);
+            const QString earlier = ChatRepository::createChat(database, {{QStringLiteral("title"), QStringLiteral("Port notes")}}).value(QStringLiteral("id")).toString();
+            int minute = 0;
+            const auto insert = [&](const QString &role, const QString &content) {
+                database.prepare(QStringLiteral("INSERT INTO messages (id, chat_id, role, content, agent_id, hat_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"))
+                    .bindAll({newId(), earlier, role, content, AgentDefaults::defaultAgentId, hatId,
+                              QStringLiteral("2026-12-01T10:%1:00.000Z").arg(minute++, 2, 10, QLatin1Char('0'))})
+                    .run();
+            };
+            insert(QStringLiteral("user"), QStringLiteral("The harbour master is called Odo Venn."));
+            insert(QStringLiteral("assistant"), QStringLiteral("Noted."));
+            insert(QStringLiteral("user"), QStringLiteral("We decided to paint the harbour pier blue."));
+            insert(QStringLiteral("assistant"), QStringLiteral("Blue it is."));
+            Memory::formFromChat(database, earlier);
+            for (const QVariant &value : Memory::list(database)) {
+                const QVariantMap memory = value.toMap();
+                if (memory.value(QStringLiteral("kind")).toString() != Memory::Kind::episodic
+                    && memory.value(QStringLiteral("content")).toString().contains(QStringLiteral("Odo"))) {
+                    factId = memory.value(QStringLiteral("id")).toString();
+                }
+            }
+            QVERIFY(!factId.isEmpty());
+            QVERIFY(Memory::list(database, {{QStringLiteral("kind"), QStringLiteral("episodic")}}).constFirst().toMap()
+                        .value(QStringLiteral("content")).toString().contains(QStringLiteral("Odo")));
+        }
+        qputenv("OPENAI_API_KEY", "test-key");
+        qputenv("OPENAI_BASE_URL", server.baseUrl().toUtf8());
+        AIRuntime runtime;
+        QVERIFY(runtime.start(m_databasePath));
+        const auto ask = [&](const QString &question) {
+            server.responses.append(textTurn(QStringLiteral("f%1").arg(server.requests.size()), QStringLiteral("Let me check.")));
+            const Turn turn = runTurn(runtime, question);
+            if (!turn.events.contains(QStringLiteral("run.completed")) || server.requests.isEmpty()) {
+                return QString();
+            }
+            return QString::fromUtf8(QJsonDocument(server.requests.last()).toJson());
+        };
+        QString sent = ask(QStringLiteral("Who is the harbour master, and what did we discuss about the harbour last time?"));
+        QVERIFY2(sent.contains(QStringLiteral("Odo Venn")), qPrintable(sent.left(1200)));
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            Memory::forget(database, factId); // the Memory card's Forget
+        }
+        sent = ask(QStringLiteral("Remind me: who is the harbour master, and what did we discuss about the harbour last time?"));
+        QVERIFY2(!sent.isEmpty(), "the turn should still be answered");
+        // The question is quoted in this conversation's own history; the
+        // name is what must not come back.
+        QVERIFY2(!sent.contains(QStringLiteral("Odo")), qPrintable(sent.left(3000)));
+        QVERIFY2(sent.contains(QStringLiteral("pier blue")), qPrintable(sent.left(3000)));
+        qunsetenv("OPENAI_BASE_URL");
+        qunsetenv("OPENAI_API_KEY");
+    }
+
     // Whether a request stays on this computer is decided by its address:
     // a "local" provider pointed at another machine is off the device.
     void onDeviceMeansALoopbackAddress()

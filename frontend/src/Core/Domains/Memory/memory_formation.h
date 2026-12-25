@@ -90,7 +90,14 @@ FormationResult formFromChat(CoreDatabase &database, const QString &chatId);
 
 // The conversation's episodic memory for one owner, written in place from
 // its opening message and its decisions (memory_store.h refreshSummary).
+// Withheld messages (memory_store.h withheldMessageSql) are never quoted, a
+// title that names what they said is left out, and a summary with nothing
+// left to say is removed.
 void refreshEpisode(CoreDatabase &database, const Conversation &conversation);
+// Rebuilds the summaries these conversations already have, for each owner
+// (after a memory built from them was forgotten, archived, rejected,
+// corrected or restored). Creates none.
+void refreshEpisodes(CoreDatabase &database, const QStringList &chatIds);
 
 // Whether memory formation is on for this profile
 // (user_profile.settings_json.memoryEnabled, on unless turned off).
