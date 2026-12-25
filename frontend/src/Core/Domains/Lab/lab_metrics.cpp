@@ -623,6 +623,13 @@ QVariantMap aggregate(const QVariantList &variants, const QVariantList &trials, 
         const bool nonInferior = primaryCi.size() == 2
             && (higherPrimary ? primaryCi.value(0).toDouble() > -margin : primaryCi.value(1).toDouble() < margin);
 
+        const bool primaryRatio = primaryInfo && primaryInfo->unit == QStringLiteral("ratio");
+        const auto inUnits = [primaryRatio](double value) {
+            return primaryRatio ? QStringLiteral("%1 points").arg(QString::number(round6(value * 100), 'g', 3)) : QString::number(round6(value), 'g', 4);
+        };
+        const QString primaryInterval = primaryCi.size() == 2 ? QStringLiteral("%1 to %2").arg(inUnits(primaryCi.value(0).toDouble()), inUnits(primaryCi.value(1).toDouble()))
+                                                              : QStringLiteral("no interval");
+
         QString verdict;
         if (mandatoryFailed) {
             // A leak or a budget breach rejects, whatever else happened or is missing.
@@ -654,6 +661,13 @@ QVariantMap aggregate(const QVariantList &variants, const QVariantList &trials, 
         } else if (!regressed.isEmpty() && !improved.isEmpty()) {
             verdict = verdictTradeoff;
             reasons.append(QStringLiteral("Better on %1; worse on %2.").arg(labelsOf(improved), labelsOf(regressed)));
+        } else if (!improved.isEmpty() && !improved.contains(primary) && !nonInferior) {
+            // A gain on a side measure (say, retrieval precision) while the
+            // primary metric might have dropped is not "better": one metric
+            // can be gamed at another's expense.
+            verdict = verdictNoDifference;
+            reasons.append(QStringLiteral("%1 improved, but the %2 interval (%3) can't rule out a drop of more than %4.")
+                               .arg(labelsOf(improved), primaryInfo ? primaryInfo->label.toLower() : primary, primaryInterval, inUnits(margin)));
         } else if (!improved.isEmpty()) {
             verdict = verdictBetter;
             reasons.append(QStringLiteral("Quality improved: %1.").arg(labelsOf(improved)));
@@ -664,13 +678,12 @@ QVariantMap aggregate(const QVariantList &variants, const QVariantList &trials, 
             // Cheaper or faster is never "better" by itself: it is reported as
             // its own verdict, and only when quality is shown not to be worse.
             verdict = verdictEfficient;
-            reasons.append(QStringLiteral("No quality change, and the %1 interval rules out a drop of more than %2; more efficient: %3.")
-                               .arg(primaryInfo ? primaryInfo->label.toLower() : primary)
-                               .arg(primaryInfo && primaryInfo->unit == QStringLiteral("ratio") ? QStringLiteral("%1 points").arg(margin * 100, 0, 'g', 3) : QString::number(margin))
-                               .arg(labelsOf(efficiencyImproved)));
+            reasons.append(QStringLiteral("No quality change, and the %1 interval (%2) rules out a drop of more than %3; more efficient: %4.")
+                               .arg(primaryInfo ? primaryInfo->label.toLower() : primary, primaryInterval, inUnits(margin), labelsOf(efficiencyImproved)));
         } else if (!efficiencyImproved.isEmpty() && efficiencyRegressed.isEmpty()) {
             verdict = verdictNoDifference;
-            reasons.append(QStringLiteral("More efficient (%1), but the evidence can't rule out a quality drop.").arg(labelsOf(efficiencyImproved)));
+            reasons.append(QStringLiteral("More efficient (%1), but the %2 interval (%3) can't rule out a drop of more than %4.")
+                               .arg(labelsOf(efficiencyImproved), primaryInfo ? primaryInfo->label.toLower() : primary, primaryInterval, inUnits(margin)));
         } else if (!efficiencyRegressed.isEmpty()) {
             verdict = efficiencyImproved.isEmpty() ? verdictWorse : verdictTradeoff;
             reasons.append(efficiencyImproved.isEmpty()
@@ -681,7 +694,36 @@ QVariantMap aggregate(const QVariantList &variants, const QVariantList &trials, 
             verdict = verdictNoDifference;
         }
 
+        // One line a person or an agent can quote: effect, uncertainty,
+        // sample sizes and coverage, without reading the tables.
+        QString summaryLine;
+        {
+            const bool ratio = primaryInfo && primaryInfo->unit == QStringLiteral("ratio");
+            const auto show = [ratio](double value) {
+                const QString sign = value > 0 ? QStringLiteral("+") : QString();
+                return ratio ? sign + QString::number(round6(value * 100), 'f', 1) : sign + QString::number(round6(value), 'g', 4);
+            };
+            const QString name = primaryInfo ? primaryInfo->label : primary;
+            if (primaryDelta.contains(QStringLiteral("delta"))) {
+                const QVariantList ci = primaryDelta.value(QStringLiteral("deltaCi95")).toList();
+                summaryLine = QStringLiteral("%1 %2%3%4 on %5 matched case(s)")
+                                  .arg(name, show(primaryDelta.value(QStringLiteral("delta")).toDouble()), ratio ? QStringLiteral(" points") : QString(),
+                                       ci.size() == 2 ? QStringLiteral(" (95% interval %1 to %2)").arg(show(ci.at(0).toDouble()), show(ci.at(1).toDouble())) : QString())
+                                  .arg(matchedCases);
+            } else {
+                summaryLine = QStringLiteral("%1: no matched cases").arg(name);
+            }
+            const int plannedTrials = coverage.value(QStringLiteral("planned")).toInt() + baseCoverage.value(QStringLiteral("planned")).toInt();
+            const int evaluatedTrials = coverage.value(QStringLiteral("evaluated")).toInt() + baseCoverage.value(QStringLiteral("evaluated")).toInt();
+            summaryLine += QStringLiteral(", %1 matched trial pair(s); %2 of %3 planned trials evaluated; %4.")
+                               .arg(matched.size())
+                               .arg(evaluatedTrials)
+                               .arg(plannedTrials)
+                               .arg(heldOut ? QStringLiteral("confirmatory (held-out cases)") : QStringLiteral("exploratory (development cases)"));
+        }
+
         comparisons.append(QVariantMap{
+            {QStringLiteral("summary"), summaryLine},
             {QStringLiteral("candidateId"), id},
             {QStringLiteral("label"), variant.value(QStringLiteral("label"))},
             {QStringLiteral("metrics"), metricDeltas},

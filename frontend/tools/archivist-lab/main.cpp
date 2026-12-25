@@ -229,9 +229,10 @@ QString describeComparison(const QVariantMap &results, const QString &focusMetri
     stream << "\n";
     for (const QVariant &item : results.value(QStringLiteral("comparisons")).toList()) {
         const QVariantMap comparison = item.toMap();
-        stream << pad(comparison.value(QStringLiteral("label")).toString(), 28) << comparison.value(QStringLiteral("verdict")).toString().toUpper() << "  wins/losses/ties "
-               << comparison.value(QStringLiteral("wins")).toInt() << "/" << comparison.value(QStringLiteral("losses")).toInt() << "/"
+        stream << pad(comparison.value(QStringLiteral("label")).toString(), 28) << comparison.value(QStringLiteral("verdict")).toString().toUpper()
+               << "  cases better/worse/same " << comparison.value(QStringLiteral("wins")).toInt() << "/" << comparison.value(QStringLiteral("losses")).toInt() << "/"
                << comparison.value(QStringLiteral("ties")).toInt() << "\n";
+        stream << "    " << comparison.value(QStringLiteral("summary")).toString() << "\n";
         for (const QVariant &reason : comparison.value(QStringLiteral("reasons")).toList()) {
             stream << "    " << reason.toString() << "\n";
         }

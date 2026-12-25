@@ -523,16 +523,17 @@ QString renderReport(const QVariantMap &run, const QVariantMap &planned, const Q
         lines << QStringLiteral("> %1").arg(note.toString());
     }
     lines << QString() << QStringLiteral("## Verdicts") << QString();
-    lines << QStringLiteral("| Candidate | Verdict | Wins / losses / ties (%1) | Why |").arg(results.value(QStringLiteral("primaryMetric")).toString());
-    lines << QStringLiteral("| --- | --- | --- | --- |");
+    lines << QStringLiteral("| Candidate | Verdict | Evidence | Cases better / worse / same | Why |");
+    lines << QStringLiteral("| --- | --- | --- | --- | --- |");
     for (const QVariant &item : results.value(QStringLiteral("comparisons")).toList()) {
         const QVariantMap comparison = item.toMap();
         QStringList reasons;
         for (const QVariant &reason : comparison.value(QStringLiteral("reasons")).toList()) {
             reasons.append(reason.toString());
         }
-        lines << QStringLiteral("| %1 | **%2** | %3 / %4 / %5 | %6 |")
-                     .arg(comparison.value(QStringLiteral("label")).toString(), comparison.value(QStringLiteral("verdict")).toString())
+        lines << QStringLiteral("| %1 | **%2** | %3 | %4 / %5 / %6 | %7 |")
+                     .arg(comparison.value(QStringLiteral("label")).toString(), comparison.value(QStringLiteral("verdict")).toString(),
+                          comparison.value(QStringLiteral("summary")).toString())
                      .arg(comparison.value(QStringLiteral("wins")).toInt())
                      .arg(comparison.value(QStringLiteral("losses")).toInt())
                      .arg(comparison.value(QStringLiteral("ties")).toInt())
@@ -567,11 +568,18 @@ QString renderReport(const QVariantMap &run, const QVariantMap &planned, const Q
             lines << QStringLiteral("| %1 |").arg(row.join(QStringLiteral(" | ")));
         }
     }
-    lines << QString() << QStringLiteral("Means with 95% confidence intervals over trials. n per variant: ");
+    lines << QString() << QStringLiteral("Means with 95% confidence intervals across cases (repetitions of a case are averaged first). Trials per variant: ");
     QStringList counts;
     for (const QVariant &item : variantList) {
         const QVariantMap variant = item.toMap();
-        counts << QStringLiteral("%1 %2 (%3 completed)").arg(variant.value(QStringLiteral("label")).toString()).arg(variant.value(QStringLiteral("trials")).toInt()).arg(variant.value(QStringLiteral("completed")).toInt());
+        const QVariantMap coverage = variant.value(QStringLiteral("coverage")).toMap();
+        counts << QStringLiteral("%1 %2 of %3 evaluated (%4 failed, %5 never ran, %6 unevaluated)")
+                      .arg(variant.value(QStringLiteral("label")).toString())
+                      .arg(coverage.value(QStringLiteral("evaluated")).toInt())
+                      .arg(coverage.value(QStringLiteral("planned")).toInt())
+                      .arg(coverage.value(QStringLiteral("failed")).toInt())
+                      .arg(coverage.value(QStringLiteral("missing")).toInt())
+                      .arg(coverage.value(QStringLiteral("unevaluated")).toInt());
     }
     lines.last() += counts.join(QStringLiteral(", ")) + QLatin1Char('.');
 

@@ -76,23 +76,22 @@ Item {
             font.family: row.theme.bodyFontFamily
             font.pixelSize: row.theme.typeMicro
         }
-        // One small mark per candidate: its verdict's colour.
+        // One small mark per candidate: its verdict's shape, in its colour.
         Row {
             visible: row.verdicts.length > 0
-            spacing: row.theme.px(3)
-            topPadding: row.theme.px(2)
+            spacing: row.theme.px(6)
 
             Repeater {
                 model: row.verdicts
 
-                delegate: Rectangle {
+                delegate: Text {
                     required property var modelData
 
-                    width: row.theme.px(14)
-                    height: row.theme.px(3)
-                    radius: height / 2
+                    text: Fmt.verdictGlyph(modelData.verdict)
                     color: Fmt.verdictColor(row.theme, modelData.verdict)
-                    opacity: 0.85
+                    font.family: row.theme.bodyFontFamily
+                    font.pixelSize: row.theme.typeMicro
+                    font.weight: Font.DemiBold
                 }
             }
         }

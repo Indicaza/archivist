@@ -737,6 +737,16 @@ private slots:
                                                    [](int c, int) { return QVariantMap{{QStringLiteral("quality.correctness"), c % 3 == 1 ? 0.0 : 1.0}, {QStringLiteral("efficiency.inputTokens"), 1000.0 + c}}; });
         const QString verdict = onlyComparison(aggregate(twoVariants(), noisy, evaluation, plannedUnits(10, 1))).value(QStringLiteral("verdict")).toString();
         QVERIFY2(verdict != verdictBetter && verdict != verdictEfficient, qPrintable(verdict));
+
+        // A clear gain on a side measure while correctness may have dropped
+        // (the interval reaches past the 5-point gate) is not "better".
+        const QVariantMap gated{{QStringLiteral("primaryMetric"), QStringLiteral("quality.correctness")},
+                                {QStringLiteral("gates"), QVariantList{QVariantMap{{QStringLiteral("metric"), QStringLiteral("quality.correctness")},
+                                                                                   {QStringLiteral("op"), QStringLiteral("maxRegression")}, {QStringLiteral("value"), 0.05}}}}};
+        const QVariantList sideGain = syntheticTrials(22, 1, [](int c, int) { return QVariantMap{{QStringLiteral("quality.correctness"), c == 0 ? 0.0 : 1.0}, {QStringLiteral("quality.retrievalPrecision"), 0.9}}; },
+                                                      [](int, int) { return QVariantMap{{QStringLiteral("quality.correctness"), 1.0}, {QStringLiteral("quality.retrievalPrecision"), 0.5}}; });
+        const QVariantMap sideComparison = onlyComparison(aggregate(twoVariants(), sideGain, gated, plannedUnits(22, 1)));
+        QCOMPARE(sideComparison.value(QStringLiteral("verdict")).toString(), verdictNoDifference);
     }
 
     void humanRatingsFeedTheResults()

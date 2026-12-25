@@ -236,16 +236,35 @@ QVariantMap status(const QVariantMap &input, Context &)
         for (const QVariant &item : results->value(QStringLiteral("comparisons")).toList()) {
             const QVariantMap comparison = item.toMap();
             QVariantList failedGates;
+            QVariantList unevaluatedGates;
             for (const QVariant &gate : comparison.value(QStringLiteral("gates")).toList()) {
-                if (!gate.toMap().value(QStringLiteral("passed")).toBool()) {
+                const QVariant passed = gate.toMap().value(QStringLiteral("passed"));
+                if (!passed.isValid() || passed.isNull()) {
+                    unevaluatedGates.append(gate.toMap().value(QStringLiteral("reason")));
+                } else if (!passed.toBool()) {
                     failedGates.append(gate.toMap().value(QStringLiteral("reason")));
                 }
             }
+            const QString primary = results->value(QStringLiteral("primaryMetric")).toString();
+            const QVariantMap effect = comparison.value(QStringLiteral("metrics")).toMap().value(primary).toMap();
             verdicts.append(QVariantMap{
                 {QStringLiteral("candidate"), comparison.value(QStringLiteral("label"))},
+                {QStringLiteral("candidateId"), comparison.value(QStringLiteral("candidateId"))},
                 {QStringLiteral("verdict"), comparison.value(QStringLiteral("verdict"))},
+                {QStringLiteral("summary"), comparison.value(QStringLiteral("summary"))},
+                {QStringLiteral("evidence"), comparison.value(QStringLiteral("evidence"))},
+                {QStringLiteral("complete"), comparison.value(QStringLiteral("complete"))},
+                {QStringLiteral("coverage"), comparison.value(QStringLiteral("coverage"))},
+                {QStringLiteral("matchedCases"), comparison.value(QStringLiteral("matchedCases"))},
+                {QStringLiteral("primary"), QVariantMap{{QStringLiteral("metric"), primary},
+                                                        {QStringLiteral("delta"), effect.value(QStringLiteral("delta"))},
+                                                        {QStringLiteral("ci95"), effect.value(QStringLiteral("deltaCi95"))},
+                                                        {QStringLiteral("significant"), effect.value(QStringLiteral("significant"))},
+                                                        {QStringLiteral("practical"), effect.value(QStringLiteral("practical"))}}},
                 {QStringLiteral("reasons"), comparison.value(QStringLiteral("reasons"))},
                 {QStringLiteral("failedGates"), failedGates},
+                {QStringLiteral("unevaluatedGates"), unevaluatedGates},
+                {QStringLiteral("worseCases"), comparison.value(QStringLiteral("lossCases"))},
                 {QStringLiteral("winsLossesTies"), QStringLiteral("%1/%2/%3").arg(comparison.value(QStringLiteral("wins")).toInt())
                                                        .arg(comparison.value(QStringLiteral("losses")).toInt())
                                                        .arg(comparison.value(QStringLiteral("ties")).toInt())},

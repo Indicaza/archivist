@@ -444,7 +444,7 @@ Item {
 
                                     anchors.verticalCenter: parent.verticalCenter
                                     theme: root.theme
-                                    text: Fmt.verdictWord(verdictCard.modelData.verdict)
+                                    text: Fmt.verdictGlyph(verdictCard.modelData.verdict) + "  " + Fmt.verdictWord(verdictCard.modelData.verdict)
                                     tint: verdictCard.tint
                                 }
                             }

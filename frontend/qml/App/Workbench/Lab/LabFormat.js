@@ -11,13 +11,46 @@ function verdictWord(verdict) {
     case "trade-off": return "Trade-off"
     case "no clear difference": return "No clear difference"
     case "not enough evidence": return "Not enough evidence"
+    case "incomplete": return "Incomplete"
+    case "more efficient": return "More efficient"
     }
     return String(verdict || "")
 }
 
+// A shape for each verdict, so it never rests on colour alone.
+function verdictGlyph(verdict) {
+    switch (String(verdict)) {
+    case "better": return "+"
+    case "more efficient": return "\u2193"
+    case "worse": return "\u2212"
+    case "rejected": return "\u00d7"
+    case "trade-off": return "\u00b1"
+    case "no clear difference": return "="
+    case "not enough evidence": return "?"
+    case "incomplete": return "\u2026"
+    }
+    return "\u00b7"
+}
+
+// One line on what the verdict means, for tooltips and the results header.
+function verdictMeaning(verdict) {
+    switch (String(verdict)) {
+    case "better": return "Quality improved on matched cases, and no gate failed."
+    case "more efficient": return "Cheaper or faster, with quality shown not to be worse. Not a quality gain."
+    case "worse": return "Quality or efficiency regressed on matched cases."
+    case "rejected": return "A gate failed."
+    case "trade-off": return "Some measures improved and others regressed."
+    case "no clear difference": return "The differences are within noise or too small to matter."
+    case "not enough evidence": return "Too few matched cases to say."
+    case "incomplete": return "Not every planned trial was evaluated, so there is no winner."
+    }
+    return ""
+}
+
 function verdictColor(theme, verdict) {
     switch (String(verdict)) {
-    case "better": return theme.success
+    case "better":
+    case "more efficient": return theme.success
     case "worse":
     case "rejected": return theme.danger
     case "trade-off": return theme.warning
