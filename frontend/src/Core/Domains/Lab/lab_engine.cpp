@@ -1212,6 +1212,17 @@ void Engine::evaluateTrial(QVariantMap trial, std::function<void(QVariantMap)> d
         QList<Finding> all = findings;
         if (failure.isEmpty()) {
             all.append(parseJudgeReply(text, dimensions, engine.value(QStringLiteral("model")).toString()));
+        } else {
+            // No scores, said so: the judged metrics stay missing for this trial.
+            Finding error;
+            error.evaluator = judgeEvaluatorId;
+            error.evaluatorVersion = judgeEvaluatorVersion;
+            error.metric = QStringLiteral("reliability.judgeErrors");
+            error.value = 1;
+            error.passed = false;
+            error.kind = QStringLiteral("model");
+            error.detail = QStringLiteral("The judge request failed: %1").arg(failure);
+            all.append(error);
         }
         QVariantMap trial = finalize(all);
         QVariantList judgeRequests;
@@ -1343,10 +1354,26 @@ void Engine::pairwisePhase(std::function<void()> done)
         const QVariantMap key = request.value(QStringLiteral("key")).toMap();
         m_gateway->judge(token, route.route, body, this, [this, token, candidateId, baselineId, key, finishOne](const QString &text, const QString &failure) {
             Q_UNUSED(m_gateway->takeRecords(token));
-            if (failure.isEmpty()) {
-                const QVariantMap verdict = parsePairwiseReply(text, key);
-                const QString winner = verdict.value(QStringLiteral("winner")).toString();
-                if (!winner.isEmpty()) {
+            const QVariantMap verdict = failure.isEmpty() ? parsePairwiseReply(text, key) : QVariantMap{{QStringLiteral("winner"), QStringLiteral("invalid")}};
+            const QString winner = verdict.value(QStringLiteral("winner")).toString();
+            if (winner == QStringLiteral("invalid")) {
+                // An unreadable or failed comparison is no preference at all,
+                // and certainly not a loss for the candidate.
+                QVariantMap summary = m_done.value(candidateId);
+                QVariantMap metrics = summary.value(QStringLiteral("metrics")).toMap();
+                metrics.insert(QStringLiteral("reliability.judgeErrors"), std::max(1.0, metrics.value(QStringLiteral("reliability.judgeErrors")).toDouble()));
+                summary.insert(QStringLiteral("metrics"), metrics);
+                m_done.insert(candidateId, summary);
+                if (auto full = Records::trial(m_root, m_runId, candidateId)) {
+                    full->insert(QStringLiteral("pairwise"), QVariantMap{{QStringLiteral("against"), baselineId}, {QStringLiteral("winner"), winner},
+                                                                         {QStringLiteral("error"), failure.isEmpty() ? QStringLiteral("The reply wasn't the requested JSON.") : failure}});
+                    QVariantMap fullMetrics = full->value(QStringLiteral("metrics")).toMap();
+                    fullMetrics.insert(QStringLiteral("reliability.judgeErrors"), metrics.value(QStringLiteral("reliability.judgeErrors")));
+                    full->insert(QStringLiteral("metrics"), fullMetrics);
+                    Records::writeJson(QDir(m_directory).filePath(QStringLiteral("trials/%1.json").arg(candidateId)), *full);
+                }
+            } else {
+                {
                     const double value = winner == QStringLiteral("candidate") ? 1.0 : winner == QStringLiteral("tie") ? 0.5 : 0.0;
                     QVariantMap summary = m_done.value(candidateId);
                     QVariantMap metrics = summary.value(QStringLiteral("metrics")).toMap();

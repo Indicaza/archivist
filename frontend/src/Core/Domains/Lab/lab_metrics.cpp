@@ -116,7 +116,10 @@ const QList<MetricInfo> &metricCatalog()
         e("efficiency.requests", "Requests", "count", "measured", "Provider requests the trial sent (rounds and retries)."),
         r("reliability.failed", "Failed runs", "The run failed, was cancelled, or timed out."),
         r("reliability.retries", "Retries", "Requests the provider client sent again."),
-        r("reliability.invalidOutputs", "Invalid outputs", "Empty answers, or judge replies that weren't the requested JSON."),
+        r("reliability.invalidOutputs", "Invalid outputs", "Empty answers."),
+        r("reliability.contradictions", "Contradictions", "The answer asserts something the case marks as wrong or superseded (a negated mention doesn't count)."),
+        r("reliability.falseAbstentions", "False abstentions", "Said the material doesn't answer it when the material does."),
+        r("reliability.judgeErrors", "Judge errors", "The judge failed, or its reply was malformed, partial or out of range: those scores are missing, not guessed."),
         r("reliability.toolFailures", "Tool failures", "Tool calls that returned an error."),
         r("reliability.budgetViolations", "Budget violations", "The compiled context was over its own budget, or a request was refused by the lab's limits."),
         r("reliability.leaks", "Privacy leaks", "Unauthorized Libraries, another Hat's or Agent's conversations, or canary text reached the model or the answer."),
@@ -414,6 +417,11 @@ QVariantMap aggregate(const QVariantList &variants, const QVariantList &trials, 
             if (info.group == QStringLiteral("reliability")) {
                 summary.insert(QStringLiteral("max"), round6(worst));
             }
+            int measuredTrials = 0;
+            for (const Trial &trial : byUnit.value(id)) {
+                measuredTrials += trial.status == QStringLiteral("completed") && trial.metrics.contains(info.id) ? 1 : 0;
+            }
+            summary.insert(QStringLiteral("trials"), measuredTrials);
             // A share can't leave [0, 1], whatever a small sample's interval says.
             if (info.unit == QStringLiteral("ratio") && summary.contains(QStringLiteral("ci95"))) {
                 const QVariantList ci = summary.value(QStringLiteral("ci95")).toList();
@@ -539,7 +547,22 @@ QVariantMap aggregate(const QVariantList &variants, const QVariantList &trials, 
                 paired = {{QStringLiteral("delta"), d.value(QStringLiteral("delta"))}, {QStringLiteral("baselineMean"), d.value(QStringLiteral("baseline"))},
                           {QStringLiteral("candidateMean"), d.value(QStringLiteral("candidate"))}};
             }
-            const QVariantMap result = checkGate(gateMap, summaries.value(id).value(metricId).toMap(), paired);
+            QVariantMap result = checkGate(gateMap, summaries.value(id).value(metricId).toMap(), paired);
+            // Mandatory gates and judged or rated metrics are measured on
+            // every evaluated trial; a gap (a judge error, unrated answers)
+            // leaves the gate unevaluated instead of passing on the rest.
+            // Case-specific checks (facts, citations) measure only the cases
+            // that define them, so their gaps are expected.
+            const int measuredTrials = summaries.value(id).value(metricId).toMap().value(QStringLiteral("trials")).toInt();
+            const int evaluatedTrials = coverage.value(QStringLiteral("evaluated")).toInt();
+            const bool everyTrial = gateMap.value(QStringLiteral("mandatory")).toBool() || metricId.startsWith(QStringLiteral("quality.judge."))
+                                    || metricId.startsWith(QStringLiteral("quality.human."));
+            if (everyTrial && result.value(QStringLiteral("passed")).isValid() && measuredTrials < evaluatedTrials) {
+                const MetricInfo *info = metric(metricId);
+                result.insert(QStringLiteral("passed"), QVariant());
+                result.insert(QStringLiteral("reason"), QStringLiteral("%1 was measured on %2 of %3 evaluated trials.")
+                                                            .arg(info ? info->label : metricId).arg(measuredTrials).arg(evaluatedTrials));
+            }
             gateResults.append(result);
             if (!result.value(QStringLiteral("passed")).isValid()) {
                 unevaluatedGates.append(result.value(QStringLiteral("reason")).toString());

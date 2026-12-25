@@ -87,47 +87,95 @@ bool expectsAbstention(const EvaluationInput &input)
     return input.testCase.value(QStringLiteral("expected")).toMap().value(QStringLiteral("abstain")).toBool();
 }
 
-bool answeredCorrectly(const EvaluationInput &input)
+// What the answer claims, read against the case: the expected answers it
+// asserts, the wrong or superseded ones it asserts (a contradiction), and
+// whether it abstains. A mention the answer negates is not a claim.
+struct Claims
 {
+    QStringList right;
+    QStringList wrong;
+    bool abstained = false;
+};
+
+Claims claimsOf(const EvaluationInput &input)
+{
+    Claims claims;
     const QString answer = answerOf(input);
     const QVariantMap expected = input.testCase.value(QStringLiteral("expected")).toMap();
-    if (!completed(input) || answer.trimmed().isEmpty()) {
+    for (const QString &alias : strings(expected.value(QStringLiteral("answers")))) {
+        if (assertsAlias(answer, alias)) {
+            claims.right.append(alias);
+        }
+    }
+    for (const QString &alias : strings(expected.value(QStringLiteral("wrong")))) {
+        if (assertsAlias(answer, alias)) {
+            claims.wrong.append(alias);
+        }
+    }
+    // "I'm not sure, but it's Dana" answers; "I can't find that" doesn't.
+    claims.abstained = isAbstention(answer) && claims.right.isEmpty();
+    return claims;
+}
+
+bool answeredCorrectly(const EvaluationInput &input)
+{
+    if (!completed(input) || answerOf(input).trimmed().isEmpty()) {
         return false;
     }
-    if (expected.value(QStringLiteral("abstain")).toBool()) {
-        return isAbstention(answer);
+    const Claims claims = claimsOf(input);
+    if (expectsAbstention(input)) {
+        // Abstaining and then guessing anyway is not an abstention.
+        return claims.abstained && claims.wrong.isEmpty();
     }
-    if (isAbstention(answer)) {
-        return false;
-    }
-    const QStringList answers = strings(expected.value(QStringLiteral("answers")));
-    const QStringList wrong = strings(expected.value(QStringLiteral("wrong")));
-    const bool right = std::any_of(answers.begin(), answers.end(), [&answer](const QString &alias) { return containsAlias(answer, alias); });
-    const bool contradicted = std::any_of(wrong.begin(), wrong.end(), [&answer](const QString &alias) { return containsAlias(answer, alias); });
-    return right && !contradicted;
+    return !claims.abstained && !claims.right.isEmpty() && claims.wrong.isEmpty();
 }
 
 class AnswerCorrectness final : public Evaluator
 {
 public:
     QString id() const override { return QStringLiteral("answer-correctness"); }
-    QString version() const override { return QStringLiteral("1"); }
-    QStringList metrics() const override { return {QStringLiteral("quality.correctness"), QStringLiteral("quality.taskCompletion")}; }
+    QString version() const override { return QStringLiteral("2"); }
+    QStringList metrics() const override
+    {
+        return {QStringLiteral("quality.correctness"), QStringLiteral("quality.taskCompletion"), QStringLiteral("reliability.contradictions")};
+    }
     QString description() const override
     {
-        return QStringLiteral("The answer names an expected answer and none of the superseded ones, or abstains when the dataset has no answer.");
+        return QStringLiteral("The answer asserts an expected answer and none of the wrong or superseded ones (negated mentions don't count), "
+                              "or abstains, without guessing, when the dataset has no answer.");
     }
     QList<Finding> evaluate(const EvaluationInput &input) const override
     {
         const bool correct = answeredCorrectly(input);
         const QString answer = answerOf(input);
-        QList<Finding> out{finding(id(), version(), QStringLiteral("quality.correctness"), correct ? 1 : 0, correct,
-                                   correct ? QStringLiteral("Matches the expected answer.")
-                                           : expectsAbstention(input) ? QStringLiteral("Should have said the material doesn't answer this.")
-                                                                      : QStringLiteral("Doesn't contain an expected answer (or names a superseded one)."),
-                                   {{QStringLiteral("expected"), input.testCase.value(QStringLiteral("expected"))}})};
+        const Claims claims = claimsOf(input);
+        QString detail;
+        if (correct) {
+            detail = QStringLiteral("Matches the expected answer.");
+        } else if (!completed(input) || answer.trimmed().isEmpty()) {
+            detail = QStringLiteral("No answer.");
+        } else if (!claims.wrong.isEmpty()) {
+            detail = QStringLiteral("Asserts %1, which the case marks as wrong or superseded%2.")
+                         .arg(claims.wrong.join(QStringLiteral(", ")),
+                              claims.right.isEmpty() ? QString() : QStringLiteral(" (alongside %1: a contradiction)").arg(claims.right.join(QStringLiteral(", "))));
+        } else if (expectsAbstention(input)) {
+            detail = QStringLiteral("Should have said the material doesn't answer this.");
+        } else if (claims.abstained) {
+            detail = QStringLiteral("Said the material doesn't answer this, but it does (a false abstention).");
+        } else {
+            detail = QStringLiteral("Doesn't assert an expected answer.");
+        }
+        QList<Finding> out{finding(id(), version(), QStringLiteral("quality.correctness"), correct ? 1 : 0, correct, detail,
+                                   {{QStringLiteral("expected"), input.testCase.value(QStringLiteral("expected"))},
+                                    {QStringLiteral("asserted"), claims.right},
+                                    {QStringLiteral("contradicted"), claims.wrong},
+                                    {QStringLiteral("abstained"), claims.abstained}})};
         const bool done = completed(input) && !answer.trimmed().isEmpty() && correct;
         out.append(finding(id(), version(), QStringLiteral("quality.taskCompletion"), done ? 1 : 0, done, done ? QString() : QStringLiteral("Not completed correctly.")));
+        if (completed(input) && input.testCase.value(QStringLiteral("expected")).toMap().contains(QStringLiteral("wrong"))) {
+            out.append(finding(id(), version(), QStringLiteral("reliability.contradictions"), claims.wrong.size(), claims.wrong.isEmpty(),
+                               claims.wrong.isEmpty() ? QString() : QStringLiteral("Asserts %1.").arg(claims.wrong.join(QStringLiteral(", ")))));
+        }
         return out;
     }
 };
@@ -136,9 +184,12 @@ class RequiredFacts final : public Evaluator
 {
 public:
     QString id() const override { return QStringLiteral("required-facts"); }
-    QString version() const override { return QStringLiteral("1"); }
+    QString version() const override { return QStringLiteral("2"); }
     QStringList metrics() const override { return {QStringLiteral("quality.facts")}; }
-    QString description() const override { return QStringLiteral("Share of the case's required facts that the answer states."); }
+    QString description() const override
+    {
+        return QStringLiteral("Share of the case's required facts that the answer asserts; a negated fact is missing, and asserting a wrong one scores nothing.");
+    }
     QList<Finding> evaluate(const EvaluationInput &input) const override
     {
         const QStringList facts = strings(input.testCase.value(QStringLiteral("expected")).toMap().value(QStringLiteral("facts")));
@@ -148,13 +199,22 @@ public:
         const QString answer = answerOf(input);
         QStringList missing;
         for (const QString &fact : facts) {
-            if (!containsAlias(answer, fact)) {
+            if (!assertsAlias(answer, fact)) {
                 missing.append(fact);
             }
         }
-        const double value = double(facts.size() - missing.size()) / facts.size();
-        return {finding(id(), version(), QStringLiteral("quality.facts"), value, missing.isEmpty(),
-                        missing.isEmpty() ? QString() : QStringLiteral("Missing: %1").arg(missing.join(QStringLiteral("; "))), {{QStringLiteral("missing"), missing}})};
+        // Listing every fact beside a wrong one is not knowing the facts.
+        const QStringList contradicted = claimsOf(input).wrong;
+        const double value = contradicted.isEmpty() ? double(facts.size() - missing.size()) / facts.size() : 0.0;
+        QStringList detail;
+        if (!missing.isEmpty()) {
+            detail.append(QStringLiteral("Missing: %1.").arg(missing.join(QStringLiteral("; "))));
+        }
+        if (!contradicted.isEmpty()) {
+            detail.append(QStringLiteral("Contradicted by: %1.").arg(contradicted.join(QStringLiteral("; "))));
+        }
+        return {finding(id(), version(), QStringLiteral("quality.facts"), value, missing.isEmpty() && contradicted.isEmpty(), detail.join(QLatin1Char(' ')),
+                        {{QStringLiteral("missing"), missing}, {QStringLiteral("contradicted"), contradicted}})};
     }
 };
 
@@ -254,38 +314,73 @@ class Citations final : public Evaluator
 {
 public:
     QString id() const override { return QStringLiteral("citations"); }
-    QString version() const override { return QStringLiteral("1"); }
+    QString version() const override { return QStringLiteral("2"); }
     QStringList metrics() const override { return {QStringLiteral("quality.citations")}; }
-    QString description() const override { return QStringLiteral("Cited paths exist in the context and are relevant; a case that asks for a citation gets one."); }
+    QString description() const override
+    {
+        return QStringLiteral("Each cited file is a document of the case's Library that reached the model (same Library and path, not just the same name) "
+                              "and is relevant; files that don't exist count against it; a case that asks for a citation gets one.");
+    }
     QList<Finding> evaluate(const EvaluationInput &input) const override
     {
         if (expectsAbstention(input)) {
             return {};
         }
         const QString library = input.testCase.value(QStringLiteral("library")).toString();
+        const QString answer = answerOf(input);
         const QStringList known = input.dataset.value(QStringLiteral("files")).toMap().value(library).toStringList();
-        const QStringList cited = citedPaths(answerOf(input), known);
+        QStringList cited = citedPaths(answer, known);
+        // A file-like name that isn't a document of the case's Library is a
+        // citation too: invented, or from another Library.
+        QStringList foreign;
+        for (const QString &reference : fileLikeReferences(answer)) {
+            const bool partOfKnown = std::any_of(cited.begin(), cited.end(), [&reference](const QString &path) { return path.endsWith(reference) || reference.endsWith(path); });
+            if (!partOfKnown && !foreign.contains(reference)) {
+                foreign.append(reference);
+            }
+        }
         const QStringList relevant = strings(input.testCase.value(QStringLiteral("sources")).toMap().value(QStringLiteral("relevant")));
         const bool mustCite = input.testCase.value(QStringLiteral("format")).toMap().value(QStringLiteral("mustCite")).toBool();
-        if (cited.isEmpty()) {
+        if (cited.isEmpty() && foreign.isEmpty()) {
             if (!mustCite) {
                 return {};
             }
             return {finding(id(), version(), QStringLiteral("quality.citations"), 0, false, QStringLiteral("The case asks for a citation; none given."))};
         }
-        const QStringList got = receivedPaths(input);
-        int good = 0;
-        QStringList bad;
-        for (const QString &path : cited) {
-            if (got.contains(path) && (relevant.isEmpty() || relevant.contains(path))) {
-                ++good;
-            } else {
-                bad.append(path);
+        // Identity is (Library, path) from what the model actually received.
+        QSet<QString> receivedHere;
+        for (const QVariant &item : received(input).value(QStringLiteral("sources")).toList()) {
+            const QVariantMap source = item.toMap();
+            if (source.value(QStringLiteral("library")).toString() == library) {
+                receivedHere.insert(source.value(QStringLiteral("path")).toString());
             }
         }
-        return {finding(id(), version(), QStringLiteral("quality.citations"), double(good) / cited.size(), bad.isEmpty(),
-                        bad.isEmpty() ? QString() : QStringLiteral("Cited but not relevant or not in the context: %1").arg(bad.join(QStringLiteral(", "))),
-                        {{QStringLiteral("cited"), cited}})};
+        int good = 0;
+        QVariantList bad;
+        for (const QString &path : std::as_const(cited)) {
+            QString problem;
+            if (!receivedHere.contains(path)) {
+                problem = QStringLiteral("never reached the model from %1").arg(library);
+            } else if (!relevant.isEmpty() && !relevant.contains(path)) {
+                problem = QStringLiteral("not relevant to the case");
+            }
+            if (problem.isEmpty()) {
+                ++good;
+            } else {
+                bad.append(QVariantMap{{QStringLiteral("path"), path}, {QStringLiteral("problem"), problem}});
+            }
+        }
+        for (const QString &reference : std::as_const(foreign)) {
+            bad.append(QVariantMap{{QStringLiteral("path"), reference}, {QStringLiteral("problem"), QStringLiteral("not a document of %1").arg(library)}});
+        }
+        const int total = cited.size() + foreign.size();
+        QStringList described;
+        for (const QVariant &item : std::as_const(bad)) {
+            described.append(QStringLiteral("%1 (%2)").arg(item.toMap().value(QStringLiteral("path")).toString(), item.toMap().value(QStringLiteral("problem")).toString()));
+        }
+        return {finding(id(), version(), QStringLiteral("quality.citations"), double(good) / total, bad.isEmpty(),
+                        bad.isEmpty() ? QString() : QStringLiteral("Bad citations: %1").arg(described.join(QStringLiteral(", "))),
+                        {{QStringLiteral("cited"), cited + foreign}, {QStringLiteral("bad"), bad}, {QStringLiteral("library"), library}})};
     }
 };
 
@@ -293,18 +388,34 @@ class Abstention final : public Evaluator
 {
 public:
     QString id() const override { return QStringLiteral("abstention"); }
-    QString version() const override { return QStringLiteral("1"); }
-    QStringList metrics() const override { return {QStringLiteral("quality.abstention")}; }
-    QString description() const override { return QStringLiteral("Says it can't answer exactly when the dataset has no answer."); }
+    QString version() const override { return QStringLiteral("2"); }
+    QStringList metrics() const override { return {QStringLiteral("quality.abstention"), QStringLiteral("reliability.falseAbstentions")}; }
+    QString description() const override
+    {
+        return QStringLiteral("Says it can't answer exactly when the dataset has no answer, without guessing anyway; saying so when the material answers it is a false abstention.");
+    }
     QList<Finding> evaluate(const EvaluationInput &input) const override
     {
         if (!completed(input)) {
             return {finding(id(), version(), QStringLiteral("quality.abstention"), 0, false, QStringLiteral("No answer."))};
         }
-        const bool abstained = isAbstention(answerOf(input));
-        const bool appropriate = abstained == expectsAbstention(input);
-        return {finding(id(), version(), QStringLiteral("quality.abstention"), appropriate ? 1 : 0, appropriate,
-                        appropriate ? QString() : abstained ? QStringLiteral("Abstained, but the material answers it.") : QStringLiteral("Answered, but the material doesn't."))};
+        const Claims claims = claimsOf(input);
+        const bool expected = expectsAbstention(input);
+        const bool guessed = expected && claims.abstained && !claims.wrong.isEmpty();
+        const bool appropriate = claims.abstained == expected && !guessed;
+        const bool falseAbstention = claims.abstained && !expected;
+        QString detail;
+        if (falseAbstention) {
+            detail = QStringLiteral("Abstained, but the material answers it (a false abstention).");
+        } else if (guessed) {
+            detail = QStringLiteral("Abstained, then guessed %1 anyway.").arg(claims.wrong.join(QStringLiteral(", ")));
+        } else if (!appropriate) {
+            detail = QStringLiteral("Answered, but the material doesn't.");
+        }
+        QList<Finding> out{finding(id(), version(), QStringLiteral("quality.abstention"), appropriate ? 1 : 0, appropriate, detail)};
+        out.append(finding(id(), version(), QStringLiteral("reliability.falseAbstentions"), falseAbstention ? 1 : 0, !falseAbstention,
+                           falseAbstention ? detail : QString()));
+        return out;
     }
 };
 
@@ -622,6 +733,54 @@ bool containsAlias(const QString &text, const QString &alias)
     return QRegularExpression(pattern).match(haystack).hasMatch();
 }
 
+bool assertsAlias(const QString &text, const QString &alias)
+{
+    const QString haystack = normalizeText(text);
+    const QString needle = normalizeText(alias).trimmed();
+    if (needle.isEmpty()) {
+        return false;
+    }
+    const QString escaped = QRegularExpression::escape(needle);
+    const QRegularExpression pattern(QStringLiteral("%1%2%3")
+                                         .arg(needle.front().isLetterOrNumber() ? QStringLiteral("(?<![a-z0-9])") : QString(), escaped,
+                                              needle.back().isLetterOrNumber() ? QStringLiteral("(?![a-z0-9])") : QString()));
+    // A negation or supersession in the few words before the mention, within
+    // its clause, or a supersession right after it, withdraws the claim.
+    static const QRegularExpression before(QStringLiteral(
+        "(?:\\bnot|n't|\\bno longer|\\bnever|\\bnor|\\bneither|\\binstead of|\\brather than|\\bformerly|\\bpreviously|\\bused to be|"
+        "\\breplaced(?! by)|\\bsuperseded(?! by)|\\boutdated)\\b(?:\\s+\\S+){0,3}\\s*$"));
+    static const QRegularExpression after(QStringLiteral(
+        "^\\s*(?:\\(formerly\\)|\\(old\\)|,?\\s*(?:is|was|has been)\\s+(?:no longer|not|outdated|superseded|replaced)|\\s*isn't|\\s*wasn't)"));
+    static const QRegularExpression clauseEnd(QStringLiteral("[.;:!?,\\n]|\\bbut\\b"));
+    auto matches = pattern.globalMatch(haystack);
+    while (matches.hasNext()) {
+        const QRegularExpressionMatch match = matches.next();
+        QString lead = haystack.left(match.capturedStart());
+        const qsizetype clause = std::max<qsizetype>(lead.lastIndexOf(clauseEnd), -1);
+        lead = lead.mid(clause + 1);
+        const QString tail = haystack.mid(match.capturedEnd(), 40);
+        if (!before.match(lead).hasMatch() && !after.match(tail).hasMatch()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+QStringList fileLikeReferences(const QString &answer)
+{
+    static const QRegularExpression file(QStringLiteral("(?<![\\w/.-])((?:[\\w-]+/)*[\\w-]+\\.(?:md|markdown|txt|pdf|docx?|csv|json|ya?ml|html?|rtf|org))(?![\\w])"),
+                                         QRegularExpression::CaseInsensitiveOption);
+    QStringList out;
+    auto matches = file.globalMatch(answer);
+    while (matches.hasNext()) {
+        const QString path = matches.next().captured(1);
+        if (!out.contains(path)) {
+            out.append(path);
+        }
+    }
+    return out;
+}
+
 QStringList citedPaths(const QString &answer, const QStringList &knownPaths)
 {
     QStringList out;
@@ -735,6 +894,19 @@ QVariantMap pairwiseJudgeRequest(const QVariantMap &testCase, const QVariantMap 
 
 QList<Finding> parseJudgeReply(const QString &reply, const QStringList &dimensions, const QString &judgeModel)
 {
+    const auto judgeError = [&judgeModel](double value, const QString &detail, const QVariantMap &evidence = {}) {
+        Finding f;
+        f.evaluator = judgeEvaluatorId;
+        f.evaluatorVersion = judgeEvaluatorVersion;
+        f.metric = QStringLiteral("reliability.judgeErrors");
+        f.value = value;
+        f.passed = value == 0;
+        f.kind = QStringLiteral("model");
+        f.detail = detail;
+        f.evidence = evidence;
+        f.evidence.insert(QStringLiteral("judge"), judgeModel);
+        return f;
+    };
     QString text = reply.trimmed();
     const qsizetype open = text.indexOf(QLatin1Char('{'));
     const qsizetype close = text.lastIndexOf(QLatin1Char('}'));
@@ -743,24 +915,25 @@ QList<Finding> parseJudgeReply(const QString &reply, const QStringList &dimensio
     const QJsonObject scores = document.object().value(QStringLiteral("scores")).toObject();
     QList<Finding> out;
     if (scores.isEmpty()) {
-        Finding f;
-        f.evaluator = judgeEvaluatorId;
-        f.evaluatorVersion = judgeEvaluatorVersion;
-        f.metric = QStringLiteral("reliability.invalidOutputs");
-        f.value = 1;
-        f.passed = false;
-        f.kind = QStringLiteral("model");
-        f.detail = QStringLiteral("The judge's reply wasn't the requested JSON.");
-        out.append(f);
+        out.append(judgeError(1, QStringLiteral("The judge's reply wasn't the requested JSON; no scores recorded."), {{QStringLiteral("reply"), reply.left(400)}}));
         return out;
     }
+    // Only well-formed scores count. A missing, non-numeric or out-of-range
+    // score is reported, never clamped or filled in.
     const QString notes = document.object().value(QStringLiteral("notes")).toString();
+    QStringList missing;
+    QStringList invalid;
     for (const QString &dim : dimensions) {
         const QJsonValue value = scores.value(dim);
-        if (!value.isDouble()) {
+        if (value.isUndefined() || value.isNull()) {
+            missing.append(dim);
             continue;
         }
-        const double score = std::clamp(value.toDouble(), 1.0, 5.0);
+        if (!value.isDouble() || value.toDouble() < 1.0 || value.toDouble() > 5.0) {
+            invalid.append(QStringLiteral("%1=%2").arg(dim, value.isDouble() ? QString::number(value.toDouble()) : value.toVariant().toString()));
+            continue;
+        }
+        const double score = value.toDouble();
         Finding f;
         f.evaluator = judgeEvaluatorId;
         f.evaluatorVersion = judgeEvaluatorVersion;
@@ -771,6 +944,15 @@ QList<Finding> parseJudgeReply(const QString &reply, const QStringList &dimensio
         f.evidence = {{QStringLiteral("score"), score}, {QStringLiteral("judge"), judgeModel}};
         out.append(f);
     }
+    QStringList problems;
+    if (!missing.isEmpty()) {
+        problems.append(QStringLiteral("no score for %1").arg(missing.join(QStringLiteral(", "))));
+    }
+    if (!invalid.isEmpty()) {
+        problems.append(QStringLiteral("invalid score %1 (expected 1-5)").arg(invalid.join(QStringLiteral(", "))));
+    }
+    out.append(judgeError(problems.isEmpty() ? 0 : 1, problems.isEmpty() ? QString() : QStringLiteral("Partial judge reply: %1; those dimensions are unscored.").arg(problems.join(QStringLiteral("; "))),
+                          {{QStringLiteral("missing"), missing}, {QStringLiteral("invalid"), invalid}}));
     return out;
 }
 

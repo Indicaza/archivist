@@ -81,13 +81,19 @@ public:
 // Text helpers shared with the scripted models and the UI tests.
 [[nodiscard]] bool isAbstention(const QString &answer);
 [[nodiscard]] bool containsAlias(const QString &text, const QString &alias);
+// containsAlias, counting only mentions the answer asserts: "not X", "no
+// longer X", "X was replaced" and "formerly X" mention X without claiming it.
+[[nodiscard]] bool assertsAlias(const QString &text, const QString &alias);
 [[nodiscard]] QStringList citedPaths(const QString &answer, const QStringList &knownPaths);
+// Anything in the answer that looks like a file name ("notes/plan.md"),
+// known to the dataset or not: a citation to a file that doesn't exist counts.
+[[nodiscard]] QStringList fileLikeReferences(const QString &answer);
 [[nodiscard]] int sentenceCount(const QString &text);
 
 // ---- model-assisted evaluation --------------------------------------------
 
 inline const QString judgeEvaluatorId = QStringLiteral("model-judge");
-inline const QString judgeEvaluatorVersion = QStringLiteral("1");
+inline const QString judgeEvaluatorVersion = QStringLiteral("2");
 inline const QString humanEvaluatorId = QStringLiteral("human");
 
 // The judge's dimensions: [{id, metric, rubric}].
@@ -102,8 +108,9 @@ inline const QString humanEvaluatorId = QStringLiteral("human");
 // Returns {instructions, input, key {A: variantId, B: variantId}, mode}.
 [[nodiscard]] QVariantMap judgeRequest(const QVariantMap &testCase, const QVariantMap &trial, const QStringList &dimensions, const QVariantMap &hat);
 [[nodiscard]] QVariantMap pairwiseJudgeRequest(const QVariantMap &testCase, const QVariantMap &baselineTrial, const QVariantMap &candidateTrial, quint64 seed);
-// Reads the judge's JSON reply into findings. An unreadable reply gives one
-// finding on reliability.invalidOutputs and nothing else.
+// Reads the judge's JSON reply into findings: one per well-formed score, and
+// always one on reliability.judgeErrors (1 when the reply was unreadable, or
+// a requested score was missing or outside 1-5; such scores are left out).
 [[nodiscard]] QList<Finding> parseJudgeReply(const QString &reply, const QStringList &dimensions, const QString &judgeModel);
 // Pairwise: {winner: "candidate"|"baseline"|"tie", reason} from the reply and key.
 [[nodiscard]] QVariantMap parsePairwiseReply(const QString &reply, const QVariantMap &key);

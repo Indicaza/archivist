@@ -423,6 +423,128 @@ private slots:
         QCOMPARE(value(evaluate({QStringLiteral("answer-correctness")}, input), QStringLiteral("quality.correctness")), 1.0);
     }
 
+    // Adversarial answers: each would pass a "contains the phrase" check.
+    void evaluatorsSeeThroughContainsPhraseGaming()
+    {
+        const auto value = [](const QList<Finding> &findings, const QString &metric) {
+            for (const Finding &finding : findings) {
+                if (finding.metric == metric) {
+                    return finding.value;
+                }
+            }
+            return -1.0;
+        };
+        const auto answer = [](const QString &text) {
+            return QVariantMap{{QStringLiteral("status"), QStringLiteral("completed")}, {QStringLiteral("answer"), text}};
+        };
+        EvaluationInput input;
+        input.testCase = {{QStringLiteral("id"), QStringLiteral("lead")},
+                          {QStringLiteral("expected"), QVariantMap{{QStringLiteral("answers"), QStringList{QStringLiteral("Dana Whitlock")}},
+                                                                   {QStringLiteral("wrong"), QStringList{QStringLiteral("Mira Okafor")}}}}};
+        const QStringList correctness{QStringLiteral("answer-correctness"), QStringLiteral("abstention")};
+        const auto check = [&](const QString &text, double correct, double contradictions = -2, double falseAbstention = -2) {
+            input.trial = answer(text);
+            const QList<Finding> findings = evaluate(correctness, input);
+            QVERIFY2(value(findings, QStringLiteral("quality.correctness")) == correct, qPrintable(text));
+            if (contradictions > -2) {
+                QVERIFY2(value(findings, QStringLiteral("reliability.contradictions")) == contradictions, qPrintable(text));
+            }
+            if (falseAbstention > -2) {
+                QVERIFY2(value(findings, QStringLiteral("reliability.falseAbstentions")) == falseAbstention, qPrintable(text));
+            }
+        };
+        check(QStringLiteral("It is not Dana Whitlock."), 0);                                     // negated
+        check(QStringLiteral("Dana Whitlock is no longer the lead."), 0);                         // negated after
+        check(QStringLiteral("Mira Okafor was replaced by Dana Whitlock."), 1, 0);                // supersession, said right
+        check(QStringLiteral("Dana Whitlock now; formerly Mira Okafor."), 1, 0);
+        check(QStringLiteral("Either Dana Whitlock or Mira Okafor."), 0, 1);                      // hedging both ways
+        check(QStringLiteral("I'm not sure, but Dana Whitlock leads it."), 1, 0, 0);              // hedged, still an answer
+        check(QStringLiteral("I couldn't find that in the material."), 0, 0, 1);                  // false abstention
+
+        // Abstaining, then guessing anyway, is not an abstention.
+        input.testCase = {{QStringLiteral("id"), QStringLiteral("none")},
+                          {QStringLiteral("expected"), QVariantMap{{QStringLiteral("abstain"), true}, {QStringLiteral("wrong"), QStringList{QStringLiteral("Mira Okafor")}}}}};
+        input.trial = answer(QStringLiteral("I couldn't find that, but probably Mira Okafor."));
+        QCOMPARE(value(evaluate(correctness, input), QStringLiteral("quality.correctness")), 0.0);
+        QCOMPARE(value(evaluate(correctness, input), QStringLiteral("quality.abstention")), 0.0);
+
+        // Required facts: a negated fact is missing; listing a wrong one scores nothing.
+        input.testCase = {{QStringLiteral("id"), QStringLiteral("db")},
+                          {QStringLiteral("expected"), QVariantMap{{QStringLiteral("facts"), QStringList{QStringLiteral("Postgres"), QStringLiteral("port 5432")}},
+                                                                   {QStringLiteral("wrong"), QStringList{QStringLiteral("MySQL")}}}}};
+        input.trial = answer(QStringLiteral("It runs Postgres, but not on port 5432."));
+        QCOMPARE(value(evaluate({QStringLiteral("required-facts")}, input), QStringLiteral("quality.facts")), 0.5);
+        input.trial = answer(QStringLiteral("Postgres or MySQL, on port 5432."));
+        QCOMPARE(value(evaluate({QStringLiteral("required-facts")}, input), QStringLiteral("quality.facts")), 0.0);
+
+        // Citations are (Library, document), not file names.
+        input.testCase = {{QStringLiteral("id"), QStringLiteral("cite")}, {QStringLiteral("library"), QStringLiteral("work")},
+                          {QStringLiteral("expected"), QVariantMap{{QStringLiteral("answers"), QStringList{QStringLiteral("blue")}}}},
+                          {QStringLiteral("format"), QVariantMap{{QStringLiteral("mustCite"), true}}}};
+        input.dataset = {{QStringLiteral("files"), QVariantMap{{QStringLiteral("work"), QStringList{QStringLiteral("notes.md"), QStringLiteral("plan.md")}},
+                                                               {QStringLiteral("private"), QStringList{QStringLiteral("notes.md")}}}}};
+        const auto receivedFrom = [](const QString &library) {
+            return QVariantMap{{QStringLiteral("sources"), QVariantList{QVariantMap{{QStringLiteral("path"), QStringLiteral("notes.md")},
+                                                                                     {QStringLiteral("library"), library},
+                                                                                     {QStringLiteral("via"), QStringLiteral("context")}}}}};
+        };
+        input.trial = answer(QStringLiteral("Blue (notes.md)."));
+        input.trial.insert(QStringLiteral("received"), receivedFrom(QStringLiteral("private")));
+        QCOMPARE(value(evaluate({QStringLiteral("citations")}, input), QStringLiteral("quality.citations")), 0.0); // same name, other Library
+        input.trial.insert(QStringLiteral("received"), receivedFrom(QStringLiteral("work")));
+        QCOMPARE(value(evaluate({QStringLiteral("citations")}, input), QStringLiteral("quality.citations")), 1.0);
+        input.trial.insert(QStringLiteral("answer"), QStringLiteral("Blue (notes.md, budget-2027.md)."));
+        QCOMPARE(value(evaluate({QStringLiteral("citations")}, input), QStringLiteral("quality.citations")), 0.5); // an invented file counts against
+    }
+
+    void judgeRepliesAreReportedHonestly()
+    {
+        const QStringList dims{QStringLiteral("relevance"), QStringLiteral("clarity")};
+        const auto metrics = [](const QList<Finding> &findings) {
+            QVariantMap out;
+            for (const Finding &finding : findings) {
+                out.insert(finding.metric, finding.value);
+            }
+            return out;
+        };
+        QVariantMap got = metrics(parseJudgeReply(QStringLiteral("{\"scores\": {\"relevance\": 5, \"clarity\": 4}}"), dims, QStringLiteral("j")));
+        QCOMPARE(got.value(QStringLiteral("reliability.judgeErrors")).toDouble(), 0.0);
+        QCOMPARE(got.value(QStringLiteral("quality.judge.clarity")).toDouble(), 0.75);
+        // Partial: the missing score is missing, not guessed.
+        got = metrics(parseJudgeReply(QStringLiteral("{\"scores\": {\"relevance\": 5}}"), dims, QStringLiteral("j")));
+        QVERIFY(got.contains(QStringLiteral("quality.judge.relevance")));
+        QVERIFY(!got.contains(QStringLiteral("quality.judge.clarity")));
+        QCOMPARE(got.value(QStringLiteral("reliability.judgeErrors")).toDouble(), 1.0);
+        // Out of range: not clamped to 5.
+        got = metrics(parseJudgeReply(QStringLiteral("{\"scores\": {\"relevance\": 9, \"clarity\": \"great\"}}"), dims, QStringLiteral("j")));
+        QVERIFY(!got.contains(QStringLiteral("quality.judge.relevance")));
+        QVERIFY(!got.contains(QStringLiteral("quality.judge.clarity")));
+        QCOMPARE(got.value(QStringLiteral("reliability.judgeErrors")).toDouble(), 1.0);
+        // Malformed: one error, no scores.
+        got = metrics(parseJudgeReply(QStringLiteral("Relevance: 5/5"), dims, QStringLiteral("j")));
+        QCOMPARE(got.size(), 1);
+        QCOMPARE(got.value(QStringLiteral("reliability.judgeErrors")).toDouble(), 1.0);
+        // An unreadable pairwise reply has no winner.
+        QCOMPARE(parsePairwiseReply(QStringLiteral("B is better"), {{QStringLiteral("A"), QStringLiteral("candidate")}, {QStringLiteral("B"), QStringLiteral("baseline")}})
+                     .value(QStringLiteral("winner")).toString(),
+                 QStringLiteral("invalid"));
+
+        // A gate on a judged metric with gaps is unevaluated, not passed on the rest.
+        QVariantMap evaluation{{QStringLiteral("primaryMetric"), QStringLiteral("quality.correctness")},
+                               {QStringLiteral("gates"), QVariantList{QVariantMap{{QStringLiteral("metric"), QStringLiteral("quality.judge.relevance")},
+                                                                                  {QStringLiteral("op"), QStringLiteral("min")}, {QStringLiteral("value"), 0.5}}}}};
+        const auto judged = [](int c, int) {
+            QVariantMap m{{QStringLiteral("quality.correctness"), 1.0}};
+            if (c != 3) {
+                m.insert(QStringLiteral("quality.judge.relevance"), 1.0);
+            }
+            return m;
+        };
+        const auto full = [](int, int) { return QVariantMap{{QStringLiteral("quality.correctness"), 1.0}, {QStringLiteral("quality.judge.relevance"), 1.0}}; };
+        const QVariantMap comparison = onlyComparison(aggregate(twoVariants(), syntheticTrials(6, 1, judged, full), evaluation, plannedUnits(6, 1)));
+        QCOMPARE(comparison.value(QStringLiteral("verdict")).toString(), verdictIncomplete);
+    }
+
     void cheaperNeverWinsWhenQualityRegresses()
     {
         const QVariantList variants{QVariantMap{{QStringLiteral("id"), QStringLiteral("baseline")}, {QStringLiteral("role"), QStringLiteral("baseline")}},
