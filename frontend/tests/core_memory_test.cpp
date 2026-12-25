@@ -227,6 +227,14 @@ private slots:
                             memory.reviewStatus = review;
                             Memory::remember(database, memory);
                             ++written;
+                            // A personal one beside it (device-only).
+                            Memory::NewMemory personal = memory;
+                            personal.content = QStringLiteral("My therapist %1 %2 %3 %4 %5 sees me on Tuesdays.").arg(scope, agent, hat, library, review);
+                            personal.personAuthored = true;
+                            personal.sources = {QVariantMap{{QStringLiteral("type"), QStringLiteral("chat-message")}, {QStringLiteral("messageId"), newId()}}};
+                            if (Memory::remember(database, personal).memory.value(QStringLiteral("sensitivity")).toString() == QStringLiteral("personal")) {
+                                ++written;
+                            }
                         }
                     }
                 }
@@ -244,7 +252,9 @@ private slots:
             for (const QString &hat : QStringList{QStringLiteral("hat-1"), QStringLiteral("hat-2"), QString()}) {
                 for (const QString &chat : QStringList{QStringLiteral("chat-1"), QStringLiteral("chat-2")}) {
                   for (const QString &library : QStringList{QStringLiteral("library-x"), QStringLiteral("library-y"), QString()}) {
-                    const Memory::Reader reader{agent, hat, library, chat};
+                   for (const bool external : {false, true}) {
+                    Memory::Reader reader{agent, hat, library, chat};
+                    reader.external = external;
                     QSet<QString> expected;
                     for (const QVariant &value : all) {
                         if (Memory::readable(value.toMap(), reader)) {
@@ -264,6 +274,11 @@ private slots:
                             QVERIFY(Memory::memory(database, id).value(QStringLiteral("libraryId")).toString().isEmpty());
                         }
                     }
+                    // Nothing personal is read for a model off this computer.
+                    for (const QString &id : std::as_const(actual)) {
+                        QVERIFY(!external || Memory::memory(database, id).value(QStringLiteral("sensitivity")).toString() != QStringLiteral("personal"));
+                    }
+                   }
                   }
                 }
             }

@@ -8,6 +8,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QList>
+#include <QNetworkInterface>
 #include <QObject>
 #include <QStringList>
 #include <QTcpServer>
@@ -41,17 +42,32 @@ public:
     int embeddingStatus = 200;
     QTcpServer server;
 
-    FakeOpenAI()
+    // `offDevice`: listen on every interface too, so offDeviceBaseUrl()
+    // reaches it through this machine's network address, which Archivist
+    // must treat as another computer (AIProvider::staysOnDevice).
+    explicit FakeOpenAI(bool offDevice = false)
     {
         connect(&server, &QTcpServer::newConnection, this, [this]() {
             while (QTcpSocket *socket = server.nextPendingConnection()) {
                 connect(socket, &QTcpSocket::readyRead, this, [this, socket]() { handle(socket); });
             }
         });
-        server.listen(QHostAddress::LocalHost);
+        server.listen(offDevice ? QHostAddress::AnyIPv4 : QHostAddress::LocalHost);
     }
 
     QString baseUrl() const { return QStringLiteral("http://127.0.0.1:%1/v1").arg(server.serverPort()); }
+
+    // http://<a non-loopback IPv4 address of this machine>:<port>/v1, or
+    // empty when the machine has none (then the test can't run here).
+    QString offDeviceBaseUrl() const
+    {
+        for (const QHostAddress &address : QNetworkInterface::allAddresses()) {
+            if (address.protocol() == QAbstractSocket::IPv4Protocol && !address.isLoopback() && !address.isLinkLocal()) {
+                return QStringLiteral("http://%1:%2/v1").arg(address.toString()).arg(server.serverPort());
+            }
+        }
+        return {};
+    }
 
     static QByteArray sse(const QList<QJsonObject> &events)
     {

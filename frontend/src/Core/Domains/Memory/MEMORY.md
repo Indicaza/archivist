@@ -149,6 +149,47 @@ the conversation already sends is skipped. When older messages don't fit,
 `formedFrom` brings back the memories formed from them (compaction without
 forgetting).
 
+## Where memories may go
+
+A memory is *device-only* when it is `personal`, or when its text fails
+`Admission::mayLeaveDevice` today (the rules may have grown since it was
+stored). Device-only material goes only to a model whose requests stay on
+this computer, decided by the request's real address
+(`AIProvider::staysOnDevice`: a loopback address; a "local" provider pointed
+at another machine is off the device). Each turn decides again, so switching
+provider mid-conversation takes effect on the next reply.
+
+Enforced in three layers, so a later stage can't rebuild what an earlier one
+left out:
+
+1. **Reading.** `Reader::external` makes device-only memories unreadable
+   (`readable()` and `readableSql()`): no search result, historical result,
+   replacement quoted for a historical result, rename brought along, or
+   stand-in for compacted turns.
+2. **Assembly.** Each memory candidate carries `device-only` when it applies;
+   `ContextSources::keepForDestination` drops device-only memories and
+   recalled messages from earlier conversations whose text the rules keep on
+   the device, before the context is assembled.
+3. **The last check.** Before an off-device request is sent, any included
+   device-only item fails the turn ("nothing was sent").
+
+What the person is sending is not filtered: the current message and this
+conversation's own history (including the compaction digest built from it)
+go to the model the person chose for the conversation. Retrieved or
+reconstructed material from elsewhere is what the rule covers.
+
+Other routes: memory formation sends only `Admission::redacted` text, and
+only to a model on this computer unless the person consented to a cloud
+provider (a "local" server on another machine is refused); the reranker must
+be on this computer; the planner sees the request and recent turns, never
+memories; embeddings of personal memories need an on-device destination
+(`EmbeddingConfig::staysOnDevice`). Tests:
+`personalMemoriesNeverReachAnOffDeviceModel`,
+`compactionAndRecallKeepPersonalTextOnThisComputer`,
+`aLocalServerOnAnotherMachineDoesNotFormMemories`,
+`onDeviceMeansALoopbackAddress` (core-ai-runtime) and `scopeRuleAndSqlAgree`
+(core-memory).
+
 ## Curation
 
 The Maintenance librarian (see [LIBRARIAN.md](../Knowledge/LIBRARIAN.md))

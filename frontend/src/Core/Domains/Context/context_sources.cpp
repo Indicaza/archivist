@@ -13,6 +13,7 @@
 #include <QFileInfo>
 #include <QRegularExpression>
 #include <QSet>
+#include <algorithm>
 #include <cmath>
 
 using Context::ContextItem;
@@ -480,6 +481,32 @@ Retrieval conversationRecall(CoreDatabase &database, const QString &query, const
     return result;
 }
 
+bool deviceOnly(Kind kind, const QString &content, const QVariantMap &attributes)
+{
+    if (attributes.value(QStringLiteral("device-only")).toBool()) {
+        return true;
+    }
+    if (kind == Kind::Memory) {
+        return !Memory::Admission::mayLeaveDevice(content, QString());
+    }
+    if (kind == Kind::ConversationRecall) {
+        return !Memory::Admission::mayLeaveDevice(content, QString());
+    }
+    return false;
+}
+
+int keepForDestination(QList<SearchCandidate> &candidates, bool external)
+{
+    if (!external) {
+        return 0;
+    }
+    const qsizetype before = candidates.size();
+    candidates.erase(std::remove_if(candidates.begin(), candidates.end(),
+                                    [](const SearchCandidate &candidate) { return deviceOnly(candidate.kind, candidate.content, candidate.ref.attributes); }),
+                     candidates.end());
+    return static_cast<int>(before - candidates.size());
+}
+
 namespace
 {
 QList<SearchCandidate> memoryCandidates(const QList<Memory::Hit> &hits, const QString &producer)
@@ -527,6 +554,11 @@ QList<SearchCandidate> memoryCandidates(const QList<Memory::Hit> &hits, const QS
             {QStringLiteral("valid-until"), hit.memory.value(QStringLiteral("validUntil")).toString().left(10)},
             {QStringLiteral("source-messages"), messageIds},
         };
+        // Personal, or text the rules keep on the device (the replacement
+        // quoted for a historical result counts too).
+        if (!Memory::Admission::mayLeaveDevice(item.content, hit.memory.value(QStringLiteral("sensitivity")).toString())) {
+            item.ref.attributes.insert(QStringLiteral("device-only"), true);
+        }
         candidates.append(item);
     }
     return candidates;

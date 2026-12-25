@@ -467,3 +467,45 @@ controls Port Ilse"), counts ("the party has 340 gold"), lead-ins ("Twist for
 the finale: …"), possessive names ("Mira Vale's brother is named Tobin"),
 non-copula plot events (oaths, endings), a rambling deferral, the global
 metric-units preference, and a queue rename stated in a later turn.
+
+## Corrective pass (Zach's brief, 2026-12-25 20:56Z, audit of 2a992fb)
+
+Same branch and PR. Each finding is reproduced (a test that fails on the old
+code), fixed, and recorded here with the evidence.
+
+### P0 personal memories reaching external models: confirmed, fixed
+
+Root cause: `Memory::Reader` described who reads, not where the text goes,
+so `ContextSources::memories` returned personal memories to every reply and
+the compiler sent them to whatever provider answered. The same held for
+historical results (their replacement text), compaction stand-ins and
+recalled messages from other conversations. Separately, AI-assisted
+formation decided "on the device" by the provider's name, so a "local"
+server on another machine received conversations without consent.
+
+Fix (Memory/MEMORY.md, "Where memories may go"): `AIProvider::staysOnDevice`
+(loopback address only); `Reader::external` in `readable()`/`readableSql()`;
+a `device-only` mark on memory candidates and `keepForDestination` for
+memories and recall; a final check before an off-device request that fails
+the turn; formation refuses a "local" server that isn't on this computer.
+
+Evidence (core-ai-runtime, a fake server reached through this machine's
+network address stands in for another computer; requests captured as sent):
+- `personalMemoriesNeverReachAnOffDeviceModel`: on-device request has the
+  personal memory; the same chat off-device doesn't (search, history and its
+  replacement, local reranker, a planned query); ordinary memories still go;
+  another Agent's never. With the old behaviour (destination ignored) it fails
+  at step 2 ("heart medication" sent). With only the reader layer removed the
+  assembly layer still keeps it out; with both removed the final check fails
+  the turn and nothing is sent.
+- `compactionAndRecallKeepPersonalTextOnThisComputer`: fails on the old
+  behaviour, passes now.
+- `aLocalServerOnAnotherMachineDoesNotFormMemories`: with the name-based rule
+  the formation request reaches the other machine (2 requests, expected 1).
+- `onDeviceMeansALoopbackAddress`, and `scopeRuleAndSqlAgree` now covers
+  external readers and personal memories (C++ rule and SQL agree).
+- core-ai-runtime 58/58 (Linux), core-memory 34/34.
+
+Decision D17: the current message and this conversation's own history are
+what the person is sending to the model they chose, and are not filtered;
+retrieved or reconstructed material from elsewhere is.

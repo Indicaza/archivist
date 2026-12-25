@@ -208,6 +208,9 @@ bool readable(const QVariantMap &memory, const Reader &reader)
         || memory.value(QStringLiteral("status")).toString() == QStringLiteral("archived")) {
         return false;
     }
+    if (reader.external && !Admission::mayLeaveDevice(memory.value(QStringLiteral("content")).toString(), memory.value(QStringLiteral("sensitivity")).toString())) {
+        return false;
+    }
     if (!expiresAt.isEmpty() && expiresAt <= nowIso()) {
         return false;
     }
@@ -246,6 +249,7 @@ QString readableSql()
     // (core_memory_test checks they agree).
     return QStringLiteral(
         "(m.review_status <> 'rejected' AND m.status <> 'archived' "
+        " AND (:external = 0 OR m.sensitivity <> 'personal') "
         " AND (m.expires_at IS NULL OR m.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) "
         " AND (m.chat_id IS NULL OR m.chat_id = :chat) "
         " AND (m.library_id IS NULL OR m.library_id = :library) "
@@ -266,6 +270,7 @@ void bindReader(SqliteStatement &statement, const Reader &reader)
     statement.bind(QStringLiteral(":hat"), reader.hatId);
     statement.bind(QStringLiteral(":library"), reader.libraryId);
     statement.bind(QStringLiteral(":chat"), reader.chatId);
+    statement.bind(QStringLiteral(":external"), reader.external ? 1 : 0);
 }
 
 QString normalizeSubject(const QString &subject)

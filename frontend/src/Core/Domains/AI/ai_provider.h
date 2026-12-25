@@ -87,6 +87,12 @@ void setLocalBaseUrl(const QString &url);
 // else compares provider names. An unknown provider counts as paid: money
 // rules fail closed.
 [[nodiscard]] bool isPaid(const QString &provider);
+// Whether a request to `config` stays on this computer: its address is a
+// loopback one (127.0.0.0/8, ::1 or "localhost"). Decided by where the
+// request actually goes, never by the provider's name: a "local" provider
+// pointed at another machine is off the device. Device-only material
+// (personal memories) goes only where this is true.
+[[nodiscard]] bool staysOnDevice(const OpenAIConfig &config);
 [[nodiscard]] bool usesChatCompletions(const QString &provider);
 // Whether the model thinks before it answers, and so returns reasoning
 // items that must be sent back with its tool calls (Responses API).

@@ -136,6 +136,15 @@ void setAsideHistorical(CoreDatabase &database, Retrieval &retrieval, bool keep)
 // not evidence. Empty when nothing is left to say.
 [[nodiscard]] Retrieval conversationDigest(const QString &chatId, const QList<StoredMessage> &omitted, const QSet<QString> &coveredMessageIds, int maxLines = 24);
 
+// Device-only material (MEMORY.md, "Where memories may go"): a personal
+// memory, or recalled message text that Memory::Admission::mayLeaveDevice
+// refuses. Decided from the item itself, so a later stage that rebuilds or
+// re-ranks items can't lose it.
+[[nodiscard]] bool deviceOnly(Context::Kind kind, const QString &content, const QVariantMap &attributes);
+// Drops device-only candidates when the reply goes off this computer;
+// returns how many were dropped.
+int keepForDestination(QList<Context::SearchCandidate> &candidates, bool external);
+
 // Memories formed from these (omitted) messages of the conversation, as
 // Memory candidates (Memory::formedFrom).
 [[nodiscard]] Retrieval conversationMemories(

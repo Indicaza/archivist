@@ -1,5 +1,6 @@
 #include "Core/Database/core_database.h"
 #include "Core/Domains/Context/context_rerank.h"
+#include "Core/Domains/AI/ai_provider.h"
 #include "Core/Domains/Memory/memory_formation.h"
 #include "Core/Domains/Memory/memory_model_formation.h"
 #include "Core/Domains/UserIntelligence/user_hats.h"
@@ -1091,6 +1092,57 @@ private slots:
         QCOMPARE(turn.payloads.value(QStringLiteral("model.started")).value(QStringLiteral("workspaceIntent")).toString(), QStringLiteral("none"));
     }
 
+    // A "local" model server on another machine is off the device: the
+    // reply may go there (the person chose that model), but conversations
+    // are not sent there to form memories, which needs consent for an
+    // off-device model. The rules still form what they can.
+    void aLocalServerOnAnotherMachineDoesNotFormMemories()
+    {
+        FakeOpenAI server(true);
+        if (server.offDeviceBaseUrl().isEmpty()) {
+            QSKIP("This machine has no network address to stand in for another computer.");
+        }
+        qunsetenv("OPENAI_API_KEY");
+        qunsetenv("OPENAI_BASE_URL");
+        qputenv("ARCHIVIST_LOCAL_AI_URL", server.offDeviceBaseUrl().toUtf8());
+        const auto chunk = [](const QString &content, const QJsonValue &finish = QJsonValue::Null) {
+            const QJsonObject body{
+                {QStringLiteral("id"), QStringLiteral("chatcmpl-1")},
+                {QStringLiteral("object"), QStringLiteral("chat.completion.chunk")},
+                {QStringLiteral("choices"), QJsonArray{QJsonObject{
+                    {QStringLiteral("index"), 0},
+                    {QStringLiteral("delta"), QJsonObject{{QStringLiteral("content"), content}}},
+                    {QStringLiteral("finish_reason"), finish},
+                }}},
+            };
+            return "data: " + QJsonDocument(body).toJson(QJsonDocument::Compact) + "\n\n";
+        };
+        server.responses.append(chunk(QStringLiteral("Got it.")) + chunk({}, QStringLiteral("stop")) + "data: [DONE]\n\n");
+        server.responses.append(chunk(QStringLiteral(R"({"memories":[]})")) + chunk({}, QStringLiteral("stop")) + "data: [DONE]\n\n");
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            ModelCatalogCache::applyDiscovery(ModelCatalogCache::cachePathForDatabase(m_databasePath), QStringLiteral("local"),
+                                              {QVariantMap{{QStringLiteral("modelId"), QStringLiteral("llama3.2")}}});
+            const QString agentId = ChatRepository::chatById(database, m_chatId)->value(QStringLiteral("agentId")).toString();
+            AgentRepository::updateAgent(database, agentId, {{QStringLiteral("generation"), QVariantMap{
+                {QStringLiteral("provider"), QStringLiteral("local")},
+                {QStringLiteral("model"), QStringLiteral("llama3.2")},
+            }}});
+            Memory::ModelFormation::Settings settings;
+            settings.strategy = Memory::ModelFormation::Strategy::adaptive;
+            Memory::ModelFormation::setSettings(database, settings);
+        }
+        AIRuntime runtime;
+        QVERIFY(runtime.start(m_databasePath));
+        const Turn turn = runTurn(runtime, QStringLiteral("honestly I'm wiped, let's park the whole renderer rewrite until spring and put winter into the save system."));
+        QVERIFY2(turn.events.contains(QStringLiteral("run.completed")), qPrintable(turn.events.join(QLatin1Char(','))));
+        QCOMPARE(server.requests.size(), 1);
+        QTest::qWait(1500);
+        QCOMPARE(server.requests.size(), 1);
+        qunsetenv("ARCHIVIST_LOCAL_AI_URL");
+    }
+
     // Adaptive memory formation with a local model: the rules run first,
     // the model reads only the rambling message they missed, after the
     // reply, and what it proposes lands through the same store with its
@@ -1815,6 +1867,205 @@ private slots:
         }
         qunsetenv("OPENAI_BASE_URL");
         qunsetenv("OPENAI_API_KEY");
+    }
+
+    // Personal memories never leave this computer (Memory/MEMORY.md, "Where
+    // memories may go"). The same chat, the same memories, and the actual
+    // request each server received: a loopback server gets the personal
+    // memory; this machine's network address, which counts as another
+    // computer, never does, through search, history, a replacement quoted
+    // for a historical result, reranking or a planned query. Ordinary
+    // memories still go; another Agent's never do.
+    void personalMemoriesNeverReachAnOffDeviceModel()
+    {
+        FakeOpenAI server(true);
+        const QString offDevice = server.offDeviceBaseUrl();
+        if (offDevice.isEmpty()) {
+            QSKIP("This machine has no network address to stand in for another computer.");
+        }
+        useContextAssembly();
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            const QString hatId = UserHats::defaultHatId(database);
+            const auto remember = [&](const QString &agent, const QString &subject, const QString &property, const QString &content, const QString &validFrom) {
+                Memory::NewMemory memory;
+                memory.scope = Memory::Scope::agent;
+                memory.agentId = agent;
+                memory.hatId = hatId;
+                memory.subject = subject;
+                memory.property = property;
+                memory.content = content;
+                memory.validFrom = validFrom;
+                memory.personAuthored = true;
+                const Memory::Remembered result = Memory::remember(database, memory);
+                return result.memory.isEmpty() ? QStringLiteral("not stored: ") + result.outcome : result.memory.value(QStringLiteral("sensitivity")).toString();
+            };
+            QCOMPARE(remember(AgentDefaults::defaultAgentId, QStringLiteral("harbour swim routine"), {}, QStringLiteral("I take a heart medication before the harbour swim."),
+                              QStringLiteral("2026-11-01T10:00:00.000Z")),
+                     QStringLiteral("personal"));
+            QCOMPARE(remember(AgentDefaults::defaultAgentId, QStringLiteral("harbour swim start"), {}, QStringLiteral("The harbour swim starts at pier 4."),
+                              QStringLiteral("2026-11-01T10:01:00.000Z")),
+                     QStringLiteral("normal"));
+            remember(AgentDefaults::defaultAgentId, QStringLiteral("harbour swim partner"), QStringLiteral("identity"), QStringLiteral("My harbour swim partner is Odo."),
+                     QStringLiteral("2026-11-02T10:00:00.000Z"));
+            QCOMPARE(remember(AgentDefaults::defaultAgentId, QStringLiteral("harbour swim partner"), QStringLiteral("identity"),
+                              QStringLiteral("My harbour swim partner is now my therapist, Dr Lune."), QStringLiteral("2026-11-20T10:00:00.000Z")),
+                     QStringLiteral("personal"));
+            remember(QStringLiteral("another-agent"), QStringLiteral("harbour swim secret"), {}, QStringLiteral("The harbour swim secret is the kelp gate."),
+                     QStringLiteral("2026-11-03T10:00:00.000Z"));
+        }
+        qputenv("OPENAI_API_KEY", "test-key");
+        AIRuntime runtime;
+        QVERIFY(runtime.start(m_databasePath));
+        const auto ask = [&](const QString &baseUrl, const QString &question, int expectedRequests = 1) {
+            qputenv("OPENAI_BASE_URL", baseUrl.toUtf8());
+            const qsizetype before = server.requests.size();
+            const Turn turn = runTurn(runtime, question);
+            if (!turn.events.contains(QStringLiteral("run.completed"))) {
+                qWarning() << turn.events;
+            }
+            [&]() { QCOMPARE(server.requests.size() - before, qsizetype(expectedRequests)); }();
+            QString sent;
+            for (qsizetype index = before; index < server.requests.size(); ++index) {
+                sent += QString::fromUtf8(QJsonDocument(server.requests.at(index)).toJson());
+            }
+            return sent;
+        };
+        const QString question = QStringLiteral("What should I keep in mind for the harbour swim?");
+
+        // 1. On this computer: the personal memory is used.
+        server.responses.append(textTurn(QStringLiteral("r1"), QStringLiteral("Take your medication.")));
+        QString sent = ask(server.baseUrl(), question);
+        QVERIFY2(sent.contains(QStringLiteral("heart medication")), qPrintable(sent.left(800)));
+        QVERIFY(sent.contains(QStringLiteral("pier 4")));
+        QVERIFY(!sent.contains(QStringLiteral("kelp gate")));
+
+        // 2. The same chat, now answered by a model off this computer.
+        server.responses.append(textTurn(QStringLiteral("r2"), QStringLiteral("Pier 4.")));
+        sent = ask(offDevice, question);
+        QVERIFY2(!sent.contains(QStringLiteral("heart medication")), qPrintable(sent.left(1200)));
+        QVERIFY2(sent.contains(QStringLiteral("pier 4")), qPrintable(sent.left(1200)));
+        QVERIFY(!sent.contains(QStringLiteral("kelp gate")));
+
+        // 3. History: the old partner is quoted, never its personal replacement.
+        server.responses.append(textTurn(QStringLiteral("r3"), QStringLiteral("Odo.")));
+        sent = ask(offDevice, QStringLiteral("Who was my harbour swim partner before?"));
+        QVERIFY2(!sent.contains(QStringLiteral("Dr Lune")) && !sent.contains(QStringLiteral("therapist")), qPrintable(sent.left(1200)));
+        QVERIFY2(sent.contains(QStringLiteral("Odo")), qPrintable(sent.left(1200)));
+
+        // 4. A local reranker in between changes nothing about the destination.
+        useContextAssembly({{QStringLiteral("reranker"), QStringLiteral("local")}, {QStringLiteral("rerankerModel"), QStringLiteral("rerank-test")}});
+        qputenv("ARCHIVIST_LOCAL_RERANK_URL", server.baseUrl().toUtf8());
+        server.responses.append(textTurn(QStringLiteral("r4"), QStringLiteral("Pier 4.")));
+        sent = ask(offDevice, question);
+        QVERIFY2(!sent.contains(QStringLiteral("heart medication")), qPrintable(sent.left(1200)));
+        QVERIFY(sent.contains(QStringLiteral("pier 4")));
+        qunsetenv("ARCHIVIST_LOCAL_RERANK_URL");
+
+        // 5. A planned query reads with the same reader.
+        useContextAssembly({{QStringLiteral("strategy"), QStringLiteral("assisted")}});
+        server.responses.append(textTurn(QStringLiteral("r5-plan"),
+            QStringLiteral("{\"queries\": [\"heart medication harbour swim\"], \"needs\": [\"memory\"], \"asksAboutPast\": false, \"rationale\": \"routine\"}")));
+        server.responses.append(textTurn(QStringLiteral("r5"), QStringLiteral("Pier 4.")));
+        sent = ask(offDevice, QStringLiteral("Anything about my routine before swimming?"), 2);
+        QVERIFY2(!sent.contains(QStringLiteral("I take a heart medication")), qPrintable(sent.left(1600)));
+
+        qunsetenv("OPENAI_BASE_URL");
+        qunsetenv("OPENAI_API_KEY");
+    }
+
+    // Compaction stand-ins and recalled messages from an earlier
+    // conversation follow the same rule as memory search: off this
+    // computer, nothing personal is rebuilt into the request.
+    void compactionAndRecallKeepPersonalTextOnThisComputer()
+    {
+        FakeOpenAI server(true);
+        const QString offDevice = server.offDeviceBaseUrl();
+        if (offDevice.isEmpty()) {
+            QSKIP("This machine has no network address to stand in for another computer.");
+        }
+        useContextAssembly({{QStringLiteral("totalTokens"), 10000}, {QStringLiteral("responseTokenReserve"), 300}, {QStringLiteral("recallTokens"), 2000},
+                            {QStringLiteral("recallScope"), QStringLiteral("all-chats")}});
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            const QString hatId = UserHats::defaultHatId(database);
+            const auto insert = [&](const QString &chat, int index, const QString &role, const QString &content) {
+                const QString id = newId();
+                database.prepare(QStringLiteral("INSERT INTO messages (id, chat_id, role, content, agent_id, hat_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"))
+                    .bindAll({id, chat, role, content, AgentDefaults::defaultAgentId, hatId, QStringLiteral("2026-12-01T10:%1:00.000Z").arg(index, 2, 10, QLatin1Char('0'))})
+                    .run();
+                return id;
+            };
+            const QString early = insert(m_chatId, 0, QStringLiteral("user"), QStringLiteral("Before the ferry I take my heart medication with tea."));
+            insert(m_chatId, 1, QStringLiteral("assistant"), QStringLiteral("Noted."));
+            for (int index = 2; index < 40; ++index) {
+                insert(m_chatId, index, index % 2 == 0 ? QStringLiteral("user") : QStringLiteral("assistant"),
+                       QStringLiteral("Filler turn %1 about weather, tides and the fishing schedule for the coming season. ").arg(index).repeated(4));
+            }
+            Memory::NewMemory memory;
+            memory.scope = Memory::Scope::agent;
+            memory.agentId = AgentDefaults::defaultAgentId;
+            memory.hatId = hatId;
+            memory.subject = QStringLiteral("ferry routine");
+            memory.content = QStringLiteral("Before the ferry I take my heart medication with tea.");
+            memory.personAuthored = true;
+            memory.sources = {QVariantMap{{QStringLiteral("type"), QStringLiteral("chat-message")}, {QStringLiteral("chatId"), m_chatId}, {QStringLiteral("messageId"), early}}};
+            QCOMPARE(Memory::remember(database, memory).memory.value(QStringLiteral("sensitivity")).toString(), QStringLiteral("personal"));
+            // An earlier conversation of the same Agent mentions it too.
+            const QVariantMap other = ChatRepository::createChat(database, {{QStringLiteral("title"), QStringLiteral("Earlier")}});
+            insert(other.value(QStringLiteral("id")).toString(), 0, QStringLiteral("user"), QStringLiteral("My ferry ritual: my therapist says the tea helps."));
+        }
+        qputenv("OPENAI_API_KEY", "test-key");
+        AIRuntime runtime;
+        QVERIFY(runtime.start(m_databasePath));
+        const auto ask = [&](const QString &baseUrl, const QString &question) {
+            qputenv("OPENAI_BASE_URL", baseUrl.toUtf8());
+            const qsizetype before = server.requests.size();
+            const Turn turn = runTurn(runtime, question);
+            if (!turn.events.contains(QStringLiteral("run.completed")) || server.requests.size() == before) {
+                qWarning() << turn.events;
+                return QString();
+            }
+            return QString::fromUtf8(QJsonDocument(server.requests.last()).toJson());
+        };
+        server.responses.append(textTurn(QStringLiteral("c1"), QStringLiteral("Tea.")));
+        QString sent = ask(server.baseUrl(), QStringLiteral("What is my ferry ritual with tea?"));
+        QVERIFY2(sent.contains(QStringLiteral("heart medication")), qPrintable(sent.left(800)));
+        server.responses.append(textTurn(QStringLiteral("c2"), QStringLiteral("Tea.")));
+        sent = ask(offDevice, QStringLiteral("Again: what is my ferry ritual with tea?"));
+        QVERIFY2(!sent.isEmpty(), "the off-device turn should still be answered");
+        QVERIFY2(!sent.contains(QStringLiteral("heart medication")), qPrintable(sent.left(1600)));
+        QVERIFY2(!sent.contains(QStringLiteral("therapist")), qPrintable(sent.left(1600)));
+        qunsetenv("OPENAI_BASE_URL");
+        qunsetenv("OPENAI_API_KEY");
+    }
+
+    // Whether a request stays on this computer is decided by its address:
+    // a "local" provider pointed at another machine is off the device.
+    void onDeviceMeansALoopbackAddress()
+    {
+        AIProvider::OpenAIConfig config;
+        config.baseUrl = QUrl(QStringLiteral("http://127.0.0.1:11434/v1"));
+        QVERIFY(AIProvider::staysOnDevice(config));
+        config.baseUrl = QUrl(QStringLiteral("http://localhost:8080/v1"));
+        QVERIFY(AIProvider::staysOnDevice(config));
+        config.baseUrl = QUrl(QStringLiteral("http://[::1]:8080/v1"));
+        QVERIFY(AIProvider::staysOnDevice(config));
+        config.baseUrl = QUrl(QStringLiteral("http://192.168.1.20:11434/v1"));
+        QVERIFY(!AIProvider::staysOnDevice(config));
+        config.baseUrl = QUrl(QStringLiteral("https://api.openai.com/v1"));
+        QVERIFY(!AIProvider::staysOnDevice(config));
+        config.baseUrl = QUrl(QStringLiteral("http://127.0.0.1.evil.example/v1"));
+        QVERIFY(!AIProvider::staysOnDevice(config));
+        config.baseUrl = QUrl();
+        QVERIFY(!AIProvider::staysOnDevice(config));
+        qputenv("ARCHIVIST_LOCAL_AI_URL", "http://10.0.0.5:11434/v1");
+        QVERIFY(!AIProvider::staysOnDevice(AIProvider::configFor(AIProvider::localProvider, m_databasePath)));
+        qputenv("ARCHIVIST_LOCAL_AI_URL", "http://127.0.0.1:11434/v1");
+        QVERIFY(AIProvider::staysOnDevice(AIProvider::configFor(AIProvider::localProvider, m_databasePath)));
+        qunsetenv("ARCHIVIST_LOCAL_AI_URL");
     }
 
     // Revoking "Read the Library" after memories were formed in it takes

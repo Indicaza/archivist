@@ -1,4 +1,5 @@
 #include "memory_retrieval.h"
+#include "memory_admission.h"
 
 #include <QtEndian>
 
@@ -339,11 +340,14 @@ SearchResult search(CoreDatabase &database, const QString &query, const Reader &
             if (!by.isEmpty() && !replacements.contains(by)) {
                 // Only what this reader may read: a replacement that was set
                 // aside, rejected or is out of scope is never quoted.
-                auto lookup = database.prepare(QStringLiteral("SELECT m.content, m.valid_from FROM memories m WHERE m.id = :id AND %1").arg(readableSql()));
+                auto lookup = database.prepare(QStringLiteral("SELECT m.content, m.valid_from, m.sensitivity FROM memories m WHERE m.id = :id AND %1").arg(readableSql()));
                 lookup.bind(QStringLiteral(":id"), by);
                 bindReader(lookup, reader);
                 const auto row = lookup.one();
-                if (row) {
+                // A replacement that may not leave the device isn't quoted to
+                // a model that is off it (the SQL checks the stored mark,
+                // this the text as the rules read it today).
+                if (row && (!reader.external || Admission::mayLeaveDevice(row->value(QStringLiteral("content")).toString(), row->value(QStringLiteral("sensitivity")).toString()))) {
                     replacements.insert(by, {row->value(QStringLiteral("content")).toString(), row->value(QStringLiteral("valid_from")).toString()});
                 }
             }

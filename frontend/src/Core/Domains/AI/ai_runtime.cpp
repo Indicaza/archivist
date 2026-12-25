@@ -1074,8 +1074,17 @@ private:
 
     [[nodiscard]] Memory::Reader memoryReader() const
     {
-        return {m_agent.value(QStringLiteral("id")).toString(), m_hatId, mayReadLibrary() ? m_libraryId : QString(), m_chatId};
+        Memory::Reader reader{m_agent.value(QStringLiteral("id")).toString(), m_hatId, mayReadLibrary() ? m_libraryId : QString(), m_chatId};
+        // Where this turn's reply is generated, by its real address, each
+        // turn (the person may switch provider mid-conversation).
+        reader.external = !replyStaysOnDevice();
+        return reader;
     }
+    [[nodiscard]] bool replyStaysOnDevice() const
+    {
+        return AIProvider::staysOnDevice(AIProvider::configFor(m_provider, m_worker.databasePath()));
+    }
+    int m_deviceOnlyDropped = 0;         // device-only candidates kept from an off-device reply
     bool m_workspaceRequested = false;   // the message asked for a workspace change
     bool m_workspaceToolsOffered = false; // the tools are there either way
     bool m_studioToolsOffered = false;    // a draft is open, or the message asks for a team
@@ -1947,7 +1956,7 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
         library.warnings.append(m_semanticWarning);
     }
     const int recallLimit = config.value(QStringLiteral("maxEvidenceItems")).toInt() * 2;
-    const ContextSources::Retrieval recall = skipRetrieval || config.value(QStringLiteral("recallTokens")).toInt() <= 0
+    ContextSources::Retrieval recall = skipRetrieval || config.value(QStringLiteral("recallTokens")).toInt() <= 0
         ? ContextSources::Retrieval()
         : ContextSources::conversationRecall(
               db(),
@@ -2179,6 +2188,12 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
     request.currentMessageId = userMessageId;
     request.currentRequest = ContextSources::currentRequest(m_chatId, current);
     request.policy = policy;
+    // Off this computer, nothing device-only goes in: memories were already
+    // read with an external reader; recalled messages from earlier
+    // conversations are checked here. The current message and this
+    // conversation's own history are what the person is sending.
+    const bool external = !replyStaysOnDevice();
+    m_deviceOnlyDropped = ContextSources::keepForDestination(recall.candidates, external) + ContextSources::keepForDestination(memories.candidates, external);
     request.candidates = library.candidates + recall.candidates + wiki.candidates;
     {
         // A memory formed from a message this conversation already sends
@@ -2306,9 +2321,11 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
             const ContextSources::Retrieval rescued = ContextSources::conversationMemories(
                 db(), omittedMessages, includedMessages, reader, std::max(1, config.value(QStringLiteral("maxMemoryItems"), 8).toInt())
             );
-            if (!rescued.candidates.isEmpty()) {
-                compactionMemories = static_cast<int>(rescued.candidates.size());
-                request.candidates.append(rescued.candidates);
+            ContextSources::Retrieval rescuedForDestination = rescued;
+            m_deviceOnlyDropped += ContextSources::keepForDestination(rescuedForDestination.candidates, !replyStaysOnDevice());
+            if (!rescuedForDestination.candidates.isEmpty()) {
+                compactionMemories = static_cast<int>(rescuedForDestination.candidates.size());
+                request.candidates.append(rescuedForDestination.candidates);
             }
             // What the person asked or said in the stretch that didn't fit
             // and no memory covers, one line per original message.
@@ -2346,6 +2363,20 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
                 compiled = Context::assemble(request, estimator);
             }
         }
+    }
+
+    // The last check before anything is sent: an off-device request carries
+    // no device-only item, however a stage rebuilt the context. Fails the
+    // turn rather than sending it.
+    if (!replyStaysOnDevice()) {
+        for (const Context::Outcome &outcome : compiled.outcomes) {
+            if (outcome.included && ContextSources::deviceOnly(outcome.item.kind, outcome.item.content, outcome.item.ref.attributes)) {
+                throw CoreError(QStringLiteral("A device-only memory reached a request to a model off this computer; nothing was sent."));
+            }
+        }
+    }
+    if (m_deviceOnlyDropped > 0) {
+        compiled.warnings.append(QStringLiteral("%1 personal item(s) stayed out because this reply is generated off this computer.").arg(m_deviceOnlyDropped));
     }
 
     if (compiled.includedCount(Context::Kind::LibraryEvidence) != m_toolPlan.retrievalSourceCount) {
@@ -3645,7 +3676,13 @@ QVariantMap AIWorker::formMemories(const QString &chatId)
     if (config.apiKey.isEmpty() && !config.chatCompletions) {
         return rulesOnly(QStringLiteral("no provider connection"));
     }
-    const bool leavesDevice = provider != AIProvider::localProvider;
+    // By where the request goes, not the provider's name: a "local" server
+    // on another machine is off the device, and consent was only ever given
+    // for the cloud provider, so conversations aren't sent there.
+    const bool leavesDevice = !AIProvider::staysOnDevice(config);
+    if (leavesDevice && provider == AIProvider::localProvider) {
+        return rulesOnly(QStringLiteral("the local model server isn't on this computer"));
+    }
     QList<MemoryFormationJob::Request> requests;
     for (int owner = 0; owner < batch.owners.size(); ++owner) {
         const Memory::Conversation &conversation = batch.owners.at(owner);

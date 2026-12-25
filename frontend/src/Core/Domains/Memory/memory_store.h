@@ -66,6 +66,12 @@ struct Reader
     QString hatId;
     QString libraryId;
     QString chatId;
+    // What is read goes to a model off this computer (a cloud provider, or
+    // a "local" endpoint whose address is another machine). Personal
+    // memories, and any whose text Admission::mayLeaveDevice refuses, are
+    // then not readable at all: not as results, history, replacements or
+    // stand-ins for compacted turns. AIProvider::staysOnDevice decides.
+    bool external = false;
 };
 
 // The deterministic access rule, the same one the SQL applies. An
