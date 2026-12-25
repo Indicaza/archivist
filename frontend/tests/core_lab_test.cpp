@@ -341,16 +341,25 @@ private slots:
         QVERIFY(!loadDataset(makeDataset(QStringLiteral("climb"), QStringLiteral("libraries/../../outside")), &error).has_value());
         QVERIFY2(error.contains(QStringLiteral("climbs out")), qPrintable(error));
 
-        // A link inside a Library that points outside the dataset.
+        // A link inside a Library that points outside the dataset. On
+        // Windows QFile::link makes a shell shortcut, an ordinary file that
+        // nothing follows, so there is no link to refuse; a real symbolic
+        // link (macOS, Linux) must be refused.
         const QString linked = makeDataset(QStringLiteral("linked"), QStringLiteral("libraries/notes"));
-        QVERIFY(QFile::link(QDir(outside).filePath(QStringLiteral("secret.md")), QDir(linked).filePath(QStringLiteral("libraries/notes/secret.md"))));
-        QVERIFY(!loadDataset(linked, &error).has_value());
-        QVERIFY2(error.contains(QStringLiteral("leads out")), qPrintable(error));
+        const QString linkedFile = QDir(linked).filePath(QStringLiteral("libraries/notes/secret.md"));
+        QVERIFY(QFile::link(QDir(outside).filePath(QStringLiteral("secret.md")), linkedFile));
+        if (QFileInfo(linkedFile).isSymbolicLink()) {
+            QVERIFY(!loadDataset(linked, &error).has_value());
+            QVERIFY2(error.contains(QStringLiteral("leads out")), qPrintable(error));
+        }
         // A Library folder that is itself a link out.
         const QString linkedFolder = makeDataset(QStringLiteral("linked-folder"), QStringLiteral("libraries/elsewhere"));
-        QVERIFY(QFile::link(outside, QDir(linkedFolder).filePath(QStringLiteral("libraries/elsewhere"))));
+        const QString linkedDirectory = QDir(linkedFolder).filePath(QStringLiteral("libraries/elsewhere"));
+        QVERIFY(QFile::link(outside, linkedDirectory));
         QVERIFY(!loadDataset(linkedFolder, &error).has_value());
-        QVERIFY2(error.contains(QStringLiteral("link")), qPrintable(error));
+        if (QFileInfo(linkedDirectory).isSymbolicLink()) {
+            QVERIFY2(error.contains(QStringLiteral("link")), qPrintable(error));
+        }
 
         // The engine refuses a run id that isn't one (no path tricks).
         Engine engine(m_root.path(), QStringLiteral("../../outside"), {});
