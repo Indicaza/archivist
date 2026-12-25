@@ -214,7 +214,30 @@ searchable or changed. Deleting a page or claim deletes its source row by
 trigger. `KnowledgeRetrieval::search` fuses FTS5 and these vectors the same
 way as Library search. See `Core/Domains/Knowledge/KNOWLEDGE.md`.
 
-## Adding a source type (memories)
+## Memory sources
+
+Memories formed in a Library's conversations ride along with its index the
+same way (source type `memory`, scope the Library): current and replaced
+ones, never rejected or archived. Their content hash is Memory's own
+normalized hash, so a restated memory reuses its vector. Who may read a
+memory is still decided by Memory's scope rules at search time; the vector
+only finds it. Forgetting a memory deletes its source row by trigger. See
+`Core/Domains/Memory/MEMORY.md`.
+
+## Local embeddings
+
+`ARCHIVIST_EMBEDDING_PROVIDER=local` makes vectors on an OpenAI-compatible
+`/v1/embeddings` server on this machine (`ARCHIVIST_LOCAL_EMBEDDING_URL`,
+else the local model server's URL), with `ARCHIVIST_EMBEDDING_MODEL`
+(default `nomic-embed-text-v1.5`) and `ARCHIVIST_EMBEDDING_DIMENSIONS`
+(default 768). Nothing leaves the machine and no key is needed. The model
+name and dimensions are the vectors' identity, so switching provider or
+model re-indexes and old vectors are never compared with new ones. The
+request omits `dimensions` (only OpenAI shortens vectors) and the reply check
+still requires the configured size. Tried with llama.cpp's `llama-server
+--embeddings` serving nomic-embed-text-v1.5 (768 dimensions).
+
+## Adding a source type
 
 1. Pick a `SourceType` and a scope (`library` with the Library id, or a new
    scope such as a user id for personal memories).

@@ -148,6 +148,62 @@ higher priority (70 vs 50), so when the budget is tight the originals win.
 Retracted and stale claims and inactive pages are never sent. The manifest
 gains `wikiRetrieval` diagnostics. See `Core/Domains/Knowledge/KNOWLEDGE.md`.
 
+## Persistent memory
+
+Unless the config says `memoryRetrieval: "off"`, `prepareAssembly` asks
+`ContextSources::memories` for what the Agent remembers under the
+conversation's Hat (`Core/Domains/Memory/MEMORY.md`). Candidates are kind
+`memory`, source type `memory`, producer `memory-fts` or `memory-hybrid`;
+their `<source>` block carries `memory-kind`, `origin`, `scope`, `status`,
+`review`, `valid-from` and `valid-until`. A memory formed only from messages
+this conversation already sends is dropped. Config: `memoryTokens`,
+`maxMemoryItems`, `memoryPriority`, `memoryMinCoverage` (0-100),
+`memoryHistory` (`auto` | `always` | `never`).
+
+**Compaction without forgetting.** After assembly, if conversation messages
+were left out, the memories formed from them (and from none of the included
+ones) are added with producer `memory-compaction` and the context is
+assembled once more. The manifest's `memoryRetrieval` records the counts and
+an `items` list (excerpt, kind, origin, why, status, reason) for the Context
+Inspector. Each memory that reached the model counts one use.
+
+## Historical documents
+
+A Library document in an archive-like folder (`archive/`, `old/`,
+`deprecated/`, `obsolete/`, `superseded/`, `outdated/`) or whose first lines
+say it is outdated, superseded, deprecated or replaced is *historical*
+(`LibraryRetrieval::isHistoricalDocument`). With `historicalDocuments: auto`
+(the default) keyword search leaves historical documents out **before**
+ranking whenever a current document matches, so an archived copy cannot
+crowd out the one in use; they appear in the Inspector as omitted with
+reason `historical`. They stay in when the request asks about the past (or
+the assisted plan says so), when nothing current matches, and with
+`historicalDocuments: include` (the pre-sprint behaviour). Kept historical
+excerpts carry `document-status="historical"`.
+
+## Strategies
+
+The v3 config's `strategy` chooses how retrieval is planned
+(`Context/context_planner.h`). All three share the contracts, sources,
+assembler and budget.
+
+| Strategy | What it does | Cost |
+| --- | --- | --- |
+| `static` (default) | the request as written is the query | none |
+| `assisted` | one bounded call to the Agent's own model first: up to 3 standalone queries (pronouns resolved, parts split), which sources matter, whether the past is asked about | one request, 300 output tokens, 20 s timeout |
+| `adaptive` | static, and assisted only when deterministic signals say so: a short request that refers back, several questions or a dependency question, or a question static retrieval found nothing for | a probe search; a request only when it escalates |
+
+The planner sees the request and the last four turns as quoted data and must
+return JSON. `parsePlan` validates it (at most 3 queries of 160 characters,
+duplicates and control characters removed). A plan can only add queries and
+narrow sources: it never adds instructions, changes the access scope, Hats,
+permissions or the budget. Any failure (no connection, timeout, malformed
+reply) falls back to static and says why in the manifest's `strategy`
+(`{strategy, escalated, reasons, plan, fallback}`), which the Context
+Inspector shows. Measured with a 3B local model, `assisted` added 3.6 s to the
+first token without raising correctness (`docs/sprints/intelligence-memory.md`),
+so `static` stays the default.
+
 ## Adding a retriever (semantic search, Wiki, memory)
 
 1. Add a function to `context_sources` that returns `SearchCandidate`s with a

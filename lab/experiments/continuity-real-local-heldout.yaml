@@ -1,0 +1,22 @@
+schema: archivist.experiment
+schemaVersion: 1
+id: real-continuity-heldout
+title: Memory and historical documents with a real local model (continuity, held-out confirmation)
+hypothesis: With a real model, memory plus setting aside historical documents raises correctness without leaks, and the assisted strategy's planned queries help multi-part and reference questions.
+dataset: { id: archivist-continuity, version: 1, split: heldout }
+repetitions: 1
+seed: 11
+baseline:
+  label: Pre-sprint defaults
+  engine: { provider: local, model: llama3.2-3b }
+  context:
+    config: { totalTokens: 16000, responseTokenReserve: 2000, memoryRetrieval: "off", historicalDocuments: include }
+candidates:
+  - id: memory-aside
+    label: Memory + historical documents set aside
+    changes:
+      context.config.memoryRetrieval: auto
+      context.config.historicalDocuments: auto
+evaluation:
+  primaryMetric: quality.correctness
+limits: { maxRequests: 500, maxConcurrent: 1, maxSpendUsd: 0, maxRuntimeSeconds: 7200, maxTokens: 6000000 }

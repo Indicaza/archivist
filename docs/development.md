@@ -116,6 +116,7 @@ The old Express server is gone; [legacy-backend.md](legacy-backend.md) says wher
 | Wiki claims and background maintenance | [Knowledge](../frontend/src/Core/Domains/Knowledge/KNOWLEDGE.md) and [Librarians](../frontend/src/Core/Domains/Knowledge/LIBRARIAN.md) |
 | Sign-in, accounts and local profiles | [Identity](../frontend/src/Core/Domains/Identity/IDENTITY.md) |
 | Hats, the person's preferences and learned user knowledge | [Hats and user intelligence](../frontend/src/Core/Domains/UserIntelligence/USER_INTELLIGENCE.md) |
+| Persistent memory from conversations | [Memory](../frontend/src/Core/Domains/Memory/MEMORY.md) |
 | Editor and terminal | [Web UI](../frontend/qml/App/Workbench/IdeHost/Web) and [native IDE host](../frontend/src/Core/Domains/Ide) |
 | Database and migrations | [Native database](../frontend/src/Core/Database) and its [migrations](../frontend/src/Core/Database/Migrations/README.md) |
 
