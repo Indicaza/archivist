@@ -3425,6 +3425,10 @@ Module {
         Property { name: "ready"; type: "bool"; isReadonly: true; notify: "readyChanged" }
         Property { name: "revision"; type: "int"; isReadonly: true; notify: "statusChanged" }
         Property { name: "model"; type: "QString"; isReadonly: true }
+        Property { name: "provider"; type: "QString"; isReadonly: true }
+        Property { name: "destination"; type: "QString"; isReadonly: true }
+        Property { name: "destinationLabel"; type: "QString"; isReadonly: true }
+        Property { name: "staysOnDevice"; type: "bool"; isReadonly: true }
         Signal {
             name: "readyChanged"
         }
@@ -3464,6 +3468,11 @@ Module {
         Method {
             name: "sync"
             Parameter { name: "libraryId"; type: "QString" }
+        }
+        Method {
+            name: "setMemoryConsent"
+            Parameter { name: "libraryId"; type: "QString" }
+            Parameter { name: "granted"; type: "bool" }
         }
     }
 
