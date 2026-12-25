@@ -209,6 +209,13 @@ QString describeRun(const QVariantMap &run)
         text += QStringLiteral(", %1 requests, %2 tokens, $%3 spent").arg(usage.value(QStringLiteral("requests")).toInt())
                     .arg(usage.value(QStringLiteral("inputTokens")).toLongLong() + usage.value(QStringLiteral("outputTokens")).toLongLong())
                     .arg(usage.value(QStringLiteral("spentMicros")).toDouble() / 1e6, 0, 'f', 4);
+        // Spent is the provider's reported usage plus, for requests that
+        // reported none (failed, aborted, lost in a crash), their worst case.
+        if (usage.value(QStringLiteral("unconfirmedMicros")).toLongLong() > 0) {
+            text += QStringLiteral(" ($%1 reported by the provider, up to $%2 estimated for requests that reported nothing)")
+                        .arg(usage.value(QStringLiteral("confirmedMicros")).toDouble() / 1e6, 0, 'f', 4)
+                        .arg(usage.value(QStringLiteral("unconfirmedMicros")).toDouble() / 1e6, 0, 'f', 4);
+        }
     }
     text += QLatin1Char('\n');
     if (!run.value(QStringLiteral("statusNote")).toString().isEmpty()) {

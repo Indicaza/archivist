@@ -16,6 +16,8 @@
 #include <functional>
 
 class QNetworkAccessManager;
+class QNetworkReply;
+class QNetworkRequest;
 class QTcpSocket;
 
 // Every provider request an experiment makes goes through the lab gateway
@@ -54,7 +56,9 @@ struct Usage
     qint64 inputTokens = 0;
     qint64 outputTokens = 0;
     qint64 cachedTokens = 0;
-    qint64 spentMicros = 0;     // settled at list prices
+    qint64 spentMicros = 0;     // settled at list prices: confirmed + unconfirmed
+    qint64 confirmedMicros = 0; // from usage the provider reported
+    qint64 unconfirmedMicros = 0; // booked at the worst case: no usage reported, or the request was aborted
     qint64 reservedMicros = 0;  // in flight, worst case
     qint64 reservedTokens = 0;  // in flight, worst case (input estimate + max output)
     int judgeRequests = 0;      // of `requests`, sent by the judge
@@ -120,8 +124,13 @@ public:
     // Requests from this trial that arrived but aren't recorded yet.
     [[nodiscard]] int openRequests(const QString &trialToken) const;
     [[nodiscard]] Usage usage() const;
-    // Refuse everything from now on (cancellation, runtime limit).
+    // Refuse everything from now on (cancellation, runtime limit), and abort
+    // every request still waiting on a provider: each is charged at its
+    // worst case, since the provider may have billed it.
     void close(const QString &reason);
+    // The longest a provider may go without sending a byte before its
+    // request is aborted (a hung provider can't stall a run). Default 120 s.
+    void setRequestTimeout(int milliseconds);
 
     // A direct request from the engine (the judge), not from a runtime:
     // same limits, same recording under `trialToken`.
@@ -177,5 +186,11 @@ private:
     QHash<QString, int> m_open;
     mutable QMutex m_recordsMutex;
     QNetworkAccessManager *m_network = nullptr;
+    QList<QPointer<QNetworkReply>> m_replies; // provider requests in flight
+    int m_requestTimeoutMs = 120000;
+    // A provider request with an explicit output cap (the reservation's
+    // assumption), so the provider can't write past what was reserved.
+    [[nodiscard]] QNetworkRequest providerRequest(const QUrl &url, const QString &apiKey) const;
+    [[nodiscard]] QNetworkReply *post(const QNetworkRequest &request, const QByteArray &body);
 };
 }

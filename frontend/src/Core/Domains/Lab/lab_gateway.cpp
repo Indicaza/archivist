@@ -51,6 +51,19 @@ qint64 maxOutputOf(const QJsonObject &body)
     return value.isDouble() ? qint64(value.toDouble()) : 4096;
 }
 
+// A request to a real provider always names its output cap, the one the
+// reservation assumed, so the provider can't write past what was reserved.
+QJsonObject withOutputCap(QJsonObject body, const QString &endpoint)
+{
+    if (endpoint.startsWith(QStringLiteral("embeddings")) || endpoint == QStringLiteral("models")) {
+        return body;
+    }
+    if (!body.value(QStringLiteral("max_output_tokens")).isDouble() && !body.value(QStringLiteral("max_tokens")).isDouble()) {
+        body.insert(endpoint.startsWith(QStringLiteral("chat")) ? QStringLiteral("max_tokens") : QStringLiteral("max_output_tokens"), maxOutputOf(body));
+    }
+    return body;
+}
+
 struct MockResult
 {
     int status = 200;
@@ -190,6 +203,8 @@ QVariantMap Usage::toVariant() const
         {QStringLiteral("outputTokens"), outputTokens},
         {QStringLiteral("cachedTokens"), cachedTokens},
         {QStringLiteral("spentMicros"), spentMicros},
+        {QStringLiteral("confirmedMicros"), confirmedMicros},
+        {QStringLiteral("unconfirmedMicros"), unconfirmedMicros},
         {QStringLiteral("reservedMicros"), reservedMicros},
         {QStringLiteral("reservedTokens"), reservedTokens},
         {QStringLiteral("judgeRequests"), judgeRequests},
@@ -291,6 +306,41 @@ void Gateway::close(const QString &reason)
     for (const auto &job : queued) {
         job(); // each re-checks m_closed and refuses
     }
+    // Whatever still waits on a provider is aborted now, not when (or if)
+    // the provider answers; each finishes as an error and is charged at its
+    // worst case.
+    const QList<QPointer<QNetworkReply>> replies = std::exchange(m_replies, {});
+    for (const QPointer<QNetworkReply> &reply : replies) {
+        if (reply && reply->isRunning()) {
+            reply->abort();
+        }
+    }
+}
+
+void Gateway::setRequestTimeout(int milliseconds)
+{
+    m_requestTimeoutMs = std::max(100, milliseconds);
+}
+
+QNetworkRequest Gateway::providerRequest(const QUrl &url, const QString &apiKey) const
+{
+    QNetworkRequest request(url);
+    request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+    if (!apiKey.isEmpty()) {
+        request.setRawHeader("Authorization", "Bearer " + apiKey.toUtf8());
+    }
+    request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
+    // No byte for this long: aborted, so a hung provider can't stall a run.
+    request.setTransferTimeout(m_requestTimeoutMs);
+    return request;
+}
+
+QNetworkReply *Gateway::post(const QNetworkRequest &request, const QByteArray &body)
+{
+    QNetworkReply *reply = m_network->post(request, body);
+    m_replies.removeIf([](const QPointer<QNetworkReply> &item) { return item.isNull(); });
+    m_replies.append(reply);
+    return reply;
 }
 
 void Gateway::onConnection()
@@ -417,7 +467,11 @@ QString Gateway::admit(const QString &route, const QJsonObject &body, Reservatio
     QString reason;
     // The worst case this request can add: its input (estimated from the
     // body) plus the most output it may ask for. Embeddings produce none.
-    const qint64 input = Mock::estimateTokens(QString::fromUtf8(QJsonDocument(body).toJson(QJsonDocument::Compact)));
+    // A real provider's input is estimated at one token per byte of the
+    // request, an upper bound for byte-level tokenizers, so a reservation
+    // never undercounts; the scripted models count their own way.
+    const QByteArray compact = QJsonDocument(body).toJson(QJsonDocument::Compact);
+    const qint64 input = route.startsWith(QStringLiteral("forward/")) ? qint64(compact.size()) : Mock::estimateTokens(QString::fromUtf8(compact));
     const qint64 worstTokens = input + (kind == Kind::Embedding ? 0 : maxOutputOf(body));
     const qint64 committedTokens = m_usage.inputTokens + m_usage.outputTokens + m_usage.embeddingTokens + m_usage.reservedTokens;
     if (m_closed) {
@@ -479,6 +533,7 @@ void Gateway::settle(const Reservation &reservation, int inputTokens, int output
         m_usage.unreportedUsage += 1;
         m_usage.inputTokens += reservation.tokens;
         m_usage.spentMicros += reservation.micros;
+        m_usage.unconfirmedMicros += reservation.micros;
         emit usageChanged();
         return;
     }
@@ -487,8 +542,17 @@ void Gateway::settle(const Reservation &reservation, int inputTokens, int output
     m_usage.cachedTokens += cachedTokens;
     if (route.startsWith(QStringLiteral("forward/")) && m_prices) {
         if (const auto price = m_prices(route.mid(8), model)) {
-            m_usage.spentMicros += (qint64(inputTokens) * price->first + qint64(outputTokens) * price->second + 999'999) / 1'000'000;
+            const qint64 cost = (qint64(inputTokens) * price->first + qint64(outputTokens) * price->second + 999'999) / 1'000'000;
+            m_usage.spentMicros += cost;
+            m_usage.confirmedMicros += cost;
         }
+    }
+    // A provider that reported more than its reservation allowed (it
+    // ignored the output cap) mustn't be followed by more spending.
+    if (m_limits.maxSpendMicros > 0 && m_usage.spentMicros > m_limits.maxSpendMicros && !m_closed) {
+        close(QStringLiteral("Reported spending ($%1) passed the experiment's $%2 limit; nothing more is sent.")
+                  .arg(double(m_usage.spentMicros) / 1e6, 0, 'f', 4)
+                  .arg(double(m_limits.maxSpendMicros) / 1e6, 0, 'f', 2));
     }
     emit usageChanged();
 }
@@ -604,13 +668,9 @@ void Gateway::serveForward(QTcpSocket *socket, const QString &trial, const QStri
         releaseSlot();
         return;
     }
-    QNetworkRequest request(QUrl(upstream.baseUrl.toString() + QLatin1Char('/') + endpoint));
-    request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
-    if (!upstream.apiKey.isEmpty()) {
-        request.setRawHeader("Authorization", "Bearer " + upstream.apiKey.toUtf8());
-    }
-    request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
-    QNetworkReply *reply = m_network->post(request, raw);
+    const QJsonObject capped = withOutputCap(body, endpoint);
+    QNetworkReply *reply = post(providerRequest(QUrl(upstream.baseUrl.toString() + QLatin1Char('/') + endpoint), upstream.apiKey),
+                                capped == body ? raw : QJsonDocument(capped).toJson(QJsonDocument::Compact));
     auto state = std::make_shared<RecordedRequest>();
     state->route = QStringLiteral("forward/") + provider;
     state->endpoint = endpoint;
@@ -665,8 +725,13 @@ void Gateway::serveForward(QTcpSocket *socket, const QString &trial, const QStri
             }
         }
         state->durationMs = timer->elapsed();
+        if (reply->error() != QNetworkReply::NoError && state->refusal.isEmpty()) {
+            state->refusal = reply->error() == QNetworkReply::OperationCanceledError ? QStringLiteral("Aborted: the experiment stopped, or the provider sent nothing in time.")
+                                                                                       : reply->errorString();
+        }
         record(trial, *state);
-        // Unreported usage is charged at the reservation: the worst case.
+        // Unreported usage, and an aborted request, are charged at the
+        // reservation: the worst case.
         settle(reservation, state->inputTokens, state->outputTokens, state->cachedTokens, state->route, model, state->inputTokens > 0 || state->outputTokens > 0);
         reply->deleteLater();
         releaseSlot();
@@ -725,10 +790,19 @@ void Gateway::judge(const QString &trialToken, const QString &route, const QJson
         }
         const QString provider = route.mid(8);
         const AIProvider::OpenAIConfig upstream = m_upstreams.value(provider);
-        QNetworkRequest networkRequest(QUrl(upstream.baseUrl.toString() + QStringLiteral("/responses")));
-        networkRequest.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
-        networkRequest.setRawHeader("Authorization", "Bearer " + upstream.apiKey.toUtf8());
-        QNetworkReply *reply = m_network->post(networkRequest, QJsonDocument(body).toJson(QJsonDocument::Compact));
+        if (upstream.baseUrl.isEmpty()) {
+            settle(reservation, 0, 0, 0, route, QString());
+            request.refused = true;
+            request.refusal = QStringLiteral("No connection for %1 was lent to this run.").arg(provider);
+            record(trialToken, request);
+            releaseSlot();
+            if (guardedContext) {
+                done({}, request.refusal);
+            }
+            return;
+        }
+        QNetworkReply *reply = post(providerRequest(QUrl(upstream.baseUrl.toString() + QStringLiteral("/responses")), upstream.apiKey),
+                                    QJsonDocument(withOutputCap(body, QStringLiteral("responses"))).toJson(QJsonDocument::Compact));
         connect(reply, &QNetworkReply::finished, this, [this, reply, request, trialToken, reservation, route, body, guardedContext, done]() mutable {
             const QJsonObject json = QJsonDocument::fromJson(reply->readAll()).object();
             QString text = json.value(QStringLiteral("output_text")).toString();

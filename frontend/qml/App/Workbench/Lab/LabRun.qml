@@ -244,7 +244,8 @@ Item {
                         value: Number(root.usage.spentMicros || 0)
                         maximum: Number((root.run.authorization || {}).maxSpendUsd || 0) * 1000000
                         format: "money"
-                        detail: Number((root.run.authorization || {}).maxSpendUsd || 0) > 0 ? "" : "paid requests off"
+                        detail: Number((root.run.authorization || {}).maxSpendUsd || 0) <= 0 ? "paid requests off"
+                              : Number(root.usage.unconfirmedMicros || 0) > 0 ? "includes up to " + Fmt.money(Number(root.usage.unconfirmedMicros)) + " estimated" : ""
                     }
                 }
 

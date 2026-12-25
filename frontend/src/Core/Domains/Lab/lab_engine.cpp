@@ -646,6 +646,10 @@ QString renderReport(const QVariantMap &run, const QVariantMap &planned, const Q
                  .arg(usage.value(QStringLiteral("inputTokens")).toLongLong())
                  .arg(usage.value(QStringLiteral("outputTokens")).toLongLong())
                  .arg(usd(usage.value(QStringLiteral("spentMicros")).toLongLong()), usd(usage.value(QStringLiteral("estimatedCostMicros")).toLongLong()));
+    if (usage.value(QStringLiteral("unconfirmedMicros")).toLongLong() > 0) {
+        lines << QStringLiteral("Of that, %1 is the provider's reported usage and up to %2 is an estimate, at the worst case, for requests that reported nothing (failed, aborted or lost).")
+                     .arg(usd(usage.value(QStringLiteral("confirmedMicros")).toLongLong()), usd(usage.value(QStringLiteral("unconfirmedMicros")).toLongLong()));
+    }
     const QVariantMap limits = run.value(QStringLiteral("limits")).toMap();
     lines << QStringLiteral("Limits: %1 requests, %2 concurrent, %3 tokens, $%4, %5 s. Paid requests %6.")
                  .arg(limits.value(QStringLiteral("maxRequests")).toInt())
@@ -1071,6 +1075,7 @@ bool Engine::start(QString *error)
     if (lostTokens > 0 || lostMicros > 0) {
         before.insert(QStringLiteral("inputTokens"), before.value(QStringLiteral("inputTokens")).toLongLong() + lostTokens);
         before.insert(QStringLiteral("spentMicros"), before.value(QStringLiteral("spentMicros")).toLongLong() + lostMicros);
+        before.insert(QStringLiteral("unconfirmedMicros"), before.value(QStringLiteral("unconfirmedMicros")).toLongLong() + lostMicros);
         before.insert(QStringLiteral("unreportedUsage"), before.value(QStringLiteral("unreportedUsage")).toLongLong() + 1);
     }
     before.remove(QStringLiteral("reservedTokens"));
@@ -1080,13 +1085,15 @@ bool Engine::start(QString *error)
     gatewayLimits.maxRequests = std::max(0, limits.value(QStringLiteral("maxRequests")).toInt() - before.value(QStringLiteral("requests")).toInt());
     gatewayLimits.maxConcurrent = limits.value(QStringLiteral("maxConcurrent")).toInt();
     gatewayLimits.maxTokens = std::max<qint64>(0, limits.value(QStringLiteral("maxTokens")).toLongLong()
-                                                      - before.value(QStringLiteral("inputTokens")).toLongLong() - before.value(QStringLiteral("outputTokens")).toLongLong());
+                                                      - before.value(QStringLiteral("inputTokens")).toLongLong() - before.value(QStringLiteral("outputTokens")).toLongLong()
+                                                      - before.value(QStringLiteral("embeddingTokens")).toLongLong());
     const qint64 definitionCap = qRound64(limits.value(QStringLiteral("maxSpendUsd")).toDouble() * 1e6);
     gatewayLimits.maxSpendMicros = m_options.authorization.paid ? std::max<qint64>(0, std::min(definitionCap, m_options.authorization.maxSpendMicros)
                                                                                          - before.value(QStringLiteral("spentMicros")).toLongLong())
                                                                 : 0;
     m_gateway->setLimits(gatewayLimits);
     m_gateway->setMockLatency(m_options.mockLatencyScale);
+    m_gateway->setRequestTimeout(m_options.requestTimeoutMs);
     m_gateway->setSeed(m_definition.value(QStringLiteral("seed")).toULongLong());
     m_gateway->setPriceLookup([](const QString &provider, const QString &model) -> std::optional<std::pair<qint64, qint64>> {
         if (provider == QStringLiteral("local")) {
@@ -1100,8 +1107,10 @@ bool Engine::start(QString *error)
     for (auto it = m_options.authorization.upstreams.constBegin(); it != m_options.authorization.upstreams.constEnd(); ++it) {
         m_gateway->setUpstream(it.key(), it.value());
     }
+    // Usage and reservations reach run.json as they change, judging
+    // included, so a crash at any point leaves the budget on record.
     connect(m_gateway.get(), &Gateway::usageChanged, this, [this]() {
-        if (!m_finishing) {
+        if (!m_completed) {
             writeRun();
         }
     });
@@ -1186,7 +1195,8 @@ void Engine::writeRun()
         const QVariantMap before = m_run.value(QStringLiteral("usageBefore")).toMap();
         for (const QString &key : {QStringLiteral("requests"), QStringLiteral("refused"), QStringLiteral("inputTokens"), QStringLiteral("outputTokens"),
                                    QStringLiteral("cachedTokens"), QStringLiteral("spentMicros"), QStringLiteral("judgeRequests"),
-                                   QStringLiteral("embeddingRequests"), QStringLiteral("embeddingTokens"), QStringLiteral("unreportedUsage")}) {
+                                   QStringLiteral("embeddingRequests"), QStringLiteral("embeddingTokens"), QStringLiteral("unreportedUsage"),
+                                   QStringLiteral("confirmedMicros"), QStringLiteral("unconfirmedMicros")}) {
             usage.insert(key, usage.value(key).toLongLong() + before.value(key).toLongLong());
         }
         usage.insert(QStringLiteral("exact"), usage.value(QStringLiteral("unreportedUsage")).toLongLong() == 0);
@@ -1498,6 +1508,7 @@ void Engine::pairwisePhase(std::function<void()> done)
                 metrics.insert(QStringLiteral("reliability.judgeErrors"), std::max(1.0, metrics.value(QStringLiteral("reliability.judgeErrors")).toDouble()));
                 summary.insert(QStringLiteral("metrics"), metrics);
                 m_done.insert(candidateId, summary);
+                Records::appendLine(QDir(m_directory).filePath(QStringLiteral("trials.jsonl")), summary);
                 if (auto full = Records::trial(m_root, m_runId, candidateId)) {
                     full->insert(QStringLiteral("pairwise"), QVariantMap{{QStringLiteral("against"), baselineId}, {QStringLiteral("winner"), winner},
                                                                          {QStringLiteral("error"), failure.isEmpty() ? QStringLiteral("The reply wasn't the requested JSON.") : failure}});
@@ -1519,6 +1530,11 @@ void Engine::pairwisePhase(std::function<void()> done)
                     baselineMetrics.insert(QStringLiteral("quality.judge.preference"), 0.5); // the reference point
                     baseline.insert(QStringLiteral("metrics"), baselineMetrics);
                     m_done.insert(baselineId, baseline);
+                    // On record now, so a crash during judging doesn't judge
+                    // (and pay for) this pair again on resume.
+                    const QString log = QDir(m_directory).filePath(QStringLiteral("trials.jsonl"));
+                    Records::appendLine(log, summary);
+                    Records::appendLine(log, baseline);
                     if (auto full = Records::trial(m_root, m_runId, candidateId)) {
                         full->insert(QStringLiteral("pairwise"), QVariantMap{{QStringLiteral("against"), baselineId}, {QStringLiteral("winner"), winner},
                                                                              {QStringLiteral("reason"), verdict.value(QStringLiteral("reason"))}});
@@ -1536,6 +1552,7 @@ void Engine::pairwisePhase(std::function<void()> done)
 
 void Engine::complete()
 {
+    m_completed = true;
     m_poll.stop();
     m_deadline.stop();
     QString final = Records::completed;

@@ -93,6 +93,7 @@ struct EngineOptions
 {
     double mockLatencyScale = 1.0;  // 0 turns the scripted latency off (tests)
     int trialTimeoutMs = 120000;
+    int requestTimeoutMs = 120000;  // a provider silent this long is aborted
     bool keepProfiles = false;
     Authorization authorization;
 };
@@ -150,5 +151,6 @@ private:
     QTimer m_deadline;
     QElapsedTimer m_clock;
     bool m_finishing = false;
+    bool m_completed = false;  // complete() ran: run.json holds the final state
 };
 }
