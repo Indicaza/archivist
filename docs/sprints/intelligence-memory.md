@@ -858,3 +858,37 @@ again by the next pass, under the settings of that moment. Not covered:
 revoking Library embedding consent during indexing was handled in the
 second pass (per-source consent, checked by the indexer); cancelling one
 formation request has no UI.
+
+### Memory activation and the rendered UI (audit sections 12 and 13)
+
+Checked against the runtime: the Memory view's "Using" list comes from
+`ContextCompilers::readsMemories`, the check the reply itself makes, and
+new Agents start with Recent messages (`agent_defaults.h`), which never
+reads memories; a duplicate keeps its source's setting. No Agent was
+switched. What was misleading and is now fixed:
+
+- An Agent on auto-balanced context was listed as "Recent messages only";
+  every Agent that can't use memories now reads "Doesn't use memories",
+  and the note says that forming memories doesn't mean an Agent uses them,
+  how to turn it on (Assembled context in the Agent's editor, no compiler
+  ids), what an Agent may read, and that personal memories go only to
+  models on this computer.
+- The Agent editor said nothing about memories under Recent messages; it
+  now says "Doesn't use what Archivist remembers. Assembled context does."
+  and its summary lists "memories" only when the Agent uses them.
+- "Deletes it for good" on Forget: the memory and its earlier wordings are
+  deleted and suppressed, but the conversation keeps the words. The
+  tooltip now reads "Deleted with its history; your conversation stays".
+
+Rendered on Linux (Xvfb, software GL, a disposable profile seeded with
+synthetic memories), saved in the project files under
+`memory-corrective/screenshots/`: the current list, Controls with
+remembering off and paused periods, archived and replaced memories, the
+forget confirmation with its tooltip, the editor under Recent messages,
+the editor after choosing Assembled context, and Controls after saving
+(the Agent now "Uses memories"). Not rendered this pass: light theme,
+keyboard focus order and error states (the second pass's screenshots cover
+empty, narrow and long-content states).
+
+Recommended separately, not done: a default for new Agents that uses
+memories (roadmap, "Universal activation of persistent memory").

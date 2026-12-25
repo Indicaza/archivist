@@ -50,6 +50,15 @@ Column {
             ]
             onChosen: function(id) { root.setContext(id, {}) }
         }
+        Text {
+            width: parent.width
+            visible: !root.assembly
+            wrapMode: Text.WordWrap
+            text: "Doesn't use what Archivist remembers. Assembled context does."
+            color: root.theme.mutedText
+            font.family: root.theme.bodyFontFamily
+            font.pixelSize: root.theme.typeMicro
+        }
     }
 
     Column {

@@ -201,7 +201,9 @@ Rectangle {
                     tone: card.confirming ? "danger" : "plain"
                     iconName: "trash"
                     label: card.confirming ? "Forget" : ""
-                    tip: card.confirming ? "Deletes it for good" : "Forget this"
+                    // Memory::forget: the memory and its earlier wordings are
+                    // deleted and not formed again; the conversation is kept.
+                    tip: card.confirming ? "Deleted with its history; your conversation stays" : "Forget this"
                     onClicked: {
                         if (!card.confirming) {
                             card.confirming = true

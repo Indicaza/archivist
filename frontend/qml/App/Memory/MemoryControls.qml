@@ -327,9 +327,11 @@ Column {
                 Text {
                     anchors.right: parent.right
                     anchors.baseline: agentName.baseline
+                    // From the Agent's saved context (ContextCompilers::readsMemories),
+                    // the same check the reply makes.
                     text: modelData.memoryUse === "on" ? "Uses memories"
-                        : modelData.memoryUse === "off" ? "Memories turned off"
-                        : "Recent messages only"
+                        : modelData.memoryUse === "off" ? "Turned off"
+                        : "Doesn't use memories"
                     color: modelData.readsMemories ? root.theme.appText : root.theme.mutedText
                     font.family: root.theme.bodyFontFamily
                     font.pixelSize: root.theme.typeMicro
@@ -337,7 +339,7 @@ Column {
             }
         }
         Note {
-            text: "Change it in the Agent's editor, under Memory and knowledge: an Agent with Assembled context can use them. It reads its own memories and those kept for every Agent, never ones kept to another Hat or Library."
+            text: "Forming memories doesn't mean an Agent uses them. To use them, open the Agent's editor and choose Assembled context under Memory and knowledge. An Agent reads its own memories and those kept for every Agent, never another Hat's or Library's, and personal ones go only to models on this computer."
         }
     }
 
