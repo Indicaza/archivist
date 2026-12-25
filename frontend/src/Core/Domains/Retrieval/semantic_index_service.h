@@ -18,8 +18,9 @@ class SemanticIndexWorker;
 // it. Every call here returns at once; status arrives through statusChanged()
 // and status(libraryId).
 //
-// Semantic indexing sends Library text to OpenAI, so it is off for every
-// Library until the user enables it for that Library.
+// Semantic indexing may send Library text to an external provider, so it is
+// off for every Library until the user enables it for that Library, and a
+// Library's conversation memories need their own consent.
 class SemanticIndexService final : public QObject
 {
     Q_OBJECT
@@ -27,6 +28,12 @@ class SemanticIndexService final : public QObject
     // Bumped on every status change so QML bindings re-read status().
     Q_PROPERTY(int revision READ revision NOTIFY statusChanged)
     Q_PROPERTY(QString model READ model CONSTANT)
+    // Where text goes to be embedded (EmbeddingConfig::destination), and
+    // how to name it to a person ("OpenAI", "a model on this computer").
+    Q_PROPERTY(QString provider READ provider CONSTANT)
+    Q_PROPERTY(QString destination READ destination CONSTANT)
+    Q_PROPERTY(QString destinationLabel READ destinationLabel CONSTANT)
+    Q_PROPERTY(bool staysOnDevice READ staysOnDevice CONSTANT)
 
 public:
     explicit SemanticIndexService(QObject *parent = nullptr);
@@ -40,6 +47,10 @@ public:
     [[nodiscard]] bool ready() const { return m_ready; }
     [[nodiscard]] int revision() const { return m_revision; }
     [[nodiscard]] QString model() const;
+    [[nodiscard]] QString provider() const;
+    [[nodiscard]] QString destination() const;
+    [[nodiscard]] QString destinationLabel() const;
+    [[nodiscard]] bool staysOnDevice() const;
 
     // The latest known status (see EmbeddingIndex::libraryStatus), plus
     // keyConfigured. Empty until the first refresh for that Library arrives;
@@ -54,6 +65,9 @@ public:
     Q_INVOKABLE void cancel(const QString &libraryId);
     // Picks up file changes (after a scan, a save, an AI edit).
     Q_INVOKABLE void sync(const QString &libraryId);
+    // Consent for this Library's conversation memories to be embedded at
+    // the current destination (files' consent never covers them).
+    Q_INVOKABLE void setMemoryConsent(const QString &libraryId, bool granted);
 
 signals:
     void readyChanged();

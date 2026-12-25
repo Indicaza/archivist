@@ -619,6 +619,24 @@ QVariantList list(CoreDatabase &database, const QVariantMap &filter)
     return result;
 }
 
+QString currentReplacement(CoreDatabase &database, const QString &id)
+{
+    QString cursor = requireMemory(database, id).value(QStringLiteral("supersededBy")).toString();
+    QSet<QString> seen;
+    while (!cursor.isEmpty() && !seen.contains(cursor) && seen.size() < 100) {
+        seen.insert(cursor);
+        const auto row = database.prepare(QStringLiteral("SELECT content, status, review_status, superseded_by FROM memories WHERE id = ?")).bind(1, cursor).one();
+        if (!row) {
+            return {};
+        }
+        if (row->value(QStringLiteral("status")).toString() == QStringLiteral("active") && row->value(QStringLiteral("review_status")).toString() != QStringLiteral("rejected")) {
+            return row->value(QStringLiteral("content")).toString();
+        }
+        cursor = row->value(QStringLiteral("superseded_by")).toString();
+    }
+    return {};
+}
+
 QVariantList history(CoreDatabase &database, const QString &id)
 {
     // Walk back through previous revisions and whatever this replaced,

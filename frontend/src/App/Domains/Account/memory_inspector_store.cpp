@@ -67,10 +67,8 @@ QVariantList described(CoreDatabase &database, const QVariantList &memories)
             chatTitles.insert(chatId, row ? row->value(QStringLiteral("title")).toString() : QString());
         }
         // What replaced it, in its own words.
-        const QString replacedBy = memory.value(QStringLiteral("supersededBy")).toString();
-        if (!replacedBy.isEmpty()) {
-            const auto row = database.prepare(QStringLiteral("SELECT content FROM memories WHERE id = ?")).bind(1, replacedBy).one();
-            memory.insert(QStringLiteral("replacedByContent"), row ? row->value(QStringLiteral("content")).toString() : QString());
+        if (!memory.value(QStringLiteral("supersededBy")).toString().isEmpty()) {
+            memory.insert(QStringLiteral("replacedByContent"), Memory::currentReplacement(database, memory.value(QStringLiteral("id")).toString()));
         }
         memory.insert(QStringLiteral("sourceSummary"), QVariantMap{
             {QStringLiteral("chatId"), chatId},

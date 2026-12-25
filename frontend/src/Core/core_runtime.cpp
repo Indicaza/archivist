@@ -1,5 +1,7 @@
 #include "core_runtime.h"
 
+#include "Core/Domains/Memory/memory_store.h"
+
 #include "core_error.h"
 #include "Core/Domains/Agents/agent_repository.h"
 #include "Core/Domains/Observatory/live_events.h"
@@ -225,6 +227,16 @@ bool CoreRuntime::start(const QString &databasePath)
         // Agents saved before definition format 2 are consolidated once,
         // all or none (agent_legacy.h); the old columns stay for review.
         m_reader.transaction([this] { return AgentRepository::upgradeLegacyDefinitions(m_reader); });
+        // Memories stored by older versions: exact hashes, properties and
+        // the admission rules applied once (memory_store.h upgrade).
+        try {
+            const int upgraded = Memory::upgrade(m_reader);
+            if (upgraded > 0) {
+                qInfo() << "[Memory] Upgraded" << upgraded << "memories";
+            }
+        } catch (const std::exception &error) {
+            qWarning() << "[Memory] Upgrade skipped:" << error.what();
+        }
         m_schemaVersion = m_reader.userVersion();
     } catch (const CoreError &error) {
         fail(error.message());

@@ -114,6 +114,20 @@ public:
     void cancel(const QString &libraryId) { guard([&]() { m_indexer->cancel(libraryId); }); queueStatus(libraryId); }
     void sync(const QString &libraryId) { guard([&]() { m_indexer->sync(libraryId); }); }
     void refresh(const QString &libraryId) { queueStatus(libraryId); }
+    void setMemoryConsent(const QString &libraryId, bool granted)
+    {
+        guard([&]() {
+            const EmbeddingConfig &config = m_indexer->config();
+            EmbeddingIndex::setConsent(m_database, libraryId, EmbeddingIndex::SourceClass::memories, config.destination, granted);
+            if (!granted) {
+                // Withdrawn: what was indexed goes now, not on the next pass.
+                EmbeddingIndex::removeStaleLibrarySources(m_database, libraryId, config);
+                EmbeddingIndex::collectGarbage(m_database, config);
+            }
+            m_indexer->sync(libraryId);
+        });
+        queueStatus(libraryId);
+    }
 
 signals:
     void status(const QString &libraryId, const QVariantMap &status);
@@ -143,12 +157,18 @@ private:
     void publishStatus()
     {
         const QSet<QString> pending = std::exchange(m_pendingStatus, {});
-        const bool keyConfigured = !m_providerConfig->get().apiKey.isEmpty();
+        const EmbeddingConfig &config = m_indexer->config();
+        // A model on this computer needs no key.
+        const bool keyConfigured = config.provider == localEmbeddingProvider || !m_providerConfig->get().apiKey.isEmpty();
 
         for (const QString &libraryId : pending) {
             try {
-                QVariantMap value = EmbeddingIndex::libraryStatus(m_database, libraryId, m_indexer->config());
+                QVariantMap value = EmbeddingIndex::libraryStatus(m_database, libraryId, config);
                 value.insert(QStringLiteral("keyConfigured"), keyConfigured);
+                const EmbeddingIndex::Allowed allowed = EmbeddingIndex::allowedSources(m_database, libraryId, config);
+                value.insert(QStringLiteral("memoriesIncluded"), allowed.memories);
+                value.insert(QStringLiteral("memoryConsent"),
+                             config.staysOnDevice() || EmbeddingIndex::hasConsent(m_database, libraryId, EmbeddingIndex::SourceClass::memories, config.destination));
                 value.insert(QStringLiteral("dailyTokenBudget"), m_indexer->policy().dailyTokenBudget);
                 value.insert(QStringLiteral("tokensUsedToday"), EmbeddingIndex::tokensUsedOn(m_database, QDateTime::currentDateTimeUtc()));
                 emit status(libraryId, value);
@@ -181,6 +201,41 @@ SemanticIndexService::~SemanticIndexService()
 QString SemanticIndexService::model() const
 {
     return currentEmbeddingConfig().model;
+}
+
+QString SemanticIndexService::provider() const
+{
+    return currentEmbeddingConfig().provider;
+}
+
+QString SemanticIndexService::destination() const
+{
+    return currentEmbeddingConfig().destination;
+}
+
+QString SemanticIndexService::destinationLabel() const
+{
+    const EmbeddingConfig config = currentEmbeddingConfig();
+    if (config.staysOnDevice()) {
+        return QStringLiteral("a model on this computer");
+    }
+    if (config.destination == QStringLiteral("openai")) {
+        return QStringLiteral("OpenAI");
+    }
+    const QString host = config.destination.section(QLatin1Char('@'), 1);
+    return host.isEmpty() ? config.destination : host;
+}
+
+bool SemanticIndexService::staysOnDevice() const
+{
+    return currentEmbeddingConfig().staysOnDevice();
+}
+
+void SemanticIndexService::setMemoryConsent(const QString &libraryId, bool granted)
+{
+    if (SemanticIndexWorker *worker = m_worker; worker && !libraryId.isEmpty()) {
+        QMetaObject::invokeMethod(worker, [worker, libraryId, granted]() { worker->setMemoryConsent(libraryId, granted); });
+    }
 }
 
 bool SemanticIndexService::start(const QString &databasePath)

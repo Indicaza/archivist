@@ -150,6 +150,9 @@ Remembered remember(CoreDatabase &database, const NewMemory &memory);
 // filter: scope, agentId, hatId, libraryId, kind, origin, status ("active"
 // by default; "all" for everything), query (substring), limit (200).
 [[nodiscard]] QVariantList list(CoreDatabase &database, const QVariantMap &filter = {});
+// What holds now in place of a replaced memory: the current memory of its
+// slot, never one set aside or rejected. Empty when nothing does.
+[[nodiscard]] QString currentReplacement(CoreDatabase &database, const QString &id);
 // The chain of revisions and supersessions around a memory, oldest first.
 [[nodiscard]] QVariantList history(CoreDatabase &database, const QString &id);
 
