@@ -62,6 +62,9 @@ Dialog {
         case "coverage-gap": return "Coverage gap"
         case "deprecation-candidate": return "Sources gone"
         case "duplicate-memory": return "Repeated memory"
+        case "stale-memory": return "Old temporary note"
+        case "memory-conflict": return "Note may be outdated"
+        case "relationship-suggestion": return "Belongs with a page"
         default: return String(kind)
         }
     }

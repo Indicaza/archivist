@@ -42,6 +42,29 @@ the person keeps one and sets the others aside in the Agent's Remembered
 list. Memory vectors are kept with the Library's semantic index like any
 other source. Migration 37 adds the finding kind.
 
+### Memory curation
+
+The same maintenance run reviews up to 200 of the Library's current notes
+(`LibrarianAnalysis::reviewMemories`, deterministic, no model) and records
+findings for a person; it changes no note:
+
+| Finding | Librarian | When |
+|---|---|---|
+| `stale-memory` "Old temporary note" | maintenance | A working note whose conversation's last message is 30 days old or more. |
+| `memory-conflict` "Note may be outdated" | verification | A note with a number, a current (not archived) Library passage about the same thing (half the note's words, one of five letters or more) in one sentence, and no number in common ("7.00" = "7", "1.25" ≠ "125"). Unconfirmed; the finding quotes the passage. |
+| `relationship-suggestion` "Belongs with a page" | research | A fact or procedure that names a Wiki page by its title (two words or more) or an alias. |
+
+Derived indexes are repaired without asking, since they hold nothing a
+person wrote: memory search rows without a memory, memories without a row,
+and embedding sources whose text changed or vanished
+(`removeStaleLibrarySources`). The run's result counts them
+(`searchRowsRepaired`, `staleVectorSources`). Findings are deduplicated by
+their evidence, so an unchanged note is not reported twice. Migration 39
+adds the three kinds.
+
+Not measured yet: whether acting on these findings improves answers. The
+longitudinal Lab dataset is where that belongs (see the sprint doc).
+
 Follow-up research is bounded: an investigation's `question` claims become
 child topics one level down, only up to the Library's `maxDepth` (0–5,
 default 2). There is no delegation, recursion or second agent.

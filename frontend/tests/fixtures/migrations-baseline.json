@@ -309,10 +309,10 @@
     {
       "version": 39,
       "file": "0039.sql",
-      "bytes": 475,
-      "sha256": "9a1c4db82d929e465e7ece51c4e1e4307801f5a3b67db1c6be49c931b1e7be5c",
-      "foreignKeysDisabled": false,
-      "checkForeignKeys": false
+      "bytes": 2845,
+      "sha256": "44e9c538233b7094497275fea0724a6146d5cfa7d3d795983a5ee4f31c927fc2",
+      "foreignKeysDisabled": true,
+      "checkForeignKeys": true
     }
   ]
 }

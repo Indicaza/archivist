@@ -1,3 +1,4 @@
+#include "Core/Domains/Chats/chat_repository.h"
 #include "Core/Domains/Memory/memory_store.h"
 #include "Core/Database/core_database.h"
 #include "Core/Domains/Knowledge/knowledge_jobs.h"
@@ -26,6 +27,7 @@
 #include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QTimeZone>
 #include <QtTest>
 
 #include <memory>
@@ -748,6 +750,72 @@ private slots:
         // Again: not a second finding.
         fixture.run(libraryId, Kind::maintenance);
         QCOMPARE(fixture.findings(libraryId, FindingKind::duplicateMemory), 1);
+    }
+
+    // Curation, verification and research over remembered notes: findings
+    // only, and the derived search index repaired without asking.
+    void maintenanceReviewsRememberedNotes()
+    {
+        Fixture fixture;
+        const QString libraryId = fixture.standardLibrary();
+        fixture.write(QStringLiteral("library"), QStringLiteral("decisions/pricing.md"), QStringLiteral("# Price list\n\nSourdough loaf: $7.00 from March 2026. Rye loaf: $5.50.\n"));
+        fixture.write(QStringLiteral("library"), QStringLiteral("archive/pricing-2025.md"), QStringLiteral("# Old price list (superseded)\n\nSourdough loaf: $6.00.\n"));
+        fixture.scan(libraryId);
+        fixture.enable(libraryId, false);
+        const auto note = [&](const QString &subject, const QString &content, const QString &kind = Memory::Kind::semantic, const QString &chatId = {}) {
+            Memory::NewMemory memory;
+            memory.agentId = QStringLiteral("agent-a");
+            memory.libraryId = libraryId;
+            memory.subject = subject;
+            memory.content = content;
+            memory.kind = kind;
+            memory.chatId = chatId;
+            return Memory::remember(fixture.database, memory).memory.value(QStringLiteral("id")).toString();
+        };
+        // A note a current document disagrees with, and one it agrees with.
+        const QString outdated = note(QStringLiteral("sourdough price"), QStringLiteral("A sourdough loaf costs $6."));
+        note(QStringLiteral("rye price"), QStringLiteral("A rye loaf costs $5.50."));
+        // A temporary note from a conversation that ended in the spring.
+        const QString chatId = ChatRepository::createChat(fixture.database, {{QStringLiteral("title"), QStringLiteral("Spring planning")}}).value(QStringLiteral("id")).toString();
+        QVERIFY(!chatId.isEmpty());
+        ChatRepository::insertMessage(fixture.database, chatId, QStringLiteral("user"), QStringLiteral("Let's plan the stall."), QStringLiteral("complete"));
+        fixture.database.prepare(QStringLiteral("UPDATE messages SET created_at = '2026-03-01T10:00:00.000Z' WHERE chat_id = ?")).bind(1, chatId).run();
+        const QString temporary = note(QStringLiteral("stall plan"), QStringLiteral("Next we sketch the stall layout."), Memory::Kind::working, chatId);
+        // A note about something the Wiki has a page for.
+        const QString pageId = fixture.approvedReleasePage(libraryId);
+        QVERIFY(!pageId.isEmpty());
+        const QString aboutPage = note(QStringLiteral("release habit"), QStringLiteral("Zed likes to check the release process notes on Mondays."));
+
+        // A damaged search index: a memory without its row, a row without its memory.
+        fixture.database.prepare(QStringLiteral("DELETE FROM memory_search_rows WHERE memory_id = ?")).bind(1, outdated).run();
+        fixture.database.prepare(QStringLiteral("INSERT INTO memory_search_rows (memory_id) VALUES ('gone')")).run();
+
+        const QList<LibrarianAnalysis::MemoryReview> reviews = LibrarianAnalysis::reviewMemories(fixture.database, libraryId, QDateTime(QDate(2026, 12, 25), QTime(12, 0), QTimeZone::UTC));
+        QStringList kinds;
+        for (const auto &review : reviews) {
+            kinds.append(review.kind + QLatin1Char(':') + review.memoryId);
+        }
+        QVERIFY2(kinds.contains(FindingKind::memoryConflict + QLatin1Char(':') + outdated), qPrintable(kinds.join(QLatin1Char(' '))));
+        QCOMPARE(kinds.filter(FindingKind::memoryConflict).size(), 1); // the rye note agrees; the archive is history
+        QVERIFY(kinds.contains(FindingKind::staleMemory + QLatin1Char(':') + temporary));
+        QVERIFY(kinds.contains(FindingKind::relationshipSuggestion + QLatin1Char(':') + aboutPage));
+        const auto conflict = std::find_if(reviews.cbegin(), reviews.cend(), [](const auto &r) { return r.kind == FindingKind::memoryConflict; });
+        QVERIFY(conflict->detail.contains(QStringLiteral("decisions/pricing.md")));
+
+        const QVariantMap run = fixture.run(libraryId, Kind::maintenance);
+        QCOMPARE(run.value(QStringLiteral("status")).toString(), RunStatus::completed);
+        QCOMPARE(fixture.findings(libraryId, FindingKind::memoryConflict), 1);
+        QCOMPARE(fixture.findings(libraryId, FindingKind::relationshipSuggestion), 1);
+        // Nothing a person wrote changed: every note is still active.
+        QCOMPARE(fixture.count(QStringLiteral("SELECT COUNT(*) FROM memories WHERE status = 'active'")), 4);
+        // The derived index was repaired.
+        QCOMPARE(fixture.count(QStringLiteral("SELECT COUNT(*) FROM memory_search_rows WHERE memory_id = 'gone'")), 0);
+        QCOMPARE(fixture.count(QStringLiteral("SELECT COUNT(*) FROM memories m LEFT JOIN memory_search_rows r ON r.memory_id = m.id WHERE r.memory_id IS NULL")), 0);
+        QVERIFY(!Memory::list(fixture.database, {{QStringLiteral("query"), QStringLiteral("sourdough")}}).isEmpty());
+
+        // Again: no second finding for the same evidence.
+        fixture.run(libraryId, Kind::maintenance);
+        QCOMPARE(fixture.findings(libraryId, FindingKind::memoryConflict), 1);
     }
 
     void researchDiscoversGapsAndRemembersWhatItInvestigated()

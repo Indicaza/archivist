@@ -6,6 +6,7 @@
 
 #include "Core/Database/core_database.h"
 
+#include <QDateTime>
 #include <QJsonObject>
 #include <QList>
 #include <QString>
@@ -51,9 +52,32 @@ struct Maintenance
     // Pages with claims that went stale because a cited file changed (not
     // vanished): worth a refresh from the current sources.
     QStringList refreshPageIds;
+    // Derived indexes repaired without asking (they hold nothing a person
+    // wrote): memory search rows added or dropped, embedding sources whose
+    // text changed or vanished.
+    int searchRowsRepaired = 0;
+    int staleVectorSources = 0;
+    // Memory curation findings recorded this run, by kind.
+    QVariantMap memoryFindings;
 
     [[nodiscard]] QVariantMap toVariant() const;
 };
+
+// Remembered notes of a Library worth a person's look (LIBRARIAN.md,
+// "Memory curation"). Deterministic and read-only; each becomes a finding.
+struct MemoryReview
+{
+    QString kind;     // FindingKind::staleMemory | memoryConflict | relationshipSuggestion
+    QString memoryId;
+    QString title;
+    QString detail;
+    QString pageId;   // relationship suggestions
+    QVariantList evidence;
+    QStringList identity;
+};
+// `now` decides what counts as an old conversation (30 days); at most
+// `limit` memories are read.
+[[nodiscard]] QList<MemoryReview> reviewMemories(CoreDatabase &database, const QString &libraryId, const QDateTime &now, int limit = 200);
 
 // Compares the Library with the last snapshot, re-checks every citation
 // (KnowledgeSources::reconcile), records stale-citation findings, proposes

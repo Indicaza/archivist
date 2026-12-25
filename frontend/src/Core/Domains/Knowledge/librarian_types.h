@@ -66,6 +66,12 @@ inline const QString coverageGap = QStringLiteral("coverage-gap");
 inline const QString deprecationCandidate = QStringLiteral("deprecation-candidate");
 // Remembered notes on this Library that say the same thing twice.
 inline const QString duplicateMemory = QStringLiteral("duplicate-memory");
+// A temporary (working) note whose conversation ended long ago (migration 39).
+inline const QString staleMemory = QStringLiteral("stale-memory");
+// A remembered note that disagrees with a current Library document.
+inline const QString memoryConflict = QStringLiteral("memory-conflict");
+// A remembered note that seems to belong with a Wiki page.
+inline const QString relationshipSuggestion = QStringLiteral("relationship-suggestion");
 }
 
 namespace FindingStatus
