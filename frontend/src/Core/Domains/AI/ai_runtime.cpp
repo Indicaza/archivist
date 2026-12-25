@@ -1933,6 +1933,15 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
         }
         library.candidates = merged;
     }
+    // A dependency question spans documents that name each other: one
+    // bounded hop from the best retrieved files.
+    QVariantMap linkedDiagnostics;
+    if (!skipRetrieval && mayReadLibrary() && !m_libraryId.isEmpty() && !library.candidates.isEmpty()
+        && config.value(QStringLiteral("linkedDocuments")).toString() != QStringLiteral("off") && Context::asksAboutDependencies(userContent)) {
+        const ContextSources::Retrieval linked = ContextSources::linkedEvidence(db(), m_libraryId, userContent, library.candidates, 3, 3, !keepHistorical);
+        library.candidates.append(linked.candidates);
+        linkedDiagnostics = linked.diagnostics;
+    }
     // Semantic hits from documents kept for history only, too.
     ContextSources::setAsideHistorical(db(), library, keepHistorical);
     QSet<QString> retrievedFileIds;
@@ -2226,6 +2235,9 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
 
     if (!m_strategyManifest.isEmpty()) {
         m_contextManifest.insert(QStringLiteral("strategy"), m_strategyManifest);
+    }
+    if (!linkedDiagnostics.isEmpty()) {
+        m_contextManifest.insert(QStringLiteral("linkedRetrieval"), linkedDiagnostics);
     }
     if (!memories.diagnostics.isEmpty() || compactionMemories > 0) {
         QVariantMap diagnostics = memories.diagnostics;

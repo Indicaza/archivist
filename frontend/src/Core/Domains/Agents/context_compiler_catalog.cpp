@@ -138,6 +138,9 @@ const QList<CompilerSchema> &schemas()
              // Library documents kept for history only: "auto" sets them
              // aside unless the request asks about the past.
              {QStringLiteral("historicalDocuments"), {QStringLiteral("auto"), QStringLiteral("include")}, true},
+             // One bounded hop to documents that name a retrieved one, for
+             // dependency questions (ContextSources::linkedEvidence).
+             {QStringLiteral("linkedDocuments"), {QStringLiteral("auto"), QStringLiteral("off")}, true},
          },
          {Refinement::ReserveBelowTotal}},
     };

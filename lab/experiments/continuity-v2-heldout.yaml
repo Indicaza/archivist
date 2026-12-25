@@ -14,6 +14,7 @@ baseline:
       responseTokenReserve: 2000
       memoryRetrieval: "off"
       historicalDocuments: include
+      linkedDocuments: "off"
 candidates:
   - id: memory
     label: Persistent memory

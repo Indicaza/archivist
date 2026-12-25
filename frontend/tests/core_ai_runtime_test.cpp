@@ -1703,6 +1703,57 @@ private slots:
         qunsetenv("OPENAI_API_KEY");
     }
 
+    // A dependency question spans documents that name each other: one
+    // bounded hop finds the document that depends on a retrieved one, and
+    // leaves out one that shares only words.
+    void dependencyQuestionsFollowOneDocumentHop_data()
+    {
+        QTest::addColumn<QString>("linked");
+        QTest::addColumn<bool>("expectHop");
+        QTest::newRow("auto") << QStringLiteral("auto") << true;
+        QTest::newRow("off") << QStringLiteral("off") << false;
+    }
+
+    void dependencyQuestionsFollowOneDocumentHop()
+    {
+        QFETCH(QString, linked);
+        QFETCH(bool, expectHop);
+        useContextAssembly({{QStringLiteral("linkedDocuments"), linked}});
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            const QString libraryId = ChatRepository::chatById(database, m_chatId).value().value(QStringLiteral("libraryId")).toString();
+            const QString root = LibraryRepository::libraryById(database, libraryId)->value(QStringLiteral("rootPath")).toString();
+            const auto write = [&](const QString &name, const QByteArray &text) {
+                QFile file(QDir(root).filePath(name));
+                QVERIFY(file.open(QIODevice::WriteOnly));
+                file.write(text);
+            };
+            write(QStringLiteral("hasher.md"), "# Hasher\nThe Hasher computes content digests with BLAKE3. Changing the digest algorithm breaks anything that stores digests.\n");
+            write(QStringLiteral("granary.md"), "# Granary cache\nGranary keys every cached artifact by the Hasher's digest of its inputs.\n");
+            write(QStringLiteral("remote-exec.md"), "# Remote execution\nWorkers look up Granary entries before running an action and upload results back to Granary.\n");
+            write(QStringLiteral("scheduler.md"), "# Scheduler\nThe scheduler orders actions by their declared dependencies.\n");
+            LibraryFiles::scan(database, libraryId);
+        }
+        FakeOpenAI openai;
+        qputenv("OPENAI_API_KEY", "test-key");
+        qputenv("OPENAI_BASE_URL", openai.baseUrl().toUtf8());
+        openai.responses.append(textTurn(QStringLiteral("resp_hop"), QStringLiteral("Granary, and through it remote execution.")));
+        AIRuntime runtime;
+        QVERIFY(runtime.start(m_databasePath));
+
+        const QString question = QStringLiteral("If we change the Hasher's digest algorithm, which components are affected?");
+        QVERIFY(runTurn(runtime, question).events.contains(QStringLiteral("run.completed")));
+        const QString sent = QString::fromUtf8(QJsonDocument(openai.requests.last()).toJson());
+        QVERIFY(sent.contains(QStringLiteral("keys every cached artifact")));
+        QCOMPARE(sent.contains(QStringLiteral("Workers look up Granary entries")), expectHop);
+        QVERIFY(!sent.contains(QStringLiteral("orders actions by their declared dependencies")));
+        const QVariantMap manifest = contextRunFor(question).value(QStringLiteral("manifest")).toMap();
+        QCOMPARE(manifest.contains(QStringLiteral("linkedRetrieval")), expectHop);
+        qunsetenv("OPENAI_BASE_URL");
+        qunsetenv("OPENAI_API_KEY");
+    }
+
     // Hybrid retrieval: the Chat's Library opted in and its chunk already has
     // a vector along the axis the fake embeddings endpoint answers with.
     void indexLibrarySemantically()

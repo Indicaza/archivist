@@ -120,6 +120,16 @@ Plan parsePlan(const QString &reply)
     return plan;
 }
 
+bool asksAboutDependencies(const QString &request)
+{
+    static const QRegularExpression dependency(
+        QStringLiteral("\\b(?:affect(?:s|ed)?|impact(?:s|ed)?|depend(?:s|ency|encies)?|break(?:s)?|downstream|upstream|which\\s+components|"
+                       "compare|difference\\s+between|relationship|related\\s+to|why\\s+did|how\\s+does\\s+.+\\s+(?:relate|connect))\\b"),
+        QRegularExpression::CaseInsensitiveOption
+    );
+    return dependency.match(request).hasMatch();
+}
+
 Escalation shouldEscalate(const Signals &probe)
 {
     Escalation result;
@@ -135,12 +145,7 @@ Escalation shouldEscalate(const Signals &probe)
         result.reasons.append(QStringLiteral("refers to earlier context"));
     }
     // Several questions in one, or a dependency question.
-    static const QRegularExpression dependency(
-        QStringLiteral("\\b(?:affect(?:s|ed)?|impact(?:s|ed)?|depend(?:s|ency|encies)?|break(?:s)?|downstream|upstream|which\\s+components|"
-                       "compare|difference\\s+between|relationship|related\\s+to|why\\s+did|how\\s+does\\s+.+\\s+(?:relate|connect))\\b"),
-        QRegularExpression::CaseInsensitiveOption
-    );
-    if (request.count(QLatin1Char('?')) >= 2 || dependency.match(request).hasMatch()) {
+    if (request.count(QLatin1Char('?')) >= 2 || asksAboutDependencies(request)) {
         result.reasons.append(QStringLiteral("several parts or a dependency question"));
     }
     // A question the static retrieval found little for.

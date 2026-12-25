@@ -9,7 +9,9 @@
 #include "Core/Domains/Libraries/library_repository.h"
 #include "Core/core_error.h"
 
+#include <QFileInfo>
 #include <QRegularExpression>
+#include <QSet>
 #include <cmath>
 
 using Context::ContextItem;
@@ -185,6 +187,61 @@ void setAsideHistorical(CoreDatabase &database, Retrieval &retrieval, bool keep)
         }
     }
     retrieval.candidates = kept;
+}
+
+Retrieval linkedEvidence(CoreDatabase &database, const QString &libraryId, const QString &query, const QList<Context::SearchCandidate> &seeds,
+                         int maxSeeds, int maxLinked, bool setAsideHistorical)
+{
+    Retrieval result;
+    if (libraryId.isEmpty() || seeds.isEmpty() || maxLinked <= 0) {
+        return result;
+    }
+    static const QRegularExpression separators(QStringLiteral("[^\\p{L}\\p{N}]+"));
+    const QString lowerQuery = query.toLower();
+    QSet<QString> present;
+    QList<Context::SearchCandidate> ranked;
+    for (const Context::SearchCandidate &seed : seeds) {
+        if (seed.kind == Kind::LibraryEvidence && !seed.ref.fileId.isEmpty()) {
+            present.insert(seed.ref.fileId);
+            ranked.append(seed);
+        }
+    }
+    std::stable_sort(ranked.begin(), ranked.end(), [](const auto &left, const auto &right) { return left.score > right.score; });
+    QSet<QString> seedFiles;
+    int hops = 0;
+    for (const Context::SearchCandidate &seed : std::as_const(ranked)) {
+        if (seedFiles.contains(seed.ref.fileId)) {
+            continue;
+        }
+        if (seedFiles.size() >= maxSeeds || static_cast<int>(result.candidates.size()) >= maxLinked) {
+            break;
+        }
+        seedFiles.insert(seed.ref.fileId);
+        // What the seed is about: its file name, as words ("remote exec").
+        const QString stem = QFileInfo(seed.ref.relativePath).completeBaseName().toLower();
+        const QStringList words = stem.split(separators, Qt::SkipEmptyParts);
+        if (words.isEmpty() || std::all_of(words.cbegin(), words.cend(), [&](const QString &word) { return lowerQuery.contains(word); })) {
+            continue; // the request already names it
+        }
+        const QString name = words.join(QLatin1Char(' '));
+        const Retrieval found = libraryEvidence(database, libraryId, name, 4, setAsideHistorical);
+        for (Context::SearchCandidate candidate : found.candidates) {
+            if (present.contains(candidate.ref.fileId) || !candidate.content.toLower().contains(words.first())) {
+                continue;
+            }
+            present.insert(candidate.ref.fileId);
+            candidate.score = seed.score * 0.5;
+            candidate.reason = QStringLiteral("names %1 (linked from %2)").arg(name, seed.ref.relativePath);
+            candidate.ref.producer = QStringLiteral("library-linked");
+            result.candidates.append(candidate);
+            ++hops;
+            if (static_cast<int>(result.candidates.size()) >= maxLinked) {
+                break;
+            }
+        }
+    }
+    result.diagnostics = {{QStringLiteral("seeds"), seedFiles.size()}, {QStringLiteral("linked"), hops}};
+    return result;
 }
 
 Retrieval libraryEvidence(CoreDatabase &database, const QString &libraryId, const QString &query, int limit, bool setAsideHistorical)

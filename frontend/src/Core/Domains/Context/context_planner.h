@@ -72,6 +72,11 @@ struct Escalation
 
 [[nodiscard]] Escalation shouldEscalate(const Signals &probe);
 
+// "which components are affected", "what depends on", "downstream",
+// "compare", "relationship between" ...: the answer spans documents that
+// refer to each other.
+[[nodiscard]] bool asksAboutDependencies(const QString &request);
+
 // For the manifest: {strategy, escalated, reasons, plan {queries, needs, asksAboutPast, rationale, dropped}, fallback}.
 [[nodiscard]] QVariantMap describe(const QString &strategy, const Escalation &escalation, const Plan &plan, const QString &fallback);
 }

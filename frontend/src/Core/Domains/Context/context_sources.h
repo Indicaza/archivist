@@ -64,6 +64,16 @@ struct Retrieval
 // outdated price list never sits beside the current one unasked.
 void setAsideHistorical(CoreDatabase &database, Retrieval &retrieval, bool keep);
 
+// Bounded document hops for a dependency question ("which components are
+// affected"): for the best `maxSeeds` retrieved files, the documents of the
+// same Library that name what a seed is about (its file name, e.g. "granary"
+// for granary.md) and are not retrieved yet, at most `maxLinked` in all, one
+// hop, scored below their seed. Same Library search, so the same access
+// rules; producer "library-linked", reason names the seed.
+[[nodiscard]] Retrieval linkedEvidence(CoreDatabase &database, const QString &libraryId, const QString &query,
+                                       const QList<Context::SearchCandidate> &seeds, int maxSeeds = 3, int maxLinked = 3,
+                                       bool setAsideHistorical = false);
+
 // Library full-text search as SearchCandidates. With `setAsideHistorical`,
 // documents kept for history only go to `setAside` whenever a current one
 // matches (LibraryRetrieval::SearchOptions).
