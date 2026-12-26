@@ -8,7 +8,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QList>
-#include <QNetworkInterface>
+#include <QNetworkProxy>
 #include <QObject>
 #include <QStringList>
 #include <QTcpServer>
@@ -42,49 +42,35 @@ public:
     int embeddingStatus = 200;
     QTcpServer server;
 
-    // `offDevice`: listen on every interface too, so offDeviceBaseUrl()
-    // reaches it through this machine's network address, which Archivist
-    // must treat as another computer (AIProvider::staysOnDevice).
-    explicit FakeOpenAI(bool offDevice = false)
+    FakeOpenAI()
     {
         connect(&server, &QTcpServer::newConnection, this, [this]() {
             while (QTcpSocket *socket = server.nextPendingConnection()) {
                 connect(socket, &QTcpSocket::readyRead, this, [this, socket]() { handle(socket); });
             }
         });
-        server.listen(offDevice ? QHostAddress::AnyIPv4 : QHostAddress::LocalHost);
+        server.listen(QHostAddress::LocalHost);
+    }
+
+    ~FakeOpenAI() override
+    {
+        if (m_proxying) {
+            QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::NoProxy));
+        }
     }
 
     QString baseUrl() const { return QStringLiteral("http://127.0.0.1:%1/v1").arg(server.serverPort()); }
 
-    // http://<a non-loopback IPv4 address of this machine>:<port>/v1, or
-    // empty when the machine has none, or when this program can't receive
-    // a connection through it (the macOS application firewall drops data
-    // sent to an unsigned program's listener); then the test can't run here.
-    QString offDeviceBaseUrl() const
+    // http://models.remote.invalid/v1: an address on another computer as
+    // far as Archivist can tell (AIProvider::staysOnDevice), delivered here
+    // without any network because this server becomes the program's HTTP
+    // proxy until it is destroyed. Requests to baseUrl() pass through it
+    // too and still arrive here. Works wherever loopback does.
+    QString remoteBaseUrl()
     {
-        for (const QHostAddress &address : QNetworkInterface::allAddresses()) {
-            if (address.protocol() == QAbstractSocket::IPv4Protocol && !address.isLoopback() && !address.isLinkLocal()) {
-                return receivesThrough(address) ? QStringLiteral("http://%1:%2/v1").arg(address.toString()).arg(server.serverPort()) : QString();
-            }
-        }
-        return {};
-    }
-
-    // Whether bytes sent to this program through `address` arrive.
-    static bool receivesThrough(const QHostAddress &address)
-    {
-        QTcpServer probe;
-        if (!probe.listen(QHostAddress::AnyIPv4)) {
-            return false;
-        }
-        QTcpSocket client;
-        client.connectToHost(address, probe.serverPort());
-        if (!client.waitForConnected(2000) || client.write("probe") != 5 || !client.waitForBytesWritten(2000) || !probe.waitForNewConnection(2000)) {
-            return false;
-        }
-        QTcpSocket *accepted = probe.nextPendingConnection();
-        return accepted && (accepted->bytesAvailable() > 0 || accepted->waitForReadyRead(2000));
+        QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::HttpProxy, QStringLiteral("127.0.0.1"), server.serverPort()));
+        m_proxying = true;
+        return QStringLiteral("http://models.remote.invalid/v1");
     }
 
     static QByteArray sse(const QList<QJsonObject> &events)
@@ -101,6 +87,7 @@ public:
 
 private:
     QHash<QTcpSocket *, QByteArray> m_pending;
+    bool m_proxying = false;
 
     void handle(QTcpSocket *socket)
     {

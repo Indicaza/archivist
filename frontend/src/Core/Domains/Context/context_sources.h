@@ -107,13 +107,11 @@ void setAsideHistorical(CoreDatabase &database, Retrieval &retrieval, bool keep)
     int limit
 );
 
-// Older Chat messages that share distinctive terms with the query, from the
-// current chat or, with acrossAgentChats, every chat of the Agent answering
-// in it (ContextCompilers::searchChatMessages).
-[[nodiscard]] Retrieval conversationRecall(CoreDatabase &database, const QString &query, const QString &chatId, int limit, bool acrossAgentChats = false, const QString &agentId = {}, const QString &hatId = {});
-// The same for the run's reader (its chat, Agent, Hat and the Library it
-// may read): what Memory::recallableMessageSql allows beyond the chat.
-// `history` keeps statements whose memories were all replaced.
+// Older Chat messages that share distinctive terms with the query: the
+// current chat, and with acrossChats what Memory::recallableMessageSql lets
+// the reader see in others (ContextCompilers::searchChatMessages, which also
+// keeps device-only text from an external reader). `history` keeps
+// statements whose memories were all replaced.
 [[nodiscard]] Retrieval conversationRecall(CoreDatabase &database, const QString &query, int limit, const Memory::Reader &reader, bool acrossChats, bool history);
 
 // Persistent memories the reader may read (Core/Domains/Memory/MEMORY.md) as

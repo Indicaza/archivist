@@ -1,6 +1,7 @@
 #include "Core/Database/core_database.h"
 #include "Core/Domains/Context/context_rerank.h"
 #include "Core/Domains/AI/ai_provider.h"
+#include "Core/Domains/Memory/memory_admission.h"
 #include "Core/Domains/Memory/memory_formation.h"
 #include "Core/Domains/Memory/memory_model_formation.h"
 #include "Core/Domains/UserIntelligence/user_hats.h"
@@ -1103,13 +1104,11 @@ private slots:
     // off-device model. The rules still form what they can.
     void aLocalServerOnAnotherMachineDoesNotFormMemories()
     {
-        FakeOpenAI server(true);
-        if (server.offDeviceBaseUrl().isEmpty()) {
-            QSKIP("No network address of this machine can stand in for another computer here (none, or a firewall drops connections to this test).");
-        }
+        FakeOpenAI server;
+        const QString offDevice = server.remoteBaseUrl();
         qunsetenv("OPENAI_API_KEY");
         qunsetenv("OPENAI_BASE_URL");
-        qputenv("ARCHIVIST_LOCAL_AI_URL", server.offDeviceBaseUrl().toUtf8());
+        qputenv("ARCHIVIST_LOCAL_AI_URL", offDevice.toUtf8());
         const auto chunk = [](const QString &content, const QJsonValue &finish = QJsonValue::Null) {
             const QJsonObject body{
                 {QStringLiteral("id"), QStringLiteral("chatcmpl-1")},
@@ -1985,11 +1984,8 @@ private slots:
     // memories still go; another Agent's never do.
     void personalMemoriesNeverReachAnOffDeviceModel()
     {
-        FakeOpenAI server(true);
-        const QString offDevice = server.offDeviceBaseUrl();
-        if (offDevice.isEmpty()) {
-            QSKIP("No network address of this machine can stand in for another computer here (none, or a firewall drops connections to this test).");
-        }
+        FakeOpenAI server;
+        const QString offDevice = server.remoteBaseUrl();
         useContextAssembly();
         {
             CoreDatabase database;
@@ -2087,11 +2083,8 @@ private slots:
     // computer, nothing personal is rebuilt into the request.
     void compactionAndRecallKeepPersonalTextOnThisComputer()
     {
-        FakeOpenAI server(true);
-        const QString offDevice = server.offDeviceBaseUrl();
-        if (offDevice.isEmpty()) {
-            QSKIP("No network address of this machine can stand in for another computer here (none, or a firewall drops connections to this test).");
-        }
+        FakeOpenAI server;
+        const QString offDevice = server.remoteBaseUrl();
         useContextAssembly({{QStringLiteral("totalTokens"), 10000}, {QStringLiteral("responseTokenReserve"), 300}, {QStringLiteral("recallTokens"), 2000},
                             {QStringLiteral("recallScope"), QStringLiteral("all-chats")}});
         {
@@ -2604,6 +2597,203 @@ private slots:
         m_chatId = current;
         qunsetenv("OPENAI_BASE_URL");
         qunsetenv("OPENAI_API_KEY");
+    }
+
+    // Choosing another context compiler changes how context is assembled,
+    // never what may leave this computer. Statements from an earlier
+    // conversation of the same Agent, Hat and Library: a personal one goes
+    // only to a model on this computer, an ordinary one goes anywhere. The
+    // older auto-balanced compilers, Context Assembly, a "local" provider
+    // whose address is another machine, switching providers between
+    // conversations, and personal statements that outrank the ordinary one
+    // under a small limit. Checked on the requests the server received.
+    void everyCompilerKeepsRecalledPersonalTextOnThisComputer()
+    {
+        FakeOpenAI server;
+        const QString remote = server.remoteBaseUrl();
+        const QString medical = QStringLiteral("Before the lighthouse keeper shift I take my heart medication with tea.");
+        const QString keys = QStringLiteral("The lighthouse keeper stores the spare keys in the blue cabinet.");
+        QVERIFY(!Memory::Admission::mayLeaveDevice(medical, {}));
+        QVERIFY(Memory::Admission::mayLeaveDevice(keys, {}));
+        QString library;
+        QString hatId;
+        int minute = 0;
+        const auto say = [&](CoreDatabase &database, const QString &chat, const QString &role, const QString &content) {
+            database.prepare(QStringLiteral("INSERT INTO messages (id, chat_id, role, content, agent_id, hat_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"))
+                .bindAll({newId(), chat, role, content, AgentDefaults::defaultAgentId, hatId,
+                          QStringLiteral("2026-12-01T08:%1:00.000Z").arg(minute++, 2, 10, QLatin1Char('0'))})
+                .run();
+        };
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            hatId = UserHats::defaultHatId(database);
+            library = ChatRepository::chatById(database, m_chatId)->value(QStringLiteral("libraryId")).toString();
+            QVERIFY(!library.isEmpty());
+            const QString earlier = ChatRepository::createChat(database, {{QStringLiteral("title"), QStringLiteral("Lighthouse rota")}, {QStringLiteral("libraryId"), library}})
+                                        .value(QStringLiteral("id")).toString();
+            say(database, earlier, QStringLiteral("user"), medical);
+            say(database, earlier, QStringLiteral("assistant"), QStringLiteral("Noted."));
+            say(database, earlier, QStringLiteral("user"), keys);
+        }
+        const auto setContext = [this](const QString &id, int version, const QVariantMap &config) {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            AgentRepository::updateAgent(database, AgentDefaults::defaultAgentId, {
+                {QStringLiteral("context"), QVariantMap{
+                    {QStringLiteral("compiler"), QVariantMap{{QStringLiteral("id"), id}, {QStringLiteral("version"), version}}},
+                    {QStringLiteral("config"), config},
+                }},
+            });
+        };
+        const QVariantMap autoBalanced{{QStringLiteral("totalTokens"), 12000}, {QStringLiteral("responseTokenReserve"), 300},
+                                       {QStringLiteral("recentHistoryTokens"), 2000}, {QStringLiteral("retrievalTokens"), 3000},
+                                       {QStringLiteral("retrievalResultLimit"), 8}, {QStringLiteral("minimumSearchTermLength"), 3},
+                                       {QStringLiteral("searchScope"), QStringLiteral("all-chats")}};
+        const QVariantMap assembly{{QStringLiteral("totalTokens"), 12000}, {QStringLiteral("responseTokenReserve"), 300}, {QStringLiteral("recallTokens"), 3000},
+                                   {QStringLiteral("recallScope"), QStringLiteral("all-chats")}, {QStringLiteral("maxEvidenceItems"), 8},
+                                   {QStringLiteral("memoryRetrieval"), QStringLiteral("off")}};
+        qputenv("OPENAI_API_KEY", "test-key");
+        AIRuntime runtime;
+        QVERIFY(runtime.start(m_databasePath));
+        const QString home = m_chatId;
+        // Every outcome is collected, so one run shows the whole matrix.
+        QStringList failures;
+        // Each question in a new conversation of the same Library, so only
+        // recall can bring the earlier statements.
+        const auto ask = [&](const QString &baseUrl, const QString &step, bool chatCompletions = false) {
+            {
+                CoreDatabase database;
+                database.open(m_databasePath);
+                m_chatId = ChatRepository::createChat(database, {{QStringLiteral("libraryId"), library}}).value(QStringLiteral("id")).toString();
+            }
+            qputenv("OPENAI_BASE_URL", baseUrl.toUtf8());
+            server.responses.append(chatCompletions
+                ? QByteArray("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Checking.\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+                : textTurn(QStringLiteral("p%1").arg(server.requests.size()), QStringLiteral("Checking.")));
+            const qsizetype before = server.requests.size();
+            const Turn turn = runTurn(runtime, QStringLiteral("What should I know about the lighthouse keeper shift?"));
+            if (!turn.events.contains(QStringLiteral("run.completed")) || server.requests.size() != before + 1) {
+                failures.append(step + QStringLiteral(": the turn did not complete with one request: ") + turn.events.join(QLatin1Char(',')));
+            }
+            const QString sent = server.requests.size() > before ? QString::fromUtf8(QJsonDocument(server.requests.last()).toJson()) : QString();
+            // The question itself would be recalled by the next one.
+            CoreDatabase database;
+            database.open(m_databasePath);
+            ChatRepository::deleteChat(database, m_chatId);
+            return sent;
+        };
+        const auto expect = [&](const QString &sent, bool personal, bool ordinary, const QString &step) {
+            if (sent.contains(QStringLiteral("heart medication")) != personal) {
+                failures.append(QStringLiteral("%1: personal statement %2").arg(step, personal ? QStringLiteral("missing") : QStringLiteral("SENT")));
+            }
+            if (sent.contains(QStringLiteral("blue cabinet")) != ordinary) {
+                failures.append(QStringLiteral("%1: ordinary statement %2").arg(step, ordinary ? QStringLiteral("missing") : QStringLiteral("sent")));
+            }
+        };
+
+        // Every compiler that recalls from other conversations, on this
+        // computer, then off it, then on it again (the provider changes
+        // between conversations; nothing carries over).
+        const QList<std::tuple<QString, QString, int, QVariantMap>> recalling{
+            {QStringLiteral("auto-balanced v1"), QStringLiteral("auto-balanced"), 1, autoBalanced},
+            {QStringLiteral("auto-balanced v2"), QStringLiteral("auto-balanced"), 2, autoBalanced},
+            {QStringLiteral("context-assembly v3"), QStringLiteral("context-assembly"), 3, assembly},
+        };
+        for (const auto &[name, id, version, config] : recalling) {
+            setContext(id, version, config);
+            expect(ask(server.baseUrl(), name + QStringLiteral(" on this computer")), true, true, name + QStringLiteral(" on this computer"));
+            expect(ask(remote, name + QStringLiteral(" off this computer")), false, true, name + QStringLiteral(" off this computer"));
+            expect(ask(server.baseUrl(), name + QStringLiteral(" back on this computer")), true, true, name + QStringLiteral(" back on this computer"));
+        }
+        // Compilers that read only the current conversation still reach no
+        // other one, wherever the reply is made.
+        const QVariantMap budgets{{QStringLiteral("totalTokens"), 12000}, {QStringLiteral("responseTokenReserve"), 300}};
+        QVariantMap keywordRecency = budgets;
+        keywordRecency.insert({{QStringLiteral("recentMessageFloor"), 2}, {QStringLiteral("candidateLimit"), 50}, {QStringLiteral("keywordWeight"), 50},
+                               {QStringLiteral("recencyWeight"), 50}});
+        const QList<std::tuple<QString, QVariantMap>> historyOnly{
+            {QStringLiteral("recent-history"), budgets}, {QStringLiteral("contiguous-history"), budgets},
+            {QStringLiteral("turn-pairs"), budgets}, {QStringLiteral("keyword-recency"), keywordRecency},
+        };
+        for (const auto &[id, config] : historyOnly) {
+            setContext(id, 1, config);
+            expect(ask(server.baseUrl(), id + QStringLiteral(" on this computer")), false, false, id + QStringLiteral(" on this computer"));
+            expect(ask(remote, id + QStringLiteral(" off this computer")), false, false, id + QStringLiteral(" off this computer"));
+        }
+
+        // A "local" provider is judged by its address, not its name.
+        QVariantMap generation;
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            generation = AgentRepository::agentById(database, AgentDefaults::defaultAgentId)->value(QStringLiteral("generation")).toMap();
+            ModelCatalogCache::applyDiscovery(ModelCatalogCache::cachePathForDatabase(m_databasePath), QStringLiteral("local"),
+                                              {QVariantMap{{QStringLiteral("modelId"), QStringLiteral("llama3.2")}}});
+            AgentRepository::updateAgent(database, AgentDefaults::defaultAgentId, {{QStringLiteral("generation"), QVariantMap{
+                {QStringLiteral("provider"), QStringLiteral("local")}, {QStringLiteral("model"), QStringLiteral("llama3.2")}}}});
+        }
+        setContext(QStringLiteral("auto-balanced"), 2, autoBalanced);
+        qputenv("ARCHIVIST_LOCAL_AI_URL", remote.toUtf8());
+        expect(ask(remote, QStringLiteral("local provider on another machine"), true), false, true, QStringLiteral("local provider on another machine"));
+        qputenv("ARCHIVIST_LOCAL_AI_URL", server.baseUrl().toUtf8());
+        expect(ask(server.baseUrl(), QStringLiteral("local provider on this computer"), true), true, true, QStringLiteral("local provider on this computer"));
+        qunsetenv("ARCHIVIST_LOCAL_AI_URL");
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            AgentRepository::updateAgent(database, AgentDefaults::defaultAgentId, {{QStringLiteral("generation"), generation}});
+        }
+
+        // Twelve personal statements that outrank the ordinary one take no
+        // place under a limit of three: off this computer the ordinary one
+        // still comes, through the search itself and through each compiler.
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            const QString loud = ChatRepository::createChat(database, {{QStringLiteral("title"), QStringLiteral("Shift log")}, {QStringLiteral("libraryId"), library}})
+                                     .value(QStringLiteral("id")).toString();
+            for (int index = 0; index < 12; ++index) {
+                say(database, loud, QStringLiteral("user"),
+                    QStringLiteral("lighthouse keeper shift, lighthouse keeper shift: before the lighthouse keeper shift I take my heart medication, dose %1.").arg(index));
+            }
+            Memory::Reader reader{AgentDefaults::defaultAgentId, hatId, library, home};
+            reader.external = true;
+            QStringList found;
+            for (const QVariant &value : ContextCompilers::searchChatMessages(database, QStringLiteral("lighthouse keeper shift"), 3, reader, true)
+                                             .value(QStringLiteral("candidates")).toList()) {
+                found.append(value.toMap().value(QStringLiteral("content")).toString());
+            }
+            if (!found.contains(keys) || found.join(QLatin1Char('|')).contains(QStringLiteral("heart medication"))) {
+                failures.append(QStringLiteral("search off this computer, limit 3: ") + found.join(QLatin1Char('|')));
+            }
+            reader.external = false;
+            found.clear();
+            for (const QVariant &value : ContextCompilers::searchChatMessages(database, QStringLiteral("lighthouse keeper shift"), 3, reader, true)
+                                             .value(QStringLiteral("candidates")).toList()) {
+                found.append(value.toMap().value(QStringLiteral("content")).toString());
+            }
+            if (found.size() != 3 || !found.join(QLatin1Char('|')).contains(QStringLiteral("heart medication"))) {
+                failures.append(QStringLiteral("search on this computer, limit 3: ") + found.join(QLatin1Char('|')));
+            }
+        }
+        QVariantMap tight = autoBalanced;
+        tight.insert(QStringLiteral("retrievalResultLimit"), 3);
+        QVariantMap tightAssembly = assembly;
+        tightAssembly.insert(QStringLiteral("maxEvidenceItems"), 3);
+        const QList<std::tuple<QString, QString, int, QVariantMap>> ranked{
+            {QStringLiteral("auto-balanced v1 outranked"), QStringLiteral("auto-balanced"), 1, tight},
+            {QStringLiteral("auto-balanced v2 outranked"), QStringLiteral("auto-balanced"), 2, tight},
+            {QStringLiteral("context-assembly v3 outranked"), QStringLiteral("context-assembly"), 3, tightAssembly},
+        };
+        for (const auto &[name, id, version, config] : ranked) {
+            setContext(id, version, config);
+            expect(ask(remote, name), false, true, name);
+        }
+        m_chatId = home;
+        qunsetenv("OPENAI_BASE_URL");
+        qunsetenv("OPENAI_API_KEY");
+        QVERIFY2(failures.isEmpty(), qPrintable(QStringLiteral("\n") + failures.join(QLatin1Char('\n'))));
     }
 
     // Whether a request stays on this computer is decided by its address:

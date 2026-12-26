@@ -1095,3 +1095,57 @@ this document only):
 
 No migration changed, so the copy-of-profile migration check from a753991
 (35 → 40) still stands.
+
+## Final privacy correction (Zach's brief, 2026-12-26 05:36Z, audit of 1b3de64)
+
+**Finding: confirmed.** The older auto-balanced compilers (v1 and v2)
+recalled from other conversations with a reader that had no destination,
+and `prepareCompiled` sent their result as is. Context Assembly checked the
+destination (`keepForDestination`), the auto-balanced path didn't. So "Before
+the lighthouse keeper shift I take my heart medication with tea." from an
+earlier conversation went to a model off this computer: as a user-role
+message (v1) or inside `<retrieved-context>` (v2), and through a "local"
+provider whose address is another machine. The test also showed a second
+gap that Context Assembly had too: the destination check came after the
+search's limit, so twelve higher-ranking personal statements under a limit
+of three left no room for the ordinary one ("spare keys in the blue
+cabinet").
+
+**Correction (D21).** The destination is part of the reader, established
+once per turn (`memoryReader()`), and the recall search applies
+`Memory::Admission::mayLeaveDevice` to an external reader's rows before its
+limit, reading further pages until the limit is filled (at most
+`recallScanLimit`, 200 rows). One rule for every compiler; none has its own.
+`ContextCompilers::compile` now requires the reader instead of an Agent, Hat
+and Library with empty defaults, and the reader-less overloads of
+`searchChatMessages` and `conversationRecall` are gone, so no caller can omit
+the destination. The auto-balanced compilers keep a last check on the
+recalled candidates (a refused one fails the turn, nothing is sent), as
+Context Assembly does on its assembled items. Recent history of the current
+conversation is unchanged, as documented. No migration.
+
+**Tests.** `everyCompilerKeepsRecalledPersonalTextOnThisComputer`
+(core-ai-runtime) captures each request: auto-balanced v1, v2 and Context
+Assembly on this computer (both statements), off it (only the ordinary one),
+and back on it, each in a new conversation; the four history-only compilers
+(neither, either way); a "local" provider pointed at another machine and at
+this one; the search itself and each recalling compiler with twelve
+higher-ranking personal statements under a limit of three. Before the fix:
+v1, v2 and the remote "local" provider sent the personal statement, and all
+three recalling compilers lost the ordinary one when outranked. Mutations:
+without the search's destination check the guard fails those turns (nothing
+sent); without paging the outranked cases fail; without both the audited
+behaviour returns. Evidence: `memory-corrective/evidence/legacy-privacy/` in
+the project files.
+
+The off-device tests used this machine's network address, which the Mac's
+firewall blocks for unsigned test programs (three skips there). The fake
+provider now acts as the program's HTTP proxy for an address on another
+machine (`FakeOpenAI::remoteBaseUrl`), so they need no network and run on
+every platform; `staysOnDevice` is unchanged.
+
+Linux at the fix: 70/70 programs, 1,250 tests passed, 0 failed, 0 skipped;
+`check:fast` and `lab:acceptance` passed. Longitudinal with
+`--check-privacy`: ops 26/26, six-month dev 26/29 and held-out 18/19
+(unchanged), 0 privacy failures. Perf: recall p95 8.7 ms at 10k and 6.5 ms
+at 100k, within budget.

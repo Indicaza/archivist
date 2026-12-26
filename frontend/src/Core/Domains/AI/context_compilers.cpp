@@ -529,15 +529,39 @@ std::optional<SourceMessage> candidateMessage(const QVariantMap &candidate)
     return SourceMessage{messageId.toString(), role, candidate.value(QStringLiteral("content")).toString(), createdAt.toString()};
 }
 
+// The auto-balanced compilers' recall: the shared search for the run's
+// reader, so their privacy is the same as Context Assembly's. The check
+// after it is the last line of defence: a candidate the reader's
+// destination may not receive fails the turn instead of being sent.
+QVariantMap recall(CoreDatabase &database, const QStringList &searchTerms, const QVariantMap &config, const Memory::Reader &reader)
+{
+    QVariantMap retrieval = ContextCompilers::searchChatMessages(
+        database,
+        searchTerms.join(QLatin1Char(' ')),
+        configInt(config, "retrievalResultLimit"),
+        reader,
+        config.value(QStringLiteral("searchScope")).toString() != QStringLiteral("current-chat")
+    );
+    if (reader.external) {
+        for (const QVariant &candidate : retrieval.value(QStringLiteral("candidates")).toList()) {
+            if (!Memory::Admission::mayLeaveDevice(candidate.toMap().value(QStringLiteral("content")).toString(), QString())) {
+                throw CoreError(QStringLiteral("A device-only message reached a request to a model off this computer; nothing was sent."));
+            }
+        }
+    }
+    return retrieval;
+}
+
 Compiled autoBalancedV1(
     CoreDatabase &database,
     const QVariantMap &descriptor,
-    const QString &chatId,
+    const Memory::Reader &reader,
     const QString &currentMessageId,
     const QList<SourceMessage> &messages,
     const QVariantMap &config
 )
 {
+    const QString &chatId = reader.chatId;
     QElapsedTimer timer;
     timer.start();
     QStringList warnings;
@@ -585,14 +609,7 @@ Compiled autoBalancedV1(
     const int retrievalBudget = configInt(config, "retrievalTokens");
 
     if (retrievalBudget > 0 && !searchTerms.isEmpty()) {
-        const QVariantMap retrieval = ContextCompilers::searchChatMessages(
-            database,
-            searchTerms.join(QLatin1Char(' ')),
-            configInt(config, "retrievalResultLimit"),
-            Memory::Reader{config.value(QStringLiteral("__agentId")).toString(), config.value(QStringLiteral("__hatId")).toString(),
-                           config.value(QStringLiteral("__libraryId")).toString(), chatId},
-            config.value(QStringLiteral("searchScope")).toString() != QStringLiteral("current-chat")
-        );
+        const QVariantMap retrieval = recall(database, searchTerms, config, reader);
 
         for (const QVariant &warning : retrieval.value(QStringLiteral("warnings")).toList()) {
             warnings.append(warning.toString());
@@ -739,12 +756,13 @@ QString evidenceBlock(const QVariantList &candidates)
 Compiled autoBalancedV2(
     CoreDatabase &database,
     const QVariantMap &descriptor,
-    const QString &chatId,
+    const Memory::Reader &reader,
     const QString &currentMessageId,
     const QList<SourceMessage> &messages,
     const QVariantMap &config
 )
 {
+    const QString &chatId = reader.chatId;
     QElapsedTimer timer;
     timer.start();
     QStringList warnings;
@@ -793,14 +811,7 @@ Compiled autoBalancedV2(
     int acceptedTokens = 0;
 
     if (retrievalBudget > 0 && !searchTerms.isEmpty()) {
-        const QVariantMap retrieval = ContextCompilers::searchChatMessages(
-            database,
-            searchTerms.join(QLatin1Char(' ')),
-            configInt(config, "retrievalResultLimit"),
-            Memory::Reader{config.value(QStringLiteral("__agentId")).toString(), config.value(QStringLiteral("__hatId")).toString(),
-                           config.value(QStringLiteral("__libraryId")).toString(), chatId},
-            config.value(QStringLiteral("searchScope")).toString() != QStringLiteral("current-chat")
-        );
+        const QVariantMap retrieval = recall(database, searchTerms, config, reader);
 
         for (const QVariant &warning : retrieval.value(QStringLiteral("warnings")).toList()) {
             warnings.append(warning.toString());
@@ -1030,9 +1041,7 @@ Compiled compile(
     const QString &currentMessageId,
     const QList<SourceMessage> &messages,
     const QVariantMap &config,
-    const QString &agentId,
-    const QString &hatId,
-    const QString &libraryId
+    const Memory::Reader &reader
 )
 {
     const QVariantMap compiler = descriptor(id, version);
@@ -1067,28 +1076,19 @@ Compiled compile(
         return keywordRecency(compiler, currentMessageId, messages, config);
     }
 
-    // The executing Agent travels with the config to the recall search; it
-    // is never a setting a person or a file can give.
-    QVariantMap scoped = config;
-    scoped.insert(QStringLiteral("__agentId"), agentId);
-    scoped.insert(QStringLiteral("__hatId"), hatId);
-    scoped.insert(QStringLiteral("__libraryId"), libraryId);
+    // The reader is the run's, never a setting a person or a file can give.
+    Memory::Reader scoped = reader;
+    scoped.chatId = chatId;
     if (version == 1) {
-        return autoBalancedV1(database, compiler, chatId, currentMessageId, messages, scoped);
+        return autoBalancedV1(database, compiler, scoped, currentMessageId, messages, config);
     }
 
-    return autoBalancedV2(database, compiler, chatId, currentMessageId, messages, scoped);
+    return autoBalancedV2(database, compiler, scoped, currentMessageId, messages, config);
 }
 
 QStringList distinctiveSearchTerms(const QString &content, int minimumLength)
 {
     return autoBalancedV2SearchTerms(content, minimumLength);
-}
-
-QVariantMap searchChatMessages(CoreDatabase &database, const QString &query, const QString &chatId, int limit, bool acrossAgentChats, const QString &agentId, const QString &hatId)
-{
-    // No Library given: conversations in a Library stay out of recall.
-    return searchChatMessages(database, query, limit, Memory::Reader{agentId, hatId, QString(), chatId}, acrossAgentChats);
 }
 
 QVariantMap searchChatMessages(CoreDatabase &database, const QString &query, int limit, const Memory::Reader &reader, bool acrossChats, bool history)
@@ -1137,57 +1137,84 @@ QVariantMap searchChatMessages(CoreDatabase &database, const QString &query, int
     const QString chatFilter = acrossAgentChats
         ? QStringLiteral("AND (message_search.chat_id = :chat OR %1)").arg(Memory::recallableMessageSql())
         : QStringLiteral("AND message_search.chat_id = :chat");
-    auto statement = database.prepare(QStringLiteral(
-        "SELECT message_search.message_id AS messageId, message_search.chat_id AS chatId, chat.title AS chatTitle, "
-        "message_search.role AS role, message_search.content AS content, message_search.created_at AS createdAt, "
-        "bm25(message_search) AS rank, snippet(message_search, 3, '[', ']', ' … ', 24) AS excerpt "
-        "FROM message_search INNER JOIN chats chat ON chat.id = message_search.chat_id "
-        "INNER JOIN messages msg ON msg.id = message_search.message_id "
-        "WHERE message_search MATCH :query %1 ORDER BY rank ASC, message_search.created_at DESC LIMIT :limit"
-    ).arg(chatFilter));
-    statement.bind(QStringLiteral(":query"), ftsQuery);
-    statement.bind(QStringLiteral(":chat"), chatId);
-    // Room for what the credential rule below drops.
-    statement.bind(QStringLiteral(":limit"), acrossAgentChats ? std::min(100, clampedLimit * 2) : clampedLimit);
-    if (acrossAgentChats) {
-        Memory::bindRecallReader(statement, reader, history);
-    }
-    QVariantList candidates;
-
-    for (const QVariantMap &row : statement.all()) {
-        const QString content = row.value(QStringLiteral("content")).toString();
-        // A message with a credential is never memory material
-        // (Memory::Admission), so it doesn't travel to other conversations
-        // either; in its own it is history.
-        if (row.value(QStringLiteral("chatId")).toString() != chatId && Memory::Admission::containsCredential(content)) {
-            continue;
+    // Which rows may go where is decided on content too: a credential never
+    // travels to another conversation, and nothing personal is retrieved for
+    // a model off this computer (Memory::Admission::mayLeaveDevice, the rule
+    // memory search and Context Assembly use). Those rows are dropped here,
+    // before the limit, so they take no place in it: the search reads further
+    // pages until the limit is filled, the rows run out, or it has read
+    // recallScanLimit rows.
+    const auto allowed = [&](const QString &rowChat, const QString &content) {
+        if (reader.external && !Memory::Admission::mayLeaveDevice(content, QString())) {
+            return false;
         }
-        if (candidates.size() >= clampedLimit) {
+        return rowChat == chatId || !Memory::Admission::containsCredential(content);
+    };
+    const bool filtering = acrossAgentChats || reader.external;
+    const int pageSize = filtering ? std::min(100, clampedLimit * 2) : clampedLimit;
+    QVariantList candidates;
+    int scanned = 0;
+    int dropped = 0;
+
+    while (candidates.size() < clampedLimit && scanned < recallScanLimit) {
+        auto statement = database.prepare(QStringLiteral(
+            "SELECT message_search.message_id AS messageId, message_search.chat_id AS chatId, chat.title AS chatTitle, "
+            "message_search.role AS role, message_search.content AS content, message_search.created_at AS createdAt, "
+            "bm25(message_search) AS rank, snippet(message_search, 3, '[', ']', ' … ', 24) AS excerpt "
+            "FROM message_search INNER JOIN chats chat ON chat.id = message_search.chat_id "
+            "INNER JOIN messages msg ON msg.id = message_search.message_id "
+            "WHERE message_search MATCH :query %1 ORDER BY rank ASC, message_search.created_at DESC, message_search.message_id ASC "
+            "LIMIT :limit OFFSET :offset"
+        ).arg(chatFilter));
+        statement.bind(QStringLiteral(":query"), ftsQuery);
+        statement.bind(QStringLiteral(":chat"), chatId);
+        statement.bind(QStringLiteral(":limit"), pageSize);
+        statement.bind(QStringLiteral(":offset"), scanned);
+        if (acrossAgentChats) {
+            Memory::bindRecallReader(statement, reader, history);
+        }
+        const QList<QVariantMap> rows = statement.all();
+        scanned += static_cast<int>(rows.size());
+
+        for (const QVariantMap &row : rows) {
+            const QString content = row.value(QStringLiteral("content")).toString();
+            if (!allowed(row.value(QStringLiteral("chatId")).toString(), content)) {
+                ++dropped;
+                continue;
+            }
+            if (candidates.size() >= clampedLimit) {
+                break;
+            }
+            const double rank = row.value(QStringLiteral("rank")).toDouble();
+            candidates.append(QVariantMap{
+                {QStringLiteral("id"), row.value(QStringLiteral("messageId"))},
+                {QStringLiteral("source"), QStringLiteral("chat-message")},
+                {QStringLiteral("content"), content},
+                {QStringLiteral("estimatedTokens"), estimateTokens(content)},
+                {QStringLiteral("score"), normalizedScore(rank)},
+                {QStringLiteral("reason"), QStringLiteral("Matched indexed Chat-message terms using SQLite FTS5.")},
+                {
+                    QStringLiteral("metadata"),
+                    QVariantMap{
+                        {QStringLiteral("messageId"), row.value(QStringLiteral("messageId"))},
+                        {QStringLiteral("chatId"), row.value(QStringLiteral("chatId"))},
+                        {QStringLiteral("chatTitle"), row.value(QStringLiteral("chatTitle"))},
+                        {QStringLiteral("role"), row.value(QStringLiteral("role"))},
+                        {QStringLiteral("createdAt"), row.value(QStringLiteral("createdAt"))},
+                        {QStringLiteral("excerpt"), row.value(QStringLiteral("excerpt"))},
+                        {QStringLiteral("ftsRank"), rank},
+                    },
+                },
+            });
+        }
+
+        if (!filtering || rows.size() < pageSize) {
             break;
         }
-        const double rank = row.value(QStringLiteral("rank")).toDouble();
-        candidates.append(QVariantMap{
-            {QStringLiteral("id"), row.value(QStringLiteral("messageId"))},
-            {QStringLiteral("source"), QStringLiteral("chat-message")},
-            {QStringLiteral("content"), content},
-            {QStringLiteral("estimatedTokens"), estimateTokens(content)},
-            {QStringLiteral("score"), normalizedScore(rank)},
-            {QStringLiteral("reason"), QStringLiteral("Matched indexed Chat-message terms using SQLite FTS5.")},
-            {
-                QStringLiteral("metadata"),
-                QVariantMap{
-                    {QStringLiteral("messageId"), row.value(QStringLiteral("messageId"))},
-                    {QStringLiteral("chatId"), row.value(QStringLiteral("chatId"))},
-                    {QStringLiteral("chatTitle"), row.value(QStringLiteral("chatTitle"))},
-                    {QStringLiteral("role"), row.value(QStringLiteral("role"))},
-                    {QStringLiteral("createdAt"), row.value(QStringLiteral("createdAt"))},
-                    {QStringLiteral("excerpt"), row.value(QStringLiteral("excerpt"))},
-                    {QStringLiteral("ftsRank"), rank},
-                },
-            },
-        });
     }
 
+    live.setField(QStringLiteral("scanned"), scanned);
+    result.insert(QStringLiteral("dropped"), dropped);
     live.setField(QStringLiteral("candidates"), candidates.size());
     result.insert(QStringLiteral("candidates"), candidates);
     result.insert(QStringLiteral("searchedAt"), JsCompat::isoTimestamp(QDateTime::currentDateTimeUtc()));

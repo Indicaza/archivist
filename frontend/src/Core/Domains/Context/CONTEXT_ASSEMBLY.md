@@ -109,7 +109,11 @@ oversized result with a JSON notice plus as much of the output as fits. The
 final ledger, including tool output, is stored with the context run.
 
 Run events, Observatory steps, streaming, cancellation, tool permissions and
-edit proposals are shared with the older path.
+edit proposals are shared with the older path. So is privacy: both paths
+read with the turn's `Memory::Reader` (`memoryReader()`, which also records
+whether the reply is generated off this computer), and recall from other
+conversations is the same search for both (Memory/MEMORY.md "Where memories
+may go"). Choosing a compiler never changes what may leave the device.
 
 ## The person's preferences
 
@@ -253,7 +257,11 @@ screen yet).
 2. Use an existing kind or the reserved `WikiKnowledge` / `Memory` kinds, and
    give the kind a `KindPolicy` (cap, priority, item limit) in
    `policyFromConfig` and the v3 config schema.
-3. Append the candidates to `ContextRequest::candidates` in
+3. Read with the turn's reader (`memoryReader()`), so Agent, Hat, Library
+   and destination rules apply inside the search, before any limit, and mark
+   device-only candidates so `keepForDestination` and the last check see
+   them.
+4. Append the candidates to `ContextRequest::candidates` in
    `prepareAssembly`. Ranking against everything else, de-duplication across
    retrievers, budgeting, rendering and the manifest need no change.
 

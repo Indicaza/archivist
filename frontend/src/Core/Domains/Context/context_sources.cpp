@@ -448,11 +448,6 @@ Retrieval wikiKnowledge(
     return result;
 }
 
-Retrieval conversationRecall(CoreDatabase &database, const QString &query, const QString &chatId, int limit, bool acrossAgentChats, const QString &agentId, const QString &hatId)
-{
-    return conversationRecall(database, query, limit, Memory::Reader{agentId, hatId, QString(), chatId}, acrossAgentChats, false);
-}
-
 Retrieval conversationRecall(CoreDatabase &database, const QString &query, int limit, const Memory::Reader &reader, bool acrossChats, bool history)
 {
     Retrieval result;

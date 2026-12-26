@@ -254,8 +254,12 @@ the search before its limit, so forbidden messages never take a place:
   ("Our editor is Sam Ortiz.") is recalled only when the request asks about
   the past (`asksAboutThePast`), like a superseded memory.
 - A message with a credential (`Admission::containsCredential`) doesn't
-  travel either (checked on the rows the search returns, which fetches twice
-  the limit to leave room).
+  travel either, and for a reply made off this computer nothing
+  `Admission::mayLeaveDevice` refuses is retrieved at all (see "Where
+  memories may go"). Both are content checks on the rows the search reads,
+  done before the limit: the search reads further pages until the limit is
+  filled, so higher-ranking refused rows take no place (at most
+  `recallScanLimit`, 200 rows, are read; past that the result is short).
 
 `all-chats` therefore means every conversation this reader may read, never
 a wider one. Archiving a conversation doesn't change recall (it isn't
@@ -327,19 +331,42 @@ this computer, decided by the request's real address
 at another machine is off the device). Each turn decides again, so switching
 provider mid-conversation takes effect on the next reply.
 
+The destination is established once per turn, in `ChatRunJob::memoryReader()`
+(`Reader::external = !staysOnDevice`), and every automatic read takes that
+reader. It does not depend on the context compiler: a compiler decides how
+context is assembled and budgeted, never who may read what or where it goes.
+`ContextCompilers::compile` requires the reader, and the recall search has
+no overload without one, so no caller can leave the destination out.
+
 Enforced in three layers, so a later stage can't rebuild what an earlier one
 left out:
 
 1. **Reading.** `Reader::external` makes device-only memories unreadable
    (`readable()` and `readableSql()`): no search result, historical result,
    replacement quoted for a historical result, rename brought along, or
-   stand-in for compacted turns.
+   stand-in for compacted turns. The recall search
+   (`ContextCompilers::searchChatMessages`) drops messages whose text
+   `mayLeaveDevice` refuses, from any conversation, before its limit. This
+   is the one rule for Context Assembly and the auto-balanced compilers
+   alike.
 2. **Assembly.** Each memory candidate carries `device-only` when it applies;
    `ContextSources::keepForDestination` drops device-only memories and
-   recalled messages from earlier conversations whose text the rules keep on
-   the device, before the context is assembled.
+   recalled messages again before Context Assembly assembles.
 3. **The last check.** Before an off-device request is sent, any included
-   device-only item fails the turn ("nothing was sent").
+   device-only item fails the turn ("nothing was sent"): in Context Assembly
+   on the assembled items, in the auto-balanced compilers on the recalled
+   candidates, before they become an evidence block.
+
+| Compiler | Reaches other conversations | Destination rule |
+| --- | --- | --- |
+| recent-history, contiguous-history, turn-pairs, keyword-recency (v1) | no: the current conversation only | not needed; nothing is retrieved |
+| auto-balanced v1, v2 (`searchScope: all-chats`) | yes, through the recall search | the search (1) and the guard (3) |
+| context-assembly v3 (`recallScope: all-chats`, memories) | yes, recall search and memory search | (1), (2) and (3) |
+
+There is no fallback between compilers (an unregistered one fails the turn),
+and Lab runs, Agents of a swarm and delegated tasks go through the same
+`ChatRunJob`. A new compiler that retrieves anything automatically must read
+through these searches with the run's reader, not its own SQL.
 
 What the person is sending is not filtered: the current message and this
 conversation's own history (including the compaction digest built from it)
@@ -353,6 +380,7 @@ be on this computer; the planner sees the request and recent turns, never
 memories; embeddings of personal memories need an on-device destination
 (`EmbeddingConfig::staysOnDevice`). Tests:
 `personalMemoriesNeverReachAnOffDeviceModel`,
+`everyCompilerKeepsRecalledPersonalTextOnThisComputer`,
 `compactionAndRecallKeepPersonalTextOnThisComputer`,
 `aLocalServerOnAnotherMachineDoesNotFormMemories`,
 `onDeviceMeansALoopbackAddress` (core-ai-runtime) and `scopeRuleAndSqlAgree`
