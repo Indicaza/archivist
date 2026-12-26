@@ -908,6 +908,7 @@ tuned on.
 | Broad automatic compiler optimisation | Proposals come only from development runs (already enforced); a winner needs a confirmatory run on unseen cases |
 | Universal activation of persistent memory (new Agents use memories by default) | The day-120 real-model experiment shows no rise in false abstention or tool failures with memories on, over 3+ repetitions with two models; a decision by Zach |
 | File tools offered only after a search returns file ids, when the reference material holds no Library excerpts | The day-120 experiment over 3 repetitions: tool failures with memories no higher than without, correctness not lower |
+| Namespace-scope containers built from other files' inline constants (`composer_state.cpp` `AllPlacements`) | Built on first use; a check in `scripts/` that finds the pattern |
 | Large-scale multi-model benchmarking | The d120 and confirm experiments on at least three models, including one paid model under an approved budget |
 
 ### The day-120 tool failures (audit section 16)
@@ -958,3 +959,37 @@ option for the roadmap: when the reference material holds no Library
 excerpts, offer file-reading tools only after a search has returned file
 ids, so a small model can't open what isn't a file. One model, 3B, on
 CPU: a direction for this model, not a statement about models in general.
+
+### Verification of the final commit (audit section 17)
+
+Code commit ef1467b (`npm run verify -- <sha> --full` printed VERIFY PASSED on the Mac and the PC; later commits change this document only).
+
+| Platform | Build | Native tests | QML types | Smoke | Migration |
+| --- | --- | --- | --- | --- | --- |
+| Linux (cloud container, Qt 6.12.1) | passed | 70 of 70 programs, 1,247 tests, 0 skipped | match | not run: the container's Qt has no QtWebEngine, which the app's QML needs | covered by core-database-test only |
+| macOS 15.7.4 (Zach's Mac, Qt 6.11.1) | passed | 71 of 71 programs; in core-ai-runtime-test 62 passed, 3 skipped (the off-device tests, below) | passed | passed | a copy of the real profile: 35 → 40, integrity ok, every table's rows kept, original unchanged; it had no memories, so upgrading existing memories is covered only by the native tests |
+| Windows 11 (Zach's PC) | passed | 71 of 71 programs, 0 failed | passed | passed | not run: the PC has no real profile |
+
+What verification found:
+
+- **Windows: memory findings were never recognised.** The Memory view's
+  list of finding kinds was a namespace-scope QStringList built from
+  `Librarian::FindingKind`'s inline QStrings; MSVC initialised it first,
+  so it held empty strings. A dismissed repeat came back, also after a
+  restart, and the librarians' memory findings never showed. Caught by
+  `aDismissedRepeatIsNotAskedAgain` (failed 3 of 3 on Windows); built on
+  first use now (ef1467b). The same pattern exists before this branch in
+  `composer_state.cpp` (`AllPlacements`); its tests pass, it's listed in
+  the roadmap.
+- **macOS: three off-device privacy tests couldn't reach their stand-in
+  server.** They start a fake model server on the machine's own network
+  address to stand for another computer. The macOS application firewall
+  completes the TCP handshake to an unsigned program and then drops the
+  data ("Connection error.", 0 requests); an unsigned C program shows the
+  same drop and Apple-signed `nc`/`curl` don't. The fake server now sends
+  a probe first and the tests skip with that reason where it doesn't
+  arrive (b58cc3f). They run and pass on Linux and Windows; the
+  loopback/remote classification is unit-tested everywhere.
+- **Windows under Git Bash:** `core-ide-test`'s terminal test fails when
+  verify is started from Git Bash (the terminal inherits its environment)
+  and passes from PowerShell. Not from this branch.
