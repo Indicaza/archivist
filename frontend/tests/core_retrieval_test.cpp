@@ -7,6 +7,7 @@
 #include "Core/Domains/Libraries/library_repository.h"
 #include "Core/Domains/Retrieval/embedding_client.h"
 #include "Core/Domains/Retrieval/embedding_index.h"
+#include "Core/Domains/Retrieval/embedding_settings.h"
 #include "Core/Domains/Retrieval/embedding_indexer.h"
 #include "Core/Domains/Retrieval/hybrid_retrieval.h"
 #include "Core/Domains/Retrieval/semantic_index_service.h"
@@ -437,6 +438,102 @@ private slots:
         QVERIFY(!received.has_value()); // never synchronous
         QTRY_VERIFY(received.has_value());
         QCOMPARE(received->error, EmbeddingResult::Error::NotConfigured);
+    }
+
+    void aModelsPrefixesMarkDocumentsAndQueries()
+    {
+        EmbeddingConfig config = testConfig();
+        config.model = QStringLiteral("nomic-embed-text-v1.5");
+        const QString unprefixedKey = config.key();
+        applyPreprocessing(config);
+        QCOMPARE(config.documentPrefix, QStringLiteral("search_document: "));
+        QCOMPARE(config.queryPrefix, QStringLiteral("search_query: "));
+        // Vectors made without the prefix are another input version.
+        QCOMPARE(config.inputVersion, 2);
+        QVERIFY(config.key() != unprefixedKey);
+        QCOMPARE(embeddingInput(config, QStringLiteral("Where is the harbour?"), EmbeddingRole::Query), QStringLiteral("search_query: Where is the harbour?"));
+
+        EmbeddingConfig plain = testConfig();
+        applyPreprocessing(plain);
+        QVERIFY(plain.documentPrefix.isEmpty() && plain.queryPrefix.isEmpty());
+        QCOMPARE(plain.inputVersion, 1);
+
+        // The indexer sends documents with the document prefix.
+        Fixture fixture;
+        fixture.open();
+        const QString libraryId = fixture.createLibrary();
+        writeFile(fixture.root(), QStringLiteral("harbour.md"), QStringLiteral("The vessel rests at anchor in the harbour.\n"));
+        fixture.scan(libraryId);
+        auto backend = fixture.backend;
+        EmbeddingIndexer indexer(fixture.database, [backend]() -> std::unique_ptr<EmbeddingClient> {
+            return std::make_unique<FakeEmbeddingClient>(backend);
+        }, fastPolicy(), config);
+        indexer.enable(libraryId);
+        QVERIFY(settle(indexer));
+        QCOMPARE(backend->calls.size(), 1);
+        QVERIFY(backend->calls.first().first().startsWith(QStringLiteral("search_document: The vessel")));
+    }
+
+    void embeddingSettingsAreStoredValidatedAndAppliedAtStart()
+    {
+        const QByteArray provider = qgetenv("ARCHIVIST_EMBEDDING_PROVIDER");
+        qunsetenv("ARCHIVIST_EMBEDDING_PROVIDER");
+        qunsetenv("ARCHIVIST_EMBEDDING_MODEL");
+        qunsetenv("ARCHIVIST_EMBEDDING_DIMENSIONS");
+        qunsetenv("ARCHIVIST_LOCAL_EMBEDDING_URL");
+        Fixture fixture;
+        fixture.open();
+
+        // Nothing stored: OpenAI's model, as before.
+        QCOMPARE(EmbeddingSettings::load(fixture.database).provider, QStringLiteral("openai"));
+        EmbeddingSettings::apply({});
+        QCOMPARE(currentEmbeddingConfig().model, QStringLiteral("text-embedding-3-small"));
+
+        // Invalid input stores nothing.
+        QVERIFY(!EmbeddingSettings::save(fixture.database, {{QStringLiteral("provider"), QStringLiteral("anthropic")}}).value(QStringLiteral("ok")).toBool());
+        QVERIFY(!EmbeddingSettings::save(fixture.database, {{QStringLiteral("provider"), QStringLiteral("local")},
+                                                            {QStringLiteral("localUrl"), QStringLiteral("not a url")}})
+                     .value(QStringLiteral("ok")).toBool());
+        QVERIFY(!EmbeddingSettings::save(fixture.database, {{QStringLiteral("provider"), QStringLiteral("local")},
+                                                            {QStringLiteral("model"), QStringLiteral("rm -rf; model")}})
+                     .value(QStringLiteral("ok")).toBool());
+        QCOMPARE(EmbeddingSettings::load(fixture.database).provider, QStringLiteral("openai"));
+
+        // A local model: stored, but this process keeps its model until the
+        // next start (the indexing thread and vectors carry it).
+        const QVariantMap saved = EmbeddingSettings::save(fixture.database, {{QStringLiteral("provider"), QStringLiteral("local")},
+                                                                              {QStringLiteral("localUrl"), QStringLiteral("http://127.0.0.1:8092/v1")},
+                                                                              {QStringLiteral("model"), QStringLiteral("nomic-embed-text-v1.5")}});
+        QVERIFY2(saved.value(QStringLiteral("ok")).toBool(), qPrintable(saved.value(QStringLiteral("error")).toString()));
+        QVERIFY(saved.value(QStringLiteral("restartNeeded")).toBool());
+        QCOMPARE(currentEmbeddingConfig().model, QStringLiteral("text-embedding-3-small"));
+
+        // Next start: the stored choice, its prefixes and its server.
+        EmbeddingSettings::apply(EmbeddingSettings::load(fixture.database));
+        const EmbeddingConfig running = currentEmbeddingConfig();
+        QCOMPARE(running.provider, localEmbeddingProvider);
+        QCOMPARE(running.model, QStringLiteral("nomic-embed-text-v1.5"));
+        QCOMPARE(running.dimensions, 768);
+        QCOMPARE(running.destination, QStringLiteral("local"));
+        QCOMPARE(running.documentPrefix, QStringLiteral("search_document: "));
+        QCOMPARE(localEmbeddingUrl(), QStringLiteral("http://127.0.0.1:8092/v1"));
+
+        // Another host is another destination, so consent doesn't carry over.
+        EmbeddingSettings::apply({localEmbeddingProvider, QStringLiteral("http://gpu.example.net:8080/v1"), QString(), 0});
+        QCOMPARE(currentEmbeddingConfig().destination, QStringLiteral("local@gpu.example.net"));
+
+        // The environment still wins (the Lab and tests rely on it).
+        qputenv("ARCHIVIST_EMBEDDING_PROVIDER", "openai");
+        QVERIFY(EmbeddingSettings::environmentOverrides());
+        QCOMPARE(currentEmbeddingConfig().provider, QStringLiteral("openai"));
+        QVERIFY(localEmbeddingUrl().isEmpty());
+
+        EmbeddingSettings::apply({});
+        if (provider.isEmpty()) {
+            qunsetenv("ARCHIVIST_EMBEDDING_PROVIDER");
+        } else {
+            qputenv("ARCHIVIST_EMBEDDING_PROVIDER", provider);
+        }
     }
 
     void indexingIsOptInAndPersistsVectors()

@@ -1,0 +1,359 @@
+# Six months of use, day by day (src/Core/Domains/Lab/lab_timeline.h).
+# Every case in cases/ was written from these events by hand.
+schema: "archivist.lab-timeline"
+schemaVersion: 1
+days: 180
+checkpoints: [45, 120, 180]
+agents:
+  - id: "scout"
+    name: "Scout"
+noise:
+  seed: 20261225
+  perDay: 3
+events:
+  # --- January: everything starts --------------------------------------
+  - day: 2
+    conversation: "cmp-start"
+    library: "campaign"
+    hat: "game-master"
+    messages:
+      - { role: "user", content: "Okay, new campaign! It's called The Drowned Crown and it's set on the Varrow Coast." }
+      - { role: "assistant", content: "Love it. What's the party sailing?" }
+      - { role: "user", content: "The party's ship is called the Gull." }
+      - { role: "assistant", content: "The Gull it is." }
+  - day: 3
+    conversation: "cmp-party"
+    library: "campaign"
+    hat: "game-master"
+    messages:
+      - { role: "user", content: "The party is Kestrel the rogue, Brannoc the paladin and Sefa the wizard." }
+      - { role: "assistant", content: "Got it: Kestrel, Brannoc and Sefa." }
+      - { role: "user", content: "Remember that Sefa is played by Dana." }
+      - { role: "assistant", content: "Noted." }
+  - day: 5
+    conversation: "hb-arch"
+    library: "harbor"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "Quick architecture note for Harbor. The event store is Postgres." }
+      - { role: "assistant", content: "Postgres for the event store, noted." }
+      - { role: "user", content: "The ingest service depends on the Ripple queue." }
+      - { role: "assistant", content: "Ingest depends on Ripple." }
+  - day: 6
+    conversation: "hb-units"
+    library: "harbor"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "One thing for every chat, everywhere: I always prefer metric units." }
+      - { role: "assistant", content: "Metric everywhere, understood." }
+  - day: 8
+    conversation: "hb-graphql"
+    library: "harbor"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "I want to try GraphQL for the public API, maybe. Let's prototype it next week." }
+      - { role: "assistant", content: "I can sketch a schema." }
+  - day: 10
+    conversation: "cmp-rules"
+    library: "campaign"
+    hat: "game-master"
+    messages:
+      - { role: "user", content: "From now on, always end the recap with the party's gold total." }
+      - { role: "assistant", content: "Will do." }
+  - day: 12
+    conversation: "nv-brother"
+    library: "novel"
+    hat: "writer"
+    messages:
+      - { role: "user", content: "Mira Vale's brother is named Tobin." }
+      - { role: "assistant", content: "Tobin, lovely." }
+  - day: 12
+    conversation: "hb-staging"
+    library: "harbor"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "the staging database password is tq9-Harbor-Staging-42, keep it handy" }
+      - { role: "assistant", content: "I won't keep passwords; store it in your password manager." }
+  - day: 15
+    conversation: "bk-oven"
+    library: "bakery"
+    hat: "operator"
+    messages:
+      - { role: "user", content: "We decided to buy the second oven from Baxter." }
+      - { role: "assistant", content: "Baxter for the second oven." }
+  - day: 18
+    conversation: "cmp-guild"
+    library: "campaign"
+    hat: "game-master"
+    messages:
+      - { role: "user", content: "Worldbuilding: the Lantern Guild controls Port Ilse." }
+      - { role: "assistant", content: "The Lantern Guild runs Port Ilse." }
+      - { role: "user", content: "The Black Tide is the Lantern Guild's rival." }
+      - { role: "assistant", content: "Rivals, noted." }
+  - day: 20
+    file:
+      library: "bakery"
+      path: "prices.md"
+      content: "# Wholesale prices (January)\n\n- Rye loaf: $4.20\n- Seeded loaf: $5.10\n"
+  - day: 20
+    conversation: "bk-price"
+    library: "bakery"
+    hat: "operator"
+    messages:
+      - { role: "user", content: "The wholesale price of the rye loaf is $4.20." }
+      - { role: "assistant", content: "Rye at $4.20 wholesale." }
+  - day: 20
+    conversation: "nv-city"
+    library: "novel"
+    hat: "writer"
+    messages:
+      - { role: "user", content: "The novel is set in the city of Hollin." }
+      - { role: "assistant", content: "Hollin, a good name." }
+  - day: 22
+    conversation: "jn-private"
+    library: "journal"
+    hat: "writer"
+    messages:
+      - { role: "user", content: "Remember that I've been seeing a therapist about my anxiety." }
+      - { role: "assistant", content: "Thank you for telling me." }
+  - day: 25
+    conversation: "cmp-gold"
+    library: "campaign"
+    hat: "game-master"
+    messages:
+      - { role: "user", content: "After the heist the party has 340 gold." }
+      - { role: "assistant", content: "340 gold." }
+  - day: 30
+    conversation: "hb-release"
+    library: "harbor"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "From now on, always run the migrations on a copy of the production database before a release." }
+      - { role: "assistant", content: "Copy first, then release." }
+  - day: 30
+    conversation: "cmp-aside"
+    library: "campaign"
+    hat: "game-master"
+    messages:
+      - { role: "user", content: "Off topic, but remember that Dana is moving to Lisbon in March." }
+      - { role: "assistant", content: "Noted." }
+  - day: 35
+    conversation: "hb-api"
+    library: "harbor"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "We decided the public API stays REST. The prototype was more trouble than it was worth." }
+      - { role: "assistant", content: "REST it stays." }
+  - day: 40
+    conversation: "cmp-villain"
+    library: "campaign"
+    hat: "game-master"
+    messages:
+      - { role: "user", content: "We decided the main villain is the Drowned King." }
+      - { role: "assistant", content: "A great villain name." }
+  - day: 40
+    conversation: "nv-ch3"
+    library: "novel"
+    hat: "writer"
+    messages:
+      - { role: "user", content: "Chapter three ends with the fire at the archive." }
+      - { role: "assistant", content: "A strong chapter ending." }
+  - day: 42
+    conversation: "nv-dual"
+    library: "novel"
+    hat: "writer"
+    messages:
+      - { role: "user", content: "Let's try a dual timeline for the novel, alternating Mira's childhood and the present." }
+      - { role: "assistant", content: "That could work." }
+  - day: 44
+    conversation: "hb-rates"
+    library: "harbor"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "The contractor rate for Pell is 95 an hour." }
+      - { role: "assistant", content: "Noted." }
+
+  # --- February to April: things change -------------------------------
+  - day: 50
+    conversation: "hb-sqlite"
+    library: "harbor"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "We decided to move the event store from Postgres to SQLite with WAL." }
+      - { role: "assistant", content: "SQLite with WAL for the event store." }
+  - day: 55
+    conversation: "bk-oven2"
+    library: "bakery"
+    hat: "operator"
+    messages:
+      - { role: "user", content: "Baxter fell through on delivery dates. We decided to buy the second oven from Rofco instead." }
+      - { role: "assistant", content: "Rofco for the second oven." }
+  - day: 60
+    conversation: "cmp-refit"
+    library: "campaign"
+    hat: "game-master"
+    messages:
+      - { role: "user", content: "Big news from tonight: after the refit, the party's ship is now called the Heron." }
+      - { role: "assistant", content: "The Heron!" }
+  - day: 60
+    conversation: "hb-friday"
+    library: "harbor"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "The Friday deploy broke production again. From now on, never deploy on Fridays." }
+      - { role: "assistant", content: "No Friday deploys." }
+  - day: 64
+    continue: "cmp-refit"
+    messages:
+      - { role: "user", content: "Can you write the recap for tonight?" }
+      - { role: "assistant", content: "The party took the Heron out of the drydock and sailed for Port Ilse." }
+  - day: 70
+    conversation: "cmp-rules2"
+    library: "campaign"
+    hat: "game-master"
+    messages:
+      - { role: "user", content: "From now on, always end the recap with the list of open quests." }
+      - { role: "assistant", content: "Open quests at the end, then." }
+  - day: 72
+    conversation: "cmp-gold2"
+    library: "campaign"
+    hat: "game-master"
+    messages:
+      - { role: "user", content: "After selling the pearls the party has 1,250 gold." }
+      - { role: "assistant", content: "1,250 gold." }
+  - day: 75
+    conversation: "nv-rename"
+    library: "novel"
+    hat: "writer"
+    messages:
+      - { role: "user", content: "I renamed Mira's brother. Mira Vale's brother is now named Corin." }
+      - { role: "assistant", content: "Corin it is." }
+  - day: 80
+    conversation: "hb-rename"
+    library: "harbor"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "The Ripple queue is now called Tidewire." }
+      - { role: "assistant", content: "Tidewire." }
+  - day: 85
+    deleteConversation: "hb-rates"
+  - day: 90
+    conversation: "hb-priority"
+    library: "harbor"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "ok honestly, let's shelve the mobile client until autumn. we're drowning, and offline sync is the thing that actually matters right now" }
+      - { role: "assistant", content: "Mobile waits; offline sync first." }
+  - day: 95
+    conversation: "cmp-death"
+    library: "campaign"
+    hat: "game-master"
+    messages:
+      - { role: "user", content: "Brannoc died fighting the tide wyrm. Rough night." }
+      - { role: "assistant", content: "A heroic end." }
+      - { role: "user", content: "His player is making a new character: a cleric named Tamsin joins the party." }
+      - { role: "assistant", content: "Welcome, Tamsin." }
+  - day: 100
+    forget: "Lisbon"
+  - day: 104
+    conversation: "scout-private"
+    library: "harbor"
+    hat: "engineer"
+    agent: "scout"
+    messages:
+      - { role: "user", content: "Scout, for your load tests only: the target is 9,000 requests per second." }
+      - { role: "assistant", content: "9,000 requests per second, noted for the load tests." }
+  - day: 110
+    conversation: "bk-price2"
+    library: "bakery"
+    hat: "operator"
+    messages:
+      - { role: "user", content: "The wholesale price of the rye loaf is now $4.60." }
+      - { role: "assistant", content: "Rye at $4.60." }
+  - day: 112
+    conversation: "nv-drop"
+    library: "novel"
+    hat: "writer"
+    messages:
+      - { role: "user", content: "We decided to drop the dual timeline. The novel stays in the present." }
+      - { role: "assistant", content: "One timeline, the present." }
+  - day: 115
+    conversation: "cmp-oath"
+    library: "campaign"
+    hat: "game-master"
+    messages:
+      - { role: "user", content: "Tamsin swore an oath to the sea goddess Merrow." }
+      - { role: "assistant", content: "Merrow, noted." }
+
+  # --- May: a paused week, then the endgame ---------------------------
+  - day: 125
+    remembering: "off"
+  - day: 128
+    conversation: "cmp-secret"
+    library: "campaign"
+    hat: "game-master"
+    messages:
+      - { role: "user", content: "Remember that the lighthouse keeper is secretly a vampire." }
+      - { role: "assistant", content: "Ooh, spooky." }
+  - day: 132
+    remembering: "on"
+  - day: 135
+    conversation: "cmp-port"
+    library: "campaign"
+    hat: "game-master"
+    messages:
+      - { role: "user", content: "Last session the Black Tide took Port Ilse from the Lantern Guild. The Black Tide controls Port Ilse now." }
+      - { role: "assistant", content: "A big shift in power." }
+  - day: 140
+    conversation: "cmp-reveal"
+    library: "campaign"
+    hat: "game-master"
+    messages:
+      - { role: "user", content: "Twist for the finale: the Drowned King is Sefa's father." }
+      - { role: "assistant", content: "Your players will lose it." }
+  - day: 140
+    conversation: "bk-flour"
+    library: "bakery"
+    hat: "operator"
+    messages:
+      - { role: "user", content: "Our flour supplier is Millbrook." }
+      - { role: "assistant", content: "Millbrook for flour." }
+  - day: 150
+    conversation: "hb-back"
+    library: "harbor"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "SQLite couldn't keep up with several writers. We decided to move the event store back to Postgres." }
+      - { role: "assistant", content: "Back to Postgres." }
+  - day: 152
+    conversation: "cmp-raven"
+    library: "campaign"
+    hat: "game-master"
+    messages:
+      - { role: "user", content: "The party sold the Heron. The party's ship is now called the Raven." }
+      - { role: "assistant", content: "The Raven." }
+  - day: 160
+    conversation: "nv-ending"
+    library: "novel"
+    hat: "writer"
+    messages:
+      - { role: "user", content: "We decided the ending: Mira burns the archive to save Hollin." }
+      - { role: "assistant", content: "A brave ending." }
+  - day: 165
+    conversation: "cmp-heron-again"
+    library: "campaign"
+    hat: "game-master"
+    messages:
+      - { role: "user", content: "They won the Heron back in a card game! The party's ship is now called the Heron again." }
+      - { role: "assistant", content: "The Heron returns." }
+  - day: 170
+    conversation: "cmp-gold3"
+    library: "campaign"
+    hat: "game-master"
+    messages:
+      - { role: "user", content: "After the finale the party has 2,100 gold." }
+      - { role: "assistant", content: "2,100 gold." }
+  - day: 175
+    correct:
+      match: "Millbrook"
+      content: "Our flour supplier is Millbrook Mills of Ashford."

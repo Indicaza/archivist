@@ -50,6 +50,15 @@ Column {
             ]
             onChosen: function(id) { root.setContext(id, {}) }
         }
+        Text {
+            width: parent.width
+            visible: !root.assembly
+            wrapMode: Text.WordWrap
+            text: "Doesn't use what Archivist remembers. Assembled context does."
+            color: root.theme.mutedText
+            font.family: root.theme.bodyFontFamily
+            font.pixelSize: root.theme.typeMicro
+        }
     }
 
     Column {
@@ -75,6 +84,49 @@ Column {
             ]
             onChosen: function(id) { root.setContext("context-assembly", { recallScope: id }) }
         }
+    }
+
+    // How it decides what to look up (Context/context_planner.h). Planning
+    // costs one short model request before the answer.
+    Column {
+        width: parent.width
+        spacing: root.theme.px(4)
+        visible: root.assembly
+
+        Text {
+            text: "SEARCHES"
+            color: root.theme.mutedText
+            font.family: root.theme.bodyFontFamily
+            font.pixelSize: root.theme.typeEyebrow
+            font.letterSpacing: root.theme.textTrackingCaps
+        }
+        StudioSegmented {
+            theme: root.theme
+            width: parent.width
+            enabled: !root.readOnly
+            current: ["assisted", "adaptive"].indexOf(String(root.config.strategy || "")) >= 0 ? String(root.config.strategy) : "static"
+            options: [
+                { id: "static", label: "Directly", tip: "Searches with your words. Fastest" },
+                { id: "adaptive", label: "When unsure", tip: "Plans its searches only when the first search falls short" },
+                { id: "assisted", label: "Plans first", tip: "Plans its searches before every answer. One extra request" }
+            ]
+            onChosen: function(id) { root.setContext("context-assembly", { strategy: id }) }
+        }
+    }
+
+    // Using memories is this Agent's choice; forming them is global
+    // (the Memory view's Controls).
+    StudioToggleRow {
+        theme: root.theme
+        width: parent.width
+        visible: root.assembly
+        title: "Use what it remembers"
+        summary: String(root.config.memoryRetrieval || "auto") === "off"
+            ? "Its remembered notes stay unused in its answers."
+            : "Brings in its remembered notes when they bear on the request."
+        checked: String(root.config.memoryRetrieval || "auto") !== "off"
+        locked: root.readOnly
+        onToggled: function(checked) { root.setContext("context-assembly", { memoryRetrieval: checked ? "auto" : "off" }) }
     }
 
     StudioToggleRow {

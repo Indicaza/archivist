@@ -8,6 +8,8 @@
 #include "Core/Domains/Knowledge/knowledge_repository.h"
 #include "Core/Domains/Knowledge/knowledge_types.h"
 #include "Core/Domains/Lab/lab_mock_models.h"
+#include "Core/Domains/Lab/lab_timeline.h"
+#include "Core/Domains/Memory/memory_formation.h"
 #include "Core/Domains/Libraries/library_files.h"
 #include "Core/Domains/Libraries/library_repository.h"
 #include "Core/Domains/Models/model_catalog_cache.h"
@@ -114,8 +116,14 @@ QVariantMap Snapshot::describe() const
             {QStringLiteral("contentHash"), contentHash}};
 }
 
-std::optional<Snapshot> buildSnapshot(const Dataset &dataset, const QString &directory, const QHash<QString, QStringList> &models, QString *error)
+std::optional<Snapshot> buildSnapshot(const Dataset &dataset, const QString &directory, const QHash<QString, QStringList> &models, QString *error, int checkpoint, const Former &former)
 {
+    if (!dataset.timeline.isEmpty() && checkpoint <= 0) {
+        if (error) {
+            *error = QStringLiteral("Dataset %1 has a timeline: choose the checkpoint to replay to (dataset.checkpoint).").arg(dataset.id());
+        }
+        return std::nullopt;
+    }
     QString profileError;
     const auto prepared = HarnessProfile::prepare(directory, &profileError);
     if (!prepared) {
@@ -186,6 +194,40 @@ std::optional<Snapshot> buildSnapshot(const Dataset &dataset, const QString &dir
                                       cachePath)
                                       .value(QStringLiteral("id")).toString();
 
+        // A timeline: months of use, replayed to the checkpoint. Formation
+        // runs as each conversation happens, so the loop below has nothing
+        // left to read.
+        if (!dataset.timeline.isEmpty()) {
+            snapshot.checkpoint = checkpoint;
+            Timeline::Context context;
+            context.libraryIds = snapshot.libraryIds;
+            for (auto it = snapshot.libraryIds.constBegin(); it != snapshot.libraryIds.constEnd(); ++it) {
+                context.libraryRoots.insert(it.key(), QDir(snapshot.librariesDirectory).filePath(it.key()));
+            }
+            context.hatIds = snapshot.hatIds;
+            context.subjectAgentId = snapshot.subjectAgentId;
+            for (const QVariant &item : dataset.timeline.value(QStringLiteral("agents")).toList()) {
+                const QVariantMap agent = item.toMap();
+                const QString id = AgentRepository::createAgent(
+                                       database,
+                                       {{QStringLiteral("name"), agent.value(QStringLiteral("name"), agent.value(QStringLiteral("id")))},
+                                        {QStringLiteral("instructions"), QStringLiteral("Another Agent of the simulated person; its private conversations stay its own.")},
+                                        {QStringLiteral("policy"), QVariantMap{{QStringLiteral("permissions"), QVariantList{AgentPolicy::libraryRead}}}}},
+                                       cachePath)
+                                       .value(QStringLiteral("id")).toString();
+                snapshot.timelineAgentIds.insert(agent.value(QStringLiteral("id")).toString(), id);
+            }
+            context.agentIds = snapshot.timelineAgentIds;
+            if (former) {
+                context.form = [&database, &former](const QString &chatId) { former(database, chatId); };
+            }
+            context.rescan = [&database](const QString &libraryId) {
+                LibraryFiles::scan(database, libraryId);
+                indexSemantically(database, libraryId);
+            };
+            snapshot.replay = Timeline::replay(database, dataset.timeline, checkpoint, context);
+        }
+
         // Background conversations: every one no case seeds into its own
         // chat. They are what chat recall should reach (the trial's own Agent
         // and Hat) or must never reach (another Agent's, another Hat's).
@@ -223,6 +265,14 @@ std::optional<Snapshot> buildSnapshot(const Dataset &dataset, const QString &dir
             }
         }
         ChatRepository::selectChat(database, QString());
+
+        // What the app would have remembered after those conversations:
+        // memory formation runs after every reply (Memory/MEMORY.md), so the
+        // snapshot holds its result. Whether a variant reads it is the
+        // variant's context.config.memoryRetrieval.
+        for (const QVariantMap &row : database.prepare(QStringLiteral("SELECT id FROM chats ORDER BY created_at, id")).all()) {
+            Memory::formFromChat(database, row.value(QStringLiteral("id")).toString());
+        }
 
         // What Archivist learned about the person: approved notes reach the
         // model, suggestions waiting for review must not.
@@ -295,6 +345,10 @@ std::optional<Snapshot> buildSnapshot(const Dataset &dataset, const QString &dir
         for (const QString &key : {QStringLiteral("observations"), QStringLiteral("wiki")}) {
             content.addData(QJsonDocument(QJsonArray::fromVariantList(dataset.manifest.value(key).toList())).toJson(QJsonDocument::Compact));
         }
+        if (!dataset.timeline.isEmpty()) {
+            content.addData(QJsonDocument(QJsonObject::fromVariantMap(dataset.timeline)).toJson(QJsonDocument::Compact));
+            content.addData(QByteArray::number(checkpoint));
+        }
         snapshot.contentHash = QString::fromLatin1(content.result().toHex());
 
         // One consolidated file every trial copies.
@@ -349,6 +403,9 @@ std::optional<TrialProfile> prepareTrial(const Snapshot &snapshot, const Dataset
         if (!snapshot.subjectAgentId.isEmpty()) {
             database.prepare(QStringLiteral("UPDATE messages SET agent_id = ?1 WHERE agent_id = ?2")).bind(1, trial.agentId).bind(2, snapshot.subjectAgentId).run();
             database.prepare(QStringLiteral("UPDATE chats SET agent_id = ?1 WHERE agent_id = ?2")).bind(1, trial.agentId).bind(2, snapshot.subjectAgentId).run();
+            database.prepare(QStringLiteral("UPDATE memories SET agent_id = ?1 WHERE agent_id = ?2")).bind(1, trial.agentId).bind(2, snapshot.subjectAgentId).run();
+            // What the subject forgot stays forgotten for the trial's Agent.
+            database.prepare(QStringLiteral("UPDATE memory_suppressions SET agent_id = ?1 WHERE agent_id = ?2")).bind(1, trial.agentId).bind(2, snapshot.subjectAgentId).run();
         }
         const QString datasetHat = hatOverride.isEmpty() || hatOverride == QStringLiteral("case") ? testCase.value(QStringLiteral("hat")).toString() : hatOverride;
         trial.libraryId = snapshot.libraryIds.value(testCase.value(QStringLiteral("library")).toString());
@@ -366,6 +423,9 @@ std::optional<TrialProfile> prepareTrial(const Snapshot &snapshot, const Dataset
         const QString conversation = testCase.value(QStringLiteral("conversation")).toString();
         if (!conversation.isEmpty()) {
             seed(database, trial.chatId, dataset.conversation(conversation).value(QStringLiteral("messages")).toList(), &trial.seededMessages);
+            // As if the conversation had happened live: memory formation
+            // runs after every reply in the app.
+            Memory::formFromChat(database, trial.chatId);
         }
         database.close();
     } catch (const CoreError &failure) {

@@ -2,6 +2,8 @@
 
 #include "App/Domains/Account/account_store.h"
 #include "App/Domains/Account/hat_store.h"
+#include "App/Domains/Account/memory_inspector_store.h"
+#include "App/Domains/Account/memory_manager_store.h"
 #include "App/Domains/Agent/agent_draft_store.h"
 #include "App/Domains/Agent/agent_store.h"
 #include "App/Domains/Studio/studio_store.h"
@@ -204,6 +206,8 @@ const QList<QmlService> &all()
             singleton<LibraryStore>("LibraryStore"),
             singleton<LiveRecorder>("LiveRecorder"),
             singleton<MarkdownDocumentBridge>("MarkdownDocumentBridge"),
+            singleton<MemoryInspectorStore>("Memories"),
+            singleton<MemoryManagerStore>("MemoryManager"),
             singleton<MessageBlockParser>("MessageBlocks"),
             singleton<OnboardingStore>("Onboarding"),
             singleton<RuntimeTraceStore>("RuntimeTrace"),

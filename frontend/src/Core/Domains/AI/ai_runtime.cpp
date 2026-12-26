@@ -4,9 +4,13 @@
 #include "Core/Domains/Agents/agent_policy.h"
 #include "Core/Domains/Agents/agent_repository.h"
 #include "Core/Domains/Chats/chat_repository.h"
+#include "Core/Domains/Context/context_rerank.h"
 #include "Core/Domains/Context/context_assembler.h"
+#include "Core/Domains/Context/context_planner.h"
 #include "Core/Domains/Context/context_sources.h"
 #include "Core/Domains/Libraries/library_repository.h"
+#include "Core/Domains/Memory/memory_formation.h"
+#include "Core/Domains/Memory/memory_model_formation.h"
 #include "Core/Domains/Models/model_catalog_cache.h"
 #include "Core/Domains/Models/model_retirements.h"
 #include "Core/Domains/Observatory/live_events.h"
@@ -40,6 +44,9 @@
 #include <QNetworkAccessManager>
 #include <QRegularExpression>
 #include <QSet>
+#include <QEventLoop>
+#include <QHostAddress>
+#include <QNetworkReply>
 #include <QTimer>
 #include <QtDebug>
 #include <cmath>
@@ -750,6 +757,15 @@ public:
     QVariantMap learnNow(const QString &hatId);
     void learningFinished(const QString &chatId, const QString &hatId, int written, const QString &error, const QString &discarded = {}, const QVariantMap &usage = {});
 
+    // Memory formation after a reply, with the person's strategy
+    // (Memory/memory_model_formation.h). Rules run at once; a model, when
+    // the strategy asks for one, runs asynchronously and its candidates are
+    // stored with the rules' when it answers. One pass per chat at a time:
+    // messages that arrive meanwhile stay unread for the next pass.
+    // -> {strategy, model ("" when rules only), reason, read, created}
+    QVariantMap formMemories(const QString &chatId);
+    void formingFinished(const QString &chatId) { m_forming.remove(chatId); }
+
 signals:
     void runEvent(const QVariantMap &event);
     // A learning pass ended: new suggestions (written > 0) or an error.
@@ -764,6 +780,7 @@ private:
     QStringList m_pendingOrder;
     QHash<QString, QPointer<ChatRunJob>> m_jobs;
     QSet<QString> m_learning;            // chats with a pass in flight
+    QSet<QString> m_forming;             // chats with model-assisted memory formation in flight
     QHash<QString, qint64> m_learnBackoff; // chat -> earliest next try after a failure (ms since epoch)
 };
 
@@ -819,7 +836,7 @@ public:
             const QString cachePath = ModelCatalogCache::cachePathForDatabase(m_worker.databasePath());
 
             if (ModelCatalogCache::definition(cachePath, m_provider, m_model) || !AIProvider::isKnownProvider(m_provider)) {
-                embedQueryThenPrepare();
+                planThenEmbed();
                 return;
             }
 
@@ -827,7 +844,7 @@ public:
             const AIProvider::OpenAIConfig config = AIProvider::configFor(m_provider, m_worker.databasePath());
 
             if (config.apiKey.isEmpty() && !config.chatCompletions) {
-                embedQueryThenPrepare();
+                planThenEmbed();
                 return;
             }
 
@@ -839,7 +856,7 @@ public:
                 ModelCatalogCache::applyDiscovery(cachePath, m_provider, models);
                 guarded([this]() {
                     throwIfAborted();
-                    embedQueryThenPrepare();
+                    planThenEmbed();
                 });
             });
             connect(list, &OpenAIModelList::failed, this, [this, list, cachePath, catalog](const QString &message) {
@@ -848,7 +865,7 @@ public:
                 ModelCatalogCache::recordDiscoveryFailure(cachePath, m_provider, message);
                 guarded([this]() {
                     throwIfAborted();
-                    embedQueryThenPrepare();
+                    planThenEmbed();
                 });
             });
             list->start();
@@ -867,6 +884,14 @@ public:
                     embedder->cancel();
                 }
             });
+        }
+
+        if (m_planStream) {
+            m_planStream->abort();
+            m_planStream->deleteLater();
+            m_planStream = nullptr;
+            QTimer::singleShot(0, this, [this]() { fail(QStringLiteral("AI Run cancelled.")); });
+            return;
         }
 
         if (m_stream) {
@@ -934,6 +959,10 @@ private:
     // for semantic search when the Agent and Library allow it, then prepares.
     // Any failure falls back to keyword search with a context warning.
     void embedQueryThenPrepare();
+    // The Context Assembly strategy (Context/context_planner.h): assisted
+    // and, when its signals say so, adaptive plan retrieval with one bounded
+    // model call before embedding and preparing. Static goes straight on.
+    void planThenEmbed();
 
     struct ToolPlan
     {
@@ -1000,6 +1029,62 @@ private:
     // Ambient Library evidence (retrieval, Wiki, query embeddings) needs the
     // same permission as reading the Library with a tool.
     [[nodiscard]] bool mayReadLibrary() const { return m_granted.contains(AgentPolicy::libraryRead); }
+    // Who reads memories this turn. Without "Read the Library" the Agent
+    // reads none restricted to the Library, even ones formed while it had
+    // the permission: revoking it takes effect at once (Memory/MEMORY.md).
+    // A cross-encoder on this computer scores the candidates (llama.cpp
+    // /v1/rerank). Waits at most 4 s; any failure leaves the deterministic
+    // reranker in charge and says why.
+    QList<double> crossEncode(const QString &model, const QString &query, const QList<Context::SearchCandidate> &candidates, QString *failure)
+    {
+        if (model.isEmpty()) {
+            *failure = QStringLiteral("no reranker model chosen");
+            return {};
+        }
+        AIProvider::OpenAIConfig local = AIProvider::configFor(AIProvider::localProvider, m_worker.databasePath());
+        // A cross-encoder usually runs as its own server (llama.cpp serves
+        // one model per process); without one, the local chat server is asked.
+        const QString rerankUrl = qEnvironmentVariable("ARCHIVIST_LOCAL_RERANK_URL");
+        if (!rerankUrl.isEmpty()) {
+            local.baseUrl = QUrl(rerankUrl);
+        }
+        if (!local.baseUrl.isValid() || !(local.baseUrl.host() == QStringLiteral("localhost") || QHostAddress(local.baseUrl.host()).isLoopback())) {
+            *failure = QStringLiteral("the reranker must run on this computer");
+            return {};
+        }
+        QNetworkRequest request = AIProvider::jsonRequest(local, QStringLiteral("rerank"), 4000);
+        QNetworkReply *reply = m_worker.network()->post(request, QJsonDocument(Context::Rerank::crossEncoderRequest(model, query, candidates)).toJson(QJsonDocument::Compact));
+        QEventLoop wait;
+        connect(reply, &QNetworkReply::finished, &wait, &QEventLoop::quit);
+        QTimer::singleShot(4500, &wait, &QEventLoop::quit);
+        wait.exec(QEventLoop::ExcludeUserInputEvents);
+        if (!reply->isFinished()) {
+            reply->abort();
+        }
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QByteArray body = reply->readAll();
+        reply->deleteLater();
+        if (status != 200) {
+            *failure = status == 0 ? QStringLiteral("the reranker didn't answer") : QStringLiteral("the reranker answered %1").arg(status);
+            return {};
+        }
+        return Context::Rerank::parseCrossEncoder(body, static_cast<int>(candidates.size()), failure);
+    }
+    QVariantMap m_rerankManifest;
+
+    [[nodiscard]] Memory::Reader memoryReader() const
+    {
+        Memory::Reader reader{m_agent.value(QStringLiteral("id")).toString(), m_hatId, mayReadLibrary() ? m_libraryId : QString(), m_chatId};
+        // Where this turn's reply is generated, by its real address, each
+        // turn (the person may switch provider mid-conversation).
+        reader.external = !replyStaysOnDevice();
+        return reader;
+    }
+    [[nodiscard]] bool replyStaysOnDevice() const
+    {
+        return AIProvider::staysOnDevice(AIProvider::configFor(m_provider, m_worker.databasePath()));
+    }
+    int m_deviceOnlyDropped = 0;         // device-only candidates kept from an off-device reply
     bool m_workspaceRequested = false;   // the message asked for a workspace change
     bool m_workspaceToolsOffered = false; // the tools are there either way
     bool m_studioToolsOffered = false;    // a draft is open, or the message asks for a team
@@ -1033,6 +1118,9 @@ private:
     QVector<float> m_queryVector;
     QString m_semanticWarning;
     QPointer<Retrieval::OpenAIEmbeddingClient> m_queryEmbedder;
+    QPointer<OpenAIResponseStream> m_planStream;
+    Context::Plan m_plan;
+    QVariantMap m_strategyManifest;
 
     // Provider loop
     QPointer<OpenAIResponseStream> m_stream;
@@ -1132,6 +1220,181 @@ void ChatRunJob::endRoundTrace(int ok, const StreamStats &stats)
     LiveEvents::end(std::exchange(m_roundSpan, 0), ok, fields);
 }
 
+void ChatRunJob::planThenEmbed()
+{
+    const QVariantMap context = m_agent.value(QStringLiteral("context")).toMap();
+    const QVariantMap compiler = context.value(QStringLiteral("compiler")).toMap();
+    const QString compilerId = compiler.value(QStringLiteral("id")).toString();
+    const int compilerVersion = compiler.value(QStringLiteral("version")).toInt();
+    if (!Context::isAssembly(compilerId, compilerVersion)) {
+        embedQueryThenPrepare();
+        return;
+    }
+    const QVariantMap config = ContextCompilers::parseConfig(compilerId, compilerVersion, context.value(QStringLiteral("config")).toMap());
+    const QString strategy = config.value(QStringLiteral("strategy"), Context::Strategy::staticStrategy).toString();
+    const QString userContent = m_userMessage.value(QStringLiteral("content")).toString();
+    if (strategy == Context::Strategy::staticStrategy || userContent.trimmed().isEmpty()) {
+        m_strategyManifest = Context::describe(Context::Strategy::staticStrategy, {}, {}, {});
+        embedQueryThenPrepare();
+        return;
+    }
+
+    const QVariantList stored = ChatRepository::messages(db(), m_chatId);
+    QStringList recentTurns;
+    for (const QVariant &value : stored) {
+        const QVariantMap message = value.toMap();
+        if (message.value(QStringLiteral("id")) == m_userMessage.value(QStringLiteral("id"))
+            || message.value(QStringLiteral("status")).toString() != QStringLiteral("complete")) {
+            continue;
+        }
+        recentTurns.append(message.value(QStringLiteral("role")).toString() + QStringLiteral(": ") + message.value(QStringLiteral("content")).toString());
+    }
+    const int conversationMessages = static_cast<int>(recentTurns.size());
+    recentTurns = recentTurns.mid(std::max<qsizetype>(0, recentTurns.size() - 4));
+
+    Context::Escalation escalation;
+    if (strategy == Context::Strategy::adaptive) {
+        // Cheap deterministic probes first: keyword Library search and
+        // memory search with the request as it is.
+        LiveEvents::Step probe(QStringLiteral("ai"), QStringLiteral("strategy-probe"));
+        Context::Signals strategySignals;
+        strategySignals.request = userContent;
+        strategySignals.conversationMessages = conversationMessages;
+        if (!m_libraryId.isEmpty() && mayReadLibrary()) {
+            const ContextSources::Retrieval library = ContextSources::libraryEvidence(db(), m_libraryId, userContent, 8);
+            strategySignals.evidenceCandidates = static_cast<int>(library.candidates.size());
+            for (const Context::SearchCandidate &candidate : library.candidates) {
+                strategySignals.bestEvidenceScore = std::max(strategySignals.bestEvidenceScore, candidate.score);
+            }
+        }
+        if (config.value(QStringLiteral("memoryRetrieval")).toString() != QStringLiteral("off")) {
+            const Memory::Reader reader = memoryReader();
+            strategySignals.memoryCandidates = static_cast<int>(Memory::search(db(), userContent, reader).hits.size());
+        }
+        escalation = Context::shouldEscalate(strategySignals);
+        probe.done(1, {{QStringLiteral("escalate"), escalation.escalate}});
+        if (!escalation.escalate) {
+            m_strategyManifest = Context::describe(strategy, escalation, {}, {});
+            embedQueryThenPrepare();
+            return;
+        }
+    } else {
+        escalation.escalate = true;
+        escalation.reasons.append(QStringLiteral("assisted strategy"));
+    }
+
+    // The planner may be a different model from the reply's: a small local
+    // one, say, in front of a large one (CONTEXT_ASSEMBLY.md, "Strategies").
+    // The same money rule as the reply applies to it.
+    const QString plannerChoice = config.value(QStringLiteral("plannerProvider"), QStringLiteral("same")).toString();
+    QString plannerProvider = m_provider;
+    QString plannerModel = m_model;
+    if (plannerChoice != QStringLiteral("same")) {
+        plannerProvider = plannerChoice == QStringLiteral("local") ? AIProvider::localProvider : AIProvider::openAIProvider;
+        plannerModel = config.value(QStringLiteral("plannerModel")).toString();
+    }
+    const auto fallBack = [&](const QString &reason) {
+        m_strategyManifest = Context::describe(strategy, escalation, {}, reason);
+        m_strategyManifest.insert(QStringLiteral("planner"), QVariantMap{{QStringLiteral("provider"), plannerProvider}, {QStringLiteral("model"), plannerModel}});
+        embedQueryThenPrepare();
+    };
+    if (plannerModel.isEmpty()) {
+        fallBack(QStringLiteral("no planner model chosen"));
+        return;
+    }
+    if (AIProvider::isPaid(plannerProvider) && !m_granted.contains(AgentPolicy::modelsPaid)) {
+        fallBack(QStringLiteral("the planner's provider is paid and the Agent may not use paid models"));
+        return;
+    }
+    const AIProvider::OpenAIConfig providerConfig = AIProvider::configFor(plannerProvider, m_worker.databasePath());
+    if (providerConfig.apiKey.isEmpty() && !providerConfig.chatCompletions) {
+        fallBack(QStringLiteral("no provider connection"));
+        return;
+    }
+    QStringList sources;
+    if (!m_libraryId.isEmpty()) {
+        sources.append(QStringLiteral("library documents"));
+    }
+    sources.append(QStringLiteral("memories of earlier conversations"));
+    const QString input = Context::plannerInput(userContent, recentTurns, sources);
+    QJsonObject body;
+    if (providerConfig.chatCompletions) {
+        body = {
+            {QStringLiteral("model"), plannerModel},
+            {QStringLiteral("messages"), QJsonArray{
+                QJsonObject{{QStringLiteral("role"), QStringLiteral("system")}, {QStringLiteral("content"), Context::plannerInstructions()}},
+                QJsonObject{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), input}},
+            }},
+            {QStringLiteral("stream"), true},
+            {QStringLiteral("max_tokens"), Context::plannerMaxOutputTokens},
+            {QStringLiteral("temperature"), 0},
+        };
+    } else {
+        body = {
+            {QStringLiteral("model"), plannerModel},
+            {QStringLiteral("instructions"), Context::plannerInstructions()},
+            {QStringLiteral("input"), QJsonArray{QJsonObject{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), input}}}},
+            {QStringLiteral("stream"), true},
+            {QStringLiteral("store"), false},
+            {QStringLiteral("max_output_tokens"), Context::plannerMaxOutputTokens},
+        };
+        if (AIProvider::isReasoningModel(plannerProvider, plannerModel)) {
+            body.insert(QStringLiteral("reasoning"), QJsonObject{{QStringLiteral("effort"), QStringLiteral("low")}});
+        }
+    }
+    const quint64 span = LiveEvents::begin(QStringLiteral("ai"), QStringLiteral("context-plan"), {
+        {QStringLiteral("strategy"), strategy},
+        {QStringLiteral("provider"), plannerProvider},
+        {QStringLiteral("model"), plannerModel},
+        {QStringLiteral("contract"), Context::plannerContractVersion},
+    }, m_traceRun);
+    auto *stream = new OpenAIResponseStream(m_worker.network(), providerConfig, body, this);
+    m_planStream = stream;
+    auto text = std::make_shared<QString>();
+    auto settled = std::make_shared<bool>(false);
+    const auto conclude = [this, stream, text, settled, span, strategy, escalation, plannerProvider, plannerModel](const QString &failure) {
+        if (*settled) {
+            return;
+        }
+        *settled = true;
+        LiveEvents::end(span, failure.isEmpty() ? 1 : 0, {});
+        m_planStream = nullptr;
+        stream->deleteLater();
+        guarded([this, text, failure, strategy, escalation, plannerProvider, plannerModel]() {
+            throwIfAborted();
+            Context::Plan plan;
+            QString fallback = failure;
+            if (failure.isEmpty()) {
+                plan = Context::parsePlan(*text);
+                if (!plan.valid) {
+                    fallback = QStringLiteral("invalid plan");
+                }
+            }
+            if (plan.valid) {
+                m_plan = plan;
+            }
+            m_strategyManifest = Context::describe(strategy, escalation, plan, fallback);
+            m_strategyManifest.insert(QStringLiteral("planner"), QVariantMap{
+                {QStringLiteral("provider"), plannerProvider},
+                {QStringLiteral("model"), plannerModel},
+                {QStringLiteral("contract"), Context::plannerContractVersion},
+            });
+            embedQueryThenPrepare();
+        });
+    };
+    connect(stream, &OpenAIResponseStream::textDelta, this, [text](const QString &delta) { text->append(delta); });
+    connect(stream, &OpenAIResponseStream::finished, this, [conclude](const QString &) { conclude({}); });
+    connect(stream, &OpenAIResponseStream::failed, this, [conclude](const QString &message) { conclude(message.left(200)); });
+    // A slow planner never holds the reply for long: the static plan goes on.
+    QTimer::singleShot(20000, this, [stream = QPointer<OpenAIResponseStream>(stream), conclude]() {
+        if (stream) {
+            stream->abort();
+            conclude(QStringLiteral("planner timed out"));
+        }
+    });
+    stream->start();
+}
+
 void ChatRunJob::embedQueryThenPrepare()
 {
     const QVariantMap context = m_agent.value(QStringLiteral("context")).toMap();
@@ -1157,13 +1420,13 @@ void ChatRunJob::embedQueryThenPrepare()
     const QString databasePath = m_worker.databasePath();
     auto *embedder = new Retrieval::OpenAIEmbeddingClient(
         m_worker.network(),
-        [databasePath]() { return AIProvider::openAIConfig(databasePath); },
+        [databasePath]() { return Retrieval::embeddingConnection(Retrieval::currentEmbeddingConfig(), databasePath); },
         8000,
         this
     );
     m_queryEmbedder = embedder;
     const quint64 span = LiveEvents::begin(QStringLiteral("ai"), QStringLiteral("query-embedding"), {}, m_traceRun);
-    embedder->embed({userContent}, Retrieval::currentEmbeddingConfig(), [this, embedder, span](const Retrieval::EmbeddingResult &result) {
+    embedder->embed({Retrieval::embeddingInput(Retrieval::currentEmbeddingConfig(), userContent, Retrieval::EmbeddingRole::Query)}, Retrieval::currentEmbeddingConfig(), [this, embedder, span](const Retrieval::EmbeddingResult &result) {
         LiveEvents::end(span, result.ok() ? 1 : 0, {{QStringLiteral("tokens"), result.promptTokens}});
         embedder->deleteLater();
         guarded([this, result]() {
@@ -1525,7 +1788,7 @@ ChatRunJob::PreparedContext ChatRunJob::prepareCompiled(
         {QStringLiteral("sourceMessages"), sourceMessages.size()},
     });
     const ContextCompilers::Compiled compiled =
-        ContextCompilers::compile(db(), compilerId, compilerVersion, m_chatId, userMessageId, sourceMessages, config, m_agent.value(QStringLiteral("id")).toString(), m_hatId);
+        ContextCompilers::compile(db(), compilerId, compilerVersion, m_chatId, userMessageId, sourceMessages, config, memoryReader());
     compileStep.done(1, {
         {QStringLiteral("included"), compiled.manifest.value(QStringLiteral("includedMessageIds")).toList().size()},
         {QStringLiteral("omitted"), compiled.manifest.value(QStringLiteral("omittedMessageIds")).toList().size()},
@@ -1678,34 +1941,159 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
     LiveEvents::Step retrievalStep(QStringLiteral("ai"), QStringLiteral("retrieval"), {{QStringLiteral("skipped"), skipRetrieval}});
     // Hybrid search only when the query was embedded; otherwise exactly the
     // keyword search v3 has always used.
-    const Retrieval::HybridPolicy hybridPolicy = Retrieval::HybridPolicy::fromConfig(config);
+    // Documents kept for history only stay out unless the past is asked
+    // about (or nothing current matches).
+    const bool keepHistorical = config.value(QStringLiteral("historicalDocuments")).toString() == QStringLiteral("include")
+        || Memory::asksAboutThePast(userContent) || (m_plan.valid && m_plan.asksAboutPast);
+    Retrieval::HybridPolicy hybridPolicy = Retrieval::HybridPolicy::fromConfig(config);
+    hybridPolicy.setAsideHistorical = !keepHistorical;
     ContextSources::Retrieval library = skipRetrieval || !mayReadLibrary() ? ContextSources::Retrieval()
         : !m_queryVector.isEmpty()
         ? ContextSources::hybridLibraryEvidence(db(), m_libraryId, userContent, m_queryVector, hybridPolicy, 16)
-        : ContextSources::libraryEvidence(db(), m_libraryId, userContent, 16);
+        : ContextSources::libraryEvidence(db(), m_libraryId, userContent, 16, !keepHistorical);
 
     if (!skipRetrieval && !m_semanticWarning.isEmpty()) {
         library.warnings.append(m_semanticWarning);
     }
     const int recallLimit = config.value(QStringLiteral("maxEvidenceItems")).toInt() * 2;
-    const ContextSources::Retrieval recall = skipRetrieval || config.value(QStringLiteral("recallTokens")).toInt() <= 0
+    ContextSources::Retrieval recall = skipRetrieval || config.value(QStringLiteral("recallTokens")).toInt() <= 0
         ? ContextSources::Retrieval()
         : ContextSources::conversationRecall(
               db(),
               userContent,
-              m_chatId,
               recallLimit,
-              // "all-chats" reaches this Agent's own messages, never another's.
+              // "all-chats" means every conversation this reader may read
+              // (Memory::recallableMessageSql): this Agent's and Hat's, in
+              // this Library while the Agent may read it or in none; never
+              // another Library's, whatever the setting says.
+              memoryReader(),
               config.value(QStringLiteral("recallScope")).toString() == QStringLiteral("all-chats"),
-              m_agent.value(QStringLiteral("id")).toString(),
-              m_hatId
+              keepHistorical
           );
     // Living Wiki interpretations, ranked below original evidence by policy.
     const int wikiLimit = config.value(QStringLiteral("maxWikiItems")).toInt() * 2;
-    const ContextSources::Retrieval wiki = skipRetrieval || !mayReadLibrary() || m_libraryId.isEmpty() || config.value(QStringLiteral("wikiTokens")).toInt() <= 0
+    ContextSources::Retrieval wiki = skipRetrieval || !mayReadLibrary() || m_libraryId.isEmpty() || config.value(QStringLiteral("wikiTokens")).toInt() <= 0
             || config.value(QStringLiteral("wikiRetrieval")).toString() == QStringLiteral("off")
         ? ContextSources::Retrieval()
         : ContextSources::wikiKnowledge(db(), m_libraryId, userContent, m_queryVector, hybridPolicy, std::max(1, wikiLimit));
+    // Persistent memories this Agent may read under this Hat (Memory/MEMORY.md).
+    ContextSources::Retrieval memories;
+    if (!skipRetrieval && ContextCompilers::readsMemoriesWith(config)) {
+        LiveEvents::Step memoryStep(QStringLiteral("ai"), QStringLiteral("memory-retrieval"));
+        Memory::SearchPolicy memoryPolicy;
+        memoryPolicy.limit = std::max(1, config.value(QStringLiteral("maxMemoryItems"), 8).toInt()) * 2;
+        if (config.contains(QStringLiteral("memoryMinCoverage"))) {
+            memoryPolicy.minimumCoverage = config.value(QStringLiteral("memoryMinCoverage")).toInt() / 100.0;
+        }
+        memoryPolicy.history = config.value(QStringLiteral("memoryHistory"), QStringLiteral("auto")).toString();
+        if (memoryPolicy.history == QStringLiteral("auto") && m_plan.valid && m_plan.asksAboutPast) {
+            memoryPolicy.history = QStringLiteral("always");
+        }
+        if (!m_queryVector.isEmpty()) {
+            const Retrieval::EmbeddingConfig embedding = Retrieval::currentEmbeddingConfig();
+            memoryPolicy.embeddingModel = embedding.model;
+            memoryPolicy.embeddingDimensions = embedding.dimensions;
+            memoryPolicy.embeddingInputVersion = embedding.inputVersion;
+        }
+        const Memory::Reader reader = memoryReader();
+        memories = ContextSources::memories(db(), userContent, reader, memoryPolicy, m_queryVector);
+        // The plan's standalone queries find what the request's own words
+        // miss (a pronoun, one part of several).
+        if (m_plan.valid && m_plan.needsMemory) {
+            for (const QString &query : std::as_const(m_plan.queries)) {
+                memories.candidates.append(ContextSources::memories(db(), query, reader, memoryPolicy).candidates);
+            }
+        }
+        memoryStep.done(1, {{QStringLiteral("memories"), memories.candidates.size()}});
+    }
+    if (m_plan.valid && !skipRetrieval) {
+        for (const QString &query : std::as_const(m_plan.queries)) {
+            if (query.compare(userContent, Qt::CaseInsensitive) == 0) {
+                continue;
+            }
+            if (m_plan.needsLibrary && mayReadLibrary() && !m_libraryId.isEmpty()) {
+                ContextSources::Retrieval planned = ContextSources::libraryEvidence(db(), m_libraryId, query, 8, !keepHistorical);
+                library.candidates.append(planned.candidates);
+                library.setAside.append(planned.setAside);
+            }
+            if (m_plan.needsWiki && mayReadLibrary() && !m_libraryId.isEmpty() && config.value(QStringLiteral("wikiTokens")).toInt() > 0
+                && config.value(QStringLiteral("wikiRetrieval")).toString() != QStringLiteral("off")) {
+                wiki.candidates.append(ContextSources::wikiKnowledge(db(), m_libraryId, query, {}, hybridPolicy, std::max(1, wikiLimit)).candidates);
+            }
+        }
+        // One candidate per source: the best score wins.
+        QHash<QString, qsizetype> seen;
+        QList<Context::SearchCandidate> merged;
+        for (const Context::SearchCandidate &candidate : std::as_const(library.candidates)) {
+            const QString key = candidate.ref.key();
+            if (seen.contains(key)) {
+                if (candidate.score > merged[seen.value(key)].score) {
+                    merged[seen.value(key)] = candidate;
+                }
+                continue;
+            }
+            seen.insert(key, merged.size());
+            merged.append(candidate);
+        }
+        library.candidates = merged;
+    }
+    // A dependency question spans documents that name each other: one
+    // bounded hop from the best retrieved files.
+    QVariantMap linkedDiagnostics;
+    if (!skipRetrieval && mayReadLibrary() && !m_libraryId.isEmpty() && !library.candidates.isEmpty()
+        && config.value(QStringLiteral("linkedDocuments")).toString() != QStringLiteral("off") && Context::asksAboutDependencies(userContent)) {
+        const ContextSources::Retrieval linked = ContextSources::linkedEvidence(db(), m_libraryId, userContent, library.candidates, 3, 3, !keepHistorical);
+        library.candidates.append(linked.candidates);
+        linkedDiagnostics = linked.diagnostics;
+    }
+    // Semantic hits from documents kept for history only, too.
+    ContextSources::setAsideHistorical(db(), library, keepHistorical);
+    // One relevance scale across Library, Wiki and memory candidates
+    // (Context/context_rerank.h): far-off ones, near duplicates and
+    // statements about another setting stay out, and say why.
+    m_rerankManifest.clear();
+    const QString rerankerChoice = config.value(QStringLiteral("reranker"), QStringLiteral("deterministic")).toString();
+    if (!skipRetrieval && rerankerChoice != QStringLiteral("off")
+        && library.candidates.size() + wiki.candidates.size() + memories.candidates.size() > 0) {
+        LiveEvents::Step rerankStep(QStringLiteral("ai"), QStringLiteral("rerank"));
+        const QList<Context::SearchCandidate> pool = library.candidates + wiki.candidates + memories.candidates;
+        QList<double> modelScores;
+        QString used = Context::Rerank::deterministicId;
+        QString fallback;
+        if (rerankerChoice == QStringLiteral("local")) {
+            const QString model = config.value(QStringLiteral("rerankerModel")).toString();
+            modelScores = crossEncode(model, userContent, pool, &fallback);
+            if (!modelScores.isEmpty()) {
+                used = QStringLiteral("local:") + model;
+            }
+        }
+        QStringList queries{userContent};
+        if (m_plan.valid) {
+            queries.append(m_plan.queries);
+        }
+        const Context::Rerank::Outcome reranked = Context::Rerank::apply(queries, pool, modelScores, {});
+        library.candidates.clear();
+        wiki.candidates.clear();
+        memories.candidates.clear();
+        for (const Context::SearchCandidate &candidate : reranked.kept) {
+            (candidate.kind == Context::Kind::LibraryEvidence ? library.candidates
+             : candidate.kind == Context::Kind::WikiKnowledge ? wiki.candidates : memories.candidates).append(candidate);
+        }
+        for (const auto &dropped : reranked.dropped) {
+            library.setAside.append(dropped);
+        }
+        m_rerankManifest = {
+            {QStringLiteral("reranker"), used},
+            {QStringLiteral("contract"), Context::Rerank::contractVersion},
+            {QStringLiteral("kept"), reranked.kept.size()},
+            {QStringLiteral("dropped"), reranked.dropped.size()},
+            {QStringLiteral("items"), reranked.trace},
+        };
+        if (!fallback.isEmpty()) {
+            m_rerankManifest.insert(QStringLiteral("fallback"), fallback);
+        }
+        rerankStep.done(1, {{QStringLiteral("reranker"), used}, {QStringLiteral("dropped"), reranked.dropped.size()}});
+    }
     QSet<QString> retrievedFileIds;
     QVariantList retrievedSources;
 
@@ -1735,6 +2123,7 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
         {QStringLiteral("files"), retrievedFileIds.size()},
         {QStringLiteral("recalled"), recall.candidates.size()},
         {QStringLiteral("wiki"), wiki.candidates.size()},
+        {QStringLiteral("memories"), memories.candidates.size()},
         {QStringLiteral("warnings"), library.warnings.size() + recall.warnings.size() + wiki.warnings.size()},
     });
     throwIfAborted();
@@ -1801,11 +2190,50 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
     request.currentMessageId = userMessageId;
     request.currentRequest = ContextSources::currentRequest(m_chatId, current);
     request.policy = policy;
+    // Off this computer, nothing device-only goes in: memories were already
+    // read with an external reader; recalled messages from earlier
+    // conversations are checked here. The current message and this
+    // conversation's own history are what the person is sending.
+    const bool external = !replyStaysOnDevice();
+    m_deviceOnlyDropped = ContextSources::keepForDestination(recall.candidates, external) + ContextSources::keepForDestination(memories.candidates, external);
     request.candidates = library.candidates + recall.candidates + wiki.candidates;
+    {
+        // A memory formed from a message this conversation already sends
+        // adds nothing; it matters once that message is out of reach.
+        QSet<QString> sentMessages;
+        for (const ContextSources::StoredMessage &message : std::as_const(complete)) {
+            sentMessages.insert(message.id);
+        }
+        for (const Context::SearchCandidate &candidate : std::as_const(memories.candidates)) {
+            const QStringList sources = candidate.ref.attributes.value(QStringLiteral("source-messages")).toStringList();
+            const bool alreadySent = !sources.isEmpty() && std::all_of(sources.cbegin(), sources.cend(), [&](const QString &id) { return sentMessages.contains(id); });
+            if (!alreadySent || focused) {
+                request.candidates.append(candidate);
+            }
+        }
+    }
     request.items = attachments.items;
 
     for (const auto &unavailable : attachments.unavailable) {
         request.preOmitted.append(unavailable);
+    }
+    QSet<QString> setAsideKeys;
+    for (const Context::SearchCandidate &candidate : std::as_const(library.candidates)) {
+        setAsideKeys.insert(candidate.ref.key());
+    }
+    for (const auto &[candidate, reason] : std::as_const(library.setAside)) {
+        if (setAsideKeys.contains(candidate.ref.key())) {
+            continue;
+        }
+        setAsideKeys.insert(candidate.ref.key());
+        Context::ContextItem item;
+        item.kind = candidate.kind;
+        item.trust = Context::trustFor(candidate.kind);
+        item.content = candidate.content;
+        item.relevance = candidate.score;
+        item.ref = candidate.ref;
+        item.id = Context::kindName(candidate.kind) + QLatin1Char(':') + candidate.ref.key();
+        request.preOmitted.append({item, reason});
     }
 
     int omittedHistoryMessageCount = 0;
@@ -1877,6 +2305,82 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
         expectedRetrieval = included;
     }
 
+    // Compaction without forgetting: when older messages of this
+    // conversation did not fit (or were focused away), the memories formed
+    // from them stand in, and the context is assembled once more.
+    int compactionMemories = 0;
+    int compactionDigestLines = 0;
+    if (!skipRetrieval && ContextCompilers::readsMemoriesWith(config)) {
+        QStringList omittedMessages;
+        QStringList includedMessages;
+        for (const Context::Outcome &outcome : compiled.outcomes) {
+            if (outcome.item.kind == Context::Kind::ConversationHistory && outcome.item.ref.sourceType == QStringLiteral("chat-message")) {
+                (outcome.included ? includedMessages : omittedMessages).append(outcome.item.ref.sourceId);
+            }
+        }
+        if (!omittedMessages.isEmpty()) {
+            const Memory::Reader reader = memoryReader();
+            const ContextSources::Retrieval rescued = ContextSources::conversationMemories(
+                db(), omittedMessages, includedMessages, reader, std::max(1, config.value(QStringLiteral("maxMemoryItems"), 8).toInt())
+            );
+            ContextSources::Retrieval rescuedForDestination = rescued;
+            m_deviceOnlyDropped += ContextSources::keepForDestination(rescuedForDestination.candidates, !replyStaysOnDevice());
+            if (!rescuedForDestination.candidates.isEmpty()) {
+                compactionMemories = static_cast<int>(rescuedForDestination.candidates.size());
+                request.candidates.append(rescuedForDestination.candidates);
+            }
+            // What the person asked or said in the stretch that didn't fit
+            // and no memory covers, one line per original message.
+            if (config.value(QStringLiteral("compaction"), QStringLiteral("digest")).toString() == QStringLiteral("digest")) {
+                QSet<QString> coveredMessages;
+                for (const Context::SearchCandidate &memory : rescued.candidates) {
+                    for (const QString &id : memory.ref.attributes.value(QStringLiteral("source-messages")).toStringList()) {
+                        coveredMessages.insert(id);
+                    }
+                }
+                const QSet<QString> omittedSet(omittedMessages.cbegin(), omittedMessages.cend());
+                QList<ContextSources::StoredMessage> stretch;
+                for (const ContextSources::StoredMessage &message : std::as_const(complete)) {
+                    if (omittedSet.contains(message.id)) {
+                        stretch.append(message);
+                    }
+                }
+                const ContextSources::Retrieval digest = ContextSources::conversationDigest(m_chatId, stretch, coveredMessages);
+                if (!digest.candidates.isEmpty()) {
+                    // Priority: ContextPolicy::compactionPriority.
+                    const Context::SearchCandidate &candidate = digest.candidates.first();
+                    compactionDigestLines = static_cast<int>(candidate.ref.attributes.value(QStringLiteral("source-messages")).toStringList().size());
+                    Context::ContextItem item;
+                    item.id = QStringLiteral("conversation-digest:") + candidate.ref.sourceId;
+                    item.kind = candidate.kind;
+                    item.trust = Context::trustFor(candidate.kind);
+                    item.content = candidate.content;
+                    item.relevance = candidate.score;
+                    item.dedupeKey = candidate.ref.key();
+                    item.ref = candidate.ref;
+                    request.items.append(item);
+                }
+            }
+            if (compactionMemories > 0 || compactionDigestLines > 0) {
+                compiled = Context::assemble(request, estimator);
+            }
+        }
+    }
+
+    // The last check before anything is sent: an off-device request carries
+    // no device-only item, however a stage rebuilt the context. Fails the
+    // turn rather than sending it.
+    if (!replyStaysOnDevice()) {
+        for (const Context::Outcome &outcome : compiled.outcomes) {
+            if (outcome.included && ContextSources::deviceOnly(outcome.item.kind, outcome.item.content, outcome.item.ref.attributes)) {
+                throw CoreError(QStringLiteral("A device-only memory reached a request to a model off this computer; nothing was sent."));
+            }
+        }
+    }
+    if (m_deviceOnlyDropped > 0) {
+        compiled.warnings.append(QStringLiteral("%1 personal item(s) stayed out because this reply is generated off this computer.").arg(m_deviceOnlyDropped));
+    }
+
     if (compiled.includedCount(Context::Kind::LibraryEvidence) != m_toolPlan.retrievalSourceCount) {
         // Settles on the last plan; the instructions' excerpt count may be off by the difference.
         compiled.warnings.append(QStringLiteral("Tool planning and evidence selection did not settle; the last plan was used."));
@@ -1888,6 +2392,17 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
         {QStringLiteral("estimatedTokens"), compiled.estimatedInputTokens()},
         {QStringLiteral("warnings"), compiled.warnings.size()},
     });
+
+    // Memories that reached the model: the inspector shows how often each is used.
+    QStringList usedMemories;
+    for (const Context::Outcome &outcome : compiled.outcomes) {
+        if (outcome.included && outcome.item.kind == Context::Kind::Memory && outcome.item.ref.sourceType == QStringLiteral("memory")) {
+            usedMemories.append(outcome.item.ref.sourceId);
+        }
+    }
+    if (!usedMemories.isEmpty()) {
+        Memory::noteAccess(db(), usedMemories);
+    }
 
     // The Context Inspector shows each note as the ledger decided.
     QHash<QString, QString> noteOutcomes;
@@ -1924,6 +2439,45 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
         m_contextManifest.insert(QStringLiteral("retrieval"), library.diagnostics);
     }
 
+    if (!m_strategyManifest.isEmpty()) {
+        m_contextManifest.insert(QStringLiteral("strategy"), m_strategyManifest);
+        if (!m_rerankManifest.isEmpty()) {
+            m_contextManifest.insert(QStringLiteral("rerank"), m_rerankManifest);
+        }
+    }
+    if (!linkedDiagnostics.isEmpty()) {
+        m_contextManifest.insert(QStringLiteral("linkedRetrieval"), linkedDiagnostics);
+    }
+    if (!memories.diagnostics.isEmpty() || compactionMemories > 0) {
+        QVariantMap diagnostics = memories.diagnostics;
+        diagnostics.insert(QStringLiteral("compactionMemories"), compactionMemories);
+        diagnostics.insert(QStringLiteral("compactionDigestLines"), compactionDigestLines);
+        // Each memory the compiler considered, with why it was retrieved and
+        // what became of it, for the Context Inspector.
+        QVariantList memoryItems;
+        for (const Context::Outcome &outcome : compiled.outcomes) {
+            if (outcome.item.kind != Context::Kind::Memory || outcome.item.ref.sourceType != QStringLiteral("memory")) {
+                continue;
+            }
+            const QVariantMap attributes = outcome.item.ref.attributes;
+            const QString producer = outcome.item.ref.producer;
+            memoryItems.append(QVariantMap{
+                {QStringLiteral("memoryId"), outcome.item.ref.sourceId},
+                {QStringLiteral("excerpt"), outcome.item.content.simplified().left(240)},
+                {QStringLiteral("kind"), attributes.value(QStringLiteral("memory-kind"))},
+                {QStringLiteral("origin"), attributes.value(QStringLiteral("origin"))},
+                {QStringLiteral("current"), attributes.value(QStringLiteral("status")).toString() != QStringLiteral("superseded")},
+                {QStringLiteral("why"), producer == QStringLiteral("memory-compaction") ? QStringLiteral("stands in for older messages that didn't fit")
+                                        : producer == QStringLiteral("memory-hybrid") ? QStringLiteral("matches your words or their meaning")
+                                                                                       : QStringLiteral("matches your words")},
+                {QStringLiteral("status"), outcome.included ? QStringLiteral("included") : QStringLiteral("omitted")},
+                {QStringLiteral("reason"), outcome.included ? QString() : outcome.reason},
+                {QStringLiteral("tokens"), outcome.tokens},
+            });
+        }
+        diagnostics.insert(QStringLiteral("items"), memoryItems);
+        m_contextManifest.insert(QStringLiteral("memoryRetrieval"), diagnostics);
+    }
     if (!wiki.diagnostics.isEmpty()) {
         m_contextManifest.insert(QStringLiteral("wikiRetrieval"), wiki.diagnostics);
     }
@@ -2668,6 +3222,13 @@ void ChatRunJob::finish(const QString &text)
     // Never in the way of the reply: queued after it settled, and only
     // when the person opted in.
     QMetaObject::invokeMethod(&m_worker, [worker = &m_worker, chatId = m_chatId, hatId = m_hatId]() {
+        // Rules are cheap enough to run after every reply, off the reply's
+        // path; a model, when the person chose one, answers later.
+        try {
+            worker->formMemories(chatId);
+        } catch (const std::exception &error) {
+            qWarning() << "[Memory] Skipped formation:" << error.what();
+        }
         try {
             worker->maybeLearn(chatId, hatId);
         } catch (const std::exception &error) {
@@ -2892,6 +3453,309 @@ private:
     StreamStats m_stats;
     quint64 m_span = 0;
 };
+
+// Model-assisted memory formation for one chat (memory_model_formation.h):
+// one request per owner that has messages for the model, one after the
+// other, then everything is stored at once with the rules' candidates.
+class MemoryFormationJob final : public QObject
+{
+public:
+    struct Request
+    {
+        int owner = 0;
+        Memory::ModelFormation::Prepared prepared;
+    };
+
+    MemoryFormationJob(AIWorker &worker, Memory::Batch batch, QList<QList<Memory::Candidate>> rules, QList<Request> requests,
+                       AIProvider::OpenAIConfig config, QString provider, QString model, QString formedBy, Memory::ModelFormation::Settings settings)
+        : QObject(&worker)
+        , m_worker(worker)
+        , m_batch(std::move(batch))
+        , m_candidates(std::move(rules))
+        , m_requests(std::move(requests))
+        , m_config(std::move(config))
+        , m_provider(std::move(provider))
+        , m_model(std::move(model))
+        , m_formedBy(std::move(formedBy))
+        , m_settings(std::move(settings))
+    {
+        m_span = LiveEvents::begin(QStringLiteral("ai"), QStringLiteral("memory-formation"), {
+            {QStringLiteral("strategy"), m_settings.strategy},
+            {QStringLiteral("provider"), m_provider},
+            {QStringLiteral("model"), m_model},
+            {QStringLiteral("requests"), m_requests.size()},
+            {QStringLiteral("contract"), Memory::ModelFormation::contractVersion},
+        });
+    }
+
+    void start() { next(); }
+
+private:
+    void next()
+    {
+        if (m_requests.isEmpty()) {
+            finish();
+            return;
+        }
+        // Checked before each request goes, not only at commit: a request
+        // queued behind another must not carry a message the person deleted,
+        // forgot or paused meanwhile, or go to a destination they no longer
+        // chose (MEMORY.md, "Late answers").
+        if (const QString changed = destinationChanged(); !changed.isEmpty()) {
+            m_failures.append(changed);
+            m_requests.clear();
+            finish();
+            return;
+        }
+        if (const QString reason = Memory::ModelFormation::whyNotSend(m_worker.database(), m_batch.owners.at(m_requests.first().owner), m_requests.first().prepared);
+            !reason.isEmpty()) {
+            m_failures.append(QStringLiteral("not sent: ") + reason);
+            m_requests.removeFirst();
+            next();
+            return;
+        }
+        // The daily budget is taken request by request, so a long backlog
+        // stops at the cap instead of running past it.
+        if (!Memory::ModelFormation::reserveRequest(m_worker.database(), m_settings)) {
+            m_failures.append(QStringLiteral("daily request limit reached"));
+            m_requests.clear();
+            finish();
+            return;
+        }
+        const Request request = m_requests.takeFirst();
+        QJsonObject body;
+        if (m_config.chatCompletions) {
+            body = {
+                {QStringLiteral("model"), m_model},
+                {QStringLiteral("messages"), QJsonArray{
+                    QJsonObject{{QStringLiteral("role"), QStringLiteral("system")}, {QStringLiteral("content"), Memory::ModelFormation::instructions()}},
+                    QJsonObject{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), request.prepared.text}},
+                }},
+                {QStringLiteral("stream"), true},
+                {QStringLiteral("stream_options"), QJsonObject{{QStringLiteral("include_usage"), true}}},
+                {QStringLiteral("max_tokens"), m_settings.maxOutputTokens},
+            };
+        } else {
+            body = {
+                {QStringLiteral("model"), m_model},
+                {QStringLiteral("instructions"), Memory::ModelFormation::instructions()},
+                {QStringLiteral("input"), QJsonArray{QJsonObject{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), request.prepared.text}}}},
+                {QStringLiteral("stream"), true},
+                {QStringLiteral("store"), false},
+                {QStringLiteral("max_output_tokens"), m_settings.maxOutputTokens},
+            };
+            if (AIProvider::isReasoningModel(m_provider, m_model)) {
+                body.insert(QStringLiteral("reasoning"), QJsonObject{{QStringLiteral("effort"), QStringLiteral("low")}});
+            }
+        }
+        auto *stream = new OpenAIResponseStream(m_worker.network(), m_config, body, this);
+        auto text = std::make_shared<QString>();
+        auto settled = std::make_shared<bool>(false);
+        const auto conclude = [this, stream, text, settled, request](const QString &failure) {
+            if (*settled) {
+                return;
+            }
+            *settled = true;
+            const StreamStats stats = stream->stats();
+            stream->deleteLater();
+            try {
+                if (stats.reachedProvider) {
+                    Memory::ModelFormation::recordUsage(m_worker.database(), stats.inputTokens, stats.outputTokens);
+                }
+                if (failure.isEmpty()) {
+                    const Memory::ModelFormation::Parsed parsed =
+                        Memory::ModelFormation::parse(*text, m_batch.owners.at(request.owner), request.prepared, m_formedBy);
+                    m_proposed += parsed.proposed;
+                    m_rejected += parsed.rejected;
+                    if (!parsed.error.isEmpty()) {
+                        m_failures.append(parsed.error);
+                    }
+                    m_candidates[request.owner] = Memory::ModelFormation::merged(m_candidates.value(request.owner), parsed.candidates);
+                    m_accepted += static_cast<int>(parsed.candidates.size());
+                } else {
+                    m_failures.append(failure.left(200));
+                }
+            } catch (const std::exception &error) {
+                m_failures.append(QString::fromUtf8(error.what()).left(200));
+            }
+            next();
+        };
+        connect(stream, &OpenAIResponseStream::textDelta, this, [text](const QString &delta) { text->append(delta); });
+        connect(stream, &OpenAIResponseStream::finished, this, [conclude](const QString &) { conclude({}); });
+        connect(stream, &OpenAIResponseStream::failed, this, [conclude](const QString &message) { conclude(message); });
+        // A slow model never holds memory formation forever: the rules'
+        // candidates are stored and the pass ends.
+        QTimer::singleShot(90000, this, [stream = QPointer<OpenAIResponseStream>(stream), conclude]() {
+            if (stream) {
+                stream->abort();
+                conclude(QStringLiteral("timed out"));
+            }
+        });
+        stream->start();
+    }
+
+    // Why the destination chosen at the start no longer holds: the
+    // formation settings (strategy, models, consent) changed, or the
+    // provider's address now resolves elsewhere. Empty when unchanged.
+    QString destinationChanged()
+    {
+        const Memory::ModelFormation::Settings now = Memory::ModelFormation::settings(m_worker.database());
+        if (now.strategy != m_settings.strategy || now.localModel != m_settings.localModel || now.cloudModel != m_settings.cloudModel
+            || now.cloudConsentProvider != m_settings.cloudConsentProvider || now.cloudConsentedAt != m_settings.cloudConsentedAt) {
+            return QStringLiteral("formation settings changed; stopped sending");
+        }
+        // The Agent's own local model, when formation borrows it.
+        if (m_provider == AIProvider::localProvider && m_settings.localModel.isEmpty()) {
+            const auto chat = ChatRepository::chatById(m_worker.database(), m_batch.chatId);
+            if (!chat) {
+                return {}; // whyNotSend says so
+            }
+            const auto agent = AgentRepository::agentById(m_worker.database(), chat->value(QStringLiteral("agentId")).toString());
+            const QVariantMap generation = agent ? agent->value(QStringLiteral("generation")).toMap() : QVariantMap();
+            if (generation.value(QStringLiteral("provider")).toString() != AIProvider::localProvider || generation.value(QStringLiteral("model")).toString() != m_model) {
+                return QStringLiteral("the Agent's model changed; stopped sending");
+            }
+        }
+        const AIProvider::OpenAIConfig config = AIProvider::configFor(m_provider, m_worker.databasePath());
+        if (config.baseUrl != m_config.baseUrl || AIProvider::staysOnDevice(config) != AIProvider::staysOnDevice(m_config)) {
+            return QStringLiteral("the model's address changed; stopped sending");
+        }
+        return {};
+    }
+
+    void finish()
+    {
+        Memory::FormationResult formed;
+        try {
+            formed = Memory::store(m_worker.database(), m_batch, m_candidates);
+        } catch (const std::exception &error) {
+            m_failures.append(QString::fromUtf8(error.what()).left(200));
+        }
+        LiveEvents::end(std::exchange(m_span, 0), m_failures.isEmpty() ? 1 : 0, {
+            {QStringLiteral("read"), formed.read},
+            {QStringLiteral("created"), formed.created},
+            {QStringLiteral("superseded"), formed.superseded},
+            {QStringLiteral("skipped"), formed.skipped},
+            {QStringLiteral("proposed"), m_proposed},
+            {QStringLiteral("accepted"), m_accepted},
+            {QStringLiteral("rejected"), m_rejected},
+            {QStringLiteral("fallback"), m_failures.join(QStringLiteral("; "))},
+        });
+        if (!m_failures.isEmpty()) {
+            qInfo() << "[Memory] Model formation fell back to rules:" << m_failures.join(QStringLiteral("; "));
+        }
+        m_worker.formingFinished(m_batch.chatId);
+        deleteLater();
+    }
+
+    AIWorker &m_worker;
+    Memory::Batch m_batch;
+    QList<QList<Memory::Candidate>> m_candidates;
+    QList<Request> m_requests;
+    AIProvider::OpenAIConfig m_config;
+    QString m_provider;
+    QString m_model;
+    QString m_formedBy;
+    Memory::ModelFormation::Settings m_settings;
+    QStringList m_failures;
+    int m_proposed = 0;
+    int m_accepted = 0;
+    int m_rejected = 0;
+    quint64 m_span = 0;
+};
+
+QVariantMap AIWorker::formMemories(const QString &chatId)
+{
+    namespace MF = Memory::ModelFormation;
+    QVariantMap outcome{{QStringLiteral("model"), QString()}, {QStringLiteral("reason"), QString()}};
+    if (m_forming.contains(chatId)) {
+        outcome.insert(QStringLiteral("reason"), QStringLiteral("running"));
+        return outcome;
+    }
+    const MF::Settings settings = MF::settings(m_database);
+    outcome.insert(QStringLiteral("strategy"), settings.strategy);
+    const Memory::Batch batch = Memory::collect(m_database, chatId);
+    QList<QList<Memory::Candidate>> rules;
+    for (const Memory::Conversation &conversation : batch.owners) {
+        rules.append(Memory::extract(conversation));
+    }
+    const auto rulesOnly = [&](const QString &reason) {
+        LiveEvents::Step step(QStringLiteral("ai"), QStringLiteral("memory-formation"));
+        const Memory::FormationResult formed = Memory::store(m_database, batch, rules);
+        step.done(1, {{QStringLiteral("read"), formed.read}, {QStringLiteral("created"), formed.created},
+                      {QStringLiteral("superseded"), formed.superseded}, {QStringLiteral("strategy"), settings.strategy},
+                      {QStringLiteral("fallback"), reason}});
+        outcome.insert(QStringLiteral("reason"), reason);
+        outcome.insert(QStringLiteral("read"), formed.read);
+        outcome.insert(QStringLiteral("created"), formed.created);
+        return outcome;
+    };
+    if (batch.owners.isEmpty() || settings.strategy == MF::Strategy::staticRules) {
+        return rulesOnly({});
+    }
+
+    // Which model: a local one unless the strategy is cloud; cloud only with
+    // consent for that provider, and adaptive falls to cloud only then.
+    const auto chat = ChatRepository::chatById(m_database, chatId);
+    const auto agent = chat ? AgentRepository::agentById(m_database, chat->value(QStringLiteral("agentId")).toString()) : std::nullopt;
+    const QVariantMap generation = agent ? agent->value(QStringLiteral("generation")).toMap() : QVariantMap();
+    QString localModel = settings.localModel;
+    if (localModel.isEmpty() && generation.value(QStringLiteral("provider")).toString() == AIProvider::localProvider) {
+        localModel = generation.value(QStringLiteral("model")).toString();
+    }
+    const bool cloudConsented = !settings.cloudModel.isEmpty() && settings.cloudConsentProvider == AIProvider::openAIProvider
+        && !settings.cloudConsentedAt.isEmpty();
+    QString provider;
+    QString model;
+    if (settings.strategy == MF::Strategy::cloud || (settings.strategy == MF::Strategy::adaptive && localModel.isEmpty())) {
+        if (!cloudConsented) {
+            return rulesOnly(settings.strategy == MF::Strategy::cloud ? QStringLiteral("no consent for a cloud model") : QStringLiteral("no local model chosen"));
+        }
+        provider = AIProvider::openAIProvider;
+        model = settings.cloudModel;
+    } else {
+        if (localModel.isEmpty()) {
+            return rulesOnly(QStringLiteral("no local model chosen"));
+        }
+        provider = AIProvider::localProvider;
+        model = localModel;
+    }
+    const AIProvider::OpenAIConfig config = AIProvider::configFor(provider, m_databasePath);
+    if (config.apiKey.isEmpty() && !config.chatCompletions) {
+        return rulesOnly(QStringLiteral("no provider connection"));
+    }
+    // By where the request goes, not the provider's name: a "local" server
+    // on another machine is off the device, and consent was only ever given
+    // for the cloud provider, so conversations aren't sent there.
+    const bool leavesDevice = !AIProvider::staysOnDevice(config);
+    if (leavesDevice && provider == AIProvider::localProvider) {
+        return rulesOnly(QStringLiteral("the local model server isn't on this computer"));
+    }
+    QList<MemoryFormationJob::Request> requests;
+    for (int owner = 0; owner < batch.owners.size(); ++owner) {
+        const Memory::Conversation &conversation = batch.owners.at(owner);
+        QList<int> only;
+        if (settings.strategy == MF::Strategy::adaptive) {
+            only = MF::needsModel(conversation, rules.at(owner));
+            if (only.isEmpty()) {
+                continue;
+            }
+        }
+        MemoryFormationJob::Request request{owner, MF::input(conversation, leavesDevice, settings.maxInputCharacters, only)};
+        if (!request.prepared.isEmpty()) {
+            requests.append(request);
+        }
+    }
+    if (requests.isEmpty()) {
+        return rulesOnly(QStringLiteral("nothing for the model"));
+    }
+    m_forming.insert(chatId);
+    const QString formedBy = leavesDevice ? QStringLiteral("cloud-ai") : QStringLiteral("local-ai");
+    auto *job = new MemoryFormationJob(*this, batch, rules, requests, config, provider, model, formedBy, settings);
+    job->start();
+    outcome.insert(QStringLiteral("model"), model);
+    return outcome;
+}
 
 QVariantMap AIWorker::maybeLearn(const QString &chatId, const QString &hatId, bool force)
 {

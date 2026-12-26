@@ -57,6 +57,7 @@ Context Assembly depends on it through one adapter in `context_sources`.
 embedding_vectors           content_hash + model + dimensions + input_version → vector BLOB
 embedding_sources           (source_type, source_id) → scope, content_hash, citation metadata
 semantic_library_settings   library_id → enabled, consented_at, paused
+semantic_source_consents    library_id + source class (files|wiki|memories) + destination → consented_at
 embedding_jobs              one row per indexing run; at most one active per scope
 embedding_usage             tokens and requests per UTC day
 ```
@@ -214,7 +215,92 @@ searchable or changed. Deleting a page or claim deletes its source row by
 trigger. `KnowledgeRetrieval::search` fuses FTS5 and these vectors the same
 way as Library search. See `Core/Domains/Knowledge/KNOWLEDGE.md`.
 
-## Adding a source type (memories)
+## Memory sources
+
+Memories formed in a Library's conversations ride along with its index the
+same way (source type `memory`, scope the Library): current and replaced
+ones, never rejected or archived. Their content hash is Memory's own
+normalized hash, so a restated memory reuses its vector. Who may read a
+memory is still decided by Memory's scope rules at search time; the vector
+only finds it. Forgetting a memory deletes its source row by trigger. See
+`Core/Domains/Memory/MEMORY.md`.
+
+## Consent per source and destination
+
+Enabling a Library's index records consent for its files and wiki at the
+current destination (migration 38, `semantic_source_consents`). Memories need
+their own consent ("Include…" in the index strip, `setMemoryConsent`).
+Consent belongs to a destination: `openai`, `local` (a loopback model) or
+`provider@host` for any other server, so pointing the embedder somewhere else
+never carries consent along; the strip says where text goes
+(`destinationLabel`). A model on this computer (`staysOnDevice`) needs no
+extra consent beyond enabling the index, and it is the only destination that
+embeds memories marked personal. Withdrawing consent removes that class's
+sources at the next sync, and garbage collection drops their vectors. A local
+embedding provider needs no OpenAI key.
+
+## Local embeddings
+
+`ARCHIVIST_EMBEDDING_PROVIDER=local` makes vectors on an OpenAI-compatible
+`/v1/embeddings` server on this machine (`ARCHIVIST_LOCAL_EMBEDDING_URL`,
+else the local model server's URL), with `ARCHIVIST_EMBEDDING_MODEL`
+(default `nomic-embed-text-v1.5`) and `ARCHIVIST_EMBEDDING_DIMENSIONS`
+(default 768). Nothing leaves the machine and no key is needed. The model
+name and dimensions are the vectors' identity, so switching provider or
+model re-indexes and old vectors are never compared with new ones. The
+request omits `dimensions` (only OpenAI shortens vectors) and the reply check
+still requires the configured size. Tried with llama.cpp's `llama-server
+--embeddings` serving nomic-embed-text-v1.5 (768 dimensions).
+
+## Choosing the embedding model
+
+Settings > Search stores the choice in the profile (`user_profile`
+settings `embedding`: provider `openai` or `local`, the server's URL, model
+and dimensions; `embedding_settings.h`). `CoreRuntime::start` applies it
+before the indexing thread starts, so a change takes effect on the next
+start: the indexer and every stored vector carry the model they were made
+with, and switching mid-run would mix two models' vectors in one search. The
+page says when a restart is pending. The `ARCHIVIST_EMBEDDING_*` variables
+still win when set (the Lab and tests rely on them), and the page says that
+too. A server on another host is its own destination (`local@<host>`), so
+consent given for this computer never covers it.
+
+### Per-model preprocessing
+
+Some models are trained to tell documents from questions by a prefix
+(`applyPreprocessing`): nomic-embed-text gets `search_document: ` and
+`search_query: `, e5 gets `passage: ` and `query: `, and bge and mxbai get
+their query instruction. The indexer embeds `embeddingInput(config, text,
+Document)` and chat-time queries use `Query`. A prefixed model starts at
+input version 2, so vectors made before the prefix are never compared with
+vectors made with it; the Library re-indexes once.
+
+Measured (Lab retrieval benchmark, 32 queries, nomic-embed-text-v1.5 on
+llama.cpp, Dec 25 2026): prefixes made no measurable difference on this set
+(hit@3 0.969 both ways; hit@1 0.938 with, 0.969 without, one query apart).
+They stay because they are the model's documented use, not because this run
+showed a gain; the benchmark keeps measuring both.
+
+### Keyword, semantic and hybrid, measured
+
+Same run, with the runtime's handling of documents kept for history:
+
+| mode | hit@3 | hit@1 | MRR | paraphrased questions hit@3 |
+| --- | --- | --- | --- | --- |
+| keyword | 0.813 | 0.750 | 0.781 | 0.714 |
+| semantic | 0.969 | 0.969 | 0.977 | 0.952 |
+| hybrid (default policy) | 0.969 | 0.906 | 0.945 | 0.952 |
+
+Semantic search finds what keyword search misses when the question shares no
+words with the file. Hybrid matches semantic at three results but is behind
+at the first one: in two queries a keyword-only distractor ("order" in a
+breakfast note for "what decides the order tasks run in") ties the semantic
+first hit under reciprocal rank fusion and wins the tie on keyword rank.
+Hybrid stays the default because exact names and identifiers (which this
+set barely tests) need keyword search; the fusion weights were not tuned
+on these 32 queries, which have no held-out split yet.
+
+## Adding a source type
 
 1. Pick a `SourceType` and a scope (`library` with the Library id, or a new
    scope such as a user id for personal memories).

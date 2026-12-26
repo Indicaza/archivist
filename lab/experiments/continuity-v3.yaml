@@ -1,0 +1,33 @@
+schema: archivist.experiment
+schemaVersion: 1
+id: continuity-v3
+title: The sprint's defaults vs the preserved baseline (continuity)
+hypothesis: Memory, historical documents set aside and one document hop for dependency questions together answer more continuity questions than the pre-sprint compiler, with no leaks; the hop helps multi-hop cases without hurting others.
+dataset: { id: archivist-continuity, version: 1, split: dev }
+repetitions: 2
+seed: 17
+baseline:
+  label: Pre-sprint defaults
+  context:
+    config:
+      totalTokens: 16000
+      responseTokenReserve: 2000
+      memoryRetrieval: "off"
+      historicalDocuments: include
+      linkedDocuments: "off"
+      reranker: "off"
+candidates:
+  - id: memory-aside
+    label: Memory + historical documents set aside
+    changes:
+      context.config.memoryRetrieval: auto
+      context.config.historicalDocuments: auto
+  - id: sprint-defaults
+    label: Memory + aside + document hops (the new defaults)
+    changes:
+      context.config.memoryRetrieval: auto
+      context.config.historicalDocuments: auto
+      context.config.linkedDocuments: auto
+evaluation:
+  primaryMetric: quality.correctness
+limits: { maxRequests: 1000, maxConcurrent: 4, maxSpendUsd: 0, maxRuntimeSeconds: 900 }

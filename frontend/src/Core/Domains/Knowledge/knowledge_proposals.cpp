@@ -161,7 +161,8 @@ void applyContent(CoreDatabase &database, const QVariantMap &proposal, const QSt
         }
 
         KnowledgeRepository::addRelation(database, libraryId, from.first, from.second, relation.value(QStringLiteral("type")).toString(), to.first,
-                                         to.second, Origin::ai, relation.value(QStringLiteral("explanation")).toString(), proposalId);
+                                         to.second, Origin::ai, relation.value(QStringLiteral("explanation")).toString(), proposalId,
+                                         relation.value(QStringLiteral("predicate")).toString());
     }
 }
 

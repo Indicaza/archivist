@@ -22,7 +22,9 @@ Rectangle {
     readonly property int total: Number(root.job.totalItems || 0)
     readonly property string errorText: {
         if (root.enabledForLibrary && root.status.keyConfigured === false)
-            return "Add an OpenAI API key in the Agent editor's Model section to index."
+            return SemanticIndex.provider === "openai"
+                ? "Add an OpenAI API key in the Agent editor's Model section to index."
+                : "The embedding model at " + SemanticIndex.destinationLabel + " isn't reachable."
         if (root.indexState === "paused" && root.job.pauseReason === "user")
             return ""
         if (["paused", "failed", "waiting"].indexOf(root.indexState) >= 0)
@@ -155,6 +157,33 @@ Rectangle {
             }
         }
 
+        // Conversation memories are a separate consent: the files' consent
+        // never sends what was said in this Library's conversations.
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 6
+            visible: root.enabledForLibrary && !SemanticIndex.staysOnDevice
+
+            Text {
+                Layout.fillWidth: true
+                text: root.status.memoryConsent === true
+                    ? "Remembered notes are sent to " + SemanticIndex.destinationLabel
+                    : "Remembered notes stay on this computer"
+                color: root.theme.mutedText
+                opacity: 0.8
+                font.family: root.theme.bodyFontFamily
+                font.pixelSize: root.theme.textMetadataSize
+                elide: Text.ElideRight
+            }
+
+            StripButton {
+                text: root.status.memoryConsent === true ? "Stop" : "Include…"
+                onClicked: root.status.memoryConsent === true
+                    ? SemanticIndex.setMemoryConsent(root.libraryId, false)
+                    : memoryConsentDialog.open()
+            }
+        }
+
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 2
@@ -215,9 +244,14 @@ Rectangle {
         objectName: "semanticConsentDialog"
         title: "Turn on semantic search for this Library?"
         confirmText: "Turn on"
-        body: "Archivist will send the text of this Library's indexed files to OpenAI ("
-            + SemanticIndex.model + ") to create embeddings, using your OpenAI API key. "
-            + "The vectors are stored only in Archivist's database on this computer.\n\n"
+        body: (SemanticIndex.staysOnDevice
+                ? "Archivist will embed the text of this Library's indexed files with " + SemanticIndex.model
+                  + ", a model on this computer. Nothing leaves this computer.\n\n"
+                : "Archivist will send the text of this Library's indexed files and its Wiki to "
+                  + SemanticIndex.destinationLabel + " (" + SemanticIndex.model + ") to create embeddings"
+                  + (SemanticIndex.provider === "openai" ? ", using your OpenAI API key" : "") + ". "
+                  + "What was said in this Library's conversations is not sent. "
+                  + "The vectors are stored only in Archivist's database on this computer.\n\n")
             + root.estimateText() + " for the first pass; later changes only send edited text. "
             + "Indexing runs in the background and can be paused or cancelled at any time.\n\n"
             + "Keyword search keeps working whether or not this is on."
@@ -230,9 +264,21 @@ Rectangle {
 
         title: "Turn off semantic search?"
         confirmText: "Turn off"
-        body: "This Library's embeddings are deleted and nothing more is sent to OpenAI. "
+        body: "This Library's embeddings are deleted and nothing more is sent to " + SemanticIndex.destinationLabel + ". "
             + "Turning it back on indexes the Library again."
         onAccepted: SemanticIndex.disable(root.libraryId)
+    }
+
+    ConfirmDialog {
+        id: memoryConsentDialog
+
+        title: "Include remembered notes?"
+        confirmText: "Include"
+        body: "Archivist will also send the notes it remembered from this Library's conversations to "
+            + SemanticIndex.destinationLabel + " to create embeddings, so they can be found by meaning. "
+            + "Notes marked personal and anything that looks like a password or key are never sent.\n\n"
+            + "You can stop this at any time; their embeddings are then deleted."
+        onAccepted: SemanticIndex.setMemoryConsent(root.libraryId, true)
     }
 
     component ConfirmDialog: Dialog {

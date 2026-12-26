@@ -46,12 +46,41 @@ struct SourceText
 // {libraryId, enabled, paused, consentedAt}
 [[nodiscard]] QVariantMap librarySettings(CoreDatabase &database, const QString &libraryId);
 [[nodiscard]] bool isLibraryEnabled(CoreDatabase &database, const QString &libraryId);
-// Enabling records the consent time. Disabling only flips the flag; call
-// removeScope() and collectGarbage() to forget the vectors.
-void setLibraryEnabled(CoreDatabase &database, const QString &libraryId, bool enabled);
+// Enabling records the consent time, and consent for the Library's files
+// (and, as before, its Wiki knowledge) to go to `destination`. Disabling
+// only flips the flag; call removeScope() and collectGarbage() to forget
+// the vectors.
+void setLibraryEnabled(CoreDatabase &database, const QString &libraryId, bool enabled,
+                       const QString &destination = Retrieval::currentEmbeddingConfig().destination);
 void setLibraryPaused(CoreDatabase &database, const QString &libraryId, bool paused);
 // Enabled, not archived Libraries.
 [[nodiscard]] QStringList enabledLibraries(CoreDatabase &database);
+
+// ---- Consent per kind of source and destination (migration 38) ------------
+// Library files, Wiki knowledge and conversation memories each need their
+// own consent for each destination the text would go to. Text that stays on
+// this computer (config.staysOnDevice()) needs no further consent once the
+// Library's index is on; nothing goes to an external destination without
+// a recorded consent for it, and changing provider or endpoint never
+// inherits one.
+namespace SourceClass
+{
+inline const QString files = QStringLiteral("files");
+inline const QString wiki = QStringLiteral("wiki");
+inline const QString memories = QStringLiteral("memories");
+}
+struct Allowed
+{
+    bool files = false;
+    bool wiki = false;
+    bool memories = false;
+    bool personal = false; // memories marked personal: only on this computer
+};
+[[nodiscard]] Allowed allowedSources(CoreDatabase &database, const QString &libraryId, const EmbeddingConfig &config);
+[[nodiscard]] bool hasConsent(CoreDatabase &database, const QString &libraryId, const QString &sourceClass, const QString &destination);
+void setConsent(CoreDatabase &database, const QString &libraryId, const QString &sourceClass, const QString &destination, bool granted);
+// {files: [destinations], wiki: [...], memories: [...]}
+[[nodiscard]] QVariantMap consents(CoreDatabase &database, const QString &libraryId);
 
 // ---- Library chunk sources ----------------------------------------------
 
@@ -80,7 +109,7 @@ struct PendingSummary
 // no longer searchable (file unavailable, document not indexed), and Wiki
 // source rows whose record is no longer searchable or changed. Returns how
 // many were removed.
-int removeStaleLibrarySources(CoreDatabase &database, const QString &libraryId);
+int removeStaleLibrarySources(CoreDatabase &database, const QString &libraryId, const EmbeddingConfig &config = Retrieval::currentEmbeddingConfig());
 
 // ---- Vectors and sources (any source type) ------------------------------
 
@@ -104,6 +133,9 @@ struct ScopeCounts
 };
 [[nodiscard]] ScopeCounts scopeCounts(CoreDatabase &database, const QString &scopeType, const QString &scopeId, const EmbeddingConfig &config);
 [[nodiscard]] int vectorCount(CoreDatabase &database);
+// A Library's current memories and how many of them search by meaning with
+// this config: {memories, searchable}.
+[[nodiscard]] QVariantMap memoryCounts(CoreDatabase &database, const QString &libraryId, const EmbeddingConfig &config);
 
 // ---- Jobs ----------------------------------------------------------------
 

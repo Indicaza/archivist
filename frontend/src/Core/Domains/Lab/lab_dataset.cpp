@@ -1,6 +1,7 @@
 #include "Core/Domains/Lab/lab_dataset.h"
 
 #include "Core/Domains/Lab/lab_schema.h"
+#include "Core/Domains/Lab/lab_timeline.h"
 #include "Core/Domains/Studio/studio_yaml.h"
 
 #include <QCryptographicHash>
@@ -150,9 +151,13 @@ QVariantList Dataset::select(const QVariantMap &selection) const
     const QStringList ids = strings(selection.value(QStringLiteral("cases")));
     const QStringList tags = strings(selection.value(QStringLiteral("tags")));
     const QStringList domains = strings(selection.value(QStringLiteral("domains")));
+    const int checkpoint = selection.value(QStringLiteral("checkpoint")).toInt();
     QVariantList out;
     for (const QVariant &item : cases) {
         const QVariantMap testCase = item.toMap();
+        if (checkpoint > 0 && testCase.value(QStringLiteral("checkpoint")).toInt() != checkpoint) {
+            continue;
+        }
         if (split != QStringLiteral("all") && testCase.value(QStringLiteral("split")).toString() != split) {
             continue;
         }
@@ -177,11 +182,13 @@ QVariantMap Dataset::summary() const
 {
     int dev = 0;
     int heldout = 0;
+    int confirm = 0;
     QStringList domains;
     QStringList tags;
     for (const QVariant &item : cases) {
         const QVariantMap testCase = item.toMap();
-        (testCase.value(QStringLiteral("split")).toString() == QStringLiteral("heldout") ? heldout : dev) += 1;
+        const QString split = testCase.value(QStringLiteral("split")).toString();
+        (split == QStringLiteral("heldout") ? heldout : split == QStringLiteral("confirm") ? confirm : dev) += 1;
         const QString domain = testCase.value(QStringLiteral("domain")).toString();
         if (!domains.contains(domain)) {
             domains.append(domain);
@@ -213,7 +220,7 @@ QVariantMap Dataset::summary() const
         {QStringLiteral("description"), manifest.value(QStringLiteral("description"))},
         {QStringLiteral("sha256"), sha256},
         {QStringLiteral("cases"), cases.size()},
-        {QStringLiteral("splits"), QVariantMap{{QStringLiteral("dev"), dev}, {QStringLiteral("heldout"), heldout}}},
+        {QStringLiteral("splits"), QVariantMap{{QStringLiteral("dev"), dev}, {QStringLiteral("heldout"), heldout}, {QStringLiteral("confirm"), confirm}}},
         {QStringLiteral("domains"), domains},
         {QStringLiteral("tags"), tags},
         {QStringLiteral("libraries"), libraries},
@@ -322,6 +329,27 @@ std::optional<Dataset> loadDataset(const QString &directory, QString *error)
         }
     }
 
+    QSet<int> checkpoints;
+    if (const QString timelineFile = manifest->value(QStringLiteral("timeline")).toString(); !timelineFile.isEmpty()) {
+        QString problem;
+        const QString path = insideDataset(dataset.directory, timelineFile, &problem);
+        QString readError;
+        const auto timeline = path.isEmpty() ? std::nullopt : readYaml(path, &readError);
+        if (path.isEmpty()) {
+            problems.append(QStringLiteral("Timeline \"%1\" %2.").arg(timelineFile, problem));
+        } else if (!timeline) {
+            problems.append(readError);
+        } else {
+            QStringList timelineProblems;
+            Timeline::validate(*timeline, QStringList(libraryIds.begin(), libraryIds.end()), QStringList(hats.begin(), hats.end()), &timelineProblems);
+            problems.append(timelineProblems);
+            dataset.timeline = *timeline;
+            for (const QVariant &checkpoint : timeline->value(QStringLiteral("checkpoints")).toList()) {
+                checkpoints.insert(checkpoint.toInt());
+            }
+        }
+    }
+
     QSet<QString> caseIds;
     for (const QString &caseFile : strings(manifest->value(QStringLiteral("caseFiles")))) {
         QString problem;
@@ -348,8 +376,10 @@ std::optional<Dataset> loadDataset(const QString &directory, QString *error)
             }
             caseIds.insert(id);
             const QString split = testCase.value(QStringLiteral("split")).toString();
-            if (split != QStringLiteral("dev") && split != QStringLiteral("heldout")) {
-                problems.append(QStringLiteral("%1: split must be dev or heldout.").arg(where));
+            // confirm: cases written after development decisions were frozen,
+            // run once to confirm them (LAB.md, "Splits").
+            if (split != QStringLiteral("dev") && split != QStringLiteral("heldout") && split != QStringLiteral("confirm")) {
+                problems.append(QStringLiteral("%1: split must be dev, heldout or confirm.").arg(where));
             }
             if (!libraryIds.contains(testCase.value(QStringLiteral("library")).toString())) {
                 problems.append(QStringLiteral("%1: unknown Library.").arg(where));
@@ -366,6 +396,9 @@ std::optional<Dataset> loadDataset(const QString &directory, QString *error)
             const QString hat = testCase.value(QStringLiteral("hat")).toString();
             if (!hat.isEmpty() && !hats.contains(hat)) {
                 problems.append(QStringLiteral("%1: unknown Hat %2.").arg(where, hat));
+            }
+            if (!dataset.timeline.isEmpty() && !checkpoints.contains(testCase.value(QStringLiteral("checkpoint")).toInt())) {
+                problems.append(QStringLiteral("%1: checkpoint must be one of the timeline's checkpoints.").arg(where));
             }
             const QString conversation = testCase.value(QStringLiteral("conversation")).toString();
             if (!conversation.isEmpty() && !conversations.contains(conversation)) {

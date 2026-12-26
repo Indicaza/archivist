@@ -203,9 +203,36 @@ QVariantList latestSummaries(const QString &root, const QString &runId)
     return out;
 }
 
+// What actually answered a trial, from its recorded requests: the models
+// the provider said served it, their build fingerprints and the hashes of
+// the standing instructions sent. Distinct values, in order seen.
+QVariantMap servedBy(const QVariantMap &trial)
+{
+    QStringList models;
+    QStringList fingerprints;
+    QStringList instructions;
+    for (const QVariant &item : trial.value(QStringLiteral("requests")).toList()) {
+        const QVariantMap request = item.toMap();
+        const QString endpoint = request.value(QStringLiteral("endpoint")).toString();
+        if (endpoint != QStringLiteral("responses") && endpoint != QStringLiteral("chat/completions")) {
+            continue; // embeddings are recorded by the index, not as an answering model
+        }
+        const auto add = [](QStringList &list, const QVariant &value) {
+            if (!value.isNull() && !value.toString().isEmpty() && !list.contains(value.toString())) {
+                list.append(value.toString());
+            }
+        };
+        add(models, request.value(QStringLiteral("servedModel")));
+        add(fingerprints, request.value(QStringLiteral("systemFingerprint")));
+        add(instructions, request.value(QStringLiteral("instructionsSha256")));
+    }
+    return {{QStringLiteral("models"), models}, {QStringLiteral("fingerprints"), fingerprints}, {QStringLiteral("instructions"), instructions}};
+}
+
 QVariantMap trialSummary(const QVariantMap &trial)
 {
     return {
+        {QStringLiteral("served"), servedBy(trial)},
         {QStringLiteral("trialId"), trial.value(QStringLiteral("trialId"))},
         {QStringLiteral("index"), trial.value(QStringLiteral("index"))},
         {QStringLiteral("variantId"), trial.value(QStringLiteral("variantId"))},
@@ -275,6 +302,14 @@ PlanResult plan(const QString &definitionText, const QString &labRoot)
     if (validation.ok() && dataset) {
         variantList = variants(validation.normalized);
         cases = dataset->select(validation.normalized.value(QStringLiteral("dataset")).toMap());
+        const int checkpoint = validation.normalized.value(QStringLiteral("dataset")).toMap().value(QStringLiteral("checkpoint")).toInt();
+        if (!dataset->timeline.isEmpty() && checkpoint <= 0) {
+            validation.errors.append(issue(QStringLiteral("dataset.checkpoint"), QStringLiteral("CHECKPOINT"),
+                                           QStringLiteral("This dataset is a timeline: choose the day to ask on (dataset.checkpoint)."),
+                                           QStringLiteral("One of: %1.").arg(dataset->timeline.value(QStringLiteral("checkpoints")).toStringList().join(QStringLiteral(", ")))));
+        } else if (dataset->timeline.isEmpty() && checkpoint > 0) {
+            validation.errors.append(issue(QStringLiteral("dataset.checkpoint"), QStringLiteral("CHECKPOINT"), QStringLiteral("This dataset has no timeline, so no checkpoint.")));
+        }
         if (cases.isEmpty()) {
             validation.errors.append(issue(QStringLiteral("dataset"), QStringLiteral("NO_CASES"), QStringLiteral("The dataset selection matches no case."),
                                            QStringLiteral("Check split, cases, tags and domains.")));
@@ -495,7 +530,7 @@ bool writeResults(const QString &labRoot, const QString &runId, QString *error)
     }
     const QVariantMap definition = planned->value(QStringLiteral("definition")).toMap();
     QVariantMap aggregated = aggregate(planned->value(QStringLiteral("variants")).toList(), trials, definition.value(QStringLiteral("evaluation")).toMap(),
-                                       planned->value(QStringLiteral("trials")).toList(), definition.value(QStringLiteral("dataset")).toMap().value(QStringLiteral("split")).toString());
+                                       planned->value(QStringLiteral("trials")).toList(), evidenceOf(planned->value(QStringLiteral("cases")).toList()));
     const bool mockOnly = !usesPaidProviders(definition) && [&]() {
         for (const QVariant &item : planned->value(QStringLiteral("variants")).toList()) {
             if (item.toMap().value(QStringLiteral("config")).toMap().value(QStringLiteral("engine")).toMap().value(QStringLiteral("provider")).toString() != QStringLiteral("mock")) {
@@ -529,6 +564,34 @@ bool writeResults(const QString &labRoot, const QString &runId, QString *error)
     results.insert(QStringLiteral("humanRatings"), ratings.size());
     results.insert(QStringLiteral("dataset"), run->value(QStringLiteral("dataset")));
     results.insert(QStringLiteral("usage"), run->value(QStringLiteral("usage")));
+    // Per variant, what answered: the model the definition asked for and
+    // what the provider said served it (a local server may load another
+    // file under the same name), with the prompt fingerprints sent.
+    {
+        QMap<QString, QVariantMap> served;
+        for (const QVariant &item : std::as_const(trials)) {
+            const QVariantMap trial = item.toMap();
+            QVariantMap &entry = served[trial.value(QStringLiteral("variantId")).toString()];
+            const QVariantMap seen = trial.value(QStringLiteral("served")).toMap();
+            for (const QString &key : {QStringLiteral("models"), QStringLiteral("fingerprints"), QStringLiteral("instructions")}) {
+                QStringList list = entry.value(key).toStringList();
+                for (const QString &value : seen.value(key).toStringList()) {
+                    if (!list.contains(value)) {
+                        list.append(value);
+                    }
+                }
+                entry.insert(key, list);
+            }
+        }
+        QVariantMap byVariant;
+        for (const QVariant &item : planned->value(QStringLiteral("variants")).toList()) {
+            const QVariantMap variant = item.toMap();
+            QVariantMap entry = served.value(variant.value(QStringLiteral("id")).toString());
+            entry.insert(QStringLiteral("asked"), variant.value(QStringLiteral("config")).toMap().value(QStringLiteral("engine")).toMap().value(QStringLiteral("model")));
+            byVariant.insert(variant.value(QStringLiteral("id")).toString(), entry);
+        }
+        results.insert(QStringLiteral("served"), byVariant);
+    }
     // The versions that judged the trials: the runner's, recorded when it started.
     {
         const QVariantMap recorded = run->value(QStringLiteral("provenance")).toMap().value(QStringLiteral("evaluators")).toMap();
@@ -652,14 +715,44 @@ QString renderReport(const QVariantMap &run, const QVariantMap &planned, const Q
                           changes.isEmpty() ? QString() : QStringLiteral(": ") + changes.join(QStringLiteral(", ")),
                           variant.value(QStringLiteral("description")).toString().isEmpty() ? QString() : QStringLiteral(". ") + variant.value(QStringLiteral("description")).toString());
     }
+    const QVariantMap served = results.value(QStringLiteral("served")).toMap();
+    if (!served.isEmpty()) {
+        lines << QString() << QStringLiteral("## What answered") << QString();
+        for (auto it = served.constBegin(); it != served.constEnd(); ++it) {
+            const QVariantMap entry = it.value().toMap();
+            const QStringList models = entry.value(QStringLiteral("models")).toStringList();
+            const QStringList fingerprints = entry.value(QStringLiteral("fingerprints")).toStringList();
+            QStringList prompts;
+            for (const QString &hash : entry.value(QStringLiteral("instructions")).toStringList()) {
+                prompts.append(hash.left(12));
+            }
+            lines << QStringLiteral("- **%1**: asked for `%2`; served by %3%4; instructions %5")
+                         .arg(it.key(), entry.value(QStringLiteral("asked")).toString(),
+                              models.isEmpty() ? QStringLiteral("(not reported)") : QStringLiteral("`") + models.join(QStringLiteral("`, `")) + QStringLiteral("`"),
+                              fingerprints.isEmpty() ? QString() : QStringLiteral(" (fingerprint %1)").arg(fingerprints.join(QStringLiteral(", "))),
+                              prompts.isEmpty() ? QStringLiteral("(none)") : prompts.join(QStringLiteral(", ")));
+        }
+    }
     const QVariantMap usage = run.value(QStringLiteral("usage")).toMap();
     lines << QString() << QStringLiteral("## Usage and limits") << QString();
-    lines << QStringLiteral("%1 requests (%2 refused), %3 input and %4 output tokens, %5 spent at list prices, %6 estimated.")
-                 .arg(usage.value(QStringLiteral("requests")).toInt())
-                 .arg(usage.value(QStringLiteral("refused")).toInt())
-                 .arg(usage.value(QStringLiteral("inputTokens")).toLongLong())
-                 .arg(usage.value(QStringLiteral("outputTokens")).toLongLong())
-                 .arg(usd(usage.value(QStringLiteral("spentMicros")).toLongLong()), usd(usage.value(QStringLiteral("estimatedCostMicros")).toLongLong()));
+    // Requests that reported no usage are charged their reservation for the
+    // budget, so the totals are then an upper bound for limits, not a count.
+    const int unreported = usage.value(QStringLiteral("unreportedUsage")).toInt();
+    if (unreported > 0) {
+        lines << QStringLiteral("%1 requests (%2 refused); tokens unknown: %3 of them reported no usage (the budget charged them %4 reserved tokens), %5 spent at list prices, %6 estimated.")
+                     .arg(usage.value(QStringLiteral("requests")).toInt())
+                     .arg(usage.value(QStringLiteral("refused")).toInt())
+                     .arg(unreported)
+                     .arg(usage.value(QStringLiteral("inputTokens")).toLongLong() + usage.value(QStringLiteral("outputTokens")).toLongLong())
+                     .arg(usd(usage.value(QStringLiteral("spentMicros")).toLongLong()), usd(usage.value(QStringLiteral("estimatedCostMicros")).toLongLong()));
+    } else {
+        lines << QStringLiteral("%1 requests (%2 refused), %3 input and %4 output tokens, %5 spent at list prices, %6 estimated.")
+                     .arg(usage.value(QStringLiteral("requests")).toInt())
+                     .arg(usage.value(QStringLiteral("refused")).toInt())
+                     .arg(usage.value(QStringLiteral("inputTokens")).toLongLong())
+                     .arg(usage.value(QStringLiteral("outputTokens")).toLongLong())
+                     .arg(usd(usage.value(QStringLiteral("spentMicros")).toLongLong()), usd(usage.value(QStringLiteral("estimatedCostMicros")).toLongLong()));
+    }
     if (usage.value(QStringLiteral("unconfirmedMicros")).toLongLong() > 0) {
         lines << QStringLiteral("Of that, %1 is the provider's reported usage and up to %2 is an estimate, at the worst case, for requests that reported nothing (failed, aborted or lost).")
                      .arg(usd(usage.value(QStringLiteral("confirmedMicros")).toLongLong()), usd(usage.value(QStringLiteral("unconfirmedMicros")).toLongLong()));
@@ -731,7 +824,20 @@ QVariantMap proposeFollowUp(const QString &labRoot, const QString &runId, QStrin
     }
     // Held-out results confirm or refute; tuning against them would spend the
     // held-out cases. What to do with a confirmed change is a person's call.
-    if (definition.value(QStringLiteral("dataset")).toMap().value(QStringLiteral("split")).toString() == QStringLiteral("heldout")) {
+    // Judged from the cases the run actually evaluated, never the split
+    // label: "all", a mix, or a case of unknown split is not development
+    // data (evidenceOf).
+    if (const QString evidence = evidenceOf(planned->value(QStringLiteral("cases")).toList()); evidence != evidenceExploratory) {
+        if (evidence != evidenceConfirmatory) {
+            if (error) {
+                *error = evidence == evidenceDiagnostic
+                    ? QStringLiteral("Run %1 mixed development and held-out cases, so its verdicts are diagnostic. The Lab proposes no tuning from them: "
+                                     "that would tune on held-out data. Run the idea on development cases (split: dev).")
+                          .arg(runId)
+                    : QStringLiteral("Run %1 includes cases whose split isn't known (dev, heldout or confirm), so the Lab proposes no tuning from it.").arg(runId);
+            }
+            return {};
+        }
         QStringList outcomes;
         for (const QVariant &item : results->value(QStringLiteral("comparisons")).toList()) {
             outcomes.append(QStringLiteral("%1: %2").arg(item.toMap().value(QStringLiteral("label")).toString(), item.toMap().value(QStringLiteral("verdict")).toString()));
@@ -1058,7 +1164,8 @@ bool Engine::start(QString *error)
         }
     }
     QString snapshotError;
-    m_snapshot = Fixtures::buildSnapshot(*m_dataset, QDir(profiles).filePath(QStringLiteral("snapshot")), models, &snapshotError);
+    m_snapshot = Fixtures::buildSnapshot(*m_dataset, QDir(profiles).filePath(QStringLiteral("snapshot")), models, &snapshotError,
+                                         m_definition.value(QStringLiteral("dataset")).toMap().value(QStringLiteral("checkpoint")).toInt());
     if (!m_snapshot) {
         setStatus(Records::failed, snapshotError);
         return fail(snapshotError);

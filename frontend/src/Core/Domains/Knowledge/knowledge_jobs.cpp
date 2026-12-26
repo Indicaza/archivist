@@ -569,7 +569,7 @@ void KnowledgeJobRunner::runGeneration(const QVariantMap &job)
                 }
             });
             m_embedTimer.start(m_policy.embedTimeoutMs);
-            m_embedder->embed({query}, Retrieval::currentEmbeddingConfig(), [this, jobId](const Retrieval::EmbeddingResult &result) {
+            m_embedder->embed({Retrieval::embeddingInput(Retrieval::currentEmbeddingConfig(), query, Retrieval::EmbeddingRole::Query)}, Retrieval::currentEmbeddingConfig(), [this, jobId](const Retrieval::EmbeddingResult &result) {
                 m_embedTimer.stop();
                 const bool ok = result.ok() && !result.vectors.isEmpty();
                 const QVector<float> vector = ok ? result.vectors.first() : QVector<float>();

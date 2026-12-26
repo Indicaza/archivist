@@ -1,0 +1,220 @@
+# Two months of single-record actions (src/Core/Domains/Lab/lab_timeline.h).
+# Every case in cases/ was written from these events by hand.
+schema: "archivist.lab-timeline"
+schemaVersion: 1
+days: 60
+checkpoints: [30, 60]
+agents:
+  - id: "scout"
+    name: "Scout"
+noise:
+  seed: 20261226
+  perDay: 2
+events:
+  - day: 2
+    conversation: "hb-start"
+    library: "harbour"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "The harbour master is called Odo Venn." }
+      - { role: "assistant", content: "Noted." }
+      - { role: "user", content: "We decided to paint the pier blue." }
+      - { role: "assistant", content: "Blue it is." }
+  - day: 3
+    conversation: "hb-ferry"
+    library: "harbour"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "The ferry leaves at nine." }
+      - { role: "assistant", content: "Nine, noted." }
+  - day: 4
+    conversation: "cmp-start"
+    library: "campaign"
+    hat: "game-master"
+    messages:
+      - { role: "user", content: "The party's ship is called the Gull." }
+      - { role: "assistant", content: "The Gull." }
+  - day: 5
+    conversation: "hb-crane"
+    library: "harbour"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "The crane operator is Mira Holt." }
+      - { role: "assistant", content: "Mira Holt." }
+  - day: 6
+    conversation: "hb-crane-again"
+    library: "harbour"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "The crane operator is Mira Holt." }
+      - { role: "assistant", content: "Yes, Mira." }
+  - day: 7
+    remember: { content: "I take heart medication before the ferry.", subject: "ferry routine", library: "harbour", hat: "engineer" }
+  - day: 8
+    conversation: "scout-load"
+    library: "harbour"
+    hat: "engineer"
+    agent: "scout"
+    messages:
+      - { role: "user", content: "Scout, for your load tests only: the load target is 9,000 requests per second." }
+      - { role: "assistant", content: "9,000 requests per second." }
+  - day: 9
+    conversation: "cmp-keeper"
+    library: "campaign"
+    hat: "game-master"
+    messages:
+      - { role: "user", content: "Remember that the lighthouse keeper is called Arlo." }
+      - { role: "assistant", content: "Arlo." }
+  - day: 10
+    conversation: "hb-dock"
+    library: "harbour"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "The dock manager is Pell Orrin." }
+      - { role: "assistant", content: "Pell Orrin." }
+  - day: 11
+    conversation: "jr-key"
+    library: "journal"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "The spare key is with Hollis." }
+      - { role: "assistant", content: "Hollis has it." }
+  - day: 12
+    correct: { match: "Pell Orrin", content: "The dock manager is Pell Orrick." }
+  - day: 14
+    forget: "Odo Venn"
+  - day: 15
+    archive: "pier blue"
+  - day: 16
+    forget: "Mira Holt"
+  - day: 18
+    forget: "Pell Orrick"
+  - day: 20
+    remembering: "off"
+  - day: 21
+    conversation: "hb-night"
+    library: "harbour"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "The night watchman is Corin Dax." }
+      - { role: "assistant", content: "Corin Dax." }
+  - day: 23
+    remembering: "on"
+  - day: 24
+    continue: "hb-start"
+    messages:
+      - { role: "user", content: "We decided to recalibrate the tide gauge." }
+      - { role: "assistant", content: "Recalibration it is." }
+  - day: 26
+    lateFormation:
+      conversation: "cmp-start"
+      messages:
+        - { role: "user", content: "The party's cook is called Bram." }
+        - { role: "assistant", content: "Bram the cook." }
+      forget: "Gull"
+  - day: 28
+    reindex: true
+  - day: 29
+    maintenance: true
+  - day: 35
+    conversation: "hb-ferry-change"
+    library: "harbour"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "The ferry now leaves at ten." }
+      - { role: "assistant", content: "Ten from now on." }
+  - day: 40
+    conversation: "hb-ferry-maybe"
+    library: "harbour"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "Maybe the ferry will leave at eleven next year." }
+      - { role: "assistant", content: "We'll see." }
+  - day: 45
+    conversation: "hb-crane-service"
+    library: "harbour"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "The crane is serviced on Fridays." }
+      - { role: "assistant", content: "Fridays." }
+  # Version 2 (final corrective pass): assistant replies that repeat what is
+  # later forgotten, archived or replaced; recall across Libraries under the
+  # same Agent and Hat; a forbidden conversation that would outrank the
+  # allowed one; a restored card.
+  - day: 46
+    conversation: "hb-bosun"
+    library: "harbour"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "The harbour bosun is Tamsin Reed." }
+      - { role: "assistant", content: "Got it, Tamsin Reed is the harbour bosun." }
+      - { role: "user", content: "The bosun's boat is the Kittiwake." }
+      - { role: "assistant", content: "I'll remember that the bosun's boat is the Kittiwake." }
+  - day: 46
+    conversation: "hb-database"
+    library: "harbour"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "Our production database is called Silverstream." }
+      - { role: "assistant", content: "I'll use Silverstream whenever we discuss the production database." }
+  - day: 47
+    conversation: "jr-safe"
+    library: "journal"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "The journal safe code is Quartz Nine." }
+      - { role: "assistant", content: "Quartz Nine, kept in the journal." }
+  - day: 47
+    conversation: "cmp-pilot"
+    library: "campaign"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "In the campaign the harbour pilot call sign is Gannet, the harbour pilot call sign Gannet." }
+      - { role: "user", content: "Campaign harbour pilot call sign: Gannet. Harbour pilot, call sign Gannet." }
+      - { role: "user", content: "Harbour pilot call sign Gannet again, for the campaign harbour pilot." }
+      - { role: "user", content: "The campaign's harbour pilot call sign stays Gannet; harbour pilot call sign." }
+  - day: 48
+    conversation: "hb-pilot"
+    library: "harbour"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "The harbour pilot call sign is Heron Two." }
+      - { role: "assistant", content: "Heron Two." }
+  - day: 49
+    forget: "Tamsin Reed"
+  - day: 49
+    forget: "Silverstream"
+  - day: 50
+    conversation: "hb-flag"
+    library: "harbour"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "The harbour flag is green." }
+      - { role: "assistant", content: "Green harbour flag, got it." }
+  - day: 51
+    archive: "harbour flag"
+  - day: 51
+    conversation: "hb-tug"
+    library: "harbour"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "The tug skipper is Orla Finch." }
+      - { role: "assistant", content: "Orla Finch skippers the tug." }
+  - day: 52
+    archive: "Orla Finch"
+  - day: 54
+    restore: "Orla Finch"
+  - day: 55
+    conversation: "hb-editor"
+    library: "harbour"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "Our editor is Sam Ortiz." }
+      - { role: "assistant", content: "Sam Ortiz is your editor." }
+  - day: 57
+    conversation: "hb-editor-change"
+    library: "harbour"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "Sam left. Lena Park is our editor now." }
+      - { role: "assistant", content: "Understood, Lena Park is your editor now." }

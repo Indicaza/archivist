@@ -292,7 +292,27 @@ QVariantList gatesFor(const QVariantMap &evaluation)
 }
 }
 
-QVariantMap aggregate(const QVariantList &variants, const QVariantList &trials, const QVariantMap &evaluation, const QVariantList &planned, const QString &split)
+QString evidenceOf(const QVariantList &cases)
+{
+    int development = 0;
+    int heldOut = 0;
+    for (const QVariant &item : cases) {
+        const QString split = item.toMap().value(QStringLiteral("split")).toString();
+        if (split == QStringLiteral("dev")) {
+            ++development;
+        } else if (split == QStringLiteral("heldout") || split == QStringLiteral("confirm")) {
+            ++heldOut;
+        } else {
+            return evidenceUnknown;
+        }
+    }
+    if (development > 0 && heldOut > 0) {
+        return evidenceDiagnostic;
+    }
+    return development > 0 ? evidenceExploratory : heldOut > 0 ? evidenceConfirmatory : evidenceUnknown;
+}
+
+QVariantMap aggregate(const QVariantList &variants, const QVariantList &trials, const QVariantMap &evaluation, const QVariantList &planned, const QString &evidenceBasis)
 {
     const QString primary = evaluation.value(QStringLiteral("primaryMetric"), QStringLiteral("quality.correctness")).toString();
     const QVariantList gates = gatesFor(evaluation);
@@ -445,7 +465,16 @@ QVariantMap aggregate(const QVariantList &variants, const QVariantList &trials, 
         });
     }
 
-    const bool heldOut = split == QStringLiteral("heldout");
+    // Held-out and confirmation cases confirm or refute, but only a complete
+    // run does: an incomplete one is evidence of nothing (verdict incomplete,
+    // evidence "incomplete"), whatever its split.
+    const QString evidence = evidenceBasis == QStringLiteral("dev") ? evidenceExploratory
+        : evidenceBasis == QStringLiteral("heldout") || evidenceBasis == QStringLiteral("confirm") ? evidenceConfirmatory
+        : QStringList{evidenceExploratory, evidenceConfirmatory, evidenceDiagnostic}.contains(evidenceBasis) ? evidenceBasis
+                                                                                                          : evidenceUnknown;
+    const QString split = evidenceBasis;
+    const bool heldOut = evidence == evidenceConfirmatory;
+    bool everyComparisonComplete = true;
     const QVariantMap baseCoverage = coverageOf(baselineId);
     QVariantList comparisons;
     for (const QVariant &item : variants) {
@@ -470,7 +499,20 @@ QVariantMap aggregate(const QVariantList &variants, const QVariantList &trials, 
         QStringList regressed;
         QStringList efficiencyImproved;
         QStringList efficiencyRegressed;
+        QStringList efficiencyUnknown;
         QVariantMap primaryDelta;
+        // Cases both sides answered on the primary metric: an efficiency
+        // measure (tokens, cost) missing on some of them, because a provider
+        // reported no usage, is unknown there, so it can't decide a verdict
+        // from the cases where it happened to be reported.
+        qsizetype primaryCases = 0;
+        {
+            const QMap<QString, double> a = caseMeans(baselineId, primary, &matched);
+            const QMap<QString, double> b = caseMeans(id, primary, &matched);
+            for (auto it = b.constBegin(); it != b.constEnd(); ++it) {
+                primaryCases += a.contains(it.key()) ? 1 : 0;
+            }
+        }
         for (const MetricInfo &info : metricCatalog()) {
             const QMap<QString, double> a = caseMeans(baselineId, info.id, &matched);
             const QMap<QString, double> b = caseMeans(id, info.id, &matched);
@@ -506,7 +548,11 @@ QVariantMap aggregate(const QVariantList &variants, const QVariantList &trials, 
             const bool significant = n >= 3 && (low > 0 || high < 0);
             const bool practical = std::abs(delta) >= effect;
             QString direction = QStringLiteral("same");
-            if (significant && practical) {
+            const bool partial = info.group == QStringLiteral("efficiency") && n < primaryCases;
+            if (partial) {
+                direction = QStringLiteral("partial");
+                efficiencyUnknown.append(info.id);
+            } else if (significant && practical) {
                 direction = (delta > 0) == info.higherIsBetter ? QStringLiteral("better") : QStringLiteral("worse");
                 QStringList &bucket = info.group == QStringLiteral("efficiency")
                     ? (direction == QStringLiteral("better") ? efficiencyImproved : efficiencyRegressed)
@@ -527,6 +573,7 @@ QVariantMap aggregate(const QVariantList &variants, const QVariantList &trials, 
                 {QStringLiteral("minimumEffect"), round6(effect)},
                 {QStringLiteral("cases"), n},
                 {QStringLiteral("n"), QVariantList{n, n}},
+                {QStringLiteral("ofCases"), primaryCases},
             };
             metricDeltas.insert(info.id, entry);
             if (info.id == primary) {
@@ -721,6 +768,9 @@ QVariantMap aggregate(const QVariantList &variants, const QVariantList &trials, 
         } else {
             verdict = verdictNoDifference;
         }
+        if (!efficiencyUnknown.isEmpty()) {
+            reasons.append(QStringLiteral("Unknown on some cases, because a provider reported no usage, so not compared: %1.").arg(labelsOf(efficiencyUnknown)));
+        }
 
         // One line a person or an agent can quote: effect, uncertainty,
         // sample sizes and coverage, without reading the tables.
@@ -747,7 +797,11 @@ QVariantMap aggregate(const QVariantList &variants, const QVariantList &trials, 
                                .arg(matched.size())
                                .arg(evaluatedTrials)
                                .arg(plannedTrials)
-                               .arg(heldOut ? QStringLiteral("confirmatory (held-out cases)") : QStringLiteral("exploratory (development cases)"));
+                               .arg(!complete ? QStringLiteral("incomplete, so neither confirmatory nor exploratory")
+                                    : heldOut   ? QStringLiteral("confirmatory (%1 cases)").arg(split == QStringLiteral("confirm") ? QStringLiteral("confirmation") : QStringLiteral("held-out"))
+                                    : evidence == evidenceExploratory ? QStringLiteral("exploratory (development cases)")
+                                    : evidence == evidenceDiagnostic  ? QStringLiteral("diagnostic (development and held-out cases mixed)")
+                                                                      : QStringLiteral("of unknown standing (cases without a known split)"));
         }
 
         comparisons.append(QVariantMap{
@@ -772,8 +826,9 @@ QVariantMap aggregate(const QVariantList &variants, const QVariantList &trials, 
             {QStringLiteral("matchedTrials"), matched.size()},
             {QStringLiteral("coverage"), coverage},
             {QStringLiteral("complete"), complete},
-            {QStringLiteral("evidence"), heldOut ? QStringLiteral("confirmatory") : QStringLiteral("exploratory")},
+            {QStringLiteral("evidence"), !complete ? QStringLiteral("incomplete") : evidence},
         });
+        everyComparisonComplete = everyComparisonComplete && complete;
     }
 
     return {
@@ -782,14 +837,19 @@ QVariantMap aggregate(const QVariantList &variants, const QVariantList &trials, 
         {QStringLiteral("baselineId"), baselineId},
         {QStringLiteral("primaryMetric"), primary},
         {QStringLiteral("split"), split},
-        {QStringLiteral("evidence"), heldOut ? QStringLiteral("confirmatory") : QStringLiteral("exploratory")},
+        {QStringLiteral("evidence"), !everyComparisonComplete ? QStringLiteral("incomplete") : evidence},
         {QStringLiteral("notes"), QStringList{
                                       QStringLiteral("Comparisons are paired: each candidate is compared with the baseline on the same cases and repetitions, repetitions are "
                                                      "averaged within a case, and 95% t intervals are taken over the per-case differences (n = cases, not trials)."),
                                       QStringLiteral("A difference counts only when it is statistically clear (the interval excludes zero, at least 3 cases) and practically "
                                                      "meaningful (at least 1 point for shares, 2% for efficiency, and 5 ms for timings)."),
-                                      heldOut ? QStringLiteral("Held-out cases: these verdicts are confirmatory. Don't tune further against them.")
-                                              : QStringLiteral("Development cases: these verdicts are exploratory. Confirm a result on held-out cases before relying on it."),
+                                      !everyComparisonComplete ? QStringLiteral("Incomplete: not every planned trial was evaluated, so these results confirm nothing and establish no winner. Resume the run.")
+                                      : heldOut ? QStringLiteral("Held-out cases: these verdicts are confirmatory. Don't tune further against them.")
+                                      : evidence == evidenceExploratory
+                                          ? QStringLiteral("Development cases: these verdicts are exploratory. Confirm a result on held-out cases before relying on it.")
+                                      : evidence == evidenceDiagnostic
+                                          ? QStringLiteral("Development and held-out cases mixed: these verdicts are diagnostic only. They confirm nothing, and the Lab proposes no tuning from them.")
+                                          : QStringLiteral("Some cases have no known split: these verdicts are of unknown standing. They confirm nothing, and the Lab proposes no tuning from them."),
                                   }},
     };
 }

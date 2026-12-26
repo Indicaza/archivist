@@ -1,6 +1,6 @@
 {
   "description": "Frozen bytes of every shipped migration (M1 6a). A shipped migration never changes; add new versions after these.",
-  "latestVersion": 35,
+  "latestVersion": 40,
   "migrations": [
     {
       "version": 1,
@@ -279,6 +279,46 @@
       "file": "0035.sql",
       "bytes": 2330,
       "sha256": "4aedfb716fc894e6cd3cfdd93f66909ae75fae362f77e419364c66b009848c41",
+      "foreignKeysDisabled": false,
+      "checkForeignKeys": false
+    },
+    {
+      "version": 36,
+      "file": "0036.sql",
+      "bytes": 6359,
+      "sha256": "1e9957de06da46af096f57641972e850ebcdf1ae481bfe70a120d61d9a680e0c",
+      "foreignKeysDisabled": false,
+      "checkForeignKeys": false
+    },
+    {
+      "version": 37,
+      "file": "0037.sql",
+      "bytes": 2207,
+      "sha256": "4c3b8f5293c932340c8a59f923f60bbb52d19623aaed7b1f79532770a40f70bd",
+      "foreignKeysDisabled": true,
+      "checkForeignKeys": true
+    },
+    {
+      "version": 38,
+      "file": "0038.sql",
+      "bytes": 8828,
+      "sha256": "1a914423b127e2bff9db69c2901de321c05e82f09f274fbb012a84d11035cea2",
+      "foreignKeysDisabled": false,
+      "checkForeignKeys": false
+    },
+    {
+      "version": 39,
+      "file": "0039.sql",
+      "bytes": 2845,
+      "sha256": "44e9c538233b7094497275fea0724a6146d5cfa7d3d795983a5ee4f31c927fc2",
+      "foreignKeysDisabled": true,
+      "checkForeignKeys": true
+    },
+    {
+      "version": 40,
+      "file": "0040.sql",
+      "bytes": 1038,
+      "sha256": "50fdb7fd8c7a38ccee9fd721940144824eaf2bfef276bce0d173128b1ba08c7a",
       "foreignKeysDisabled": false,
       "checkForeignKeys": false
     }

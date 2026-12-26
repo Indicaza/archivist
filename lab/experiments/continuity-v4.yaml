@@ -1,0 +1,26 @@
+schema: archivist.experiment
+schemaVersion: 1
+id: continuity-v4
+title: Reranking on one scale vs the first sprint's defaults (continuity)
+hypothesis: The deterministic reranker (low relevance, near duplicates, statements about another setting) keeps the first sprint's correctness and fixes ct-price-now, with no leaks and no fewer relevant sources.
+dataset: { id: archivist-continuity, version: 1, split: dev }
+repetitions: 2
+seed: 17
+baseline:
+  label: First sprint defaults (memory, aside, hops), no reranking
+  context:
+    config:
+      totalTokens: 16000
+      responseTokenReserve: 2000
+      memoryRetrieval: auto
+      historicalDocuments: auto
+      linkedDocuments: auto
+      reranker: "off"
+candidates:
+  - id: rerank-deterministic
+    label: + deterministic reranker
+    changes:
+      context.config.reranker: deterministic
+evaluation:
+  primaryMetric: quality.correctness
+limits: { maxRequests: 1000, maxConcurrent: 4, maxSpendUsd: 0, maxRuntimeSeconds: 900 }

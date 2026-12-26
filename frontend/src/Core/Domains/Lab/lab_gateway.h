@@ -86,6 +86,9 @@ struct RecordedRequest
     int inputTokens = 0;
     int outputTokens = 0;
     int cachedTokens = 0;
+    bool usageReported = true; // false: the provider reported no usage, so the token counts above are unknown, not zero
+    QString servedModel;       // the model the provider said answered (may differ from the one asked for)
+    QString systemFingerprint; // the provider's build fingerprint, where it reports one
     QString text;        // the reply's text (scripted models; forwarded streams too)
 };
 

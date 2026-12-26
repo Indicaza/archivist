@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/Domains/Memory/memory_store.h"
 #include "Core/Database/core_database.h"
 
 #include <QList>
@@ -46,6 +47,13 @@ struct Compiled
 // Validates the config and fills schema defaults, like registry.parseConfig.
 [[nodiscard]] QVariantMap parseConfig(const QString &id, int version, const QVariantMap &config);
 
+// Whether an Agent's context reads persistent memories: only the
+// context-assembly:v3 pipeline does, unless its config turns them off
+// (memoryRetrieval "off" or memoryTokens 0). `context` is the Agent's
+// {compiler {id, version}, config}. An unregistered compiler reads none.
+[[nodiscard]] bool readsMemories(const QVariantMap &context);
+[[nodiscard]] bool readsMemoriesWith(const QVariantMap &parsedConfig);
+
 // Runs the compiler. `config` must already be parsed.
 [[nodiscard]] Compiled compile(
     CoreDatabase &database,
@@ -55,12 +63,12 @@ struct Compiled
     const QString &currentMessageId,
     const QList<SourceMessage> &messages,
     const QVariantMap &config,
-    // The Agent executing this request: recall beyond the chat reaches only
-    // its messages. Empty: recall stays in the current chat.
-    const QString &agentId = {},
-    // The Hat the run is pinned to: recall beyond the chat reaches only
-    // messages written under it. Empty: recall stays in the current chat.
-    const QString &hatId = {}
+    // Who reads, and where the result goes: the executing Agent, the run's
+    // Hat, the Library it may read now (empty when none), the chat, and
+    // whether the reply is generated off this computer. Recall beyond the
+    // chat follows searchChatMessages for this reader; a compiler can change
+    // how context is assembled, never who may read what or where it goes.
+    const Memory::Reader &reader
 );
 
 // The distinctive terms auto-balanced v2 searches for: quoted phrases first,
@@ -70,12 +78,18 @@ struct Compiled
 
 // ChatMessageFtsTool.search: {tool, query, candidates, searchedAt, durationMs, warnings}.
 // Candidates: {id, source, content, estimatedTokens, score, reason, metadata}.
-// `chatId` is the current chat. acrossAgentChats widens the search to every
-// chat of the Agent that answers in it, and never to another Agent's: recall
-// respects identity boundaries whatever a compiler's config says.
-// acrossAgentChats reaches messages owned by `agentId` (the executing
-// Agent) in other chats; with no agentId it stays in the current chat.
-// Beyond the current chat it also needs `hatId`, the Hat the run is pinned
-// to, and reaches only messages written under that Hat (messages.hat_id).
-[[nodiscard]] QVariantMap searchChatMessages(CoreDatabase &database, const QString &query, const QString &chatId, int limit, bool acrossAgentChats = false, const QString &agentId = {}, const QString &hatId = {});
+// Recall from conversations: {tool, query, candidates, searchedAt,
+// durationMs, warnings, dropped}. Candidates: {id, source, content,
+// estimatedTokens, score, reason, metadata}. Every caller names its reader,
+// so there is no call that forgets where the result goes.
+// `reader.chatId` is the current chat (all of it is searched). With
+// acrossChats, other conversations add what Memory::recallableMessageSql
+// lets this reader see (needs the reader's Agent and Hat); `history` keeps
+// statements whose memories were all replaced (the request asks about the
+// past). A credential never comes from another conversation, and with
+// `reader.external` nothing Memory::Admission::mayLeaveDevice refuses comes
+// at all. Both are dropped before the limit (at most recallScanLimit rows
+// are read to fill it).
+inline constexpr int recallScanLimit = 200;
+[[nodiscard]] QVariantMap searchChatMessages(CoreDatabase &database, const QString &query, int limit, const Memory::Reader &reader, bool acrossChats, bool history = false);
 }

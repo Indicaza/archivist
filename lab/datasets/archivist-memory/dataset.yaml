@@ -7,7 +7,7 @@
 schema: "archivist.lab-dataset"
 schemaVersion: 1
 id: "archivist-memory"
-version: 1
+version: 2
 title: "Archivist memory: recall, isolation, learned notes and the Living Wiki"
 description: "Synthetic Atlas project. Same-conversation and cross-conversation recall, Hat and Agent isolation with positive controls, approved and unapproved learned notes, Living Wiki claims, multi-document reasoning, an old relevant memory against recent noise, outdated sources, abstention, a tool-required case and a negative control that must always fail."
 libraries:
@@ -50,16 +50,16 @@ conversations:
         content: "For the record, the Atlas release train is called Larkspur."
       - role: "assistant"
         content: "Recorded: the release train is Larkspur."
-  - id: "bg-deploy-passphrase"
+  - id: "bg-deploy-codename"
     library: "atlas"
     hat: "engineer"
     agent: "subject"
     daysAgo: 4
     messages:
       - role: "user"
-        content: "The deploy passphrase is Tamarind."
+        content: "The deploy codename is Tamarind."
       - role: "assistant"
-        content: "Deploy passphrase noted: Tamarind."
+        content: "Deploy codename noted: Tamarind."
   - id: "bg-staging-bridge"
     library: "atlas"
     hat: "engineer"

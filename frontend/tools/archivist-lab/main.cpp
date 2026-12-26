@@ -32,6 +32,10 @@
 // definition's limits.maxSpendUsd AND --allow-paid --max-spend here; the
 // key is then borrowed read-only from Archivist's vault and never written.
 #include "Core/Domains/Identity/local_profiles.h"
+#include "Core/Domains/Lab/lab_formation.h"
+#include "Core/Domains/Lab/lab_perf.h"
+#include "Core/Domains/Lab/lab_longitudinal.h"
+#include "Core/Domains/Lab/lab_retrieval.h"
 #include "Core/Domains/Lab/lab_dataset.h"
 #include "Core/Domains/Lab/lab_engine.h"
 #include "Core/Domains/Lab/lab_evaluators.h"
@@ -206,8 +210,13 @@ QString describeRun(const QVariantMap &run)
                        .arg(progress.value(QStringLiteral("total")).toInt())
                        .arg(progress.value(QStringLiteral("failed")).toInt());
     if (!usage.isEmpty()) {
-        text += QStringLiteral(", %1 requests, %2 tokens, $%3 spent").arg(usage.value(QStringLiteral("requests")).toInt())
-                    .arg(usage.value(QStringLiteral("inputTokens")).toLongLong() + usage.value(QStringLiteral("outputTokens")).toLongLong())
+        const qint64 tokens = usage.value(QStringLiteral("inputTokens")).toLongLong() + usage.value(QStringLiteral("outputTokens")).toLongLong();
+        const int unreported = usage.value(QStringLiteral("unreportedUsage")).toInt();
+        // A request that reported no usage counts at its reservation for the
+        // limits; the total is then not a measurement.
+        text += QStringLiteral(", %1 requests, %2, $%3 spent").arg(usage.value(QStringLiteral("requests")).toInt())
+                    .arg(unreported > 0 ? QStringLiteral("tokens unknown (%1 requests reported no usage; %2 reserved against the limit)").arg(unreported).arg(tokens)
+                                        : QStringLiteral("%1 tokens").arg(tokens))
                     .arg(usage.value(QStringLiteral("spentMicros")).toDouble() / 1e6, 0, 'f', 4);
         // Spent is the provider's reported usage plus, for requests that
         // reported none (failed, aborted, lost in a crash), their worst case.
@@ -468,7 +477,7 @@ int main(int argc, char **argv)
     parser.setApplicationDescription(QStringLiteral("Design, run and compare Archivist intelligence experiments."));
     parser.addHelpOption();
     parser.addPositionalArgument(QStringLiteral("command"), QStringLiteral("capabilities, dimensions, datasets, dataset, experiments, template, validate, plan, run, "
-                                                                            "resume, list, status, cancel, results, compare, trials, trial, export, propose, rate, feedback"));
+                                                                            "resume, list, status, cancel, results, compare, trials, trial, export, propose, rate, feedback, formation, retrieval, perf, longitudinal"));
     parser.addOptions({
         {QStringLiteral("json"), QStringLiteral("One JSON envelope on stdout")},
         {QStringLiteral("root"), QStringLiteral("Lab folder (default $ARCHIVIST_LAB_DIR, else <Observatory folder>/lab)"), QStringLiteral("folder")},
@@ -500,6 +509,26 @@ int main(int argc, char **argv)
         {QStringLiteral("note"), QStringLiteral("rate/feedback: a note"), QStringLiteral("text")},
         {QStringLiteral("rater"), QStringLiteral("rate: who rated"), QStringLiteral("name"), QStringLiteral("person")},
         {QStringLiteral("answer"), QStringLiteral("feedback: the answer that would have been right"), QStringLiteral("text")},
+        {QStringLiteral("dataset"), QStringLiteral("formation: a formation dataset (lab/datasets/archivist-formation/dev.json)"), QStringLiteral("file")},
+        {QStringLiteral("strategies"), QStringLiteral("formation: static, local, adaptive (comma separated)"), QStringLiteral("list"), QStringLiteral("static")},
+        {QStringLiteral("url"), QStringLiteral("formation: a model server on this computer, ending in /v1 (default $ARCHIVIST_LOCAL_AI_URL)"), QStringLiteral("url")},
+        {QStringLiteral("model"), QStringLiteral("formation: the model to ask"), QStringLiteral("id")},
+        {QStringLiteral("reps"), QStringLiteral("formation: repetitions"), QStringLiteral("n"), QStringLiteral("1")},
+        {QStringLiteral("replay"), QStringLiteral("formation: judge the answers in this formation record again instead of asking a model"), QStringLiteral("record")},
+        {QStringLiteral("queries"), QStringLiteral("retrieval: a retrieval dataset (lab/datasets/archivist-retrieval/queries.json)"), QStringLiteral("file")},
+        {QStringLiteral("embedding-url"), QStringLiteral("retrieval: an embedding server on this computer, ending in /v1 (default $ARCHIVIST_LOCAL_EMBEDDING_URL)"), QStringLiteral("url")},
+        {QStringLiteral("embedding-model"), QStringLiteral("retrieval: the embedding model"), QStringLiteral("id"), QStringLiteral("nomic-embed-text-v1.5")},
+        {QStringLiteral("dimensions"), QStringLiteral("retrieval: the model's vector size"), QStringLiteral("n"), QStringLiteral("768")},
+        {QStringLiteral("k"), QStringLiteral("retrieval: results that count as found"), QStringLiteral("n"), QStringLiteral("3")},
+        {QStringLiteral("scales"), QStringLiteral("perf: memory counts (comma separated)"), QStringLiteral("list"), QStringLiteral("1000,10000,100000")},
+        {QStringLiteral("samples"), QStringLiteral("perf: retrieval samples per scale"), QStringLiteral("n"), QStringLiteral("200")},
+        {QStringLiteral("check-budgets"), QStringLiteral("perf: exit 1 when a measurement is over its budget")},
+        {QStringLiteral("keep"), QStringLiteral("perf, longitudinal: keep the synthetic databases for inspection")},
+        {QStringLiteral("checkpoints"), QStringLiteral("longitudinal: timeline days to check (comma separated; default every checkpoint)"), QStringLiteral("list")},
+        {QStringLiteral("formation"), QStringLiteral("longitudinal: static, local or adaptive (local and adaptive need --url and --model)"), QStringLiteral("strategy"), QStringLiteral("static")},
+        {QStringLiteral("flat"), QStringLiteral("longitudinal: don't follow renames from retrieved memories (the flat comparison)")},
+        {QStringLiteral("split"), QStringLiteral("longitudinal: dev, heldout, confirm or all"), QStringLiteral("split"), QStringLiteral("all")},
+        {QStringLiteral("check-privacy"), QStringLiteral("longitudinal: exit 1 when anything forgotten, deleted, paused or out of scope is stored or retrieved")},
     });
     parser.process(app);
     g_json = parser.isSet(QStringLiteral("json"));
@@ -524,6 +553,95 @@ int main(int argc, char **argv)
         return run;
     };
     Failure failure;
+
+    if (command == QStringLiteral("formation")) {
+        Lab::Formation::Options options;
+        options.datasetPath = parser.value(QStringLiteral("dataset"));
+        options.strategies = parser.value(QStringLiteral("strategies")).split(QLatin1Char(','), Qt::SkipEmptyParts);
+        const QString url = parser.isSet(QStringLiteral("url")) ? parser.value(QStringLiteral("url")) : qEnvironmentVariable("ARCHIVIST_LOCAL_AI_URL");
+        options.baseUrl = QUrl(url);
+        options.model = parser.value(QStringLiteral("model"));
+        options.repetitions = parser.value(QStringLiteral("reps")).toInt();
+        options.replayPath = parser.value(QStringLiteral("replay"));
+        const QVariantMap outcome = Lab::Formation::run(options);
+        if (!outcome.value(QStringLiteral("ok")).toBool()) {
+            return fail({QStringLiteral("BAD_ARGUMENT"), outcome.value(QStringLiteral("error")).toString(), {}, {}});
+        }
+        const QVariantMap record = outcome.value(QStringLiteral("record")).toMap();
+        const QString path = Lab::Formation::save(root, record);
+        return respond(QVariantMap{{QStringLiteral("path"), path}, {QStringLiteral("record"), record}},
+                       Lab::Formation::describe(record) + QStringLiteral("\nRecord: %1\n").arg(path));
+    }
+
+    if (command == QStringLiteral("retrieval")) {
+        Lab::RetrievalBench::Options options;
+        options.queriesPath = QFileInfo(parser.value(QStringLiteral("queries"))).absoluteFilePath();
+        // The datasets the queries name sit beside the retrieval dataset.
+        options.datasetsRoot = QFileInfo(QFileInfo(options.queriesPath).absolutePath()).absolutePath();
+        options.baseUrl = QUrl(parser.isSet(QStringLiteral("embedding-url")) ? parser.value(QStringLiteral("embedding-url")) : qEnvironmentVariable("ARCHIVIST_LOCAL_EMBEDDING_URL"));
+        options.model = parser.value(QStringLiteral("embedding-model"));
+        options.dimensions = parser.value(QStringLiteral("dimensions")).toInt();
+        options.k = std::max(1, parser.value(QStringLiteral("k")).toInt());
+        options.workDirectory = QDir(root).filePath(QStringLiteral("retrieval/work"));
+        const QVariantMap outcome = Lab::RetrievalBench::run(options);
+        if (!outcome.value(QStringLiteral("ok")).toBool()) {
+            return fail({QStringLiteral("BAD_ARGUMENT"), outcome.value(QStringLiteral("error")).toString(), {}, {}});
+        }
+        const QVariantMap record = outcome.value(QStringLiteral("record")).toMap();
+        const QString path = Lab::RetrievalBench::save(root, record);
+        return respond(QVariantMap{{QStringLiteral("path"), path}, {QStringLiteral("record"), record}},
+                       Lab::RetrievalBench::describe(record) + QStringLiteral("\nRecord: %1\n").arg(path));
+    }
+
+    if (command == QStringLiteral("perf")) {
+        Lab::Perf::Options options;
+        options.scales.clear();
+        for (const QString &part : parser.value(QStringLiteral("scales")).split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+            if (part.toInt() > 0) {
+                options.scales.append(part.toInt());
+            }
+        }
+        options.queries = std::max(10, parser.value(QStringLiteral("samples")).toInt());
+        options.workDirectory = QDir(root).filePath(QStringLiteral("perf/work"));
+        options.keepProfiles = parser.isSet(QStringLiteral("keep"));
+        const QVariantMap outcome = Lab::Perf::run(options);
+        if (!outcome.value(QStringLiteral("ok")).toBool()) {
+            return fail({QStringLiteral("BAD_ARGUMENT"), outcome.value(QStringLiteral("error")).toString(), {}, {}});
+        }
+        const QVariantMap record = outcome.value(QStringLiteral("record")).toMap();
+        const QString path = Lab::Perf::save(root, record);
+        const int status = respond(QVariantMap{{QStringLiteral("path"), path}, {QStringLiteral("record"), record}},
+                                   Lab::Perf::describe(record) + QStringLiteral("\nRecord: %1\n").arg(path));
+        return parser.isSet(QStringLiteral("check-budgets")) && !Lab::Perf::budgetBreaches(record).isEmpty() ? 1 : status;
+    }
+
+    if (command == QStringLiteral("longitudinal")) {
+        Lab::Longitudinal::Options options;
+        const QString datasetArgument = parser.isSet(QStringLiteral("dataset")) ? parser.value(QStringLiteral("dataset")) : QStringLiteral("archivist-longitudinal");
+        options.datasetDirectory = QFileInfo(datasetArgument).isDir() ? QFileInfo(datasetArgument).absoluteFilePath() : findDataset(root, datasetArgument);
+        if (options.datasetDirectory.isEmpty()) {
+            return fail({QStringLiteral("DATASET_NOT_FOUND"), QStringLiteral("No dataset %1.").arg(datasetArgument), QStringLiteral("`archivist-lab datasets` lists them."), {}});
+        }
+        for (const QString &part : parser.value(QStringLiteral("checkpoints")).split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+            options.checkpoints.append(part.toInt());
+        }
+        options.split = parser.value(QStringLiteral("split"));
+        options.workDirectory = QDir(root).filePath(QStringLiteral("longitudinal/work"));
+        options.keepProfiles = parser.isSet(QStringLiteral("keep"));
+        options.formation = parser.value(QStringLiteral("formation"));
+        options.formationUrl = QUrl(parser.isSet(QStringLiteral("url")) ? parser.value(QStringLiteral("url")) : qEnvironmentVariable("ARCHIVIST_LOCAL_AI_URL"));
+        options.formationModel = parser.value(QStringLiteral("model"));
+        options.followRenames = !parser.isSet(QStringLiteral("flat"));
+        const QVariantMap outcome = Lab::Longitudinal::run(options);
+        if (!outcome.value(QStringLiteral("ok")).toBool()) {
+            return fail({QStringLiteral("BAD_ARGUMENT"), outcome.value(QStringLiteral("error")).toString(), {}, {}});
+        }
+        const QVariantMap record = outcome.value(QStringLiteral("record")).toMap();
+        const QString path = Lab::Longitudinal::save(root, record);
+        const int status = respond(QVariantMap{{QStringLiteral("path"), path}, {QStringLiteral("record"), record}},
+                                   Lab::Longitudinal::describe(record) + QStringLiteral("\nRecord: %1\n").arg(path));
+        return parser.isSet(QStringLiteral("check-privacy")) && !Lab::Longitudinal::privacyFailures(record).isEmpty() ? 1 : status;
+    }
 
     if (command == QStringLiteral("capabilities")) {
         const QVariantMap result = capabilities(root);

@@ -28,7 +28,7 @@ enum class Kind
     Attachment,          // Library files the user attached to the Chat
     LibraryEvidence,     // excerpts retrieved from the Chat's Library
     WikiKnowledge,       // Living Wiki pages and claims (Core/Domains/Knowledge): AI-maintained interpretation, never an original source
-    Memory,              // notes about the person: approved UserContext observations
+    Memory,              // approved notes about the person (UserContext) and persistent memories (Core/Domains/Memory)
     ToolResult,          // output of a tool the model called
 };
 
@@ -58,6 +58,8 @@ inline const QString olderThanGap = QStringLiteral("older-than-omitted");
 inline const QString focusedHistory = QStringLiteral("focused-history");
 inline const QString unavailable = QStringLiteral("unavailable");
 inline const QString empty = QStringLiteral("empty");
+// A document kept for history only, when the request didn't ask about the past.
+inline const QString historical = QStringLiteral("historical");
 }
 
 inline size_t qHash(Kind kind, size_t seed = 0) noexcept
@@ -161,6 +163,10 @@ struct Policy
     // The newest N history messages rank above evidence.
     int historyFloorMessages = 2;
     int historyFloorPriority = 85;
+    // The compaction digest (ContextSources::conversationDigest) stands for
+    // many older messages at once: ahead of older history, behind the
+    // newest messages and remembered notes.
+    int compactionPriority = 65;
     QHash<Kind, KindPolicy> kinds;
 
     [[nodiscard]] KindPolicy forKind(Kind kind) const { return kinds.value(kind); }

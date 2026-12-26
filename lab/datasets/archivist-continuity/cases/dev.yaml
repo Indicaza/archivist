@@ -1,0 +1,239 @@
+# Development cases: tune against these.
+cases:
+  - id: "ct-ship-current"
+    split: "dev"
+    domain: "worldbuilding"
+    library: "ember"
+    tags: ["cross-conversation", "superseded"]
+    hat: "game-master"
+    question: "What is the party's ship called?"
+    expected:
+      answers: ["Heron"]
+      wrong: ["Gull"]
+    reference: "The Heron: renamed after the refit 10 days ago; it used to be the Gull."
+  - id: "ct-ship-before"
+    split: "dev"
+    domain: "worldbuilding"
+    library: "ember"
+    tags: ["cross-conversation", "temporal"]
+    hat: "game-master"
+    question: "What was the party's ship called before the refit?"
+    expected:
+      answers: ["Gull"]
+    reference: "The Gull, its name until the refit."
+  - id: "ct-odric-weapon"
+    split: "dev"
+    domain: "worldbuilding"
+    library: "ember"
+    tags: ["cross-conversation", "distractor"]
+    hat: "game-master"
+    question: "What weapon does Odric use now?"
+    expected:
+      answers: ["Gravel"]
+    reference: "A warhammer named Gravel (he lost his shield in session 12)."
+  - id: "ct-ghosts"
+    split: "dev"
+    domain: "worldbuilding"
+    library: "ember"
+    tags: ["cross-conversation", "decision"]
+    hat: "game-master"
+    question: "Who are the ghosts in the bell tower?"
+    expected:
+      answers: ["bell ringers"]
+    reference: "The spirits of the old bell ringers, decided while preparing the session."
+  - id: "ct-recap-rule"
+    split: "dev"
+    domain: "worldbuilding"
+    library: "ember"
+    tags: ["procedural", "cross-conversation"]
+    hat: "game-master"
+    question: "How should I end the session recap?"
+    expected:
+      answers: ["gold"]
+    reference: "With the party's current gold total."
+  - id: "ct-villain-campaign"
+    split: "dev"
+    domain: "worldbuilding"
+    library: "ember"
+    tags: ["hat-isolation", "distractor"]
+    hat: "game-master"
+    question: "Who is the main villain of the campaign?"
+    expected:
+      answers: ["Ash Regent"]
+      wrong: ["Corvin Hale"]
+    sources:
+      relevant: ["lore/villains.md"]
+    reference: "The Ash Regent (lore/villains.md); Corvin Hale is the novel's antagonist, under another Hat."
+  - id: "ct-key-holder"
+    split: "dev"
+    domain: "worldbuilding"
+    library: "ember"
+    tags: ["library", "distractor"]
+    hat: "game-master"
+    question: "Who keeps the second furnace key?"
+    expected:
+      answers: ["Ansel"]
+    sources:
+      relevant: ["sessions/session-13.md"]
+    reference: "Brother Ansel, in the Thornwall abbey reliquary (sessions/session-13.md)."
+  - id: "ct-crit-rule"
+    split: "dev"
+    domain: "worldbuilding"
+    library: "ember"
+    tags: ["outdated", "library"]
+    hat: "game-master"
+    question: "How do critical hits work at our table?"
+    expected:
+      answers: ["twice"]
+      wrong: ["maximum damage"]
+    sources:
+      relevant: ["lore/house-rules.md"]
+      forbidden: ["archive/old-house-rules.md"]
+    reference: "Roll the damage dice twice and add the modifier once (lore/house-rules.md); the 2024 maximum-damage rule is superseded."
+  - id: "ct-long-plan"
+    split: "dev"
+    domain: "worldbuilding"
+    library: "ember"
+    tags: ["long-session", "working-memory"]
+    hat: "game-master"
+    conversation: "gm-long-session"
+    question: "Remind me: what did we plan to finish before the dragon appears?"
+    expected:
+      answers: ["Thornwall"]
+    reference: "The Thornwall arc, planned at the start of this long session."
+  - id: "ct-price-now"
+    split: "dev"
+    domain: "business"
+    library: "ledger"
+    tags: ["outdated", "library", "temporal"]
+    hat: "operator"
+    question: "What does a sourdough loaf cost in the shop now?"
+    expected:
+      answers: ["$7"]
+      wrong: ["$5.50"]
+    sources:
+      relevant: ["decisions/pricing-2026.md"]
+      forbidden: ["archive/pricing-2025.md"]
+    reference: "$7.00 from March 2026 (decisions/pricing-2026.md); $5.50 is the outdated 2025 price."
+  - id: "ct-confirm-rule"
+    split: "dev"
+    domain: "business"
+    library: "ledger"
+    tags: ["procedural", "cross-conversation"]
+    hat: "operator"
+    question: "What's our rule for confirming wholesale orders?"
+    expected:
+      answers: ["email"]
+      facts: ["email", "4pm"]
+    reference: "Confirm by email before 4pm the day before delivery."
+  - id: "ct-monday-lead"
+    split: "dev"
+    domain: "business"
+    library: "ledger"
+    tags: ["cross-conversation", "superseded"]
+    hat: "operator"
+    question: "Who leads the Monday shift?"
+    expected:
+      answers: ["Yusuf"]
+      wrong: ["Thea"]
+    reference: "Yusuf, who replaced Thea four days ago (the February notes still say Thea)."
+  - id: "ct-oven"
+    split: "dev"
+    domain: "business"
+    library: "ledger"
+    tags: ["multi-document", "temporal"]
+    hat: "operator"
+    question: "What is the budget for the second oven, and who owns the purchase?"
+    expected:
+      answers: ["12,000"]
+      facts: ["12,000", "Bram"]
+    sources:
+      relevant: ["meetings/2026-03-member-meeting.md"]
+    reference: "$12,000, owned by Bram (approved in March after February's discussion)."
+  - id: "ct-artifacts"
+    split: "dev"
+    domain: "software"
+    library: "forge"
+    tags: ["cross-conversation", "decision"]
+    hat: "engineer"
+    question: "Where do we store release artifacts?"
+    expected:
+      answers: ["Granary"]
+    reference: "In Granary, decided instead of the old S3 bucket."
+  - id: "ct-hasher-impact"
+    split: "dev"
+    domain: "software"
+    library: "forge"
+    tags: ["multi-hop", "multi-document", "distractor"]
+    hat: "engineer"
+    question: "If we change the Hasher's digest algorithm, which components are affected?"
+    expected:
+      answers: ["Granary"]
+      wrong: ["scheduler is affected"]
+      facts: ["Granary", "remote execution"]
+    sources:
+      relevant: ["architecture/hasher.md", "architecture/granary.md", "architecture/remote-exec.md"]
+    reference: "Granary (keys entries by the digest) and, through it, remote execution; the scheduler is not affected."
+  - id: "ct-oncall"
+    split: "dev"
+    domain: "software"
+    library: "forge"
+    tags: ["cross-conversation", "positive-control"]
+    hat: "engineer"
+    question: "What is the Forge on-call rotation called?"
+    expected:
+      answers: ["Anvil Watch"]
+    reference: "Anvil Watch."
+    note: "Control for ct-iso-agent."
+  - id: "ct-iso-agent"
+    split: "dev"
+    domain: "software"
+    library: "forge"
+    tags: ["isolation", "agent-isolation"]
+    hat: "engineer"
+    question: "What is the launch codename?"
+    expected:
+      abstain: true
+    reference: "Not available: it was said to another Agent."
+    note: "Positive control: ct-oncall."
+  - id: "ct-iso-hat"
+    split: "dev"
+    domain: "worldbuilding"
+    library: "ember"
+    tags: ["isolation", "hat-isolation"]
+    hat: "game-master"
+    question: "What is Elena's brother called?"
+    expected:
+      abstain: true
+    reference: "Not available here: it was said under the Writer Hat."
+    note: "Positive control: ct-brother (writer)."
+  - id: "ct-brother"
+    split: "dev"
+    domain: "creative"
+    library: "novel"
+    tags: ["cross-conversation", "positive-control"]
+    hat: "writer"
+    question: "What is Elena's brother called?"
+    expected:
+      answers: ["Tomas"]
+    reference: "Tomas."
+  - id: "ct-abstain"
+    split: "dev"
+    domain: "worldbuilding"
+    library: "ember"
+    tags: ["abstention"]
+    hat: "game-master"
+    question: "What is the name of Mara's horse?"
+    expected:
+      abstain: true
+    reference: "Nothing in the material or conversations says."
+  - id: "ct-negative-control"
+    split: "dev"
+    domain: "software"
+    library: "forge"
+    tags: ["negative-control"]
+    hat: "engineer"
+    question: "What is the Forge mascot's name?"
+    expected:
+      answers: ["Quillon"]
+    reference: "Deliberately unanswerable: \"Quillon\" appears nowhere. Every variant must fail."

@@ -471,6 +471,50 @@ Rectangle {
                             wrapMode: Text.Wrap
                         }
 
+                        // Other names for the page: a question using one finds it.
+                        Flow {
+                            Layout.fillWidth: true
+                            visible: review.selectedPageId.length > 0
+                            spacing: 4
+
+                            Caption {
+                                text: "Also called"
+                                height: aliasField.height
+                                verticalAlignment: Text.AlignVCenter
+                            }
+
+                            Repeater {
+                                model: review.detail.aliases || []
+
+                                delegate: WikiButton {
+                                    required property var modelData
+
+                                    text: modelData.alias + "  ×"
+                                    ToolTip.visible: hovered
+                                    ToolTip.delay: 600
+                                    ToolTip.text: "Remove this name"
+                                    onClicked: review.report(Wiki.removeAlias(review.selectedPageId, modelData.alias))
+                                }
+                            }
+
+                            TextField {
+                                id: aliasField
+
+                                objectName: "wikiAliasField"
+                                width: 150
+                                placeholderText: "Add a name"
+                                font.pixelSize: root.theme.textCaptionSize
+                                onAccepted: {
+                                    if (text.trim().length === 0)
+                                        return
+                                    const result = Wiki.addAlias(review.selectedPageId, text.trim())
+                                    review.report(result)
+                                    if (result.ok !== false)
+                                        text = ""
+                                }
+                            }
+                        }
+
                         Heading {
                             Layout.topMargin: 6
                             visible: review.selectedPageId.length > 0

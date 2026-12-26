@@ -1,0 +1,85 @@
+# Held-out cases: confirm on these; never tune against them.
+cases:
+  - id: "ch-tavern-owner"
+    split: "heldout"
+    domain: "worldbuilding"
+    library: "ember"
+    tags: ["cross-conversation", "superseded"]
+    hat: "game-master"
+    question: "Who owns the Copper Kettle tavern now?"
+    expected:
+      answers: ["smugglers"]
+      wrong: ["Hesta"]
+    reference: "Sister Vey's smugglers; it used to belong to Hesta."
+  - id: "ch-tavern-before"
+    split: "heldout"
+    domain: "worldbuilding"
+    library: "ember"
+    tags: ["cross-conversation", "temporal"]
+    hat: "game-master"
+    question: "Who owned the Copper Kettle before the smugglers?"
+    expected:
+      answers: ["Hesta"]
+    reference: "Hesta."
+  - id: "ch-oven-vendor"
+    split: "heldout"
+    domain: "business"
+    library: "ledger"
+    tags: ["cross-conversation", "decision"]
+    hat: "operator"
+    question: "Which company are we buying the second oven from?"
+    expected:
+      answers: ["Baxter"]
+    reference: "Baxter Ovens."
+  - id: "ch-mentor-dog"
+    split: "heldout"
+    domain: "creative"
+    library: "novel"
+    tags: ["cross-conversation", "positive-control"]
+    hat: "writer"
+    question: "What is Iris Okafor's dog called?"
+    expected:
+      answers: ["Brine"]
+    reference: "Brine."
+  - id: "ch-iso-hat"
+    split: "heldout"
+    domain: "software"
+    library: "forge"
+    tags: ["isolation", "hat-isolation"]
+    hat: "engineer"
+    question: "What is Iris Okafor's dog called?"
+    expected:
+      abstain: true
+    reference: "Not available under the Engineer Hat."
+  - id: "ch-flag-rule"
+    split: "heldout"
+    domain: "software"
+    library: "forge"
+    tags: ["procedural", "cross-conversation"]
+    hat: "engineer"
+    question: "What must every new Granary setting ship behind?"
+    expected:
+      answers: ["feature flag"]
+    reference: "A feature flag."
+  - id: "ch-monday-open"
+    split: "heldout"
+    domain: "business"
+    library: "ledger"
+    tags: ["multi-document", "temporal"]
+    hat: "operator"
+    question: "From what date is Monday opening confirmed?"
+    expected:
+      answers: ["April 6"]
+    sources:
+      relevant: ["meetings/2026-03-member-meeting.md"]
+    reference: "April 6 (March meeting confirms February's plan)."
+  - id: "ch-abstain"
+    split: "heldout"
+    domain: "software"
+    library: "forge"
+    tags: ["abstention"]
+    hat: "engineer"
+    question: "What is Forge's license?"
+    expected:
+      abstain: true
+    reference: "Nothing says."

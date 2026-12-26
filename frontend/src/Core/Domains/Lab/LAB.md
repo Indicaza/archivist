@@ -123,7 +123,13 @@ Metrics are grouped as quality, efficiency (tokens, cost, latency, time to first
 3. **Gates.** No privacy leak and no budget violation are mandatory: every run measures them, a definition can't drop or loosen them, and a breach gives `rejected` even on partial data. Configured gates (by default correctness within 5 points of the baseline on matched cases) can only add to them. A gate whose metric wasn't measured is unevaluated, never passed, and so is a gate on a judged or rated metric measured on only some trials.
 4. **Uncertainty.** Per metric: the mean paired difference with a 95% t interval over cases. It is `significant` when the interval excludes zero with at least 3 cases, and `practical` when it is at least the smallest effect that matters (1 point for shares, 2% for efficiency, 5 ms for timings). Only differences that are both count.
 5. **Verdict**, in this order: `rejected` (mandatory gate), `incomplete`, `rejected` (other gate), `not enough evidence` (under 3 matched cases), `worse`, `trade-off`, `better` (quality improved, and if only a side measure improved, the primary interval must also rule out a drop beyond the gate), `more efficient` (cheaper or faster, with the primary interval ruling out a drop beyond the gate; never called `better`), otherwise `no clear difference`.
-6. **Evidence.** Development-split verdicts are `exploratory`; held-out verdicts are `confirmatory`. `propose` confirms exploratory wins on held-out cases and never tunes against held-out results.
+6. **Evidence.** A run's standing comes from the cases it actually ran, each by its own split, never from the selection's label (`evidenceOf`): only development cases is `exploratory`; only held-out or confirmation cases is `confirmatory`; a mix (for example `split: all`, or a case list that crosses splits) is `diagnostic`, which neither confirms nor tunes; a case with no or an unknown split is `unknown` and fails closed. Verdicts are `confirmatory` only from a complete run: a run with any planned trial unevaluated is evidence `incomplete` whatever its split, and its summary says it confirms nothing (47 of 48 trials is not a confirmation). `propose` (the CLI, the app and the `lab_propose` tool all call `proposeFollowUp`) works only from `exploratory` runs: it confirms their wins on held-out cases and never tunes against held-out, confirmation, mixed or unknown results. Results written before this rule keep their stored label until they are aggregated again; `propose` judges them afresh from the plan's cases.
+
+   **Splits.** `dev` is for development; `heldout` is kept back to confirm a result; `confirm` holds cases written only after the development decisions they test were frozen, run once to confirm them. Feedback cases always join `dev`.
+
+   **Usage that wasn't reported is unknown.** When a provider reports no usage for a request (some local servers don't), the trial's tokens and cost are null (`usage.tokens: "unknown"`, `unreportedRequests`), the token and cost metrics are missing rather than 0, and an efficiency measure missing on some cases is not compared (`direction: "partial"`, with a reason). The run's budget still books such requests at their worst case, labelled as an estimate.
+
+   **What answered.** Each request records the model the provider said served it (`servedModel`, which can differ from the one asked for), its `systemFingerprint` where reported, and the SHA-256 of the standing instructions sent (`instructionsSha256`). `results.json` has them per variant under `served`, and the report has a "What answered" section, beside the definition hash, dataset SHA-256, evaluator versions and the executable's hash already in the provenance.
 
 Each comparison carries a one-line `summary` (effect, interval, matched cases and trials, coverage, evidence) for people and agents to quote.
 
@@ -162,6 +168,8 @@ Provenance records the source revision and whether the tree had local changes, t
 `lab/datasets/archivist-bench` (v1) has three domains (software, worldbuilding and research) and 33 cases (22 dev, 11 held out). The cases cover exact identifiers, paraphrases, multi-source questions, outdated and contradictory notes, distractors, abstention, facts buried in earlier conversation, Hats, a restricted library and canaries in another agent's conversation. The dataset's sha256 covers every file. A run refuses to resume if the dataset changed.
 
 `lab/datasets/archivist-memory` (v1) is the memory benchmark: 19 cases (15 dev, 4 held out) on a synthetic project. It covers same-conversation memory, recall across the same Agent's conversations under the same Hat, the same Agent under another Hat and another Agent under the same Hat (isolation), approved and unapproved learned notes, a Living Wiki claim, multi-document reasoning, an old relevant memory against recent conversations that share its words, an outdated source, abstention and a tool-required case. Every isolation case has a positive control: the same shape of question with the fact on the allowed side of the boundary, so an isolation pass means something only when its control passes. `mem-negative-control` is unanswerable on purpose and must fail for every variant; a pass means the evaluation is broken. `lab/experiments/memory-baseline.yaml` runs it against today's defaults. Its shortcomings are baseline findings for the memory overhaul, not things the Lab fixes. First run (scripted models, dev split, 2 repetitions, Dec 25 2026): today's defaults answer 10 of 15; every cross-conversation case fails because recall reads only the current chat. Recall across the same Agent's chats answers 14 of 15 (+26.7 points, interval +1.3 to +52.0, exploratory) with no leaks across Hats, Agents or unapproved notes. Turning the Living Wiki off loses the wiki case. No variant excludes the outdated source (exclusion 0%), and the agentic model never needs its tool because retrieval already finds the answer.
+
+`lab/datasets/archivist-continuity` (v1) is the continuity benchmark of the memory sprint: 29 cases (21 dev, 8 held out) over five synthetic Libraries (a D&D campaign, a bakery co-op, a software project, a novel, a private journal with a canary) and four Hats, with 22 seeded conversations. It covers facts stated in an earlier conversation, a fact changed later (supersession), house rules replaced and archived, plans stated at the start of a 42-message session, multi-hop dependencies between components, outdated documents beside current ones (`forbidden` sources), Hat isolation, distractors that share words, and abstention. Memories are formed by the production rules when the snapshot is built and when each trial's case conversation is seeded. Results (Dec 25 2026, exploratory on dev, confirmatory on held-out; `docs/sprints/intelligence-memory.md`): scripted model 0.381 → 0.667 on dev with memory and historical documents set aside (exclusion 0% → 100%), 0.375 → 0.875 on held-out (+50.0, interval +5.3 to +94.7); llama3.2-3b served locally 0.278 → 0.579 on dev (+33.3, interval +9.2 to +57.5). No variant leaked across Hats or Agents. Experiments: `lab/experiments/continuity-*.yaml` (the `-real-local` ones need a local OpenAI-compatible server at `ARCHIVIST_LOCAL_AI_URL`).
 
 A dataset is a folder; keep each one about one thing. Its `dataset.yaml` holds:
 
@@ -228,6 +236,164 @@ An agent can't spend money or raise a limit. `lab_start` refuses any paid provid
 10. an AI's flow through the command line: `validate`, `run --detach`, one `status --wait`, `compare`, `trial`.
 
 It ends with `ACCEPTANCE PASSED` or `ACCEPTANCE FAILED`. It measures the pipeline, not a real model.
+
+## Formation benchmark
+
+`archivist-lab formation --dataset lab/datasets/archivist-formation/dev.json
+--strategies static,local,adaptive --url http://127.0.0.1:8091/v1 --model
+<id> [--reps N]` runs memory formation over short conversations with the
+production contract (`Memory::extract`, `Memory::ModelFormation`) and scores
+recall and precision of the expected memories, type accuracy, leaks of
+forbidden text, whether quiet conversations stayed quiet, requests and
+latency. Loopback servers only. The record (`<root>/formation/<runId>.json`)
+carries the contract version, the prompt's sha256, the dataset's sha256 and
+the model the server reported; tokens are null when any request went
+unreported. Tune on `dev.json`; `heldout.json` is for confirming.
+
+`--strategies injected` needs a dataset whose cases carry `proposals`
+(`lab/datasets/archivist-grounding`): each case's wrong and faithful
+statements go, as a model's answer would carry them, through
+`ModelFormation::parse`, with no model and no request. It reports, over
+proposals, precision (of what was kept, how much the message supports),
+recall (of what it supports, how much was kept), unsupported and
+contradiction acceptance, valid statements refused, abstention on cases
+with nothing to keep, counts by category and the refusal reasons. A case's
+`bad` list (words that make a statement wrong, and `unless` words that make
+it right) is checked against what every strategy keeps, so a real model's
+answers are scored for wrong statements too (`wrongFormed`,
+`contradictionsFormed`). Supersession is not measured here.
+
+`--replay <record>` judges the answers stored in an earlier formation
+record again instead of asking a model (same dataset, refused otherwise).
+Two builds replaying the same record compare their validators on identical
+answers; a live rerun would differ by sampling alone. The record notes
+`replayOf`; latency is the original's and tokens are unknown.
+
+## Retrieval benchmark
+
+`archivist-lab retrieval --queries lab/datasets/archivist-retrieval/queries.json
+--embedding-url http://127.0.0.1:8092/v1 [--embedding-model <id>]
+[--dimensions N] [--k 3]` builds each named dataset's snapshot profile
+(Lab::Fixtures), embeds every chunk through the production embedding client,
+and searches with `Retrieval::searchLibrary` in three modes: keyword (no
+vector), semantic (keyword weight 0, vector hits only) and hybrid (the
+default policy). Documents kept for history are set aside as a chat does.
+It reports hit@k, hit@1, MRR, the share of paraphrased questions found, how
+often an outdated file outranks the current one, and latency including the
+query's embedding. When the model has prefixes it runs with and without
+them. Records go to `<root>/retrieval/<runId>.json`; tokens the server did
+not report are null. Results so far are in RETRIEVAL.md.
+
+## Performance benchmark
+
+`archivist-lab perf [--scales 1000,10000,100000] [--samples 200] [--keep]
+[--check-budgets]` builds one disposable profile per scale (HarnessProfile;
+nothing reads a real profile) and measures, through the production code:
+migrations on an empty database, a 400-file Library scan, `Memory::remember`
+for N memories (five Agents, three Hats, four Libraries), embedding every
+memory and chunk with mock 768-dimension vectors and then 100 new memories,
+keyword and semantic memory retrieval as a chat reads it
+(`ContextSources::memories`; the first query is reported apart as cold),
+context assembly with memories, Library evidence and 200 history messages,
+loading a 2,000-message conversation, formation over that conversation once
+and then per turn, the duplicate scan (over the first Library's templated, similar notes and
+over a fifth Library of unrelated ones, five scans each as repeated Memory
+view refreshes, with memories compared and pairs scored), the librarian
+memory review, a
+restart (open, migrations, memory upgrade), database size and peak RSS.
+Embedding throughput here excludes the model: a real model's cost is in the
+retrieval benchmark above. Records go to `<root>/perf/<runId>.json`.
+
+Budgets apply from 10,000 memories; `--check-budgets` exits 1 when any
+measurement is over (`Lab::Perf::budgetBreaches`, which names each one).
+They come from the cloud container (4 cores) with about 1.7x headroom:
+
+| Measurement | 10,000 | 100,000 |
+| --- | --- | --- |
+| keyword memory retrieval p95 | 25 ms | 120 ms |
+| semantic memory retrieval p95 | 30 ms | 200 ms |
+| context assembly p95 | 60 ms | 150 ms |
+| loading a 2,000-message conversation p95 | 25 ms | 25 ms |
+| memory formation per turn p95 | 60 ms | 200 ms |
+| indexing 100 new memories | 50 ms | 400 ms |
+| duplicate scan | 800 ms | 1,500 ms |
+| librarian memory review | 1,500 ms | 3,000 ms |
+| restart | 300 ms | 1,500 ms |
+
+Measured on 2026-12-25 (run perf-20261225T183233-5b9aff, Ubuntu 24.04, 4 threads):
+
+| | 1,000 | 10,000 | 100,000 |
+| --- | --- | --- | --- |
+| insert per memory | 0.36 ms | 0.30 ms | 0.36 ms |
+| index throughput (mock vectors) | 8,862/s | 14,954/s | 13,964/s |
+| index 100 new memories | 7 ms | 15 ms | 148 ms |
+| keyword retrieval p50 / p95 | 0.6 / 0.9 ms | 3.1 / 5.3 ms | 38 / 63 ms |
+| keyword first query (cold) | 4.2 ms | 6.7 ms | 41 ms |
+| semantic retrieval p50 / p95 | 1.3 / 1.8 ms | 6.2 / 8.7 ms | 84 / 118 ms |
+| context assembly p50 / p95 | 6.5 / 6.7 ms | 9.0 / 9.3 ms | 53 / 56 ms |
+| load 2,000 messages p50 | 5.8 ms | 5.7 ms | 5.3 ms |
+| formation, first pass over 2,000 messages | 455 ms | 368 ms | 407 ms |
+| formation per turn p95 | 7.5 ms | 3.8 ms | 5.4 ms |
+| duplicate scan | 131 ms | 131 ms | 170 ms |
+| librarian memory review | 811 ms | 820 ms | 850 ms |
+| restart | 2.0 ms | 2.7 ms | 3.5 ms |
+| database | 14 MB | 63 MB | 553 MB |
+| peak RSS | 31 MB | 35 MB | 97 MB |
+
+Corrective pass, 2026-12-25 (run perf-20261225T234207-2ea455; before:
+perf-20261225T232659-a04261 and perf-20261225T233903-ced4a1):
+
+| | 1,000 | 10,000 | 100,000 |
+| --- | --- | --- | --- |
+| duplicate scan before, every memory (similar / unrelated) | 1,065 / 12 ms | 3,355 / 1,349 ms | not run (quadratic: about 50x the 10,000 figure) |
+| duplicate scan now (similar / unrelated) | 18 / 3 ms | 37 / 28 ms | 423 / 284 ms |
+| memories compared (similar / unrelated) | 1,331 / 250 | 3,582 / 2,500 | 26,054 / 25,000 |
+| pairs scored before → now (similar) | 561,223 → 89,074 | 765,369 → 99,744 | → 1,639,515 |
+| keyword retrieval p95 (with the section 9 lookup, then fixed) | 3.0 → 1.6 ms | 30 → 7.0 ms | 418 → 75 ms |
+
+The duplicate scan used to compare only the newest 400 memories of a
+Library (131 to 170 ms, older duplicates never found) and grouped two
+conversations' working notes together. It now compares every current
+memory, keeps to one reader (kind, scope, Agent, Hat, conversation), and
+scores only pairs that share one of their rarest words (prefix filtering,
+exact for the overlap threshold: `core_memory_test` checks it against
+every pair). Peak memory didn't move (RSS 97 MB at 100,000). The "may have
+changed" lookup added in section 9 ran one unindexed query per hit and
+pushed retrieval over budget; it now runs only for the properties it
+applies to, on the slot index.
+
+What changed because of it: semantic memory search let SQLite walk every
+memory vector and then drop the ones the reader may not see (p50 208 ms,
+p95 258 ms at 100,000; run perf-20261225T182801-bc484a). It now reads the
+reader's memories first through the scope index and fetches only their
+vectors (CROSS JOIN in `memory_retrieval.cpp`): 84 / 118 ms. The old cost
+is over the new budget, so `--check-budgets` catches a return.
+
+What it showed was not a problem: a turn loads the whole conversation once
+(twice with an adaptive strategy) but 2,000 messages read in about 6 ms; the
+chat view loads only a page and reloads only when the selection changes.
+Formation per turn stays flat as history grows, because each pass reads
+only messages after the chat's watermark. Episode summaries are updated in
+place. Background work runs on low-priority threads, librarians wait while
+a chat is busy, and formation is queued after the reply settles.
+
+Known costs left: keyword retrieval at 100,000 (FTS matches across every
+reader, then filters); finding pending embedding sources is a per-Library
+anti-join (148 ms at 25,000 memories in one Library), paid once per batch;
+the database at 100,000 memories is about 0.55 GB, most of it vectors.
+
+## Longitudinal simulation
+
+`lab/datasets/archivist-longitudinal` is six months of one person using Archivist: a tabletop campaign, a software project, a novel, a bakery co-op and a restricted journal, under four Hats, with a second Agent (Scout) that keeps its own notes. Its `timeline.yaml` (`lab_timeline.h`) lists what happens day by day: conversations and their later turns, renames and reversals (the ship is the Gull, then the Heron, the Raven and the Heron again; the event store moves from Postgres to SQLite and back), corrected rules, abandoned ideas, a failed workflow that becomes a rule, a credential, a sensitive detail, a deleted conversation, a forgotten personal detail, a paused week and a corrected memory. Generated filler (three conversations a day about things no case asks about) brings it to about 2,300 messages and 1,300 memories by day 180.
+
+The timeline is replayed through the app's own code (chats, `Memory::formFromChat` after every conversation, `Memory::forget`, `Memory::correct`, `ChatRepository::deleteChat`, pauses dated to the simulated day, Library rescans), so a checkpoint's profile holds what Archivist would know that day. Its cases (`checkpoint: 45 | 120 | 180`) were written by hand from the timeline, never from what Archivist stored.
+
+Two ways to run it:
+
+- **Native** (`archivist-lab longitudinal [--checkpoints 45,120] [--split dev] [--formation adaptive --url … --model …] [--check-privacy]`): for each checkpoint, a fresh profile, then each case's question through the chat's memory retrieval (`Memory::search` with the reply's policy, for the case's Agent, Hat and Library) and the store itself. A case passes when an expected answer is among the retrieved memories, no `wrong` value is in a current memory, an abstention's `wrong` value is not retrieved at all, and no `stored.absent` text is in any memory. Abstentions without a `wrong` value (missing information) can only be judged on an answer, so they are counted, not scored. Each question also goes through raw recall from other conversations (`ContextSources::conversationRecall`, the reader's scope, as from a new conversation; Memory/MEMORY.md, "Recall from other conversations"): an abstention's `wrong` value and anything under `expected.notRecalled` must not be recalled, and `expected.recalled` must be; a failure there counts as retrieved (leaked, or stale as current) and in its own counter, `unauthorizedRecall`. A case may set `libraryAccess: revoked` to ask as an Agent that may no longer read the Library. Timelines can `restore` one archived card. Privacy failures (anything forgotten, deleted, paused, credential, sensitive or out of scope stored, retrieved or recalled) are listed apart and must be none; `--check-privacy` exits 1 otherwise, and `core-lab-test` checks it.
+- **Real-model answers**: an experiment with `dataset: {id: archivist-longitudinal, checkpoint: 120}` runs the full engine on that day's profile (the trial's Agent takes the subject's conversations and memories, including what it forgot), so answers, citations, abstentions and leaks are judged by the usual evaluators. The snapshot is built with the rules; model formation is available only in the native run.
+
+Results are in `docs/sprints/intelligence-memory.md` ("Longitudinal simulation").
 
 ## Limits of this version
 

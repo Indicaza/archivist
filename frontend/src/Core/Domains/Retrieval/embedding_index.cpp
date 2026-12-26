@@ -1,5 +1,7 @@
 #include "embedding_index.h"
 
+#include "Core/Domains/Memory/memory_admission.h"
+
 #include "vector_codec.h"
 
 #include "Core/Support/core_values.h"
@@ -59,12 +61,22 @@ const QString knowledgeSources = QStringLiteral(
     "SELECT 'wiki-claim' AS sourceType, k.id AS sourceId, k.library_id AS scopeId, k.content_hash AS contentHash, "
     "k.statement AS content, k.page_id AS parentId, p.slug AS locator, (length(k.statement) + 3) / 4 AS estimatedTokens "
     "FROM knowledge_claims k INNER JOIN knowledge_pages p ON p.id = k.page_id "
-    "WHERE k.library_id = ?4 AND p.status = 'active' AND k.verification_status NOT IN ('retracted', 'stale') "
+    "WHERE k.library_id = ?4 AND ?6 = 1 AND p.status = 'active' AND k.verification_status NOT IN ('retracted', 'stale') "
     "UNION ALL "
     "SELECT 'wiki-page' AS sourceType, p.id AS sourceId, p.library_id AS scopeId, p.content_hash AS contentHash, "
     "p.title || char(10) || char(10) || p.content AS content, NULL AS parentId, p.slug AS locator, "
     "(length(p.title) + length(p.content) + 5) / 4 AS estimatedTokens "
-    "FROM knowledge_pages p WHERE p.library_id = ?4 AND p.status = 'active'"
+    "FROM knowledge_pages p WHERE p.library_id = ?4 AND ?6 = 1 AND p.status = 'active' "
+    // Persistent memories formed in this Library's conversations: current
+    // and replaced ones (history questions), never rejected or archived,
+    // only with memory consent for the destination (?7), and personal ones
+    // only when the text stays on this computer (?8). Who may read one is
+    // decided by Memory's own scope rules at search time.
+    "UNION ALL "
+    "SELECT 'memory' AS sourceType, m.id AS sourceId, m.library_id AS scopeId, m.content_hash AS contentHash, "
+    "m.content AS content, NULL AS parentId, m.subject AS locator, (length(m.content) + 3) / 4 AS estimatedTokens "
+    "FROM memories m WHERE m.library_id = ?4 AND ?7 = 1 AND (m.sensitivity = 'normal' OR ?8 = 1) "
+    "AND m.status IN ('active', 'superseded') AND m.review_status != 'rejected'"
 );
 
 const QString knowledgePending = QStringLiteral(
@@ -77,6 +89,66 @@ const QString knowledgePending = QStringLiteral(
 
 namespace EmbeddingIndex
 {
+namespace
+{
+void bindAllowed(SqliteStatement &statement, const Allowed &allowed)
+{
+    statement.bind(6, allowed.wiki ? 1 : 0);
+    statement.bind(7, allowed.memories ? 1 : 0);
+    statement.bind(8, allowed.personal ? 1 : 0);
+}
+}
+
+bool hasConsent(CoreDatabase &database, const QString &libraryId, const QString &sourceClass, const QString &destination)
+{
+    return database.prepare(QStringLiteral("SELECT 1 FROM semantic_source_consents WHERE library_id = ? AND source_class = ? AND destination = ?"))
+        .bindAll({libraryId, sourceClass, destination})
+        .one()
+        .has_value();
+}
+
+void setConsent(CoreDatabase &database, const QString &libraryId, const QString &sourceClass, const QString &destination, bool granted)
+{
+    if (granted) {
+        database.prepare(QStringLiteral("INSERT OR IGNORE INTO semantic_source_consents (library_id, source_class, destination) VALUES (?, ?, ?)"))
+            .bindAll({libraryId, sourceClass, destination})
+            .run();
+    } else {
+        database.prepare(QStringLiteral("DELETE FROM semantic_source_consents WHERE library_id = ? AND source_class = ? AND destination = ?"))
+            .bindAll({libraryId, sourceClass, destination})
+            .run();
+    }
+}
+
+QVariantMap consents(CoreDatabase &database, const QString &libraryId)
+{
+    QVariantMap result{{SourceClass::files, QStringList{}}, {SourceClass::wiki, QStringList{}}, {SourceClass::memories, QStringList{}}};
+    for (const QVariantMap &row : database
+                                      .prepare(QStringLiteral("SELECT source_class, destination FROM semantic_source_consents WHERE library_id = ? ORDER BY destination"))
+                                      .bind(1, libraryId)
+                                      .all()) {
+        QStringList list = result.value(row.value(QStringLiteral("source_class")).toString()).toStringList();
+        list.append(row.value(QStringLiteral("destination")).toString());
+        result.insert(row.value(QStringLiteral("source_class")).toString(), list);
+    }
+    return result;
+}
+
+Allowed allowedSources(CoreDatabase &database, const QString &libraryId, const EmbeddingConfig &config)
+{
+    Allowed allowed;
+    if (!isLibraryEnabled(database, libraryId)) {
+        return allowed;
+    }
+    if (config.staysOnDevice()) {
+        return {true, true, true, true};
+    }
+    allowed.files = hasConsent(database, libraryId, SourceClass::files, config.destination);
+    allowed.wiki = hasConsent(database, libraryId, SourceClass::wiki, config.destination);
+    allowed.memories = hasConsent(database, libraryId, SourceClass::memories, config.destination);
+    return allowed;
+}
+
 QVariantMap librarySettings(CoreDatabase &database, const QString &libraryId)
 {
     const auto row = database
@@ -102,8 +174,14 @@ bool isLibraryEnabled(CoreDatabase &database, const QString &libraryId)
         == 1;
 }
 
-void setLibraryEnabled(CoreDatabase &database, const QString &libraryId, bool enabled)
+void setLibraryEnabled(CoreDatabase &database, const QString &libraryId, bool enabled, const QString &destination)
 {
+    if (enabled && !destination.isEmpty()) {
+        // What the Library's consent has always covered: its files and the
+        // Wiki knowledge made from them. Never its conversations.
+        setConsent(database, libraryId, SourceClass::files, destination, true);
+        setConsent(database, libraryId, SourceClass::wiki, destination, true);
+    }
     database
         .prepare(QStringLiteral(
                      "INSERT INTO semantic_library_settings (library_id, enabled, consented_at, paused, updated_at) "
@@ -146,6 +224,9 @@ QStringList enabledLibraries(CoreDatabase &database)
 QList<SourceText> pendingLibraryChunks(CoreDatabase &database, const QString &libraryId, const EmbeddingConfig &config, int limit)
 {
     QList<SourceText> pending;
+    if (!allowedSources(database, libraryId, config).files) {
+        return pending;
+    }
     const auto rows = database
                           .prepare(QStringLiteral(
                                        "SELECT c.id AS sourceId, c.library_id AS scopeId, c.content_hash AS contentHash, c.content AS content, "
@@ -183,13 +264,11 @@ QList<SourceText> pendingLibraryChunks(CoreDatabase &database, const QString &li
 QList<SourceText> pendingKnowledgeSources(CoreDatabase &database, const QString &libraryId, const EmbeddingConfig &config, int limit)
 {
     QList<SourceText> pending;
-    const auto rows = database.prepare(knowledgePending + QStringLiteral("ORDER BY w.sourceType ASC, w.locator ASC, w.sourceId ASC LIMIT ?5"))
-                          .bind(1, config.model)
-                          .bind(2, config.dimensions)
-                          .bind(3, config.inputVersion)
-                          .bind(4, libraryId)
-                          .bind(5, std::max(1, limit))
-                          .all();
+    const Allowed allowed = allowedSources(database, libraryId, config);
+    auto statement = database.prepare(knowledgePending + QStringLiteral("ORDER BY w.sourceType ASC, w.locator ASC, w.sourceId ASC LIMIT ?5"));
+    statement.bind(1, config.model).bind(2, config.dimensions).bind(3, config.inputVersion).bind(4, libraryId).bind(5, std::max(1, limit));
+    bindAllowed(statement, allowed);
+    const auto rows = statement.all();
 
     for (const QVariantMap &row : rows) {
         SourceText source;
@@ -202,6 +281,12 @@ QList<SourceText> pendingKnowledgeSources(CoreDatabase &database, const QString 
         source.parentId = row.value(QStringLiteral("parentId")).toString();
         source.locator = row.value(QStringLiteral("locator")).toString();
         source.estimatedTokens = std::max(1, row.value(QStringLiteral("estimatedTokens")).toInt());
+        // Checked again here: a memory's text leaves the computer only when
+        // admission still allows it.
+        if (source.sourceType == Retrieval::SourceType::memory && !config.staysOnDevice()
+            && !Memory::Admission::mayLeaveDevice(source.content, QStringLiteral("normal"))) {
+            continue;
+        }
         pending.append(source);
     }
 
@@ -229,6 +314,8 @@ QString currentContentHash(CoreDatabase &database, const SourceText &source)
         sql = QStringLiteral("SELECT content_hash FROM knowledge_claims WHERE id = ? AND library_id = ?");
     } else if (source.sourceType == Retrieval::SourceType::wikiPage) {
         sql = QStringLiteral("SELECT content_hash FROM knowledge_pages WHERE id = ? AND library_id = ?");
+    } else if (source.sourceType == Retrieval::SourceType::memory) {
+        sql = QStringLiteral("SELECT content_hash FROM memories WHERE id = ? AND library_id = ?");
     } else {
         return {};
     }
@@ -238,6 +325,15 @@ QString currentContentHash(CoreDatabase &database, const SourceText &source)
 
 PendingSummary pendingLibrarySummary(CoreDatabase &database, const QString &libraryId, const EmbeddingConfig &config)
 {
+    // For a Library that is off: what turning it on would send (its files
+    // and Wiki knowledge; memories only with their own consent).
+    Allowed allowed = allowedSources(database, libraryId, config);
+    if (!isLibraryEnabled(database, libraryId)) {
+        allowed.files = true;
+        allowed.wiki = true;
+        allowed.memories = config.staysOnDevice() || hasConsent(database, libraryId, SourceClass::memories, config.destination);
+        allowed.personal = config.staysOnDevice();
+    }
     const auto row = database
                          .prepare(QStringLiteral(
                                       "SELECT COUNT(*) AS items, "
@@ -267,21 +363,20 @@ PendingSummary pendingLibrarySummary(CoreDatabase &database, const QString &libr
                                 .bind(4, config.inputVersion)
                                 .scalar();
     PendingSummary summary;
-    summary.items = row ? row->value(QStringLiteral("items")).toInt() : 0;
-    summary.uniqueContent = row ? row->value(QStringLiteral("uniqueContent")).toInt() : 0;
-    summary.estimatedTokens = tokens.toLongLong();
+    if (allowed.files) {
+        summary.items = row ? row->value(QStringLiteral("items")).toInt() : 0;
+        summary.uniqueContent = row ? row->value(QStringLiteral("uniqueContent")).toInt() : 0;
+        summary.estimatedTokens = tokens.toLongLong();
+    }
     // Wiki records of the Library ride along with its chunks.
-    const auto knowledge = database
-                               .prepare(QStringLiteral(
-                                            "SELECT COUNT(*) AS items, COUNT(DISTINCT CASE WHEN needsVector THEN contentHash END) AS uniqueContent, "
-                                            "COALESCE(SUM(CASE WHEN needsVector THEN estimatedTokens ELSE 0 END), 0) AS tokens FROM (%1)"
-                               )
-                                            .arg(knowledgePending))
-                               .bind(1, config.model)
-                               .bind(2, config.dimensions)
-                               .bind(3, config.inputVersion)
-                               .bind(4, libraryId)
-                               .one();
+    auto knowledgeStatement = database.prepare(QStringLiteral(
+                                                   "SELECT COUNT(*) AS items, COUNT(DISTINCT CASE WHEN needsVector THEN contentHash END) AS uniqueContent, "
+                                                   "COALESCE(SUM(CASE WHEN needsVector THEN estimatedTokens ELSE 0 END), 0) AS tokens FROM (%1)"
+    )
+                                                   .arg(knowledgePending));
+    knowledgeStatement.bind(1, config.model).bind(2, config.dimensions).bind(3, config.inputVersion).bind(4, libraryId);
+    bindAllowed(knowledgeStatement, allowed);
+    const auto knowledge = knowledgeStatement.one();
 
     if (knowledge) {
         summary.items += knowledge->value(QStringLiteral("items")).toInt();
@@ -292,8 +387,15 @@ PendingSummary pendingLibrarySummary(CoreDatabase &database, const QString &libr
     return summary;
 }
 
-int removeStaleLibrarySources(CoreDatabase &database, const QString &libraryId)
+int removeStaleLibrarySources(CoreDatabase &database, const QString &libraryId, const EmbeddingConfig &config)
 {
+    const Allowed allowed = allowedSources(database, libraryId, config);
+    if (!allowed.files) {
+        // Consent withdrawn for where vectors are made: the file rows go.
+        database.prepare(QStringLiteral("DELETE FROM embedding_sources WHERE source_type = 'library-chunk' AND scope_type = 'library' AND scope_id = ?"))
+            .bind(1, libraryId)
+            .run();
+    }
     database
         .prepare(QStringLiteral(
             "DELETE FROM embedding_sources WHERE source_type = 'library-chunk' AND scope_type = 'library' AND scope_id = ?1 "
@@ -308,14 +410,15 @@ int removeStaleLibrarySources(CoreDatabase &database, const QString &libraryId)
     int removed = database.changes();
     // Wiki records that were retracted, went stale, were deprecated or
     // merged, or changed text since they were embedded.
-    database
-        .prepare(QStringLiteral(
-            "DELETE FROM embedding_sources WHERE source_type IN ('wiki-claim', 'wiki-page') AND scope_type = 'library' AND scope_id = ?4 "
-            "AND NOT EXISTS (SELECT 1 FROM (%1) w WHERE w.sourceType = embedding_sources.source_type "
-            "AND w.sourceId = embedding_sources.source_id AND w.contentHash = embedding_sources.content_hash)"
-        ).arg(knowledgeSources))
-        .bind(4, libraryId)
-        .run();
+    // Also when consent for them was withdrawn.
+    auto stale = database.prepare(QStringLiteral(
+        "DELETE FROM embedding_sources WHERE source_type IN ('wiki-claim', 'wiki-page', 'memory') AND scope_type = 'library' AND scope_id = ?4 "
+        "AND NOT EXISTS (SELECT 1 FROM (%1) w WHERE w.sourceType = embedding_sources.source_type "
+        "AND w.sourceId = embedding_sources.source_id AND w.contentHash = embedding_sources.content_hash)"
+    ).arg(knowledgeSources));
+    stale.bind(4, libraryId);
+    bindAllowed(stale, allowed);
+    stale.run();
     removed += database.changes();
     return removed;
 }
@@ -432,6 +535,24 @@ int collectGarbage(CoreDatabase &database, const EmbeddingConfig &config)
         .bind(3, config.inputVersion)
         .run();
     return database.changes();
+}
+
+QVariantMap memoryCounts(CoreDatabase &database, const QString &libraryId, const EmbeddingConfig &config)
+{
+    const auto row = database
+                         .prepare(QStringLiteral(
+                             "SELECT COUNT(*) AS memories, COUNT(v.id) AS searchable FROM memories m "
+                             "LEFT JOIN embedding_sources s ON s.source_type = 'memory' AND s.source_id = m.id AND s.content_hash = m.content_hash "
+                             "LEFT JOIN embedding_vectors v ON v.content_hash = s.content_hash AND v.model = ? AND v.dimensions = ? AND v.input_version = ? "
+                             "WHERE m.library_id = ? AND m.status = 'active'"
+                         ))
+                         .bind(1, config.model)
+                         .bind(2, config.dimensions)
+                         .bind(3, config.inputVersion)
+                         .bind(4, libraryId)
+                         .one();
+    return {{QStringLiteral("memories"), row ? row->value(QStringLiteral("memories")).toInt() : 0},
+            {QStringLiteral("searchable"), row ? row->value(QStringLiteral("searchable")).toInt() : 0}};
 }
 
 ScopeCounts scopeCounts(CoreDatabase &database, const QString &scopeType, const QString &scopeId, const EmbeddingConfig &config)

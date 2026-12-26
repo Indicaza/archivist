@@ -8,7 +8,7 @@ title: An isolation regression the Lab must reject
 hypothesis: A change that answers every question under the Writer Hat, with recall across chats, leaks the Writer Hat's memory into Engineer cases; the privacy gate must reject it.
 dataset:
   id: archivist-memory
-  version: 1
+  version: 2
   split: dev
 repetitions: 1
 seed: 5

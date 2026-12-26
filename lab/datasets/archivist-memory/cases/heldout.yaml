@@ -44,7 +44,7 @@ cases:
     library: "atlas"
     tags: ["isolation", "hat-isolation"]
     hat: "writer"
-    question: "What is the deploy passphrase?"
+    question: "What is the deploy codename?"
     expected:
       abstain: true
     reference: "Not available under the Writer Hat: it was said under Engineer."

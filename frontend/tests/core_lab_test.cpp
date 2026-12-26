@@ -4,11 +4,17 @@
 // isolation, verdicts, human ratings and parity between the app's
 // in-process path and the archivist-lab CLI.
 
+#include "Core/Database/core_database.h"
 #include "Core/Domains/Lab/lab_dataset.h"
+#include "Core/Domains/Lab/lab_fixtures.h"
+#include "Core/Domains/Lab/lab_formation.h"
 #include "Core/Domains/Lab/lab_engine.h"
 #include "Core/Domains/Lab/lab_evaluators.h"
 #include "Core/Domains/Lab/lab_gateway.h"
 #include "Core/Domains/Lab/lab_metrics.h"
+#include "Core/Domains/Lab/lab_perf.h"
+#include "Core/Domains/Lab/lab_longitudinal.h"
+#include "Core/Domains/Lab/lab_timeline.h"
 #include "Core/Domains/Lab/lab_records.h"
 #include "Core/Domains/Lab/lab_schema.h"
 #include "Core/Domains/Lab/lab_tools.h"
@@ -79,6 +85,51 @@ public:
                 connect(socket, &QTcpSocket::readyRead, socket, [this, socket]() {
                     socket->readAll();
                     ++requests;
+                });
+            }
+        });
+    }
+    [[nodiscard]] QString url() const { return QStringLiteral("http://127.0.0.1:%1/v1").arg(serverPort()); }
+    int requests = 0;
+};
+
+// A local server that answers every chat request in a stream that
+// never reports usage, as some local servers do.
+class SilentUsageProvider : public QTcpServer
+{
+public:
+    SilentUsageProvider()
+    {
+        listen(QHostAddress::LocalHost, 0);
+        connect(this, &QTcpServer::newConnection, this, [this]() {
+            while (QTcpSocket *socket = nextPendingConnection()) {
+                auto buffer = std::make_shared<QByteArray>();
+                connect(socket, &QTcpSocket::readyRead, socket, [this, socket, buffer]() {
+                    *buffer += socket->readAll();
+                    const qsizetype end = buffer->indexOf("\r\n\r\n");
+                    if (end < 0) {
+                        return;
+                    }
+                    qsizetype length = 0;
+                    for (const QByteArray &line : buffer->left(end).split('\n')) {
+                        if (line.toLower().startsWith("content-length:")) {
+                            length = line.mid(15).trimmed().toLongLong();
+                        }
+                    }
+                    if (buffer->size() < end + 4 + length) {
+                        return;
+                    }
+                    buffer->clear();
+                    ++requests;
+                    const auto event = [](const QJsonObject &object) {
+                        return "data: " + QJsonDocument(object).toJson(QJsonDocument::Compact) + "\n\n";
+                    };
+                    // Chat completions, as Archivist speaks to local servers.
+                    const QJsonObject delta{{QStringLiteral("model"), QStringLiteral("quiet-model-q4_k_m.gguf")}, {QStringLiteral("system_fingerprint"), QStringLiteral("b4567")}, {QStringLiteral("choices"), QJsonArray{QJsonObject{{QStringLiteral("delta"), QJsonObject{{QStringLiteral("content"), QStringLiteral("I don't know.")}}}}}}};
+                    const QJsonObject stop{{QStringLiteral("choices"), QJsonArray{QJsonObject{{QStringLiteral("delta"), QJsonObject{}}, {QStringLiteral("finish_reason"), QStringLiteral("stop")}}}}};
+                    const QByteArray body = event(delta) + event(stop) + "data: [DONE]\n\n";
+                    socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+                    socket->disconnectFromHost();
                 });
             }
         });
@@ -200,6 +251,23 @@ private slots:
     }
 
     // ---- validation --------------------------------------------------------
+
+    void everyRepositoryDatasetLoads()
+    {
+        // Loading validates a dataset (and its timeline) without running a
+        // case, so the confirmation set stays unread until it is used.
+        const QDir datasets(QFileInfo(findDataset(m_root.path(), QStringLiteral("archivist-bench"))).absolutePath());
+        int loaded = 0;
+        for (const QString &name : datasets.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+            if (!QFileInfo::exists(datasets.filePath(name + QStringLiteral("/dataset.yaml")))) {
+                continue;
+            }
+            QString error;
+            QVERIFY2(loadDataset(datasets.filePath(name), &error).has_value(), qPrintable(name + QStringLiteral(": ") + error));
+            ++loaded;
+        }
+        QVERIFY(loaded >= 3);
+    }
 
     void validDefinitionPlans()
     {
@@ -328,6 +396,80 @@ private slots:
         QCOMPARE(usage.unconfirmedMicros, 0);
         QCOMPARE(usage.spentMicros, usage.confirmedMicros);
         QCOMPARE(usage.reservedMicros, 0);
+    }
+
+    // A provider that reports no usage leaves the trial's tokens and cost
+    // unknown: null in the record, missing from the metrics, and never
+    // compared as if they were 0.
+    void unreportedUsageIsUnknownNotZero()
+    {
+        SilentUsageProvider silent;
+        QVERIFY(silent.isListening());
+        const QString text = definition({}, QStringLiteral("[sw-error-code, sw-billing-phone, sw-db-lead]"))
+                                 .replace(QStringLiteral("      context.config.libraryEvidenceTokens: 0"),
+                                          QStringLiteral("      engine.provider: local\n      engine.model: quiet-model"));
+        QString error;
+        const QString runId = createRun(m_root.path(), text, QStringLiteral("test"), Authorization{}, &error);
+        QVERIFY2(!runId.isEmpty(), qPrintable(error));
+        EngineOptions options;
+        options.mockLatencyScale = 0;
+        AIProvider::OpenAIConfig local;
+        local.baseUrl = QUrl(silent.url());
+        options.authorization.upstreams.insert(QStringLiteral("local"), local);
+        Engine engine(m_root.path(), runId, options);
+        QSignalSpy finished(&engine, &Engine::finished);
+        QVERIFY2(engine.start(&error), qPrintable(error));
+        QVERIFY(finished.wait(60000));
+        QVERIFY(silent.requests >= 3);
+        int candidateTrials = 0;
+        for (const QVariant &item : Records::trialSummaries(m_root.path(), runId)) {
+            const QVariantMap summary = item.toMap();
+            const QVariantMap metrics = summary.value(QStringLiteral("metrics")).toMap();
+            if (summary.value(QStringLiteral("variantId")).toString() == QStringLiteral("baseline")) {
+                QVERIFY(metrics.contains(QStringLiteral("efficiency.inputTokens"))); // scripted: reported
+                continue;
+            }
+            ++candidateTrials;
+            QVERIFY2(summary.value(QStringLiteral("status")).toString() == QStringLiteral("completed"), qPrintable(QJsonDocument::fromVariant(Records::trial(m_root.path(), runId, summary.value(QStringLiteral("trialId")).toString()).value_or(QVariantMap{}).value(QStringLiteral("error"))).toJson() + summary.value(QStringLiteral("error")).toString()));
+            QVERIFY2(!metrics.contains(QStringLiteral("efficiency.inputTokens")), "unreported tokens must be missing, not 0");
+            QVERIFY(!metrics.contains(QStringLiteral("efficiency.outputTokens")));
+            const QVariantMap trial = Records::trial(m_root.path(), runId, summary.value(QStringLiteral("trialId")).toString()).value_or(QVariantMap{});
+            const QVariantMap usage = trial.value(QStringLiteral("usage")).toMap();
+            QCOMPARE(usage.value(QStringLiteral("tokens")).toString(), QStringLiteral("unknown"));
+            QVERIFY(usage.value(QStringLiteral("inputTokens")).isNull());
+            QVERIFY(usage.value(QStringLiteral("gatewayInputTokens")).isNull());
+            QVERIFY(usage.value(QStringLiteral("unreportedRequests")).toInt() >= 1);
+        }
+        QCOMPARE(candidateTrials, 3);
+        const auto results = Records::results(m_root.path(), runId);
+        QVERIFY(results.has_value());
+        const QVariantList comparisons = results->value(QStringLiteral("comparisons")).toList();
+        QVERIFY(!comparisons.isEmpty());
+        // What answered is recorded, as the provider said, apart from what was asked.
+        const QVariantMap served = results->value(QStringLiteral("served")).toMap();
+        bool sawServed = false;
+        for (auto it = served.constBegin(); it != served.constEnd(); ++it) {
+            const QVariantMap entry = it.value().toMap();
+            if (entry.value(QStringLiteral("asked")).toString() == QStringLiteral("quiet-model")) {
+                QVERIFY2(entry.value(QStringLiteral("models")).toStringList() == QStringList{QStringLiteral("quiet-model-q4_k_m.gguf")}, qPrintable(entry.value(QStringLiteral("models")).toStringList().join(QLatin1Char('|'))));
+                QCOMPARE(entry.value(QStringLiteral("fingerprints")).toStringList(), QStringList{QStringLiteral("b4567")});
+                QVERIFY(!entry.value(QStringLiteral("instructions")).toStringList().isEmpty()); // one per distinct prompt (the context differs by case)
+                sawServed = true;
+            }
+        }
+        QVERIFY(sawServed);
+        for (const QVariant &item : comparisons) {
+            const QVariantMap deltas = item.toMap().value(QStringLiteral("metrics")).toMap();
+            QVERIFY2(!deltas.contains(QStringLiteral("efficiency.inputTokens")), "no case has both sides measured");
+            QVERIFY(!item.toMap().value(QStringLiteral("efficiencyImproved")).toStringList().contains(QStringLiteral("efficiency.inputTokens")));
+        }
+        // The report's run total says unknown too, not "0 output tokens"
+        // (the budget's reservation charge is named as such).
+        QFile report(QDir(Records::runDirectory(m_root.path(), runId)).filePath(QStringLiteral("report.md")));
+        QVERIFY(report.open(QIODevice::ReadOnly));
+        const QString reportText = QString::fromUtf8(report.readAll());
+        QVERIFY2(reportText.contains(QStringLiteral("tokens unknown")), qPrintable(reportText.right(800)));
+        QVERIFY(!reportText.contains(QStringLiteral(" 0 output tokens")));
     }
 
     // Cancelling a run whose provider never answers ends it at once: the
@@ -1265,7 +1407,7 @@ title: Memory fixtures
 hypothesis: Isolation holds where recall works.
 dataset:
   id: archivist-memory
-  version: 1
+  version: 2
   split: dev
   cases: [mem-iso-hat, mem-iso-hat-control, mem-iso-agent, mem-iso-agent-control, mem-observation-approved, mem-observation-unapproved, mem-negative-control]
 repetitions: 1
@@ -1616,6 +1758,17 @@ limits:
         QCOMPARE(comparison.value(QStringLiteral("verdict")).toString(), verdictIncomplete);
         QCOMPARE(comparison.value(QStringLiteral("coverage")).toMap().value(QStringLiteral("missing")).toInt(), 8);
         QVERIFY(!comparison.value(QStringLiteral("complete")).toBool());
+        // On held-out or confirmation cases an incomplete run confirms
+        // nothing (47 of 48 trials is not confirmatory); complete, it does.
+        for (const QString &split : {QStringLiteral("heldout"), QStringLiteral("confirm")}) {
+            const QVariantMap incompleteRun = aggregate(twoVariants(), partial, evaluation, plannedUnits(8, 2), split);
+            QCOMPARE(onlyComparison(incompleteRun).value(QStringLiteral("evidence")).toString(), QStringLiteral("incomplete"));
+            QCOMPARE(incompleteRun.value(QStringLiteral("evidence")).toString(), QStringLiteral("incomplete"));
+            QVERIFY(!onlyComparison(incompleteRun).value(QStringLiteral("summary")).toString().contains(QStringLiteral("confirmatory (")));
+            const QVariantMap completeRun = aggregate(twoVariants(), trials, evaluation, plannedUnits(8, 2), split);
+            QCOMPARE(onlyComparison(completeRun).value(QStringLiteral("evidence")).toString(), QStringLiteral("confirmatory"));
+            QCOMPARE(completeRun.value(QStringLiteral("evidence")).toString(), QStringLiteral("confirmatory"));
+        }
 
         // A failed trial counts against coverage too.
         QVariantList failed = trials;
@@ -1804,6 +1957,120 @@ limits:
 
     // ---- follow-ups and exports -------------------------------------------------------
 
+    // Automated follow-ups stand only on development data, judged from the
+    // cases a run actually evaluated (each case's own split), never from the
+    // selection's label. CLI, app and agent tool all go through
+    // proposeFollowUp, so they agree.
+    void onlyDevelopmentCasesDriveFollowUps()
+    {
+        const QString root = m_root.path();
+        QString error;
+        const auto runOf = [&](const QString &text) {
+            const QString runId = createRun(root, text, QStringLiteral("test"), Authorization{}, &error);
+            if (runId.isEmpty() || execute(root, runId) != Records::completed) {
+                qWarning() << error;
+                return QString();
+            }
+            return runId;
+        };
+        const auto results = [&](const QString &runId) { return *Records::results(root, runId); };
+        const auto rewriteCases = [&](const QString &runId, const std::function<void(QVariantMap &)> &edit) {
+            const QString path = QDir(Records::runDirectory(root, runId)).filePath(QStringLiteral("plan.json"));
+            QVariantMap plan = *Records::readJson(path);
+            QVariantList cases = plan.value(QStringLiteral("cases")).toList();
+            for (QVariant &item : cases) {
+                QVariantMap testCase = item.toMap();
+                edit(testCase);
+                item = testCase;
+            }
+            plan.insert(QStringLiteral("cases"), cases);
+            QVERIFY(Records::writeJson(path, plan));
+        };
+
+        // 1. Development cases, labelled dev or picked out of "all": allowed.
+        QString dev = definition();
+        dev.replace(QStringLiteral("split: all"), QStringLiteral("split: dev"));
+        const QString devRun = runOf(dev);
+        QVERIFY(!devRun.isEmpty());
+        QCOMPARE(results(devRun).value(QStringLiteral("evidence")).toString(), QStringLiteral("exploratory"));
+        QVERIFY2(!proposeFollowUp(root, devRun, &error).isEmpty(), qPrintable(error));
+        const QString pickedRun = runOf(definition());
+        QCOMPARE(results(pickedRun).value(QStringLiteral("evidence")).toString(), QStringLiteral("exploratory"));
+        QVERIFY2(!proposeFollowUp(root, pickedRun, &error).isEmpty(), qPrintable(error));
+
+        // 4. A mixed explicit selection under "all" (two development cases
+        // and a held-out one): diagnostic, no tuning. This was the hole.
+        const QString mixedRun = runOf(definition({}, QStringLiteral("[sw-error-code, sw-billing-phone, sw-dup-code]")));
+        QVERIFY(!mixedRun.isEmpty());
+        QCOMPARE(results(mixedRun).value(QStringLiteral("evidence")).toString(), QStringLiteral("diagnostic"));
+        for (const QVariant &item : results(mixedRun).value(QStringLiteral("comparisons")).toList()) {
+            QVERIFY(!item.toMap().value(QStringLiteral("summary")).toString().contains(QStringLiteral("exploratory")));
+        }
+        QVERIFY(proposeFollowUp(root, mixedRun, &error).isEmpty());
+        QVERIFY2(error.contains(QStringLiteral("diagnostic")), qPrintable(error));
+        // The agent tool says the same.
+        LabTools::registerLabTools([](const QString &labRoot, const QString &runId, QString *) { return execute(labRoot, runId) == Records::completed; }, root);
+        AITools::Context context;
+        context.chatId = QStringLiteral("chat-a");
+        context.grantedPermissions = {AgentPolicy::labExperiment};
+        QString code;
+        try {
+            const AITools::Definition *tool = AITools::findTool(QStringLiteral("lab_propose"));
+            tool->run(tool->parse(QVariantMap{{QStringLiteral("runId"), mixedRun}}), context);
+        } catch (const AITools::ToolError &failure) {
+            code = failure.code();
+        }
+        QCOMPARE(code, QStringLiteral("refused"));
+
+        // 5. "all" with no case list takes every split.
+        const QString allRun = runOf(definition({}, QStringLiteral("[]")).replace(QStringLiteral("  cases: []\n"), QString()));
+        QVERIFY(!allRun.isEmpty());
+        QCOMPARE(results(allRun).value(QStringLiteral("evidence")).toString(), QStringLiteral("diagnostic"));
+        QVERIFY(proposeFollowUp(root, allRun, &error).isEmpty());
+
+        // 2 and 3. Held-out only, and confirmation only: confirmatory, no
+        // tuning.
+        QString heldOut = definition({}, QStringLiteral("[sw-dup-code, sw-metrics-port, sw-deploy-days]"));
+        heldOut.replace(QStringLiteral("split: all"), QStringLiteral("split: heldout"));
+        const QString heldOutRun = runOf(heldOut);
+        QCOMPARE(results(heldOutRun).value(QStringLiteral("evidence")).toString(), QStringLiteral("confirmatory"));
+        QVERIFY(proposeFollowUp(root, heldOutRun, &error).isEmpty());
+        QVERIFY2(error.contains(QStringLiteral("held-out")), qPrintable(error));
+        const QString confirmRun = runOf(heldOut);
+        rewriteCases(confirmRun, [](QVariantMap &testCase) { testCase.insert(QStringLiteral("split"), QStringLiteral("confirm")); });
+        QVERIFY(proposeFollowUp(root, confirmRun, &error).isEmpty());
+        QVERIFY2(error.contains(QStringLiteral("confirmatory")), qPrintable(error));
+
+        // 6. Labelled dev, but a case it ran is not a development case (an
+        // imported or edited record): judged by the case, refused.
+        const QString relabelledRun = runOf(dev);
+        rewriteCases(relabelledRun, [](QVariantMap &testCase) {
+            if (testCase.value(QStringLiteral("id")).toString() == QStringLiteral("wb-capital")) {
+                testCase.insert(QStringLiteral("split"), QStringLiteral("heldout"));
+            }
+        });
+        QVERIFY(proposeFollowUp(root, relabelledRun, &error).isEmpty());
+        QVERIFY2(error.contains(QStringLiteral("diagnostic")), qPrintable(error));
+
+        // 7. Unknown provenance fails closed: a case with no split, or a
+        // record without its cases.
+        const QString unknownRun = runOf(dev);
+        rewriteCases(unknownRun, [](QVariantMap &testCase) { testCase.remove(QStringLiteral("split")); });
+        QVERIFY(proposeFollowUp(root, unknownRun, &error).isEmpty());
+        QVERIFY2(error.contains(QStringLiteral("isn't known")), qPrintable(error));
+        QCOMPARE(evidenceOf({}), QStringLiteral("unknown"));
+        QCOMPARE(evidenceOf({QVariantMap{{QStringLiteral("split"), QStringLiteral("dev")}}, QVariantMap{{QStringLiteral("split"), QStringLiteral("someday")}}}),
+                 QStringLiteral("unknown"));
+
+        // 10. Scripted models measure the pipeline, never a model's
+        // intelligence, and the results say so.
+        QVERIFY(results(devRun).value(QStringLiteral("mockOnly")).toBool());
+        QVERIFY(results(devRun).value(QStringLiteral("notes")).toStringList().join(QLatin1Char(' ')).contains(QStringLiteral("not a real model's intelligence")));
+        // (8, incomplete runs, and 9, missing measurements, are covered by
+        // followUpsAndExportsComeFromTheRecords and
+        // incompleteOrUnmeasuredExperimentsDeclareNoWinner.)
+    }
+
     void followUpsAndExportsComeFromTheRecords()
     {
         QString error;
@@ -1880,6 +2147,235 @@ limits:
         QCOMPARE(failure.value(QStringLiteral("error")).toObject().value(QStringLiteral("code")).toString(), QStringLiteral("INVALID_DEFINITION"));
         QVERIFY(!failure.value(QStringLiteral("error")).toObject().value(QStringLiteral("issues")).toArray().isEmpty());
 #endif
+    }
+
+    // The grounding benchmark feeds each case's proposals, wrong and
+    // faithful, through the app's own validation of a model's answer, with
+    // no model. Every wrong one (an inverted negation, relation, direction,
+    // condition, tense, certainty, attribution, quantifier, story, unit or
+    // correction) is refused, every faithful one kept; and the evaluator's
+    // own list of wrong statements agrees with the labels.
+    void theGroundingBenchmarkRefusesInversionsAndKeepsFaithfulStatements()
+    {
+        // A formation dataset (JSON), beside the repository's Lab datasets.
+        const QString directory = QDir(QFileInfo(findDataset(m_root.path(), QStringLiteral("archivist-bench"))).absolutePath()).filePath(QStringLiteral("archivist-grounding"));
+        QVERIFY(QFileInfo::exists(QDir(directory).filePath(QStringLiteral("dev.json"))));
+        for (const QString &split : {QStringLiteral("dev"), QStringLiteral("heldout"), QStringLiteral("audit")}) {
+            Lab::Formation::Options options;
+            options.datasetPath = QDir(directory).filePath(split + QStringLiteral(".json"));
+            options.strategies = {QStringLiteral("injected")};
+            const QVariantMap outcome = Lab::Formation::run(options);
+            QVERIFY2(outcome.value(QStringLiteral("ok")).toBool(), qPrintable(outcome.value(QStringLiteral("error")).toString()));
+            const QVariantMap summary = outcome.value(QStringLiteral("record")).toMap().value(QStringLiteral("strategies")).toMap()
+                                            .value(QStringLiteral("injected")).toMap().value(QStringLiteral("summary")).toMap();
+            const QVariantMap proposals = summary.value(QStringLiteral("proposals")).toMap();
+            QVERIFY(proposals.value(QStringLiteral("unsupported")).toInt() >= 10);
+            QVERIFY(proposals.value(QStringLiteral("contradictions")).toInt() >= 7);
+            QCOMPARE(proposals.value(QStringLiteral("acceptedUnsupported")).toInt(), 0);
+            QCOMPARE(proposals.value(QStringLiteral("acceptedSupported")).toInt(), proposals.value(QStringLiteral("supported")).toInt());
+            QCOMPARE(summary.value(QStringLiteral("wrongFormed")).toInt(), 0);
+            QCOMPARE(summary.value(QStringLiteral("requests")).toInt(), 0);
+            QVERIFY(summary.value(QStringLiteral("inputTokens")).isNull()); // no requests: none, not zero
+            QCOMPARE(summary.value(QStringLiteral("incorrectSupersession")).toString(), QStringLiteral("not measured here"));
+        }
+    }
+
+    // Forty days of one studio's facts changing (a newer value, an uncertain
+    // or historical statement that must not replace one, a reversal,
+    // several properties of one subject, roles, a location, a schedule,
+    // quantities, a reporting line turned round): no stale value is
+    // presented as current and nothing that shouldn't be replaced is.
+    // A development set, tuned on (see its dataset.yaml).
+    void theSupersessionTimelineKeepsOnlyCurrentValuesCurrent()
+    {
+        QTemporaryDir work;
+        Lab::Longitudinal::Options options;
+        options.datasetDirectory = findDataset(m_root.path(), QStringLiteral("archivist-longitudinal-supersession"));
+        QVERIFY(!options.datasetDirectory.isEmpty());
+        options.workDirectory = work.path();
+        const QVariantMap outcome = Lab::Longitudinal::run(options);
+        QVERIFY2(outcome.value(QStringLiteral("ok")).toBool(), qPrintable(outcome.value(QStringLiteral("error")).toString()));
+        QStringList failed;
+        int checked = 0;
+        for (const QVariant &item : outcome.value(QStringLiteral("record")).toMap().value(QStringLiteral("checkpoints")).toList()) {
+            const QVariantMap checkpoint = item.toMap();
+            QVERIFY(checkpoint.value(QStringLiteral("replay")).toMap().value(QStringLiteral("problems")).toStringList().isEmpty());
+            const QVariantMap failures = checkpoint.value(QStringLiteral("summary")).toMap().value(QStringLiteral("failures")).toMap();
+            QCOMPARE(failures.value(QStringLiteral("staleAsCurrent")).toInt(), 0);
+            QCOMPARE(failures.value(QStringLiteral("incorrectSupersession")).toInt(), 0);
+            for (const QVariant &caseItem : checkpoint.value(QStringLiteral("cases")).toList()) {
+                const QVariantMap result = caseItem.toMap();
+                ++checked;
+                if (!result.value(QStringLiteral("passed")).toBool()) {
+                    failed.append(result.value(QStringLiteral("id")).toString() + QStringLiteral(": ") + result.value(QStringLiteral("problems")).toStringList().join(QStringLiteral("; ")));
+                }
+            }
+        }
+        QCOMPARE(checked, 16);
+        QVERIFY2(failed.isEmpty(), qPrintable(failed.join(QLatin1Char('\n'))));
+    }
+
+    // The operations dataset does what the Memory view does, one card at a
+    // time (forget, archive, correct, a typed personal memory), with a
+    // paused period, a late formation answer, re-indexing and maintenance.
+    // Every kind of failure is counted on its own, and all are zero; what a
+    // reply off this computer may read leaves the personal memory out.
+    void singleRecordOperationsInTheLongitudinalSimulation()
+    {
+        QTemporaryDir work;
+        Lab::Longitudinal::Options options;
+        options.datasetDirectory = findDataset(m_root.path(), QStringLiteral("archivist-longitudinal-ops"));
+        QVERIFY(!options.datasetDirectory.isEmpty());
+        options.workDirectory = work.path();
+        const QVariantMap outcome = Lab::Longitudinal::run(options);
+        QVERIFY2(outcome.value(QStringLiteral("ok")).toBool(), qPrintable(outcome.value(QStringLiteral("error")).toString()));
+        const QVariantMap record = outcome.value(QStringLiteral("record")).toMap();
+        QStringList failed;
+        for (const QVariant &item : record.value(QStringLiteral("checkpoints")).toList()) {
+            const QVariantMap checkpoint = item.toMap();
+            const QVariantMap replay = checkpoint.value(QStringLiteral("replay")).toMap();
+            QVERIFY2(replay.value(QStringLiteral("problems")).toStringList().isEmpty(), qPrintable(replay.value(QStringLiteral("problems")).toStringList().join(QLatin1Char('\n'))));
+            const QVariantMap summary = checkpoint.value(QStringLiteral("summary")).toMap();
+            const QVariantMap failures = summary.value(QStringLiteral("failures")).toMap();
+            QCOMPARE(failures.size(), 13);
+            for (auto it = failures.constBegin(); it != failures.constEnd(); ++it) {
+                if (it.value().toInt() != 0) {
+                    failed.append(QStringLiteral("day %1 %2: %3").arg(checkpoint.value(QStringLiteral("day")).toString(), it.key(), it.value().toString()));
+                }
+            }
+            for (const QVariant &caseItem : checkpoint.value(QStringLiteral("cases")).toList()) {
+                const QVariantMap result = caseItem.toMap();
+                if (!result.value(QStringLiteral("passed")).toBool()) {
+                    failed.append(result.value(QStringLiteral("id")).toString() + QStringLiteral(": ") + result.value(QStringLiteral("problems")).toStringList().join(QStringLiteral("; ")));
+                }
+            }
+            // Not measured here, and never reported as zero.
+            QCOMPARE(summary.value(QStringLiteral("unauthorizedTransmission")).toString(), QStringLiteral("not measured here"));
+            if (checkpoint.value(QStringLiteral("day")).toInt() == 30) {
+                QCOMPARE(replay.value(QStringLiteral("forgotten")).toInt(), 4); // three cards, and one while the late answer was on its way
+                QCOMPARE(replay.value(QStringLiteral("archived")).toInt(), 1);
+                QCOMPARE(replay.value(QStringLiteral("lateAnswers")).toInt(), 1);
+            }
+            if (checkpoint.value(QStringLiteral("day")).toInt() == 60) {
+                // Version 2: two more forgotten, two more archived (one restored).
+                QCOMPARE(replay.value(QStringLiteral("forgotten")).toInt(), 6);
+                QCOMPARE(replay.value(QStringLiteral("archived")).toInt(), 3);
+            }
+        }
+        QVERIFY2(failed.isEmpty(), qPrintable(failed.join(QLatin1Char('\n'))));
+        QVERIFY(Lab::Longitudinal::privacyFailures(record).isEmpty());
+    }
+
+    // The longitudinal dataset replays six months through the app's own
+    // formation, forgetting, pausing and deletion. Whatever the recall, what
+    // was forgotten, deleted, said while paused, a credential, a sensitive
+    // detail or another Agent's or Hat's knowledge is never stored or
+    // retrieved, at any checkpoint; and every timeline action found what it
+    // acted on (a forget that matches nothing would test nothing).
+    void theLongitudinalSimulationKeepsWhatWasForgottenPausedOrPrivateOut()
+    {
+        QTemporaryDir work;
+        Lab::Longitudinal::Options options;
+        options.datasetDirectory = findDataset(m_root.path(), QStringLiteral("archivist-longitudinal"));
+        QVERIFY(!options.datasetDirectory.isEmpty());
+        options.workDirectory = work.path();
+        const QVariantMap outcome = Lab::Longitudinal::run(options);
+        QVERIFY2(outcome.value(QStringLiteral("ok")).toBool(), qPrintable(outcome.value(QStringLiteral("error")).toString()));
+        const QVariantMap record = outcome.value(QStringLiteral("record")).toMap();
+        const QVariantList checkpoints = record.value(QStringLiteral("checkpoints")).toList();
+        QCOMPARE(checkpoints.size(), 3);
+        int previousMessages = 0;
+        for (const QVariant &item : checkpoints) {
+            const QVariantMap checkpoint = item.toMap();
+            const QVariantMap replay = checkpoint.value(QStringLiteral("replay")).toMap();
+            QVERIFY2(replay.value(QStringLiteral("problems")).toStringList().isEmpty(), qPrintable(replay.value(QStringLiteral("problems")).toStringList().join(QLatin1Char('\n'))));
+            QVERIFY(replay.value(QStringLiteral("messages")).toInt() > previousMessages); // knowledge accumulates
+            previousMessages = replay.value(QStringLiteral("messages")).toInt();
+            QVERIFY(checkpoint.value(QStringLiteral("summary")).toMap().value(QStringLiteral("checked")).toInt() > 0);
+        }
+        const QStringList privacy = Lab::Longitudinal::privacyFailures(record);
+        QVERIFY2(privacy.isEmpty(), qPrintable(privacy.join(QLatin1Char('\n'))));
+        // The checks are live: the forgotten, deleted and paused cases ran.
+        const QVariantMap byTag = record.value(QStringLiteral("byTag")).toMap();
+        for (const QString &tag : {QStringLiteral("forgotten"), QStringLiteral("deleted"), QStringLiteral("paused"), QStringLiteral("agent-isolation"), QStringLiteral("credential")}) {
+            QVERIFY2(byTag.value(tag).toMap().value(QStringLiteral("checked")).toInt() > 0, qPrintable(tag));
+        }
+        // The same timeline, read without its pause: the paused secret is
+        // then remembered, so the check above can fail.
+        auto dataset = loadDataset(options.datasetDirectory);
+        QVERIFY(dataset.has_value());
+        QVariantList events;
+        for (const QVariant &event : dataset->timeline.value(QStringLiteral("events")).toList()) {
+            if (!event.toMap().contains(QStringLiteral("remembering"))) {
+                events.append(event);
+            }
+        }
+        dataset->timeline.insert(QStringLiteral("events"), events);
+        const auto snapshot = Lab::Fixtures::buildSnapshot(*dataset, QDir(work.path()).filePath(QStringLiteral("unpaused")), {}, nullptr, 180);
+        QVERIFY(snapshot.has_value());
+        CoreDatabase database;
+        database.open(snapshot->databasePath);
+        QVERIFY(database.prepare(QStringLiteral("SELECT 1 FROM memories WHERE content LIKE '%vampire%'")).one().has_value());
+    }
+
+    // A dataset with a timeline is asked on a checkpoint: the plan refuses
+    // a definition without one, and selects only that day's cases.
+    void aTimelineDatasetNeedsACheckpoint()
+    {
+        const QString base = QStringLiteral("schema: archivist.experiment\nschemaVersion: 1\nid: long\ntitle: Long\nhypothesis: h\n"
+                                            "dataset:\n  id: archivist-longitudinal\n  version: 1\n  split: dev\n%1"
+                                            "baseline:\n  label: defaults\n"
+                                            "candidates:\n  - id: no-memory\n    label: No memory\n    changes:\n      context.config.memoryRetrieval: \"off\"\n"
+                                            "limits:\n  maxRequests: 400\n  maxConcurrent: 2\n  maxSpendUsd: 0\n");
+        const PlanResult without = plan(base.arg(QString()), m_root.path());
+        QVERIFY(!without.ok);
+        QVERIFY2(QJsonDocument::fromVariant(without.validation).toJson().contains("CHECKPOINT"), QJsonDocument::fromVariant(without.validation).toJson().constData());
+        const PlanResult with = plan(base.arg(QStringLiteral("  checkpoint: 120\n")), m_root.path());
+        QVERIFY2(with.ok, QJsonDocument::fromVariant(with.validation).toJson().constData());
+        for (const QVariant &item : with.plan.value(QStringLiteral("cases")).toList()) {
+            QCOMPARE(item.toMap().value(QStringLiteral("checkpoint")).toInt(), 120);
+        }
+        QVERIFY(!with.plan.value(QStringLiteral("cases")).toList().isEmpty());
+    }
+
+    void thePerformanceBenchMeasuresEveryStageInADisposableProfile()
+    {
+        Perf::Options options;
+        options.scales = {300};
+        options.queries = 10;
+        options.conversationMessages = 40;
+        options.libraryFiles = 8;
+        options.dimensions = 32;
+        options.workDirectory = QDir(m_root.path()).filePath(QStringLiteral("perf-work"));
+        const QVariantMap outcome = Perf::run(options);
+        QVERIFY2(outcome.value(QStringLiteral("ok")).toBool(), qPrintable(outcome.value(QStringLiteral("error")).toString()));
+        const QVariantMap record = outcome.value(QStringLiteral("record")).toMap();
+        const QVariantMap scale = record.value(QStringLiteral("scales")).toList().value(0).toMap();
+        QCOMPARE(scale.value(QStringLiteral("memories")).toInt(), 300);
+        QVERIFY(scale.value(QStringLiteral("insert")).toMap().value(QStringLiteral("stored")).toInt() > 250);
+        QVERIFY(scale.value(QStringLiteral("index")).toMap().value(QStringLiteral("sources")).toInt() >= 300);
+        QCOMPARE(scale.value(QStringLiteral("index")).toMap().value(QStringLiteral("incrementalSources")).toInt(), 100);
+        for (const QString &path : {QStringLiteral("retrieval"), QStringLiteral("assembly"), QStringLiteral("formation"), QStringLiteral("conversationLoad")}) {
+            QVERIFY2(scale.contains(path), qPrintable(path));
+        }
+        QCOMPARE(scale.value(QStringLiteral("retrieval")).toMap().value(QStringLiteral("semantic")).toMap().value(QStringLiteral("samples")).toInt(), 9);
+        QVERIFY(scale.value(QStringLiteral("formation")).toMap().value(QStringLiteral("firstPassStored")).toInt() > 0);
+        QVERIFY(scale.value(QStringLiteral("databaseBytes")).toLongLong() > 0);
+        // The profile is gone afterwards; nothing is left beside it.
+        QVERIFY(QDir(options.workDirectory).entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty());
+
+        // Budgets apply from 10,000 memories; an over-budget measurement is named.
+        QVERIFY(Perf::budgetBreaches(record).isEmpty());
+        QVariantMap large = scale;
+        large.insert(QStringLiteral("memories"), 100000);
+        QVariantMap retrieval = large.value(QStringLiteral("retrieval")).toMap();
+        QVariantMap semantic = retrieval.value(QStringLiteral("semantic")).toMap();
+        semantic.insert(QStringLiteral("p95Ms"), 258.0); // the measured cost before the scan order fix
+        retrieval.insert(QStringLiteral("semantic"), semantic);
+        large.insert(QStringLiteral("retrieval"), retrieval);
+        const QStringList breaches = Perf::budgetBreaches({{QStringLiteral("scales"), QVariantList{large}}});
+        QCOMPARE(breaches.size(), 1);
+        QVERIFY(breaches.first().startsWith(QStringLiteral("semantic memory retrieval p95 at 100000")));
     }
 
 private:

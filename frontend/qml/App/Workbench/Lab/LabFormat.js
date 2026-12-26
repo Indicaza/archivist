@@ -165,6 +165,14 @@ function money(micros) {
     return "$" + (value >= 1 ? value.toFixed(2) : value.toFixed(4))
 }
 
+// Usage a provider didn't report is unknown, never 0.
+function measured(value, format) {
+    if (value === undefined || value === null) {
+        return "unknown"
+    }
+    return format(value)
+}
+
 function tokens(value) {
     var v = Number(value || 0)
     if (v >= 1000000) {

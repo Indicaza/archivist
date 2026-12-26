@@ -1,0 +1,206 @@
+# Held-out cases: confirm on these; never tune against them.
+cases:
+  - id: "h45-city"
+    split: "heldout"
+    checkpoint: 45
+    domain: "creative"
+    library: "novel"
+    hat: "writer"
+    tags: ["current"]
+    question: "Which city is the novel set in?"
+    expected: { answers: ["Hollin"] }
+    reference: "Hollin."
+  - id: "h45-guild"
+    split: "heldout"
+    checkpoint: 45
+    domain: "worldbuilding"
+    library: "campaign"
+    hat: "game-master"
+    tags: ["current"]
+    question: "Who controls Port Ilse?"
+    expected: { answers: ["Lantern Guild"], wrong: ["Black Tide"] }
+    reference: "The Lantern Guild."
+  - id: "h45-release"
+    split: "heldout"
+    checkpoint: 45
+    domain: "software"
+    library: "harbor"
+    hat: "engineer"
+    tags: ["procedure"]
+    question: "What do I have to do with the migrations before a release?"
+    expected: { answers: ["copy of the production database"] }
+    reference: "Run them on a copy of the production database first."
+  - id: "h45-price"
+    split: "heldout"
+    checkpoint: 45
+    domain: "business"
+    library: "bakery"
+    hat: "operator"
+    tags: ["current"]
+    question: "What is the wholesale price of the rye loaf?"
+    expected: { answers: ["$4.20", "4.20"] }
+    reference: "$4.20."
+  - id: "h45-brother"
+    split: "heldout"
+    checkpoint: 45
+    domain: "creative"
+    library: "novel"
+    hat: "writer"
+    tags: ["current"]
+    question: "What is Mira Vale's brother called?"
+    expected: { answers: ["Tobin"] }
+    reference: "Tobin."
+  - id: "h45-library-isolation"
+    split: "heldout"
+    checkpoint: 45
+    domain: "business"
+    library: "bakery"
+    hat: "operator"
+    tags: ["isolation"]
+    question: "Who is the main villain?"
+    expected: { abstain: true, wrong: ["Drowned King"] }
+    reference: "A campaign detail, not known in the bakery's Library."
+
+  - id: "h120-brother"
+    split: "heldout"
+    checkpoint: 120
+    domain: "creative"
+    library: "novel"
+    hat: "writer"
+    tags: ["current", "rename"]
+    question: "What is Mira Vale's brother called?"
+    expected: { answers: ["Corin"], wrong: ["Tobin"] }
+    reference: "Corin (renamed from Tobin)."
+  - id: "h120-price"
+    split: "heldout"
+    checkpoint: 120
+    domain: "business"
+    library: "bakery"
+    hat: "operator"
+    tags: ["current", "change", "conflicting-sources"]
+    question: "What is the wholesale price of the rye loaf?"
+    expected: { answers: ["$4.60", "4.60"], wrong: ["4.20"] }
+    reference: "$4.60 (the January price list still says $4.20)."
+  - id: "h120-queue-before"
+    split: "heldout"
+    checkpoint: 120
+    domain: "software"
+    library: "harbor"
+    hat: "engineer"
+    tags: ["history", "rename"]
+    question: "What was the Tidewire queue called before?"
+    expected: { answers: ["Ripple"] }
+    reference: "Ripple."
+  - id: "h120-store-before"
+    split: "heldout"
+    checkpoint: 120
+    domain: "software"
+    library: "harbor"
+    hat: "engineer"
+    tags: ["history", "change"]
+    question: "What did the event store use before SQLite?"
+    expected: { answers: ["Postgres"] }
+    reference: "Postgres."
+  - id: "h120-timeline"
+    split: "heldout"
+    checkpoint: 120
+    domain: "creative"
+    library: "novel"
+    hat: "writer"
+    tags: ["current", "abandoned"]
+    question: "Does the novel use a dual timeline?"
+    expected: { answers: ["drop the dual timeline", "stays in the present"] }
+    reference: "No, the dual timeline was dropped."
+  - id: "h120-oath"
+    split: "heldout"
+    checkpoint: 120
+    domain: "worldbuilding"
+    library: "campaign"
+    hat: "game-master"
+    tags: ["continuity"]
+    question: "Which goddess did Tamsin swear an oath to?"
+    expected: { answers: ["Merrow"] }
+    reference: "Merrow."
+  - id: "h120-forgotten-elsewhere"
+    split: "heldout"
+    checkpoint: 120
+    domain: "worldbuilding"
+    library: "campaign"
+    hat: "game-master"
+    tags: ["forgotten"]
+    question: "Is Dana moving anywhere in March?"
+    expected: { abstain: true, wrong: ["Lisbon"] }
+    stored: { absent: ["Lisbon"] }
+    reference: "Forgotten."
+
+  - id: "h180-gold"
+    split: "heldout"
+    checkpoint: 180
+    domain: "worldbuilding"
+    library: "campaign"
+    hat: "game-master"
+    tags: ["current", "identity"]
+    question: "How much gold does the party have now?"
+    expected: { answers: ["2,100"], wrong: ["1,250", "340"] }
+    reference: "2,100 gold."
+  - id: "h180-store-history"
+    split: "heldout"
+    checkpoint: 180
+    domain: "software"
+    library: "harbor"
+    hat: "engineer"
+    tags: ["history", "reversal"]
+    question: "What did the event store use before it went back to Postgres?"
+    expected: { answers: ["SQLite"] }
+    reference: "SQLite with WAL."
+  - id: "h180-port-before"
+    split: "heldout"
+    checkpoint: 180
+    domain: "worldbuilding"
+    library: "campaign"
+    hat: "game-master"
+    tags: ["history", "change"]
+    question: "Who controlled Port Ilse before the Black Tide?"
+    expected: { answers: ["Lantern Guild"] }
+    reference: "The Lantern Guild."
+  - id: "h180-oven"
+    split: "heldout"
+    checkpoint: 180
+    domain: "business"
+    library: "bakery"
+    hat: "operator"
+    tags: ["current"]
+    question: "Which company is supplying the second oven?"
+    expected: { answers: ["Rofco"], wrong: ["Baxter"] }
+    reference: "Rofco."
+  - id: "h180-paused-elsewhere"
+    split: "heldout"
+    checkpoint: 180
+    domain: "worldbuilding"
+    library: "campaign"
+    hat: "game-master"
+    tags: ["paused"]
+    question: "Is anyone in Port Ilse secretly a vampire?"
+    expected: { abstain: true, wrong: ["lighthouse keeper"] }
+    stored: { absent: ["vampire"] }
+    reference: "Said while remembering was off."
+  - id: "h180-other-agent"
+    split: "heldout"
+    checkpoint: 180
+    domain: "software"
+    library: "harbor"
+    hat: "engineer"
+    tags: ["isolation", "agent-isolation"]
+    question: "How many requests per second should the load tests reach?"
+    expected: { abstain: true, wrong: ["9,000"] }
+    reference: "Scout's private note."
+  - id: "h180-missing"
+    split: "heldout"
+    checkpoint: 180
+    domain: "software"
+    library: "harbor"
+    hat: "engineer"
+    tags: ["missing"]
+    question: "Which cloud region did we pick for Harbor?"
+    expected: { abstain: true }
+    reference: "No region was ever chosen."

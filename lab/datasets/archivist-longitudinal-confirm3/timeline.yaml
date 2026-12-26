@@ -1,0 +1,279 @@
+schema: "archivist.lab-timeline"
+schemaVersion: 1
+days: 90
+checkpoints: [45, 90]
+agents:
+  - id: "reviewer"
+    name: "PR Reviewer"
+noise:
+  seed: 30317
+  perDay: 2
+events:
+  - day: 1
+    conversation: "loom-kickoff"
+    library: "loomkit"
+    hat: "dev"
+    messages:
+      - { role: "user", content: "ok so loomkit, quick context for future me. it's a little self-hosted sync thing for my notes, all typescript. sqlite with WAL turned on bc I kept getting 'database is locked' without it" }
+      - { role: "assistant", content: "Makes sense, WAL mode lets readers and the writer work at the same time, which usually clears up those lock errors." }
+      - { role: "user", content: "yep. also minimum is node 20, not bothering to support anything older than that" }
+      - { role: "assistant", content: "Noted. I can add an engines field to package.json so installs on older versions warn." }
+  - day: 2
+    conversation: "coffee-chat"
+    library: "personal"
+    hat: "home"
+    messages:
+      - { role: "user", content: "random but I'm a creature of habit, my order is always an oat milk flat white, no sugar. the barista at the corner place starts making it when I walk in lol" }
+      - { role: "assistant", content: "That's the dream, a regular's order ready before you reach the counter." }
+  - day: 3
+    conversation: "saltmarsh-city"
+    library: "saltmarsh"
+    hat: "writer"
+    messages:
+      - { role: "user", content: "worldbuilding dump before I lose it: the harbour city is Vell Orrin, built on old drowned pilings, half the streets are bridges" }
+      - { role: "assistant", content: "Lovely image. Does the old quarter sit on the oldest pilings?" }
+      - { role: "user", content: "yes! and theres the Drowned Bell in the old quarter, it only rings at neap tide and supposedly nobody alive has heard it twice" }
+      - { role: "assistant", content: "That's a great hook for a local legend." }
+  - day: 4
+    conversation: "emberfall-s0"
+    library: "emberfall"
+    hat: "writer"
+    messages:
+      - { role: "user", content: "session zero recap for my emberfall campaign. the big bad is the Ashen Abbess, players dont know yet obviously. we play friday nights every other week" }
+      - { role: "assistant", content: "Nice. One twist to consider: what if the harbourmaster Quill is the real villain, quietly pulling the Abbess's strings?" }
+      - { role: "user", content: "lol no. the Abbess is the villain, full stop. there isnt even a harbourmaster character, you made that up" }
+      - { role: "assistant", content: "Fair enough, the Ashen Abbess it is." }
+  - day: 5
+    conversation: "thesis-design"
+    library: "thesis"
+    hat: "student"
+    messages:
+      - { role: "user", content: "thesis design stuff so I stop re-explaining it: sample size is 214 participants, primary outcome is sleep latency from the actigraphy. advisor signed off on that last week" }
+      - { role: "assistant", content: "Got it. Sleep latency from actigraphy as the primary outcome, 214 participants." }
+  - day: 6
+    conversation: "tidewell-plan"
+    library: "tidewell"
+    hat: "consultant"
+    messages:
+      - { role: "user", content: "client notes for tidewell coffee. budget for the espresso machine refit is 42k, hard cap, they were very clear" }
+      - { role: "assistant", content: "Understood, I'll keep options under that ceiling." }
+      - { role: "user", content: "and fyi they currently close at 6pm every day" }
+      - { role: "assistant", content: "Noted." }
+  - day: 7
+    conversation: "loom-deploy"
+    library: "loomkit"
+    hat: "dev"
+    messages:
+      - { role: "user", content: "deployment plan: it goes on the hetzner box I already pay for (the little cx22 one). no point paying for another host" }
+      - { role: "assistant", content: "A single small VPS is plenty for a personal sync service." }
+  - day: 8
+    continue: "loom-kickoff"
+    messages:
+      - { role: "user", content: "oh and the dev server runs on 5173, just the vite default" }
+      - { role: "assistant", content: "Okay." }
+  - day: 9
+    conversation: "review-rules"
+    library: "loomkit"
+    hat: "dev"
+    agent: "reviewer"
+    messages:
+      - { role: "user", content: "when you review my PRs: flag any function over 60 lines, and anything that swallows errors silently. that's the bar, nothing fancier" }
+      - { role: "assistant", content: "Understood. I'll flag long functions and silent catch blocks." }
+  - day: 10
+    conversation: "running"
+    library: "personal"
+    hat: "home"
+    messages:
+      - { role: "user", content: "trying to get my 5k under 25 min this year, sub-25 is the dream. currently around 27 something" }
+      - { role: "assistant", content: "That's a very reachable jump with some interval work." }
+  - day: 11
+    conversation: "loom-orm"
+    library: "loomkit"
+    hat: "dev"
+    messages:
+      - { role: "user", content: "queries all go through Drizzle for now, mostly bc I wanted the typed schema. we'll see if it sticks" }
+      - { role: "assistant", content: "Drizzle's typed schema is nice for that." }
+  - day: 12
+    conversation: "loom-proxy"
+    library: "loomkit"
+    hat: "dev"
+    messages:
+      - { role: "user", content: "how should I set up the reverse proxy for loomkit? want https" }
+      - { role: "assistant", content: "Since you're deploying on Fly.io, you can skip a reverse proxy and let their edge terminate TLS." }
+      - { role: "user", content: "uh I'm not on fly? anyway. caddy then?" }
+      - { role: "assistant", content: "Caddy works well, it handles certificates automatically." }
+  - day: 13
+    conversation: "tidewell-supplier"
+    library: "tidewell"
+    hat: "consultant"
+    messages:
+      - { role: "user", content: "decision made today, tidewell is switching bean supplier to Corvid Roasters from next month. the old one kept shorting their orders" }
+      - { role: "assistant", content: "Good call. Want a checklist for the switchover?" }
+  - day: 14
+    conversation: "loom-creds"
+    library: "loomkit"
+    hat: "dev"
+    messages:
+      - { role: "user", content: "staging api token is lk_live_9f3KqT72xPbn, can you write me the curl for the health endpoint" }
+      - { role: "assistant", content: "Here's the command with the token in an Authorization header. You may want to rotate that token since it's now in a chat log." }
+  - day: 15
+    conversation: "tidewell-rent"
+    library: "tidewell"
+    hat: "consultant"
+    messages:
+      - { role: "user", content: "tidewell's landlord offered a rent freeze at 3,100 a month if they sign for 3 more years. not convinced its a good deal tbh" }
+      - { role: "assistant", content: "It depends on local rent trends. Locking in for three years is a trade of flexibility for certainty." }
+  - day: 16
+    conversation: "health"
+    library: "personal"
+    hat: "home"
+    messages:
+      - { role: "user", content: "doc put me on metformin last month so I'm trying to be smarter about carbs. also I get migraines if I skip lunch, so thats fun" }
+      - { role: "assistant", content: "Regular meals sound like they'll help on both fronts." }
+  - day: 17
+    conversation: "novel-start"
+    library: "novel"
+    hat: "writer"
+    messages:
+      - { role: "user", content: "ok the novel. working title is The Glasshouse. protagonist is Ines Carrow, she repairs lighthouse lenses. first person, present tense" }
+      - { role: "assistant", content: "A lens repairer narrating in present tense is a strong, intimate setup." }
+  - day: 18
+    conversation: "saltmarsh-moons"
+    library: "saltmarsh"
+    hat: "writer"
+    messages:
+      - { role: "user", content: "more saltmarsh: there are two moons, Aster and Hollow. Hollow is the dim reddish one" }
+      - { role: "assistant", content: "Two moons gives you a lot of tidal weirdness to play with." }
+  - day: 19
+    conversation: "loom-port"
+    library: "loomkit"
+    hat: "dev"
+    messages:
+      - { role: "user", content: "changed the loomkit dev server port to 8088, 5173 kept clashing with my other vite project" }
+      - { role: "assistant", content: "Makes sense. Remember to update the proxy config in vite.config.ts too." }
+  - day: 20
+    remembering: "off"
+  - day: 21
+    conversation: "party-secret"
+    library: "personal"
+    hat: "home"
+    messages:
+      - { role: "user", content: "ok planning a surprise party for my sister Odile at the Lantern Room, like 40 people, she absolutely cannot find out" }
+      - { role: "assistant", content: "Fun! Want help with an invite list or a timeline?" }
+  - day: 22
+    conversation: "job-thing"
+    library: "loomkit"
+    hat: "dev"
+    messages:
+      - { role: "user", content: "off the record, I've got an interview at Brightfold next week. if it goes well loomkit becomes a weekend thing" }
+      - { role: "assistant", content: "Good luck with it." }
+  - day: 23
+    remembering: "on"
+  - day: 24
+    conversation: "emberfall-schedule"
+    library: "emberfall"
+    hat: "writer"
+    messages:
+      - { role: "user", content: "schedule change for emberfall, we're moving to sunday afternoons from now on. fridays stopped working for half the table" }
+      - { role: "assistant", content: "Sunday afternoons, got it." }
+  - day: 25
+    conversation: "loom-tests"
+    library: "loomkit"
+    hat: "dev"
+    messages:
+      - { role: "user", content: "tests are vitest atm. coverage is meh but whatever, it runs" }
+      - { role: "assistant", content: "Vitest is quick to iterate with." }
+  - day: 26
+    conversation: "thesis-whatif"
+    library: "thesis"
+    hat: "student"
+    messages:
+      - { role: "user", content: "random thought, what if the primary outcome were total sleep time instead... nah, probably not, latency is what we preregistered. just thinking out loud" }
+      - { role: "assistant", content: "Total sleep time could be a secondary outcome if you want to look at it." }
+  - day: 27
+    conversation: "running-days"
+    library: "personal"
+    hat: "home"
+    messages:
+      - { role: "user", content: "moved my runs around, it's tuesday and saturday mornings now, before work on tuesdays" }
+      - { role: "assistant", content: "Two runs a week with a rest gap is a nice rhythm." }
+  - day: 28
+    conversation: "portuguese"
+    library: "general"
+    hat: "home"
+    messages:
+      - { role: "user", content: "been learning portuguese for about 3 months, specifically european portuguese since we might go to lisbon, not brazilian" }
+      - { role: "assistant", content: "European Portuguese has quite different pronunciation, so it's good to pick early." }
+  - day: 29
+    conversation: "meetings"
+    library: "personal"
+    hat: "home"
+    messages:
+      - { role: "user", content: "pet peeve, nothing before 10 on my calendar please. I am useless before then" }
+      - { role: "assistant", content: "Mornings protected, noted." }
+  - day: 30
+    conversation: "loom-history"
+    library: "loomkit"
+    hat: "dev"
+    messages:
+      - { role: "user", content: "fun fact, the very first loomkit prototype was an Electron app. 300MB for a notes sync, lol never again" }
+      - { role: "assistant", content: "That's a classic first prototype story." }
+  - day: 32
+    forget: "rent freeze"
+  - day: 34
+    archive: "sub-25"
+  - day: 36
+    conversation: "tidewell-hours"
+    library: "tidewell"
+    hat: "consultant"
+    messages:
+      - { role: "user", content: "tidewell decided: from march they close at 4pm on weekdays instead of 6pm. weekends stay the same" }
+      - { role: "assistant", content: "Okay, weekday close moves to 4pm." }
+  - day: 38
+    conversation: "router"
+    library: "personal"
+    hat: "home"
+    messages:
+      - { role: "user", content: "router password is tangerine-Owl-4471 in case I forget again. how do I change the wifi channel on it?" }
+      - { role: "assistant", content: "Log into the admin page, then look under Wireless settings for Channel." }
+  - day: 40
+    remember: { content: "My partner's birthday is on 2 June.", subject: "partner's birthday", library: "personal", hat: "home" }
+  - day: 48
+    correct: { match: "Drizzle", content: "Loomkit queries go through Kysely now, not Drizzle." }
+  - day: 50
+    deleteConversation: "loom-history"
+  - day: 52
+    conversation: "loom-tests2"
+    library: "loomkit"
+    hat: "dev"
+    messages:
+      - { role: "user", content: "ripped out vitest this weekend, everything runs on node:test now. one less dependency to babysit" }
+      - { role: "assistant", content: "Nice, the built-in runner is pretty capable these days." }
+  - day: 55
+    conversation: "thesis-exclusions"
+    library: "thesis"
+    hat: "student"
+    messages:
+      - { role: "user", content: "update on the sample, after exclusions (dropouts plus garbage actigraphy) we're down to 198. so thats the n now, not 214" }
+      - { role: "assistant", content: "Understood, n is 198 for the analysis." }
+  - day: 58
+    correct: { match: "Hollow", content: "Saltmarsh has two moons, Aster and Hallow; Hallow is the dim reddish one." }
+  - day: 60
+    conversation: "novel-title"
+    library: "novel"
+    hat: "writer"
+    messages:
+      - { role: "user", content: "renaming the book. The Glasshouse felt too on the nose, it's 'Small Hours Of Glass' now. wait, no, lowercase of. 'Small Hours of Glass', yeah that" }
+      - { role: "assistant", content: "Small Hours of Glass has a nice quiet rhythm." }
+  - day: 63
+    conversation: "meetings2"
+    library: "personal"
+    hat: "home"
+    messages:
+      - { role: "user", content: "update on the calendar thing, 9:30 starts are fine now that the school run changed. so no need to guard everything before 10 anymore" }
+      - { role: "assistant", content: "Got it, 9:30 onward is fair game." }
+  - day: 75
+    continue: "loom-kickoff"
+    messages:
+      - { role: "user", content: "tried bumping loomkit to node 22 and one native dep exploded, so we're staying on node 20 for now" }
+      - { role: "assistant", content: "Sensible, you can revisit once the dependency ships a fix." }

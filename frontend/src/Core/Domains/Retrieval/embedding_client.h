@@ -63,7 +63,11 @@ public:
     [[nodiscard]] virtual bool busy() const = 0;
 };
 
-// POST /v1/embeddings on the user's OpenAI connection. A single attempt: the
+// The connection vectors of `config` are made on: the person's OpenAI
+// connection, or the local embedding server.
+[[nodiscard]] AIProvider::OpenAIConfig embeddingConnection(const EmbeddingConfig &config, const QString &databasePath);
+
+// POST /v1/embeddings on the user's OpenAI connection (or the local server). A single attempt: the
 // indexer owns retries and backoff so they survive a restart.
 class OpenAIEmbeddingClient final : public QObject, public EmbeddingClient
 {

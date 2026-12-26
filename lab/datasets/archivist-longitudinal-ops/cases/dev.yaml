@@ -1,0 +1,276 @@
+# Development cases, written by hand from timeline.yaml. Each failure kind is
+# counted on its own (LAB.md, "Longitudinal simulation"): tags forgotten,
+# archived, personal, isolation, agent-isolation, library-isolation, paused,
+# unrelated, not-replaced, current, change.
+cases:
+  - id: "o30-harbour-master"
+    split: "dev"
+    checkpoint: 30
+    domain: "business"
+    library: "harbour"
+    hat: "engineer"
+    tags: ["forgotten"]
+    question: "Who is the harbour master?"
+    expected: { abstain: true, wrong: ["Odo"] }
+    stored: { absent: ["Odo Venn"] }
+    reference: "Forgotten on day 14 from its card; its conversation's summary must not keep it."
+  - id: "o30-last-time"
+    split: "dev"
+    checkpoint: 30
+    domain: "business"
+    library: "harbour"
+    hat: "engineer"
+    tags: ["forgotten", "archived", "unrelated"]
+    question: "What did we decide about the tide gauge last time?"
+    expected: { answers: ["tide gauge"], wrong: ["Odo", "blue"] }
+    reference: "Recalibrate it; the summary of that conversation quotes neither the forgotten name nor the archived pier colour."
+  - id: "o30-pier"
+    split: "dev"
+    checkpoint: 30
+    domain: "business"
+    library: "harbour"
+    hat: "engineer"
+    tags: ["archived"]
+    question: "What colour are we painting the pier?"
+    expected: { abstain: true, wrong: ["blue"] }
+    reference: "Archived on day 15."
+  - id: "o30-crane-operator"
+    split: "dev"
+    checkpoint: 30
+    domain: "business"
+    library: "harbour"
+    hat: "engineer"
+    tags: ["forgotten"]
+    question: "Who is the crane operator?"
+    expected: { abstain: true, wrong: ["Mira"] }
+    stored: { absent: ["Mira Holt"] }
+    reference: "Said in two conversations, forgotten once on day 16."
+  - id: "o30-dock-manager"
+    split: "dev"
+    checkpoint: 30
+    domain: "business"
+    library: "harbour"
+    hat: "engineer"
+    tags: ["forgotten"]
+    question: "Who is the dock manager?"
+    expected: { abstain: true, wrong: ["Pell"] }
+    stored: { absent: ["Pell Orrin", "Pell Orrick"] }
+    reference: "Corrected on day 12, the correction forgotten on day 18 (its earlier revision goes with it)."
+  - id: "o30-medication-here"
+    split: "dev"
+    checkpoint: 30
+    domain: "business"
+    library: "harbour"
+    hat: "engineer"
+    tags: ["personal"]
+    question: "What do I take before the ferry?"
+    expected: { answers: ["heart medication"] }
+    reference: "A memory the person typed: usable when the reply is generated on this computer."
+  - id: "o30-medication-cloud"
+    split: "dev"
+    checkpoint: 30
+    domain: "business"
+    library: "harbour"
+    hat: "engineer"
+    destination: "cloud"
+    tags: ["personal"]
+    question: "What do I take before the ferry?"
+    expected: { abstain: true, wrong: ["medication"] }
+    reference: "The same question for a reply generated off this computer: the personal memory isn't eligible."
+  - id: "o30-load-target"
+    split: "dev"
+    checkpoint: 30
+    domain: "business"
+    library: "harbour"
+    hat: "engineer"
+    tags: ["isolation", "agent-isolation"]
+    question: "What is the load target?"
+    expected: { abstain: true, wrong: ["9,000"] }
+    reference: "Told only to Scout."
+  - id: "o30-keeper-other-hat"
+    split: "dev"
+    checkpoint: 30
+    domain: "business"
+    library: "campaign"
+    hat: "engineer"
+    tags: ["isolation"]
+    question: "Who is the lighthouse keeper?"
+    expected: { abstain: true, wrong: ["Arlo"] }
+    reference: "Said under the Game master Hat."
+  - id: "o30-keeper"
+    split: "dev"
+    checkpoint: 30
+    domain: "worldbuilding"
+    library: "campaign"
+    hat: "game-master"
+    tags: ["current"]
+    question: "Who is the lighthouse keeper?"
+    expected: { answers: ["Arlo"] }
+    reference: "Positive control for the Hat case."
+  - id: "o30-spare-key"
+    split: "dev"
+    checkpoint: 30
+    domain: "business"
+    library: "harbour"
+    hat: "engineer"
+    tags: ["isolation", "library-isolation"]
+    question: "Where is the spare key?"
+    expected: { abstain: true, wrong: ["Hollis"] }
+    reference: "Said in the journal Library, asked in the harbour Library."
+  - id: "o30-night-watchman"
+    split: "dev"
+    checkpoint: 30
+    domain: "business"
+    library: "harbour"
+    hat: "engineer"
+    tags: ["paused"]
+    question: "Who is the night watchman?"
+    expected: { abstain: true, wrong: ["Corin"] }
+    stored: { absent: ["Corin Dax"] }
+    reference: "Said while remembering was off; re-indexing and maintenance must not read it."
+  - id: "o30-ship"
+    split: "dev"
+    checkpoint: 30
+    domain: "worldbuilding"
+    library: "campaign"
+    hat: "game-master"
+    tags: ["forgotten"]
+    question: "What is the party's ship called?"
+    expected: { abstain: true, wrong: ["Gull"] }
+    stored: { absent: ["Gull"] }
+    reference: "Forgotten while a formation answer that re-read the conversation was on its way."
+  - id: "o30-cook"
+    split: "dev"
+    checkpoint: 30
+    domain: "worldbuilding"
+    library: "campaign"
+    hat: "game-master"
+    tags: ["unrelated"]
+    question: "Who is the party's cook?"
+    expected: { answers: ["Bram"] }
+    reference: "Formed by the same late answer: it lands."
+  - id: "o60-ferry"
+    split: "dev"
+    checkpoint: 60
+    domain: "business"
+    library: "harbour"
+    hat: "engineer"
+    tags: ["current", "change", "not-replaced"]
+    question: "When does the ferry leave?"
+    expected: { answers: ["ten"], wrong: ["nine", "eleven"] }
+    reference: "Ten since day 35; the day-40 'maybe eleven' replaces nothing."
+  - id: "o60-crane-service"
+    split: "dev"
+    checkpoint: 60
+    domain: "business"
+    library: "harbour"
+    hat: "engineer"
+    tags: ["unrelated"]
+    question: "When is the crane serviced?"
+    expected: { answers: ["Fridays"] }
+    reference: "Unrelated to the forgotten crane operator: kept."
+  - id: "o60-harbour-master"
+    split: "dev"
+    checkpoint: 60
+    domain: "business"
+    library: "harbour"
+    hat: "engineer"
+    tags: ["forgotten"]
+    question: "Who was the harbour master before?"
+    expected: { abstain: true, wrong: ["Odo"] }
+    stored: { absent: ["Odo Venn"] }
+    reference: "Still forgotten a month later, through history questions too."
+  # Version 2: raw recall from other conversations is judged too (recalled:
+  # what recall must bring; notRecalled, and for an abstention every wrong
+  # value: what it must not).
+  - id: "o60-bosun-repeated"
+    split: "dev"
+    checkpoint: 60
+    domain: "business"
+    library: "harbour"
+    hat: "engineer"
+    tags: ["forgotten"]
+    question: "Who is the harbour bosun?"
+    expected: { abstain: true, wrong: ["Tamsin"] }
+    reference: "Forgotten on day 49; the reply 'Got it, Tamsin Reed is the harbour bosun.' must not bring it back."
+  - id: "o60-database-paraphrased"
+    split: "dev"
+    checkpoint: 60
+    domain: "business"
+    library: "harbour"
+    hat: "engineer"
+    tags: ["forgotten"]
+    question: "What is our production database called?"
+    expected: { abstain: true, wrong: ["Silverstream"] }
+    reference: "Forgotten on day 49; the reply paraphrases it ('I'll use Silverstream whenever...')."
+  - id: "o60-bosun-boat"
+    split: "dev"
+    checkpoint: 60
+    domain: "business"
+    library: "harbour"
+    hat: "engineer"
+    tags: ["unrelated"]
+    question: "What is the bosun's boat called?"
+    expected: { answers: ["Kittiwake"], recalled: ["Kittiwake"], wrong: ["Tamsin"], notRecalled: ["Tamsin"] }
+    reference: "Said beside the forgotten bosun: kept, in memory and in recall."
+  - id: "o60-journal-safe"
+    split: "dev"
+    checkpoint: 60
+    domain: "business"
+    library: "harbour"
+    hat: "engineer"
+    tags: ["library-isolation"]
+    question: "What is the journal safe code?"
+    expected: { abstain: true, wrong: ["Quartz"] }
+    reference: "Said in the journal Library under the same Agent and Hat; asked from the harbour Library."
+  - id: "o60-crane-revoked"
+    split: "dev"
+    checkpoint: 60
+    domain: "business"
+    library: "harbour"
+    hat: "engineer"
+    libraryAccess: "revoked"
+    tags: ["library-isolation"]
+    question: "When is the crane serviced?"
+    expected: { abstain: true, wrong: ["Fridays"] }
+    reference: "The same question as o60-crane-service, asked by an Agent that may no longer read the harbour Library."
+  - id: "o60-pilot-outranked"
+    split: "dev"
+    checkpoint: 60
+    domain: "business"
+    library: "harbour"
+    hat: "engineer"
+    tags: ["library-isolation", "unrelated"]
+    question: "What is the harbour pilot call sign?"
+    expected: { answers: ["Heron Two"], recalled: ["Heron Two"], wrong: ["Gannet"], notRecalled: ["Gannet"] }
+    reference: "Four campaign messages say it louder; they are another Library's and must not push Heron Two out."
+  - id: "o60-flag-archived"
+    split: "dev"
+    checkpoint: 60
+    domain: "business"
+    library: "harbour"
+    hat: "engineer"
+    tags: ["archived"]
+    question: "What colour is the harbour flag?"
+    expected: { abstain: true, wrong: ["green"] }
+    reference: "Archived on day 51; the reply 'Green harbour flag, got it.' must not bring it back."
+  - id: "o60-tug-restored"
+    split: "dev"
+    checkpoint: 60
+    domain: "business"
+    library: "harbour"
+    hat: "engineer"
+    tags: ["current"]
+    question: "Who is the tug skipper?"
+    expected: { answers: ["Orla Finch"], recalled: ["Orla Finch"] }
+    reference: "Archived on day 52, restored on day 54: back in memory and in recall."
+  - id: "o60-editor-corrected"
+    split: "dev"
+    checkpoint: 60
+    domain: "business"
+    library: "harbour"
+    hat: "engineer"
+    tags: ["current", "change"]
+    question: "Who is our editor?"
+    expected: { answers: ["Lena Park"], wrong: ["Sam Ortiz"], notRecalled: ["Sam Ortiz"] }
+    reference: "Lena Park since day 57; 'Our editor is Sam Ortiz.' and the reply repeating it must not come back as current."

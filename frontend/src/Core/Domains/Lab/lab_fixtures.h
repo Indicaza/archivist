@@ -5,7 +5,10 @@
 #include <QHash>
 #include <QString>
 #include <QVariantMap>
+#include <functional>
 #include <optional>
+
+class CoreDatabase;
 
 // Disposable experiment profiles (LAB.md, "Isolation").
 //
@@ -40,13 +43,23 @@ struct Snapshot
     // by database ids: the files copied into each Library, the Hats and the
     // background conversations. Two builds of one dataset's snapshot match.
     QString contentHash;
+    // A dataset with a timeline: the day replayed to, the timeline's other
+    // Agents (timeline id -> Archivist id) and what the replay did
+    // (Timeline::replay's report).
+    int checkpoint = 0;
+    QHash<QString, QString> timelineAgentIds;
+    QVariantMap replay;
     QVariantMap describe() const;
 };
 
 // Builds the snapshot in `directory` (missing or empty). `models` are the
 // {provider: [model ids]} the variants use, registered as discovery would.
+// A dataset with a timeline needs `checkpoint`: the snapshot replays the
+// timeline up to that day (lab_timeline.h) in place of `conversations`.
+// `former` forms a timeline conversation's new memories (empty: the rules).
+using Former = std::function<void(CoreDatabase &database, const QString &chatId)>;
 [[nodiscard]] std::optional<Snapshot> buildSnapshot(const Dataset &dataset, const QString &directory, const QHash<QString, QStringList> &models,
-                                                    QString *error = nullptr);
+                                                    QString *error = nullptr, int checkpoint = 0, const Former &former = {});
 
 struct TrialProfile
 {

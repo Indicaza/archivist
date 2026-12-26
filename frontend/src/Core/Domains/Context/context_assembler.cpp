@@ -112,7 +112,13 @@ QString sourceBlock(const ContextItem &item, int index)
         add("wiki-record", ref.sourceType);
         add("record-id", ref.sourceId);
 
-        for (const char *name : {"claim-type", "status", "confidence", "freshness", "original-sources"}) {
+        for (const char *name : {"claim-type", "status", "confidence", "freshness", "original-sources", "document-status", "found-by", "relation"}) {
+            add(name, ref.attributes.value(QLatin1String(name)).toString());
+        }
+    } else if (item.kind == Kind::Memory && ref.sourceType == QStringLiteral("memory")) {
+        // A persistent memory: what it is, where it came from, when it held.
+        add("memory-id", ref.sourceId);
+        for (const char *name : {"memory-kind", "origin", "scope", "status", "review", "valid-from", "valid-until"}) {
             add(name, ref.attributes.value(QLatin1String(name)).toString());
         }
     } else if (item.kind == Kind::ConversationRecall) {
@@ -127,6 +133,8 @@ QString sourceBlock(const ContextItem &item, int index)
         if (ref.sourceType == QStringLiteral("library-chunk")) {
             add("chunk-id", ref.sourceId);
         }
+        // Kept for history only (ContextSources::setAsideHistorical).
+        add("document-status", ref.attributes.value(QStringLiteral("document-status")).toString());
 
         if (ref.startLine > 0) {
             add("start-line", QString::number(ref.startLine));
@@ -314,6 +322,9 @@ CompiledContext assemble(const ContextRequest &request, const TokenEstimator &es
 
         if (item.kind == Kind::ConversationHistory && item.order < policy.historyFloorMessages) {
             item.priority = std::max(item.priority, policy.historyFloorPriority);
+        }
+        if (item.ref.sourceType == QStringLiteral("conversation-digest")) {
+            item.priority = std::max(item.priority, policy.compactionPriority);
         }
     }
 

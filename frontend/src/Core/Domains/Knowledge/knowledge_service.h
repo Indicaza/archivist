@@ -70,6 +70,10 @@ public:
     Q_INVOKABLE QVariantMap createPage(const QString &libraryId, const QString &title, const QString &pageType, const QString &content);
     Q_INVOKABLE QVariantMap editPage(const QString &pageId, const QString &title, const QString &pageType, const QString &content, int baseRevision);
     // action: "verify", "retract" or "reopen".
+    // Other names for a page (knowledge_aliases.h). A person's edit, so no
+    // proposal: {ok, error|alias}.
+    Q_INVOKABLE QVariantMap addAlias(const QString &pageId, const QString &alias);
+    Q_INVOKABLE QVariantMap removeAlias(const QString &pageId, const QString &alias);
     Q_INVOKABLE QVariantMap reviewClaim(const QString &claimId, const QString &action, const QString &note = {});
     Q_INVOKABLE QVariantMap restoreRevision(const QString &pageId, const QString &revisionId);
     Q_INVOKABLE QVariantMap proposeDeprecation(const QString &pageId, const QString &reason);

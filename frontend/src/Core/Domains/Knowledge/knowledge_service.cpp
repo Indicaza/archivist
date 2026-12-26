@@ -1,5 +1,7 @@
 #include "knowledge_service.h"
 
+#include "knowledge_aliases.h"
+
 #include "knowledge_jobs.h"
 #include "knowledge_model.h"
 #include "knowledge_proposals.h"
@@ -353,6 +355,24 @@ QVariantMap KnowledgeService::editPage(const QString &pageId, const QString &tit
     return act(libraryId, [&]() {
         return QVariantMap{{QStringLiteral("revision"), KnowledgeProposals::editPage(m_database, pageId, title, pageType, content, baseRevision, reviewer)}};
     });
+}
+
+QVariantMap KnowledgeService::addAlias(const QString &pageId, const QString &alias)
+{
+    const QString libraryId = m_ready ? libraryOf(m_database, QStringLiteral("knowledge_pages"), pageId) : QString();
+    return act(libraryId, [&]() {
+        const QVariantMap added = KnowledgeAliases::add(m_database, pageId, alias);
+        if (!added.value(QStringLiteral("ok")).toBool()) {
+            throw CoreError(added.value(QStringLiteral("error")).toString(), {{QStringLiteral("code"), QStringLiteral("WIKI_ALIAS")}});
+        }
+        return added;
+    });
+}
+
+QVariantMap KnowledgeService::removeAlias(const QString &pageId, const QString &alias)
+{
+    const QString libraryId = m_ready ? libraryOf(m_database, QStringLiteral("knowledge_pages"), pageId) : QString();
+    return act(libraryId, [&]() { return QVariantMap{{QStringLiteral("removed"), KnowledgeAliases::remove(m_database, pageId, alias)}}; });
 }
 
 QVariantMap KnowledgeService::reviewClaim(const QString &claimId, const QString &action, const QString &note)

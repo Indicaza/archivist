@@ -107,7 +107,7 @@ private:
     QStringList recalledChats(CoreDatabase &database, const QString &query, const QString &fromChat, const QString &hatId)
     {
         QStringList chats;
-        for (const QVariant &candidate : ContextCompilers::searchChatMessages(database, query, fromChat, 10, true, AgentDefaults::defaultAgentId, hatId)
+        for (const QVariant &candidate : ContextCompilers::searchChatMessages(database, query, 10, Memory::Reader{AgentDefaults::defaultAgentId, hatId, QString(), fromChat}, true)
                                              .value(QStringLiteral("candidates")).toList()) {
             chats << candidate.toMap().value(QStringLiteral("metadata")).toMap().value(QStringLiteral("chatId")).toString();
         }
@@ -414,7 +414,7 @@ private slots:
             const QVariantMap message = ChatRepository::insertMessage(database, chatId, QStringLiteral("user"), QStringLiteral("the zeppelin manuscript"), QStringLiteral("complete"));
             database.prepare(QStringLiteral("UPDATE messages SET agent_id = ? WHERE id = ?")).bind(1, agentId).bind(2, message.value(QStringLiteral("id"))).run();
         }
-        const QVariantList found = ContextCompilers::searchChatMessages(database, QStringLiteral("zeppelin"), current, 10, true, agentId, UserHats::chatHatId(database, current))
+        const QVariantList found = ContextCompilers::searchChatMessages(database, QStringLiteral("zeppelin"), 10, Memory::Reader{agentId, UserHats::chatHatId(database, current), QString(), current}, true)
                                        .value(QStringLiteral("candidates")).toList();
         QStringList chats;
         for (const QVariant &candidate : found) {

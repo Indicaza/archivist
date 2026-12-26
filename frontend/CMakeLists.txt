@@ -115,6 +115,16 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Lab/lab_records.h
     src/Core/Domains/Lab/lab_fixtures.cpp
     src/Core/Domains/Lab/lab_fixtures.h
+    src/Core/Domains/Lab/lab_formation.cpp
+    src/Core/Domains/Lab/lab_formation.h
+    src/Core/Domains/Lab/lab_perf.cpp
+    src/Core/Domains/Lab/lab_perf.h
+    src/Core/Domains/Lab/lab_longitudinal.cpp
+    src/Core/Domains/Lab/lab_longitudinal.h
+    src/Core/Domains/Lab/lab_timeline.cpp
+    src/Core/Domains/Lab/lab_timeline.h
+    src/Core/Domains/Lab/lab_retrieval.cpp
+    src/Core/Domains/Lab/lab_retrieval.h
     src/Core/Domains/Lab/lab_trial.cpp
     src/Core/Domains/Lab/lab_trial.h
     src/Core/Domains/Lab/lab_engine.cpp
@@ -132,12 +142,18 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Context/budget_ledger.h
     src/Core/Domains/Context/context_assembler.cpp
     src/Core/Domains/Context/context_assembler.h
+    src/Core/Domains/Context/context_planner.cpp
+    src/Core/Domains/Context/context_rerank.cpp
+    src/Core/Domains/Context/context_rerank.h
+    src/Core/Domains/Context/context_planner.h
     src/Core/Domains/Context/context_contracts.cpp
     src/Core/Domains/Context/context_contracts.h
     src/Core/Domains/Context/context_sources.cpp
     src/Core/Domains/Context/context_sources.h
     src/Core/Domains/Context/token_estimator.h
     src/Core/Domains/Retrieval/embedding_client.cpp
+    src/Core/Domains/Retrieval/embedding_settings.cpp
+    src/Core/Domains/Retrieval/embedding_settings.h
     src/Core/Domains/Retrieval/embedding_client.h
     src/Core/Domains/Retrieval/embedding_config.h
     src/Core/Domains/Retrieval/embedding_index.cpp
@@ -165,6 +181,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Knowledge/knowledge_proposals.h
     src/Core/Domains/Knowledge/knowledge_repository.cpp
     src/Core/Domains/Knowledge/knowledge_repository.h
+    src/Core/Domains/Knowledge/knowledge_aliases.cpp
+    src/Core/Domains/Knowledge/knowledge_aliases.h
     src/Core/Domains/Knowledge/knowledge_retrieval.cpp
     src/Core/Domains/Knowledge/knowledge_retrieval.h
     src/Core/Domains/Knowledge/knowledge_service.cpp
@@ -239,6 +257,18 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/UserIntelligence/user_learning.h
     src/Core/Domains/UserIntelligence/user_observations.cpp
     src/Core/Domains/UserIntelligence/user_observations.h
+    src/Core/Domains/Memory/memory_admission.cpp
+    src/Core/Domains/Memory/memory_admission.h
+    src/Core/Domains/Memory/memory_formation.cpp
+    src/Core/Domains/Memory/memory_formation.h
+    src/Core/Domains/Memory/memory_identity.cpp
+    src/Core/Domains/Memory/memory_identity.h
+    src/Core/Domains/Memory/memory_model_formation.cpp
+    src/Core/Domains/Memory/memory_model_formation.h
+    src/Core/Domains/Memory/memory_retrieval.cpp
+    src/Core/Domains/Memory/memory_retrieval.h
+    src/Core/Domains/Memory/memory_store.cpp
+    src/Core/Domains/Memory/memory_store.h
     src/Core/Domains/Capabilities/capability_registry.cpp
     src/Core/Domains/Capabilities/capability_registry.h
     src/Core/Domains/Tutorials/lesson_composer.cpp
@@ -579,6 +609,12 @@ qt_add_executable(archivist-qt
     src/App/Domains/Account/account_store.h
     src/App/Domains/Account/hat_store.cpp
     src/App/Domains/Account/hat_store.h
+    src/App/Domains/Account/memory_inspector_store.cpp
+    src/App/Domains/Account/memory_inspector_store.h
+    src/App/Domains/Account/memory_manager_store.cpp
+    src/App/Domains/Account/memory_manager_store.h
+    src/App/Domains/Account/memory_presentation.cpp
+    src/App/Domains/Account/memory_presentation.h
     src/App/Domains/Lab/lab_store.cpp
     src/App/Domains/Lab/lab_store.h
     src/App/Domains/Capabilities/capability_store.cpp
@@ -654,6 +690,8 @@ qt_add_qml_module(archivist-qt
         qml/App/Tutorials/TutorialTarget.qml
         qml/App/Settings/AIProviders/AIConnectionPanel.qml
         qml/App/Settings/Account/AccountPanel.qml
+        qml/App/Settings/Search/EmbeddingSettingsPanel.qml
+        qml/App/Settings/Search/SettingsField.qml
         qml/App/Workbench/WorkbenchShell/WorkbenchShell.qml
         qml/App/Workbench/WorkbenchShell/EdgeSpring.qml
         qml/App/Workbench/WorkbenchShell/ActivityRail/ActivityRail.qml
@@ -763,6 +801,12 @@ qt_add_qml_module(archivist-qt
         qml/App/Agents/AgentPortrait.qml
         qml/App/Hats/HatEditor.qml
         qml/App/Hats/HatKnowledge.qml
+        qml/App/Hats/HatMemories.qml
+        qml/App/Memory/MemoryAttentionCard.qml
+        qml/App/Memory/MemoryCard.qml
+        qml/App/Memory/MemoryControls.qml
+        qml/App/Memory/MemoryFilters.qml
+        qml/App/Memory/MemoryView.qml
         qml/App/Hats/HatButton.qml
         qml/App/Hats/HatPicker.qml
         qml/App/Hats/HatPortrait.qml
@@ -1276,6 +1320,11 @@ if(ARCHIVIST_BUILD_TESTS)
     set_target_properties(core-user-intelligence-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-user-intelligence-test COMMAND core-user-intelligence-test)
 
+    qt_add_executable(core-memory-test tests/core_memory_test.cpp)
+    target_link_libraries(core-memory-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-memory-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-memory-test COMMAND core-memory-test)
+
     qt_add_executable(core-knowledge-test tests/core_knowledge_test.cpp)
     target_link_libraries(core-knowledge-test PRIVATE archivist-core Qt6::Network Qt6::Test)
     set_target_properties(core-knowledge-test PROPERTIES MACOSX_BUNDLE FALSE)
@@ -1331,6 +1380,18 @@ if(ARCHIVIST_BUILD_TESTS)
     set_tests_properties(document-saves-test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
 
     # ChatStore over the real core and AI runtime with a fake provider (M1 9d).
+    qt_add_executable(memory-manager-store-test
+        tests/memory_manager_store_test.cpp
+        src/App/Domains/Account/memory_manager_store.cpp
+        src/App/Domains/Account/memory_manager_store.h
+        src/App/Domains/Account/memory_presentation.cpp
+        src/App/Domains/Account/memory_presentation.h
+    )
+    target_include_directories(memory-manager-store-test PRIVATE src)
+    target_link_libraries(memory-manager-store-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(memory-manager-store-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME memory-manager-store-test COMMAND memory-manager-store-test)
+
     qt_add_executable(chat-store-runs-test
         tests/chat_store_runs_test.cpp
         tests/support/fake_openai.h

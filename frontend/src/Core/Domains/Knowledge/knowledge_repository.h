@@ -151,10 +151,14 @@ bool addRelation(
     const QString &toId,
     const QString &origin,
     const QString &explanation = {},
-    const QString &proposalId = {}
+    const QString &proposalId = {},
+    const QString &predicate = {}
 );
-// Both directions: {id, direction: "out"|"in", relationType, otherType,
-// otherId, otherLabel, origin, explanation, createdAt}.
+// A relation's wording ("implements", "supplied by"): lower case letters,
+// spaces and hyphens, at most 40 characters; empty when invalid.
+[[nodiscard]] QString normalizedPredicate(const QString &text);
+// Both directions: {id, direction: "out"|"in", relationType, predicate,
+// otherType, otherId, otherLabel, origin, proposalId, explanation, createdAt}.
 [[nodiscard]] QVariantList relations(CoreDatabase &database, const QString &type, const QString &id);
 
 // ---- Overview --------------------------------------------------------------

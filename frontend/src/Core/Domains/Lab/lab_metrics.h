@@ -55,9 +55,26 @@ struct MetricInfo
 //     wins, losses, ties (paired per case on the primary metric)}],
 //  primaryMetric, notes[]}
 // `planned` ([{variantId, caseId, repetition}]) is the coverage denominator;
-// `split` marks the verdicts exploratory (dev) or confirmatory (held-out).
+// `evidence` is evidenceOf() the run's cases (a split label is read as the
+// class it implies: dev exploratory, heldout and confirm confirmatory). An
+// incomplete run is evidence "incomplete" whatever its cases.
 [[nodiscard]] QVariantMap aggregate(const QVariantList &variants, const QVariantList &trials, const QVariantMap &evaluation,
-                                    const QVariantList &planned = {}, const QString &split = {});
+                                    const QVariantList &planned = {}, const QString &evidence = {});
+
+// What a run's results may be used for, from the cases it actually ran
+// (each case's own split), never from the selection's label:
+//   exploratory   every case is a development case: tuning may follow;
+//   confirmatory  every case is held out or a confirmation case;
+//   diagnostic    a mix: useful to look at, but it neither confirms nor
+//                 tunes (it would spend the held-out cases);
+//   unknown       a case with no or an unknown split, or no cases: fails
+//                 closed.
+// Only exploratory results drive automated follow-ups (proposeFollowUp).
+[[nodiscard]] QString evidenceOf(const QVariantList &cases);
+inline const QString evidenceExploratory = QStringLiteral("exploratory");
+inline const QString evidenceConfirmatory = QStringLiteral("confirmatory");
+inline const QString evidenceDiagnostic = QStringLiteral("diagnostic");
+inline const QString evidenceUnknown = QStringLiteral("unknown");
 
 // Verdicts, strongest first.
 inline const QString verdictBetter = QStringLiteral("better");

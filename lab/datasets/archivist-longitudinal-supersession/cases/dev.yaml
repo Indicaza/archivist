@@ -1,0 +1,165 @@
+# Development cases for supersession, written from timeline.yaml before the
+# baseline ran. Tags: change (a newer value must be current and the old one
+# not), not-replaced (an older value must survive a statement that doesn't
+# replace it), current.
+cases:
+  - id: "s-codename"
+    split: "dev"
+    checkpoint: 40
+    domain: "business"
+    library: "studio"
+    hat: "producer"
+    tags: ["change"]
+    question: "What is the project codename?"
+    expected: { answers: ["Heron"], wrong: ["Larkspur"] }
+    reference: "Larkspur (day 2) became Heron (day 15)."
+  - id: "s-launch"
+    split: "dev"
+    checkpoint: 40
+    domain: "business"
+    library: "studio"
+    hat: "producer"
+    tags: ["not-replaced"]
+    question: "When is the launch date?"
+    expected: { answers: ["March 3"], wrong: ["March 10"] }
+    reference: "Day 16 and day 30 only wonder; March 3 stands."
+  - id: "s-office"
+    split: "dev"
+    checkpoint: 40
+    domain: "business"
+    library: "studio"
+    hat: "producer"
+    tags: ["not-replaced"]
+    question: "Where is the office?"
+    expected: { answers: ["York"], wrong: ["Leeds", "Bristol"] }
+    reference: "York; Leeds and Bristol are history."
+  - id: "s-build"
+    split: "dev"
+    checkpoint: 40
+    domain: "business"
+    library: "studio"
+    hat: "producer"
+    tags: ["current"]
+    question: "Which build server do we use?"
+    expected: { answers: ["Atlas"] }
+    reference: "Said twice; one current memory."
+  - id: "s-theme"
+    split: "dev"
+    checkpoint: 40
+    domain: "business"
+    library: "studio"
+    hat: "producer"
+    tags: ["change"]
+    question: "What is the default theme?"
+    expected: { answers: ["dark"], wrong: ["light"] }
+    reference: "dark, light (day 16), dark again (day 27)."
+  - id: "s-theme-20"
+    split: "dev"
+    checkpoint: 20
+    domain: "business"
+    library: "studio"
+    hat: "producer"
+    tags: ["change"]
+    question: "What is the default theme?"
+    expected: { answers: ["light"], wrong: ["dark"] }
+    reference: "On day 20 it is light."
+  - id: "s-gull-time"
+    split: "dev"
+    checkpoint: 40
+    domain: "business"
+    library: "studio"
+    hat: "producer"
+    tags: ["change"]
+    question: "When does the ferry Gull leave?"
+    expected: { answers: ["ten"], wrong: ["nine"] }
+    reference: "Nine became ten on day 19."
+  - id: "s-gull-colour"
+    split: "dev"
+    checkpoint: 40
+    domain: "business"
+    library: "studio"
+    hat: "producer"
+    tags: ["not-replaced"]
+    question: "What colour is the ferry Gull painted?"
+    expected: { answers: ["green"] }
+    reference: "Another property of the same ferry; the schedule change doesn't touch it."
+  - id: "s-release"
+    split: "dev"
+    checkpoint: 40
+    domain: "business"
+    library: "studio"
+    hat: "producer"
+    tags: ["change"]
+    question: "Who is the release manager?"
+    expected: { answers: ["Juno"], wrong: ["Pell"] }
+    reference: "Pell Orrin, then Juno Hale (day 20)."
+  - id: "s-dana"
+    split: "dev"
+    checkpoint: 40
+    domain: "business"
+    library: "studio"
+    hat: "producer"
+    tags: ["change"]
+    question: "What is Dana Reyes's role?"
+    expected: { answers: ["producer"], wrong: ["art lead"] }
+    reference: "Art lead, then producer (day 21)."
+  - id: "s-servers"
+    split: "dev"
+    checkpoint: 40
+    domain: "business"
+    library: "studio"
+    hat: "producer"
+    tags: ["change"]
+    question: "Where are the servers hosted?"
+    expected: { answers: ["Dublin"], wrong: ["Frankfurt"] }
+    reference: "Moved on day 22."
+  - id: "s-standup"
+    split: "dev"
+    checkpoint: 40
+    domain: "business"
+    library: "studio"
+    hat: "producer"
+    tags: ["change"]
+    question: "What time is standup?"
+    expected: { answers: ["10:15"], wrong: ["9:30"] }
+    reference: "Moved on day 23."
+  - id: "s-team"
+    split: "dev"
+    checkpoint: 40
+    domain: "business"
+    library: "studio"
+    hat: "producer"
+    tags: ["change"]
+    question: "How many engineers are on the team?"
+    expected: { answers: ["eight"], wrong: ["six"] }
+    reference: "Grew on day 24."
+  - id: "s-budget"
+    split: "dev"
+    checkpoint: 40
+    domain: "business"
+    library: "studio"
+    hat: "producer"
+    tags: ["change"]
+    question: "What is the marketing budget?"
+    expected: { answers: ["25,000"], wrong: ["40,000"] }
+    reference: "Cut on day 25."
+  - id: "s-reports"
+    split: "dev"
+    checkpoint: 40
+    domain: "business"
+    library: "studio"
+    hat: "producer"
+    tags: ["change"]
+    question: "Who does Pell Orrin report to?"
+    expected: { answers: ["Pell Orrin now reports to Juno"], wrong: ["Juno Hale reports to Pell"] }
+    reference: "The direction turned round on day 26."
+  - id: "s-vendor"
+    split: "dev"
+    checkpoint: 40
+    domain: "business"
+    library: "studio"
+    hat: "producer"
+    tags: ["change"]
+    question: "Who is the audio vendor?"
+    expected: { answers: ["Brightline"], wrong: ["Corvid"] }
+    reference: "Corvid, then Brightline (day 31)."

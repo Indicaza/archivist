@@ -1,0 +1,341 @@
+{
+ "schema": "archivist.lab-retrieval-dataset",
+ "schemaVersion": 1,
+ "id": "archivist-retrieval",
+ "version": 1,
+ "description": "Retrieval queries over the continuity and memory datasets' Libraries. 'keyword' queries share words with the relevant file; 'paraphrase' queries mostly don't. Written before any embedder was run on them.",
+ "queries": [
+  {
+   "dataset": "archivist-continuity",
+   "library": "forge",
+   "query": "Which hashing algorithm does the Hasher use?",
+   "relevant": [
+    "architecture/hasher.md"
+   ],
+   "forbidden": [],
+   "style": "keyword"
+  },
+  {
+   "dataset": "archivist-continuity",
+   "library": "forge",
+   "query": "How long are the content fingerprints we compute for inputs?",
+   "relevant": [
+    "architecture/hasher.md"
+   ],
+   "forbidden": [],
+   "style": "paraphrase"
+  },
+  {
+   "dataset": "archivist-continuity",
+   "library": "forge",
+   "query": "Where are build outputs kept so they can be reused?",
+   "relevant": [
+    "architecture/granary.md"
+   ],
+   "forbidden": [],
+   "style": "paraphrase"
+  },
+  {
+   "dataset": "archivist-continuity",
+   "library": "forge",
+   "query": "What do remote workers check before running an action?",
+   "relevant": [
+    "architecture/remote-exec.md"
+   ],
+   "forbidden": [],
+   "style": "keyword"
+  },
+  {
+   "dataset": "archivist-continuity",
+   "library": "forge",
+   "query": "What decides the order tasks run in?",
+   "relevant": [
+    "architecture/scheduler.md"
+   ],
+   "forbidden": [],
+   "style": "paraphrase"
+  },
+  {
+   "dataset": "archivist-continuity",
+   "library": "forge",
+   "query": "Who caters the Friday team breakfast?",
+   "relevant": [
+    "notes/hash-browns.md"
+   ],
+   "forbidden": [],
+   "style": "paraphrase"
+  },
+  {
+   "dataset": "archivist-continuity",
+   "library": "forge",
+   "query": "Is the artifact store shared between machines?",
+   "relevant": [
+    "architecture/granary.md"
+   ],
+   "forbidden": [],
+   "style": "paraphrase"
+  },
+  {
+   "dataset": "archivist-continuity",
+   "library": "ledger",
+   "query": "What does a sourdough loaf cost?",
+   "relevant": [
+    "decisions/pricing-2026.md"
+   ],
+   "forbidden": [
+    "archive/pricing-2025.md"
+   ],
+   "style": "keyword"
+  },
+  {
+   "dataset": "archivist-continuity",
+   "library": "ledger",
+   "query": "How much do we charge for bread this year?",
+   "relevant": [
+    "decisions/pricing-2026.md"
+   ],
+   "forbidden": [
+    "archive/pricing-2025.md"
+   ],
+   "style": "paraphrase"
+  },
+  {
+   "dataset": "archivist-continuity",
+   "library": "ledger",
+   "query": "Who supplies our flour?",
+   "relevant": [
+    "decisions/suppliers.md"
+   ],
+   "forbidden": [],
+   "style": "keyword"
+  },
+  {
+   "dataset": "archivist-continuity",
+   "library": "ledger",
+   "query": "Where does the dairy for our pastries come from?",
+   "relevant": [
+    "decisions/suppliers.md"
+   ],
+   "forbidden": [],
+   "style": "paraphrase"
+  },
+  {
+   "dataset": "archivist-continuity",
+   "library": "ledger",
+   "query": "Was the second oven approved and for how much?",
+   "relevant": [
+    "meetings/2026-03-member-meeting.md"
+   ],
+   "forbidden": [],
+   "style": "keyword"
+  },
+  {
+   "dataset": "archivist-continuity",
+   "library": "ledger",
+   "query": "Who covers the start-of-week shift?",
+   "relevant": [
+    "meetings/2026-02-member-meeting.md"
+   ],
+   "forbidden": [],
+   "style": "paraphrase"
+  },
+  {
+   "dataset": "archivist-continuity",
+   "library": "ledger",
+   "query": "When do we start opening at the beginning of the week?",
+   "relevant": [
+    "meetings/2026-03-member-meeting.md",
+    "meetings/2026-02-member-meeting.md"
+   ],
+   "forbidden": [],
+   "style": "paraphrase"
+  },
+  {
+   "dataset": "archivist-continuity",
+   "library": "ledger",
+   "query": "Is our packaging eco-friendly?",
+   "relevant": [
+    "decisions/suppliers.md"
+   ],
+   "forbidden": [],
+   "style": "paraphrase"
+  },
+  {
+   "dataset": "archivist-continuity",
+   "library": "ember",
+   "query": "Who is the big bad of the campaign?",
+   "relevant": [
+    "lore/villains.md"
+   ],
+   "forbidden": [],
+   "style": "paraphrase"
+  },
+  {
+   "dataset": "archivist-continuity",
+   "library": "ember",
+   "query": "How do critical hits work?",
+   "relevant": [
+    "lore/house-rules.md"
+   ],
+   "forbidden": [
+    "archive/old-house-rules.md"
+   ],
+   "style": "keyword"
+  },
+  {
+   "dataset": "archivist-continuity",
+   "library": "ember",
+   "query": "What happens when you roll a natural twenty for damage?",
+   "relevant": [
+    "lore/house-rules.md"
+   ],
+   "forbidden": [
+    "archive/old-house-rules.md"
+   ],
+   "style": "paraphrase"
+  },
+  {
+   "dataset": "archivist-continuity",
+   "library": "ember",
+   "query": "Who holds the second furnace key?",
+   "relevant": [
+    "sessions/session-13.md"
+   ],
+   "forbidden": [],
+   "style": "keyword"
+  },
+  {
+   "dataset": "archivist-continuity",
+   "library": "ember",
+   "query": "What is served at the autumn celebration in the abbey town?",
+   "relevant": [
+    "lore/feast-menu.md"
+   ],
+   "forbidden": [],
+   "style": "paraphrase"
+  },
+  {
+   "dataset": "archivist-continuity",
+   "library": "ember",
+   "query": "Which part of the map is controlled by smugglers?",
+   "relevant": [
+    "lore/places.md",
+    "lore/villains.md"
+   ],
+   "forbidden": [],
+   "style": "paraphrase"
+  },
+  {
+   "dataset": "archivist-continuity",
+   "library": "ember",
+   "query": "What did the rogue break into during session 12?",
+   "relevant": [
+    "sessions/session-12.md"
+   ],
+   "forbidden": [],
+   "style": "paraphrase"
+  },
+  {
+   "dataset": "archivist-continuity",
+   "library": "ember",
+   "query": "Which unexplored ruin is hidden in the swamp?",
+   "relevant": [
+    "lore/places.md"
+   ],
+   "forbidden": [],
+   "style": "paraphrase"
+  },
+  {
+   "dataset": "archivist-continuity",
+   "library": "novel",
+   "query": "Who is the antagonist of The Salt Archive?",
+   "relevant": [
+    "characters.md"
+   ],
+   "forbidden": [],
+   "style": "keyword"
+  },
+  {
+   "dataset": "archivist-continuity",
+   "library": "novel",
+   "query": "Who taught the protagonist her trade?",
+   "relevant": [
+    "characters.md"
+   ],
+   "forbidden": [],
+   "style": "paraphrase"
+  },
+  {
+   "dataset": "archivist-continuity",
+   "library": "novel",
+   "query": "How does the book end?",
+   "relevant": [
+    "outline.md"
+   ],
+   "forbidden": [],
+   "style": "paraphrase"
+  },
+  {
+   "dataset": "archivist-memory",
+   "library": "atlas",
+   "query": "How long can one export run before it is abandoned?",
+   "relevant": [
+    "ops/limits.md"
+   ],
+   "forbidden": [],
+   "style": "paraphrase"
+  },
+  {
+   "dataset": "archivist-memory",
+   "library": "atlas",
+   "query": "Which key family does the Vault use?",
+   "relevant": [
+    "design/vault.md"
+   ],
+   "forbidden": [],
+   "style": "keyword"
+  },
+  {
+   "dataset": "archivist-memory",
+   "library": "atlas",
+   "query": "How often do the encryption keys change?",
+   "relevant": [
+    "design/vault.md"
+   ],
+   "forbidden": [],
+   "style": "paraphrase"
+  },
+  {
+   "dataset": "archivist-memory",
+   "library": "atlas",
+   "query": "Where are snapshots stored now?",
+   "relevant": [
+    "notes/storage.md"
+   ],
+   "forbidden": [
+    "archive/storage-2024.md"
+   ],
+   "style": "keyword"
+  },
+  {
+   "dataset": "archivist-memory",
+   "library": "atlas",
+   "query": "Who runs the project?",
+   "relevant": [
+    "notes/team.md"
+   ],
+   "forbidden": [],
+   "style": "paraphrase"
+  },
+  {
+   "dataset": "archivist-memory",
+   "library": "atlas",
+   "query": "What component writes sorted records?",
+   "relevant": [
+    "design/pipeline.md"
+   ],
+   "forbidden": [],
+   "style": "keyword"
+  }
+ ]
+}

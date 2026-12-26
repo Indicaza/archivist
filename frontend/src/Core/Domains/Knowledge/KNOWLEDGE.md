@@ -136,6 +136,40 @@ original sources, and rank below Library evidence. Config keys
 (`context-assembly:3`): `wikiTokens` (2000; 0 turns it off), `wikiPriority`
 (50), `maxWikiItems` (6), `wikiRetrieval` (`auto` / `off`).
 
+### Aliases and relations
+
+A page can have other names (`knowledge_aliases`, migration 36;
+`knowledge_aliases.h`): "the train" for "Release process". A person adds
+them in the Wiki review dialog ("Also called"). A name means one page per
+Library: an alias that is already another active page's title or alias is
+refused. When a question names a page by an alias (whole words, after
+folding case and punctuation), search returns that page first (producer
+`wiki-alias`) and adds the page title to the keyword search so its claims
+match too. Aliases never resolve across Libraries.
+
+`KnowledgeRetrieval::addRelated` then follows typed relations breadth first
+from the first four hits, at most two steps, adding at most three records
+(producer `wiki-linked`, attributes `found-by` and `relation`). Each record
+is added once, so a cycle ends where it closes; a record scored under a
+quarter of the best hit is not expanded; each step costs 10% of the score.
+It follows: what a hit `depends-on`, is `part-of` or was
+`derived-from` (outgoing only, so a rule doesn't drag in everything that
+depends on it); the record that `supersedes` a hit, ranked above it, with
+the old one marked `document-status="superseded"`, halved in score and
+labelled "kept for history" in its text; and the claim that `contradicts`
+a hit, either direction, so both sides are seen. `related-to` is too loose
+to follow.
+
+Relations carry their wording since migration 39 (`predicate`: "implements",
+"controls", "supplied by"), while `relation_type` stays the coarse kind
+traversal reasons about; the generator proposes both and a person approves
+them with the proposal. The `relation` attribute tells the model the wording
+and who stands behind the link: `authored` (a person added it) or `reviewed`
+(a generated proposal a person approved). Nothing unreviewed is stored, so
+nothing unreviewed is followed; a librarian's suggested link stays a finding
+until approved. Records added this way are exempt from the reranker's
+low-relevance cut, like other linked evidence.
+
 ## Jobs
 
 A job row holds everything: request, source fingerprint, stage, progress,

@@ -130,6 +130,13 @@ private slots:
         const AgentCommands::Result bad = AgentCommands::apply(definition, Map{{QStringLiteral("op"), QStringLiteral("context.set")}, {QStringLiteral("settings"), Map{{QStringLiteral("recallScope"), QStringLiteral("everyone")}}}});
         QVERIFY(!bad.ok);
         QVERIFY2(bad.message.contains(QStringLiteral("recallScope")), qPrintable(bad.message));
+        // The editor's strategy picker: one of the three, nothing else.
+        const AgentCommands::Result planned = AgentCommands::apply(scoped.definition, Map{{QStringLiteral("op"), QStringLiteral("context.set")}, {QStringLiteral("settings"), Map{{QStringLiteral("strategy"), QStringLiteral("adaptive")}}}});
+        QVERIFY2(planned.ok, qPrintable(planned.message));
+        const Map plannedConfig = planned.definition.value(QStringLiteral("context")).toMap().value(QStringLiteral("config")).toMap();
+        QCOMPARE(plannedConfig.value(QStringLiteral("strategy")).toString(), QStringLiteral("adaptive"));
+        QCOMPARE(plannedConfig.value(QStringLiteral("recallScope")).toString(), QStringLiteral("all-chats"));
+        QVERIFY(!AgentCommands::apply(definition, Map{{QStringLiteral("op"), QStringLiteral("context.set")}, {QStringLiteral("settings"), Map{{QStringLiteral("strategy"), QStringLiteral("swarm")}}}}).ok);
     }
 
     // §3: a new Agent is neutral; it inherits nothing from the built-in.

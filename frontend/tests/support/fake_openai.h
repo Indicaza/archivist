@@ -8,6 +8,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QList>
+#include <QNetworkProxy>
 #include <QObject>
 #include <QStringList>
 #include <QTcpServer>
@@ -32,6 +33,9 @@ public:
     QStringList paths;
     QList<QByteArray> authorizations;
     QByteArray modelsReply = R"({"object":"list","data":[{"id":"gpt-5-mini","created":1,"owned_by":"openai"}]})";
+    // POST /v1/rerank: document i scores rerankScores[i] (0.5 when missing).
+    QList<double> rerankScores;
+    QList<QJsonObject> rerankRequests;
     // POST /v1/embeddings: each request body, and the status to answer with
     // (200 answers with one unit vector per input along the first axis).
     QList<QJsonObject> embeddingRequests;
@@ -48,7 +52,26 @@ public:
         server.listen(QHostAddress::LocalHost);
     }
 
+    ~FakeOpenAI() override
+    {
+        if (m_proxying) {
+            QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::NoProxy));
+        }
+    }
+
     QString baseUrl() const { return QStringLiteral("http://127.0.0.1:%1/v1").arg(server.serverPort()); }
+
+    // http://models.remote.invalid/v1: an address on another computer as
+    // far as Archivist can tell (AIProvider::staysOnDevice), delivered here
+    // without any network because this server becomes the program's HTTP
+    // proxy until it is destroyed. Requests to baseUrl() pass through it
+    // too and still arrive here. Works wherever loopback does.
+    QString remoteBaseUrl()
+    {
+        QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::HttpProxy, QStringLiteral("127.0.0.1"), server.serverPort()));
+        m_proxying = true;
+        return QStringLiteral("http://models.remote.invalid/v1");
+    }
 
     static QByteArray sse(const QList<QJsonObject> &events)
     {
@@ -64,6 +87,7 @@ public:
 
 private:
     QHash<QTcpSocket *, QByteArray> m_pending;
+    bool m_proxying = false;
 
     void handle(QTcpSocket *socket)
     {
@@ -105,6 +129,18 @@ private:
         if (head.startsWith("GET")) {
             contentType = "application/json";
             reply = modelsReply;
+        } else if (paths.last().endsWith(QStringLiteral("/rerank"))) {
+            const QJsonObject request = QJsonDocument::fromJson(body).object();
+            rerankRequests.append(request);
+            QJsonArray results;
+            for (int index = 0; index < request.value(QStringLiteral("documents")).toArray().size(); ++index) {
+                results.append(QJsonObject{{QStringLiteral("index"), index}, {QStringLiteral("relevance_score"), rerankScores.value(index, 0.5)}});
+            }
+            const QByteArray json = QJsonDocument(QJsonObject{{QStringLiteral("results"), results}}).toJson(QJsonDocument::Compact);
+            socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + QByteArray::number(json.size())
+                          + "\r\nConnection: close\r\n\r\n" + json);
+            socket->disconnectFromHost();
+            return;
         } else if (paths.last().endsWith(QStringLiteral("/embeddings"))) {
             const QJsonObject request = QJsonDocument::fromJson(body).object();
             embeddingRequests.append(request);

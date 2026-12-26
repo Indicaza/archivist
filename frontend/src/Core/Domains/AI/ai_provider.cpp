@@ -299,6 +299,11 @@ OpenAIConfig configFor(const QString &provider, const QString &databasePath)
     return provider == localProvider ? localConfig() : openAIConfig(databasePath);
 }
 
+bool staysOnDevice(const OpenAIConfig &config)
+{
+    return config.baseUrl.isValid() && !config.baseUrl.host().isEmpty() && isLoopbackHost(config.baseUrl.host());
+}
+
 bool isKnownProvider(const QString &provider)
 {
     return knownProviders().contains(provider);

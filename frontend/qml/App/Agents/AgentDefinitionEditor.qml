@@ -138,7 +138,13 @@ Column {
     readonly property string memorySummary: {
         var context = definition.context || ({})
         var compiler = context.compiler || ({})
-        var parts = [String(compiler.id || "") === "context-assembly" ? "Assembled context" : "Recent messages"]
+        var assembly = String(compiler.id || "") === "context-assembly"
+        var config = context.config || ({})
+        var parts = [assembly ? "Assembled context" : "Recent messages"]
+        // As the reply decides (ContextCompilers::readsMemories).
+        if (assembly && String(config.memoryRetrieval || "auto") !== "off" && Number(config.memoryTokens === undefined ? 400 : config.memoryTokens) > 0) {
+            parts.push("memories")
+        }
         if ((policy.permissions || []).indexOf("library.read") >= 0) {
             parts.push("Library")
         }

@@ -538,6 +538,139 @@ Item {
                     }
                 }
 
+                // What Archivist remembered from earlier conversations
+                // (Memory), with why each memory was retrieved.
+                Column {
+                    id: memoryColumn
+
+                    readonly property var retrieval: root.manifest.memoryRetrieval || ({})
+                    readonly property var items: {
+                        var list = retrieval.items || []
+                        var included = []
+                        for (var index = 0; index < list.length; index += 1) {
+                            if (String(list[index].status) === "included") included.push(list[index])
+                        }
+                        return included
+                    }
+                    readonly property int omitted: (retrieval.items || []).length - items.length
+                    readonly property var kindNames: ({ semantic: "Fact", procedural: "Rule", episodic: "Conversation summary", working: "Plan" })
+
+                    width: parent.width
+                    spacing: 6
+                    visible: items.length > 0
+
+                    Text {
+                        width: parent.width
+                        text: "REMEMBERED  " + String(memoryColumn.items.length)
+                        color: root.theme.mutedText
+                        font.pixelSize: root.theme.typeEyebrow
+                        font.weight: Font.Bold
+                        font.letterSpacing: 0.55
+                    }
+
+                    Repeater {
+                        model: memoryColumn.items
+
+                        delegate: Rectangle {
+                            id: memoryItem
+
+                            required property var modelData
+
+                            width: parent.width
+                            height: memoryItemColumn.implicitHeight + 14
+                            radius: 6
+                            color: root.theme.controlSurfaceBg
+                            border.width: 1
+                            border.color: root.theme.quietBorder
+
+                            Column {
+                                id: memoryItemColumn
+
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.margins: 7
+                                spacing: 3
+
+                                Text {
+                                    width: parent.width
+                                    text: {
+                                        var parts = [memoryColumn.kindNames[String(memoryItem.modelData.kind)] || String(memoryItem.modelData.kind)]
+                                        if (String(memoryItem.modelData.origin) === "person") parts.push("you said this")
+                                        if (!memoryItem.modelData.current) parts.push("replaced since")
+                                        parts.push(String(memoryItem.modelData.why))
+                                        parts.push(String(memoryItem.modelData.tokens || 0) + " tokens")
+                                        return parts.join(" · ")
+                                    }
+                                    color: root.theme.mutedText
+                                    font.pixelSize: root.theme.typeEyebrow
+                                    elide: Text.ElideRight
+                                }
+                                Text {
+                                    width: parent.width
+                                    text: String(memoryItem.modelData.excerpt || "")
+                                    color: root.theme.appText
+                                    font.pixelSize: root.theme.typeMicro
+                                    wrapMode: Text.Wrap
+                                    maximumLineCount: 3
+                                    elide: Text.ElideRight
+                                }
+                            }
+                        }
+                    }
+
+                    Text {
+                        width: parent.width
+                        visible: memoryColumn.omitted > 0
+                        text: memoryColumn.omitted + " more left out (over budget or already in the conversation)."
+                        color: root.theme.mutedText
+                        font.pixelSize: root.theme.typeMicro
+                        wrapMode: Text.Wrap
+                        opacity: 0.72
+                    }
+                }
+
+                // How retrieval was planned when the compiler used a model
+                // to plan it (assisted or adaptive strategy).
+                Column {
+                    id: planColumn
+
+                    readonly property var strategy: root.manifest.strategy || ({})
+                    readonly property var plan: strategy.plan || ({})
+                    readonly property bool planned: Boolean(plan.valid)
+                    readonly property string fallback: String(strategy.fallback || "")
+
+                    width: parent.width
+                    spacing: 4
+                    visible: String(strategy.strategy || "static") !== "static" && (strategy.escalated || fallback.length > 0)
+
+                    Text {
+                        width: parent.width
+                        text: "RETRIEVAL PLAN"
+                        color: root.theme.mutedText
+                        font.pixelSize: root.theme.typeEyebrow
+                        font.weight: Font.Bold
+                        font.letterSpacing: 0.55
+                    }
+                    Text {
+                        width: parent.width
+                        text: planColumn.planned
+                            ? "Searched for: " + (planColumn.plan.queries || []).join(" · ")
+                            : "Planning didn't work (" + planColumn.fallback + "), so the request was searched as written."
+                        color: root.theme.appText
+                        font.pixelSize: root.theme.typeMicro
+                        wrapMode: Text.Wrap
+                    }
+                    Text {
+                        width: parent.width
+                        visible: (planColumn.strategy.reasons || []).length > 0 && String(planColumn.strategy.strategy) === "adaptive"
+                        text: "Why plan: " + (planColumn.strategy.reasons || []).join(", ")
+                        color: root.theme.mutedText
+                        font.pixelSize: root.theme.typeMicro
+                        wrapMode: Text.Wrap
+                    }
+                }
+
                 Text {
                     width: parent.width
                     text: "SOURCES  " + String(root.sources.length)
@@ -635,7 +768,9 @@ Item {
                             Text {
                                 width: parent.width
                                 visible: String(modelData.reason || "").length > 0
-                                text: String(modelData.reason || "")
+                                text: String(modelData.reason) === "historical"
+                                    ? "Kept for history only (archived or marked outdated); left out because the question is about now."
+                                    : String(modelData.reason || "")
                                 color: sourceCard.statusValue === "failed"
                                     || sourceCard.statusValue === "unavailable"
                                     ? root.theme.danger

@@ -177,6 +177,7 @@ Rectangle {
                             { id: "swarm", icon: "graph", title: "Swarm Studio", detail: "A team of agents that share the work" },
                             { id: "agent", icon: "variants", title: "Agent Studio", detail: "One agent: its model and personality" },
                             { id: "lab", icon: "flask", title: "Intelligence Lab", detail: "Compare context, prompts and models" },
+                            { id: "memory", icon: "context-memory", title: "Memory", detail: "What your Agents remember, and its controls" },
                         ]
                         if (root.inStudio) {
                             rows.push({ id: "leave", icon: "workbench", title: "Leave the Studio", detail: "Put your workspace back as it was" })
@@ -247,6 +248,11 @@ Rectangle {
                                         Shell.returnToWorkspace()
                                     }
                                     Docking.openView("archivist.lab", { kind: "lab", id: "lab" }, "Intelligence Lab", { anchorId: "", reveal: true })
+                                } else if (studioRow.modelData.id === "memory") {
+                                    if (Shell.homeActive) {
+                                        Shell.returnToWorkspace()
+                                    }
+                                    Docking.openView("archivist.memory", { kind: "memory", id: "memory" }, "Memory", { anchorId: "", reveal: true })
                                 } else {
                                     Studio.enter(studioRow.modelData.id)
                                 }

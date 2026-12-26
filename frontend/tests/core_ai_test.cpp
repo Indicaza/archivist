@@ -307,7 +307,7 @@ private slots:
         // 10 messages of 400 chars = 100 tokens each; 350 tokens available.
         const QList<SourceMessage> messages = conversation(10, 400);
         const auto compiled = ContextCompilers::compile(
-            m_database, QStringLiteral("recent-history"), 1, m_chatId, QStringLiteral("m9"), messages, budget(1350, 1000)
+            m_database, QStringLiteral("recent-history"), 1, m_chatId, QStringLiteral("m9"), messages, budget(1350, 1000), Memory::Reader{}
         );
         QCOMPARE(compiled.providerMessages.size(), 3);
         QCOMPARE(compiled.manifest.value(QStringLiteral("includedMessageIds")).toList(), (QVariantList{QStringLiteral("m7"), QStringLiteral("m8"), QStringLiteral("m9")}));
@@ -316,13 +316,13 @@ private slots:
         QVERIFY(compiled.warnings.isEmpty());
 
         const auto over = ContextCompilers::compile(
-            m_database, QStringLiteral("recent-history"), 1, m_chatId, QStringLiteral("m9"), conversation(10, 4000), budget(1350, 1000)
+            m_database, QStringLiteral("recent-history"), 1, m_chatId, QStringLiteral("m9"), conversation(10, 4000), budget(1350, 1000), Memory::Reader{}
         );
         QCOMPARE(over.providerMessages.size(), 1);
         QCOMPARE(over.warnings.size(), 1);
 
         QVERIFY(!errorFrom([&]() {
-            (void)ContextCompilers::compile(m_database, QStringLiteral("recent-history"), 1, m_chatId, QStringLiteral("missing"), messages, budget(1350, 1000));
+            (void)ContextCompilers::compile(m_database, QStringLiteral("recent-history"), 1, m_chatId, QStringLiteral("missing"), messages, budget(1350, 1000), Memory::Reader{});
         }).isEmpty());
     }
 
@@ -343,7 +343,7 @@ private slots:
         };
 
         for (const auto &[id, config] : cases) {
-            const auto compiled = ContextCompilers::compile(m_database, id, 1, m_chatId, QStringLiteral("m11"), messages, config);
+            const auto compiled = ContextCompilers::compile(m_database, id, 1, m_chatId, QStringLiteral("m11"), messages, config, Memory::Reader{});
             QVERIFY2(!compiled.providerMessages.isEmpty(), qPrintable(id));
             QVERIFY2(compiled.manifest.value(QStringLiteral("estimatedInputTokens")).toInt() <= 600, qPrintable(id));
             QCOMPARE(compiled.manifest.value(QStringLiteral("includedMessageIds")).toList().last().toString(), QStringLiteral("m11"));
@@ -362,7 +362,7 @@ private slots:
         // `as` is the Agent executing the request, which recall is scoped by.
         const auto chatsFound = [this](const QString &from, bool across, const QString &as) {
             QStringList chats;
-            for (const QVariant &candidate : ContextCompilers::searchChatMessages(m_database, QStringLiteral("beacon"), from, 10, across, as, UserHats::activeHatId(m_database)).value(QStringLiteral("candidates")).toList()) {
+            for (const QVariant &candidate : ContextCompilers::searchChatMessages(m_database, QStringLiteral("beacon"), 10, Memory::Reader{as, UserHats::activeHatId(m_database), m_libraryId, from}, across).value(QStringLiteral("candidates")).toList()) {
                 chats.append(candidate.toMap().value(QStringLiteral("metadata")).toMap().value(QStringLiteral("chatId")).toString());
             }
             return chats;
@@ -411,11 +411,11 @@ private slots:
         message(QStringLiteral("user"), QStringLiteral("The lighthouse keeper paints the stairs blue."));
         message(QStringLiteral("assistant"), QStringLiteral("Noted, blue stairs."));
 
-        const QVariantMap found = ContextCompilers::searchChatMessages(m_database, QStringLiteral("lighthouse"), m_chatId, 5);
+        const QVariantMap found = ContextCompilers::searchChatMessages(m_database, QStringLiteral("lighthouse"), 5, Memory::Reader{{}, {}, {}, m_chatId}, false);
         QCOMPARE(found.value(QStringLiteral("candidates")).toList().size(), 1);
         // Finding 7: without a chat there is no identity to scope recall by,
         // so nothing is recalled.
-        QVERIFY(ContextCompilers::searchChatMessages(m_database, QStringLiteral("lighthouse"), {}, 5).value(QStringLiteral("candidates")).toList().isEmpty());
+        QVERIFY(ContextCompilers::searchChatMessages(m_database, QStringLiteral("lighthouse"), 5, Memory::Reader{}, false).value(QStringLiteral("candidates")).toList().isEmpty());
 
         // Beyond the current chat, recall reaches only the chats of the Agent
         // answering in it: another Agent's conversation stays its own.
@@ -425,8 +425,8 @@ private slots:
         const QString otherAgentChat = ChatRepository::createChat(m_database, {{QStringLiteral("libraryId"), m_libraryId}, {QStringLiteral("agentId"), companion}}).value(QStringLiteral("id")).toString();
         QCOMPARE(ChatRepository::chatById(m_database, otherAgentChat)->value(QStringLiteral("agentId")).toString(), companion);
         ChatRepository::createMessage(m_database, otherAgentChat, {{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), QStringLiteral("My lighthouse secret is private.")}, {QStringLiteral("status"), QStringLiteral("complete")}});
-        QCOMPARE(ContextCompilers::searchChatMessages(m_database, QStringLiteral("lighthouse"), m_chatId, 5).value(QStringLiteral("candidates")).toList().size(), 1);
-        const QVariantList across = ContextCompilers::searchChatMessages(m_database, QStringLiteral("lighthouse"), m_chatId, 5, true, AgentDefaults::defaultAgentId, UserHats::activeHatId(m_database)).value(QStringLiteral("candidates")).toList();
+        QCOMPARE(ContextCompilers::searchChatMessages(m_database, QStringLiteral("lighthouse"), 5, Memory::Reader{{}, {}, {}, m_chatId}, false).value(QStringLiteral("candidates")).toList().size(), 1);
+        const QVariantList across = ContextCompilers::searchChatMessages(m_database, QStringLiteral("lighthouse"), 5, Memory::Reader{AgentDefaults::defaultAgentId, UserHats::activeHatId(m_database), m_libraryId, m_chatId}, true).value(QStringLiteral("candidates")).toList();
         QStringList chats;
         for (const QVariant &candidate : across) {
             chats.append(candidate.toMap().value(QStringLiteral("metadata")).toMap().value(QStringLiteral("chatId")).toString());
@@ -435,7 +435,7 @@ private slots:
         QVERIFY(chats.contains(sameAgentChat));
         QVERIFY(!chats.contains(otherAgentChat));
         QCOMPARE(
-            ContextCompilers::searchChatMessages(m_database, QStringLiteral("   "), m_chatId, 5).value(QStringLiteral("warnings")).toList(),
+            ContextCompilers::searchChatMessages(m_database, QStringLiteral("   "), 5, Memory::Reader{{}, {}, {}, m_chatId}, false).value(QStringLiteral("warnings")).toList(),
             (QVariantList{QStringLiteral("The query did not contain any searchable terms.")})
         );
 
@@ -453,7 +453,7 @@ private slots:
 
         for (int version : {1, 2}) {
             const QVariantMap parsed = ContextCompilers::parseConfig(QStringLiteral("auto-balanced"), version, config);
-            const auto compiled = ContextCompilers::compile(m_database, QStringLiteral("auto-balanced"), version, m_chatId, QStringLiteral("current"), messages, parsed);
+            const auto compiled = ContextCompilers::compile(m_database, QStringLiteral("auto-balanced"), version, m_chatId, QStringLiteral("current"), messages, parsed, Memory::Reader{});
             QString all;
 
             for (const auto &provider : compiled.providerMessages) {

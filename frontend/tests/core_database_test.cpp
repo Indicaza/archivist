@@ -1,5 +1,6 @@
 #include "Core/core_error.h"
 #include "Core/core_runtime.h"
+#include "Core/Domains/Memory/memory_store.h"
 #include "Core/Domains/Observatory/live_events.h"
 #include "Core/Domains/Observatory/live_session.h"
 
@@ -264,6 +265,90 @@ private slots:
     // upgrades to the latest schema, ends up with exactly the schema a fresh
     // database gets, passes SQLite's integrity and foreign-key checks, and
     // keeps every record, relationship and search index entry.
+    // Corrective pass: a schema-39 profile's memories (written before their
+    // sensitivity was kept, tests/fixtures/memories-v39.sql) upgrade to the
+    // latest schema with personal ones marked personal (and their cloud
+    // index entries gone), credentials removed, summaries redacted, nothing
+    // else lost, and nothing reprocessed on the next start.
+    void existingMemoriesAreClassifiedOnUpgrade()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString v39 = directory.filePath(QStringLiteral("migrations-v39"));
+        QVERIFY(QDir().mkpath(v39));
+        QVERIFY(copyMigrationsUpTo(39, v39));
+        CoreDatabase fresh;
+        fresh.open(directory.filePath(QStringLiteral("fresh.db")));
+        fresh.runMigrations();
+
+        const QString path = directory.filePath(QStringLiteral("profile.db"));
+        {
+            CoreDatabase old;
+            old.open(path);
+            QCOMPARE(old.runMigrations(v39), 39);
+            for (const char *name : {"/database-v23.sql", "/memories-v39.sql"}) {
+                QFile fixture(QStringLiteral(ARCHIVIST_TEST_FIXTURES) + QLatin1String(name));
+                QVERIFY(fixture.open(QIODevice::ReadOnly));
+                old.exec(QString::fromUtf8(fixture.readAll()));
+            }
+            QCOMPARE(countOf(old, QStringLiteral("SELECT count(*) FROM memories WHERE sensitivity = 'personal'")), 0);
+        }
+        CoreDatabase database;
+        database.open(path);
+        QCOMPARE(database.runMigrations(), CoreDatabase::latestBundledVersion() - 39);
+        QCOMPARE(schemaOf(database), schemaOf(fresh));
+        const int before = countOf(database, QStringLiteral("SELECT count(*) FROM memories"));
+        QVERIFY(Memory::upgrade(database) > 0);
+
+        const auto sensitivity = [&](const char *id) {
+            return database.prepare(QStringLiteral("SELECT sensitivity FROM memories WHERE id = ?")).bind(1, QString::fromLatin1(id)).scalar().toString();
+        };
+        for (const char *personal : {"m-therapy", "m-therapy-old", "m-medication", "m-bank"}) {
+            QVERIFY2(sensitivity(personal) == QStringLiteral("personal"), personal);
+        }
+        for (const char *normal : {"m-ferry", "m-ferry-old", "m-odo", "m-plan"}) {
+            QVERIFY2(sensitivity(normal) == QStringLiteral("normal"), normal);
+        }
+        // States, timelines and revisions are kept.
+        QCOMPARE(database.prepare(QStringLiteral("SELECT status FROM memories WHERE id = 'm-medication'")).scalar().toString(), QStringLiteral("archived"));
+        QCOMPARE(database.prepare(QStringLiteral("SELECT superseded_by FROM memories WHERE id = 'm-ferry-old'")).scalar().toString(), QStringLiteral("m-ferry"));
+        QCOMPARE(database.prepare(QStringLiteral("SELECT review_status FROM memories WHERE id = 'm-therapy-old'")).scalar().toString(), QStringLiteral("rejected"));
+        QCOMPARE(database.prepare(QStringLiteral("SELECT previous_id FROM memories WHERE id = 'm-therapy'")).scalar().toString(), QStringLiteral("m-therapy-old"));
+        // The credential is gone, from the records and the search index.
+        QCOMPARE(countOf(database, QStringLiteral("SELECT count(*) FROM memories WHERE id = 'm-vault'")), 0);
+        QCOMPARE(countOf(database, QStringLiteral("SELECT count(*) FROM memories WHERE content LIKE '%hunter22%' OR content LIKE '%diabetes%'")), 0);
+        QCOMPARE(countOf(database, QStringLiteral("SELECT count(*) FROM memory_search WHERE memory_search MATCH 'hunter22 OR diabetes'")), 0);
+        // The summary quoted a private opening in its one sentence: nothing
+        // safe is left, so it goes (the next reply rebuilds it from
+        // redacted text).
+        QCOMPARE(countOf(database, QStringLiteral("SELECT count(*) FROM memories WHERE id = 'm-episode'")), 0);
+        QCOMPARE(countOf(database, QStringLiteral("SELECT count(*) FROM memories")), before - 2);
+        QCOMPARE(countOf(database, QStringLiteral("SELECT count(*) FROM memory_search")), before - 2);
+        // Indexed for the cloud while it counted as normal: no longer.
+        QCOMPARE(countOf(database, QStringLiteral("SELECT count(*) FROM embedding_sources WHERE source_id IN ('m-therapy', 'm-bank')")), 0);
+        QCOMPARE(countOf(database, QStringLiteral("SELECT count(*) FROM embedding_sources WHERE source_id = 'm-ferry'")), 1);
+        QCOMPARE(countOf(database, QStringLiteral("SELECT count(*) FROM semantic_source_consents")), 1);
+        // Who may read what: a reply generated off this computer reads none
+        // of the personal ones; on it, the owner reads them.
+        Memory::Reader reader{QStringLiteral("agent-a"), QStringLiteral("hat-1"), QStringLiteral("lib-main"), {}};
+        QVERIFY(Memory::readable(Memory::memory(database, QStringLiteral("m-therapy")), reader));
+        reader.external = true;
+        QVERIFY(!Memory::readable(Memory::memory(database, QStringLiteral("m-therapy")), reader));
+        QVERIFY(Memory::readable(Memory::memory(database, QStringLiteral("m-ferry")), reader));
+
+        QCOMPARE(database.prepare(QStringLiteral("PRAGMA integrity_check")).scalar().toString(), QStringLiteral("ok"));
+        QVERIFY(database.prepare(QStringLiteral("PRAGMA foreign_key_check")).all().isEmpty());
+        QCOMPARE(countOf(database, QStringLiteral("SELECT count(*) FROM memories WHERE hash_version < 3")), 0);
+        // Idempotent, and nothing to do on the next start.
+        QCOMPARE(Memory::upgrade(database), 0);
+        database.close();
+        CoreDatabase restarted;
+        restarted.open(path);
+        QCOMPARE(restarted.runMigrations(), 0);
+        QCOMPARE(Memory::upgrade(restarted), 0);
+        QCOMPARE(countOf(restarted, QStringLiteral("SELECT count(*) FROM memories WHERE sensitivity = 'personal'")), 4);
+    }
+
     void aPopulatedV23DatabaseUpgradesToTheFreshSchema()
     {
         QTemporaryDir directory;

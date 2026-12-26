@@ -1,5 +1,7 @@
 #include "context_compiler_catalog.h"
 
+#include <QRegularExpression>
+
 #include "agent_schemas.h"
 #include "Core/core_error.h"
 
@@ -26,6 +28,14 @@ struct EnumField
     bool hasDefault = false;
 };
 
+// A short identifier, such as a model id. Empty is allowed when optional.
+struct TextField
+{
+    QString key;
+    int maximumLength;
+    bool hasDefault = false;
+};
+
 enum class Refinement
 {
     ReserveBelowTotal,         // "Response token reserve must be smaller than total tokens."
@@ -40,6 +50,7 @@ struct CompilerSchema
     QList<IntegerField> integers;
     QList<EnumField> enums;
     QList<Refinement> refinements;
+    QList<TextField> texts = {};
 };
 
 const QList<CompilerSchema> &schemas()
@@ -120,6 +131,8 @@ const QList<CompilerSchema> &schemas()
              {QStringLiteral("memoryTokens"), 0, 200000, true},
              {QStringLiteral("memoryPriority"), 0, 100, true},
              {QStringLiteral("maxMemoryItems"), 1, 50, true},
+             // Persistent memory retrieval (Memory/MEMORY.md), in percent.
+             {QStringLiteral("memoryMinCoverage"), 0, 100, true},
              // Hybrid retrieval (Core/Domains/Retrieval/RETRIEVAL.md), in percent.
              {QStringLiteral("lexicalWeight"), 0, 100, true},
              {QStringLiteral("semanticWeight"), 0, 100, true},
@@ -129,8 +142,32 @@ const QList<CompilerSchema> &schemas()
              {QStringLiteral("recallScope"), {QStringLiteral("current-chat"), QStringLiteral("all-chats")}, true},
              {QStringLiteral("semanticRetrieval"), {QStringLiteral("auto"), QStringLiteral("off")}, true},
              {QStringLiteral("wikiRetrieval"), {QStringLiteral("auto"), QStringLiteral("off")}, true},
+             {QStringLiteral("memoryRetrieval"), {QStringLiteral("auto"), QStringLiteral("off")}, true},
+             // Compiler strategy (Context/context_planner.h).
+             {QStringLiteral("strategy"), {QStringLiteral("static"), QStringLiteral("assisted"), QStringLiteral("adaptive")}, true},
+             {QStringLiteral("memoryHistory"), {QStringLiteral("auto"), QStringLiteral("always"), QStringLiteral("never")}, true},
+             // Library documents kept for history only: "auto" sets them
+             // aside unless the request asks about the past.
+             {QStringLiteral("historicalDocuments"), {QStringLiteral("auto"), QStringLiteral("include")}, true},
+             // One bounded hop to documents that name a retrieved one, for
+             // dependency questions (ContextSources::linkedEvidence).
+             {QStringLiteral("linkedDocuments"), {QStringLiteral("auto"), QStringLiteral("off")}, true},
+             // Which model plans retrieval (Context/context_planner.h): the
+             // reply's own ("same"), a model on this computer, or OpenAI.
+             {QStringLiteral("plannerProvider"), {QStringLiteral("same"), QStringLiteral("local"), QStringLiteral("openai")}, true},
+             // Reranking reference candidates (Context/context_rerank.h).
+             {QStringLiteral("reranker"), {QStringLiteral("deterministic"), QStringLiteral("local"), QStringLiteral("off")}, true},
+             // What stands in for older messages that didn't fit, besides
+             // the memories formed from them (ContextSources::conversationDigest).
+             {QStringLiteral("compaction"), {QStringLiteral("digest"), QStringLiteral("memories")}, true},
          },
-         {Refinement::ReserveBelowTotal}},
+         {Refinement::ReserveBelowTotal},
+         {
+             // The planner's model id when plannerProvider isn't "same".
+             {QStringLiteral("plannerModel"), 120, true},
+             // The cross-encoder's model id when reranker is "local".
+             {QStringLiteral("rerankerModel"), 120, true},
+         }},
     };
 
     return list;
@@ -261,6 +298,23 @@ void validateConfig(const QString &id, int version, const QVariantMap &config)
         }
     }
 
+    for (const TextField &field : schema->texts) {
+        const QVariant value = config.value(field.key);
+
+        if (!value.isValid() && field.hasDefault) {
+            continue;
+        }
+
+        static const QRegularExpression identifier(QStringLiteral("^[A-Za-z0-9._:/@+-]*$"));
+        if (!AgentSchemas::isString(value)) {
+            addIssue(field.key, QStringLiteral("Invalid input: expected string, received %1").arg(receivedType(value)));
+            fatal = true;
+        } else if (value.toString().size() > field.maximumLength || !identifier.match(value.toString()).hasMatch()) {
+            addIssue(field.key, QStringLiteral("Invalid identifier: letters, digits and . _ : / @ + - only, at most %1 characters").arg(field.maximumLength));
+            fatal = true;
+        }
+    }
+
     if (!fatal) {
         const double total = numbers.value(QStringLiteral("totalTokens"));
         const double reserve = numbers.value(QStringLiteral("responseTokenReserve"));
@@ -333,6 +387,14 @@ QVariantList describe()
                 {QStringLiteral("key"), field.key},
                 {QStringLiteral("type"), QStringLiteral("enum")},
                 {QStringLiteral("options"), field.options},
+                {QStringLiteral("optional"), field.hasDefault},
+            });
+        }
+        for (const TextField &field : schema.texts) {
+            fields.append(QVariantMap{
+                {QStringLiteral("key"), field.key},
+                {QStringLiteral("type"), QStringLiteral("text")},
+                {QStringLiteral("maximumLength"), field.maximumLength},
                 {QStringLiteral("optional"), field.hasDefault},
             });
         }

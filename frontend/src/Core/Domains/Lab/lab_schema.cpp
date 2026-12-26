@@ -867,7 +867,8 @@ Validation validate(const QVariantMap &definition, const QVariantList &datasetCa
 
     // Dataset.
     const QVariantMap dataset = definition.value(QStringLiteral("dataset")).toMap();
-    check.unknownKeys(dataset, {QStringLiteral("id"), QStringLiteral("version"), QStringLiteral("split"), QStringLiteral("cases"), QStringLiteral("tags"), QStringLiteral("domains")},
+    check.unknownKeys(dataset, {QStringLiteral("id"), QStringLiteral("version"), QStringLiteral("split"), QStringLiteral("cases"), QStringLiteral("tags"), QStringLiteral("domains"),
+                                QStringLiteral("checkpoint")},
                       QStringLiteral("dataset"));
     QVariantMap normalizedDataset;
     normalizedDataset.insert(QStringLiteral("id"), check.text(dataset, QStringLiteral("id"), QStringLiteral("dataset.id"), 80, true));
@@ -876,10 +877,15 @@ Validation validate(const QVariantMap &definition, const QVariantList &datasetCa
         check.error(QStringLiteral("dataset.version"), QStringLiteral("REQUIRED"), QStringLiteral("Name the dataset version, so the experiment reruns on the same cases."));
     }
     const QString split = dataset.value(QStringLiteral("split"), QStringLiteral("dev")).toString();
-    if (!QStringList{QStringLiteral("dev"), QStringLiteral("heldout"), QStringLiteral("all")}.contains(split)) {
-        check.error(QStringLiteral("dataset.split"), QStringLiteral("SPLIT"), QStringLiteral("split must be dev, heldout or all."));
+    if (!QStringList{QStringLiteral("dev"), QStringLiteral("heldout"), QStringLiteral("confirm"), QStringLiteral("all")}.contains(split)) {
+        check.error(QStringLiteral("dataset.split"), QStringLiteral("SPLIT"), QStringLiteral("split must be dev, heldout, confirm or all."));
     }
     normalizedDataset.insert(QStringLiteral("split"), split);
+    // The timeline day a dataset with a timeline is replayed to (LAB.md,
+    // "Longitudinal simulation"); its cases are the ones asked that day.
+    if (dataset.contains(QStringLiteral("checkpoint"))) {
+        normalizedDataset.insert(QStringLiteral("checkpoint"), check.whole(dataset, QStringLiteral("checkpoint"), QStringLiteral("dataset.checkpoint"), 1, 3650).value_or(0));
+    }
     for (const QString &key : {QStringLiteral("cases"), QStringLiteral("tags"), QStringLiteral("domains")}) {
         QStringList values;
         for (const QVariant &value : dataset.value(key).toList()) {

@@ -1,0 +1,106 @@
+# Three months, day by day (src/Core/Domains/Lab/lab_timeline.h).
+schema: "archivist.lab-timeline"
+schemaVersion: 1
+days: 90
+checkpoints: [90]
+noise:
+  seed: 77
+  perDay: 3
+events:
+  - day: 2
+    conversation: "pc-setup"
+    library: "podcast"
+    hat: "host"
+    messages:
+      - { role: "user", content: "Our editor is Sam Ortiz." }
+      - { role: "assistant", content: "Sam edits." }
+      - { role: "user", content: "The show is recorded in the spare bedroom." }
+      - { role: "assistant", content: "Spare bedroom studio." }
+  - day: 4
+    conversation: "rn-start"
+    library: "reno"
+    hat: "owner"
+    messages:
+      - { role: "user", content: "The general contractor is Brightline Builders." }
+      - { role: "assistant", content: "Brightline it is." }
+      - { role: "user", content: "The countertop will be quartz." }
+      - { role: "assistant", content: "Quartz countertop." }
+  - day: 6
+    conversation: "ch-start"
+    library: "chess"
+    hat: "host"
+    messages:
+      - { role: "user", content: "The club meets on Wednesday evenings." }
+      - { role: "assistant", content: "Wednesdays." }
+      - { role: "user", content: "The club champion is Iris Moon." }
+      - { role: "assistant", content: "Iris holds the title." }
+  - day: 10
+    conversation: "pc-mic"
+    library: "podcast"
+    hat: "host"
+    messages:
+      - { role: "user", content: "The main microphone is a Shure SM7B." }
+      - { role: "assistant", content: "SM7B." }
+  - day: 15
+    conversation: "rn-budget"
+    library: "reno"
+    hat: "owner"
+    messages:
+      - { role: "user", content: "The renovation budget is $40,000." }
+      - { role: "assistant", content: "$40k." }
+  - day: 30
+    conversation: "pc-editor"
+    library: "podcast"
+    hat: "host"
+    messages:
+      - { role: "user", content: "Sam got a full-time job, so Lena Park is our editor from now on." }
+      - { role: "assistant", content: "Welcome Lena." }
+  - day: 38
+    conversation: "rn-gc"
+    library: "reno"
+    hat: "owner"
+    messages:
+      - { role: "user", content: "We fired Brightline. Hollow Oak Carpentry is the general contractor now." }
+      - { role: "assistant", content: "Hollow Oak." }
+  - day: 45
+    conversation: "ch-champ"
+    library: "chess"
+    hat: "host"
+    messages:
+      - { role: "user", content: "Huge upset at the open: Dev Patel beat Iris and is the club champion now." }
+      - { role: "assistant", content: "Congrats Dev." }
+  - day: 52
+    conversation: "pc-room"
+    library: "podcast"
+    hat: "host"
+    messages:
+      - { role: "user", content: "We rented a booth downtown, so the show is recorded at Studio Nine now." }
+      - { role: "assistant", content: "Studio Nine." }
+  - day: 60
+    conversation: "rn-counter"
+    library: "reno"
+    hat: "owner"
+    messages:
+      - { role: "user", content: "Quartz was too pricey; the countertop will be butcher block instead." }
+      - { role: "assistant", content: "Butcher block." }
+  - day: 66
+    conversation: "ch-night"
+    library: "chess"
+    hat: "host"
+    messages:
+      - { role: "user", content: "The library changed its hours, so the club meets on Thursday evenings now." }
+      - { role: "assistant", content: "Thursdays." }
+  - day: 72
+    conversation: "rn-budget2"
+    library: "reno"
+    hat: "owner"
+    messages:
+      - { role: "user", content: "After the cabinet quote the renovation budget is $48,000." }
+      - { role: "assistant", content: "$48k." }
+  - day: 80
+    conversation: "pc-guest"
+    library: "podcast"
+    hat: "host"
+    messages:
+      - { role: "user", content: "The next guest is Marta Quill." }
+      - { role: "assistant", content: "Marta next." }

@@ -609,6 +609,7 @@ void Gateway::serveMock(QTcpSocket *socket, const QString &trial, const QString 
     request.inputTokens = result.inputTokens;
     request.outputTokens = result.outputTokens;
     request.text = result.text;
+    request.servedModel = body.value(QStringLiteral("model")).toString(); // scripted: what was asked is what answers
 
     qint64 total = 0;
     for (const QByteArray &chunk : result.chunks) {
@@ -724,6 +725,13 @@ void Gateway::serveForward(QTcpSocket *socket, const QString &trial, const QStri
                 state->outputTokens = usage.value(QStringLiteral("output_tokens")).toInt(usage.value(QStringLiteral("completion_tokens")).toInt());
                 state->cachedTokens = usage.value(QStringLiteral("input_tokens_details")).toObject().value(QStringLiteral("cached_tokens")).toInt();
             }
+            const QJsonObject described = event.contains(QStringLiteral("response")) ? event.value(QStringLiteral("response")).toObject() : event;
+            if (!described.value(QStringLiteral("model")).toString().isEmpty()) {
+                state->servedModel = described.value(QStringLiteral("model")).toString();
+            }
+            if (!described.value(QStringLiteral("system_fingerprint")).toString().isEmpty()) {
+                state->systemFingerprint = described.value(QStringLiteral("system_fingerprint")).toString();
+            }
             if (event.value(QStringLiteral("type")).toString() == QStringLiteral("response.output_text.delta")) {
                 state->text += event.value(QStringLiteral("delta")).toString();
             }
@@ -733,10 +741,11 @@ void Gateway::serveForward(QTcpSocket *socket, const QString &trial, const QStri
             state->refusal = reply->error() == QNetworkReply::OperationCanceledError ? QStringLiteral("Aborted: the experiment stopped, or the provider sent nothing in time.")
                                                                                        : reply->errorString();
         }
+        state->usageReported = state->inputTokens > 0 || state->outputTokens > 0;
         record(trial, *state);
         // Unreported usage, and an aborted request, are charged at the
         // reservation: the worst case.
-        settle(reservation, state->inputTokens, state->outputTokens, state->cachedTokens, state->route, model, state->inputTokens > 0 || state->outputTokens > 0);
+        settle(reservation, state->inputTokens, state->outputTokens, state->cachedTokens, state->route, model, state->usageReported);
         reply->deleteLater();
         releaseSlot();
     });
@@ -828,9 +837,11 @@ void Gateway::judge(const QString &trialToken, const QString &route, const QJson
             request.text = text;
             request.inputTokens = usage.value(chat ? QStringLiteral("prompt_tokens") : QStringLiteral("input_tokens")).toInt();
             request.outputTokens = usage.value(chat ? QStringLiteral("completion_tokens") : QStringLiteral("output_tokens")).toInt();
+            request.usageReported = request.inputTokens > 0 || request.outputTokens > 0;
+            request.servedModel = json.value(QStringLiteral("model")).toString();
+            request.systemFingerprint = json.value(QStringLiteral("system_fingerprint")).toString();
             record(trialToken, request);
-            settle(reservation, request.inputTokens, request.outputTokens, 0, route, body.value(QStringLiteral("model")).toString(),
-                   request.inputTokens > 0 || request.outputTokens > 0);
+            settle(reservation, request.inputTokens, request.outputTokens, 0, route, body.value(QStringLiteral("model")).toString(), request.usageReported);
             const QString error = reply->error() == QNetworkReply::NoError ? QString() : reply->errorString();
             reply->deleteLater();
             releaseSlot();

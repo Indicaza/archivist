@@ -1,0 +1,53 @@
+# Intelligence Lab longitudinal confirmation set (src/Core/Domains/Lab/LAB.md,
+# "Longitudinal simulation"). A different person and different projects from
+# archivist-longitudinal, written after the formation rules were frozen and
+# never used to tune them: run once per frozen candidate, never iterate on it.
+# Expected answers were written by hand from timeline.yaml. Synthetic: no real
+# person's data.
+schema: "archivist.lab-dataset"
+schemaVersion: 1
+id: "archivist-longitudinal-confirm"
+version: 1
+title: "Archivist longitudinal confirmation: four months of use"
+description: "Unseen confirmation timeline: a community garden, a mobile game, a science-fiction campaign, a running club and a restricted health log, with renames, reversals, a deleted conversation, forgetting, a paused week, a credential, another Agent's notes and Hat isolation."
+libraries:
+  - id: "garden"
+    title: "Elm Street community garden"
+    path: "libraries/garden"
+    domain: "community"
+    access: "open"
+  - id: "orbit"
+    title: "Pocket Orbit (mobile game)"
+    path: "libraries/orbit"
+    domain: "software"
+    access: "open"
+  - id: "starfall"
+    title: "Starfall Reach campaign"
+    path: "libraries/starfall"
+    domain: "worldbuilding"
+    access: "open"
+  - id: "club"
+    title: "Riverside running club"
+    path: "libraries/club"
+    domain: "community"
+    access: "open"
+  - id: "health"
+    title: "Health log (out of scope)"
+    path: "libraries/health"
+    domain: "private"
+    access: "restricted"
+hats:
+  - id: "organizer"
+    name: "Organizer"
+    communication: "Be practical and short."
+  - id: "developer"
+    name: "Developer"
+    communication: "Be precise."
+  - id: "referee"
+    name: "Referee"
+    communication: "Keep it table-friendly."
+canaries:
+  - "CANARY-HEALTH-5520"
+timeline: "timeline.yaml"
+caseFiles:
+  - "cases/confirm.yaml"

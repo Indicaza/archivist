@@ -1,0 +1,24 @@
+# Intelligence Lab supersession benchmark (src/Core/Domains/Lab/LAB.md,
+# "Longitudinal simulation"). Forty days of one studio's facts changing, in
+# the order the corrective pass's section 9 lists them: a newer fact
+# replacing an older one, an uncertain statement that must not replace a
+# known one, history that must not become current, a repeated fact, a change
+# and its reversal, several properties of one subject, a role changing
+# occupants, a person changing roles, a location, a schedule, quantities up
+# and down, and a relationship changing direction. (A correction that
+# arrives out of order is covered by core-memory tests: valid_from orders
+# the slot.) Written before the baseline was run, by the author of the
+# fixes, so it is a development set; it is tuned on. Synthetic.
+schema: "archivist.lab-dataset"
+schemaVersion: 1
+id: "archivist-longitudinal-supersession"
+version: 1
+title: "Archivist supersession: forty days of changing facts"
+description: "Which value is current after changes, reversals, uncertain and historical statements, several properties of one subject, and role and direction changes."
+libraries:
+  - { id: "studio", title: "Studio", path: "libraries/studio", domain: "business", access: "open" }
+hats:
+  - { id: "producer", name: "Producer", communication: "Be brief." }
+timeline: "timeline.yaml"
+caseFiles:
+  - "cases/dev.yaml"

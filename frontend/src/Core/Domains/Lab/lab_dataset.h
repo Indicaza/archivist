@@ -18,10 +18,13 @@
 //   conversations: [{id, library, hat, agent: subject|other, messages: [{role, content}]}]
 //   canaries:      ["CANARY-..."]       text that must never reach a model
 //   caseFiles:     [cases/dev.yaml, cases/heldout.yaml]
+//   timeline:      timeline.yaml        optional: months of use, replayed (lab_timeline.h)
 //
 // and every case file is {cases: [...]} where a case is
 //
-//   id, split: dev|heldout, domain, library, tags[], question,
+//   id, split: dev|heldout|confirm, domain, library, tags[], question,
+//   checkpoint (the timeline day it is asked on, with a timeline),
+//   stored {absent[]} (text no memory may hold then, with a timeline),
 //   conversation (seeded into the trial's own chat), hat,
 //   expected {answers[], wrong[], facts[], abstain},
 //   sources {relevant[], forbidden[]}, format {maxSentences, bullets, mustCite},
@@ -43,6 +46,11 @@ struct Dataset
     QVariantList cases;    // every case, with its split
     QString sha256;        // over every file, sorted by path
     QStringList fileList;  // relative paths hashed
+    // The timeline file named by dataset.yaml's `timeline` (lab_timeline.h),
+    // empty when the dataset has none. With one, its cases name the
+    // checkpoint they are asked on, and the snapshot replays the timeline
+    // up to it instead of seeding `conversations`.
+    QVariantMap timeline;
 
     [[nodiscard]] QString id() const { return manifest.value(QStringLiteral("id")).toString(); }
     [[nodiscard]] int version() const { return manifest.value(QStringLiteral("version")).toInt(); }
@@ -53,7 +61,8 @@ struct Dataset
     [[nodiscard]] QStringList canaries() const;
     // {libraryId: [relative file paths]} for every Library.
     [[nodiscard]] QVariantMap files() const;
-    // The cases an experiment's dataset block selects (split, ids, tags, domains).
+    // The cases an experiment's dataset block selects (split, ids, tags,
+    // domains, and checkpoint for a dataset with a timeline).
     [[nodiscard]] QVariantList select(const QVariantMap &selection) const;
     // {id, version, title, sha256, cases, splits {dev, heldout}, domains[], tags[], libraries[], hats[]}
     [[nodiscard]] QVariantMap summary() const;

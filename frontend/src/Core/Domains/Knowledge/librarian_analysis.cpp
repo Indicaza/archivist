@@ -1,5 +1,6 @@
 #include "librarian_analysis.h"
 
+#include "knowledge_aliases.h"
 #include "knowledge_proposals.h"
 #include "knowledge_repository.h"
 #include "knowledge_text.h"
@@ -7,9 +8,11 @@
 #include "librarian_types.h"
 
 #include "Core/Domains/Context/context_sources.h"
+#include "Core/Domains/Memory/memory_store.h"
 #include "Core/Domains/Retrieval/embedding_config.h"
 #include "Core/Domains/Retrieval/embedding_index.h"
 #include "Core/Domains/Retrieval/hybrid_retrieval.h"
+#include "Core/Domains/Retrieval/library_retrieval.h"
 #include "Core/Support/js_compat.h"
 #include "Core/Support/json_values.h"
 #include "Core/Support/transactions.h"
@@ -252,7 +255,191 @@ QVariantMap Maintenance::toVariant() const
         {QStringLiteral("findings"), findings},
         {QStringLiteral("proposals"), proposals},
         {QStringLiteral("refreshPages"), refreshPageIds.size()},
+        {QStringLiteral("searchRowsRepaired"), searchRowsRepaired},
+        {QStringLiteral("staleVectorSources"), staleVectorSources},
+        {QStringLiteral("memoryFindings"), memoryFindings},
     };
+}
+
+namespace
+{
+// Memory search rows for memories that are gone, and memories without one
+// (a crash between writes, an old import). Derived data: fixed, not asked.
+int repairMemorySearch(CoreDatabase &database)
+{
+    int repaired = 0;
+    const QList<QVariantMap> orphans = database
+                                           .prepare(QStringLiteral("SELECT r.search_rowid AS rowid FROM memory_search_rows r "
+                                                                   "LEFT JOIN memories m ON m.id = r.memory_id WHERE m.id IS NULL LIMIT 1000"))
+                                           .all();
+    for (const QVariantMap &orphan : orphans) {
+        database.prepare(QStringLiteral("DELETE FROM memory_search WHERE rowid = ?")).bind(1, orphan.value(QStringLiteral("rowid"))).run();
+        database.prepare(QStringLiteral("DELETE FROM memory_search_rows WHERE search_rowid = ?")).bind(1, orphan.value(QStringLiteral("rowid"))).run();
+        ++repaired;
+    }
+    const QList<QVariantMap> missing = database
+                                           .prepare(QStringLiteral("SELECT m.id, m.subject, m.content FROM memories m "
+                                                                   "LEFT JOIN memory_search_rows r ON r.memory_id = m.id WHERE r.memory_id IS NULL LIMIT 1000"))
+                                           .all();
+    for (const QVariantMap &row : missing) {
+        database.prepare(QStringLiteral("INSERT INTO memory_search_rows (memory_id) VALUES (?)")).bind(1, row.value(QStringLiteral("id"))).run();
+        database.prepare(QStringLiteral("INSERT INTO memory_search (rowid, subject, content) VALUES ((SELECT search_rowid FROM memory_search_rows WHERE memory_id = ?1), ?2, ?3)"))
+            .bind(1, row.value(QStringLiteral("id")))
+            .bind(2, row.value(QStringLiteral("subject")))
+            .bind(3, row.value(QStringLiteral("content")))
+            .run();
+        ++repaired;
+    }
+    return repaired;
+}
+
+QString plainNumber(QString number)
+{
+    // "7.00" and "7" are the same price; "1.25" and "125" are not.
+    if (number.contains(QLatin1Char('.'))) {
+        while (number.endsWith(QLatin1Char('0'))) {
+            number.chop(1);
+        }
+        if (number.endsWith(QLatin1Char('.'))) {
+            number.chop(1);
+        }
+    }
+    return number;
+}
+
+QSet<QString> plainNumbers(const QSet<QString> &numbers)
+{
+    QSet<QString> result;
+    for (const QString &number : numbers) {
+        result.insert(plainNumber(number));
+    }
+    return result;
+}
+
+QStringList sentencesOf(const QString &text)
+{
+    static const QRegularExpression boundary(QStringLiteral("(?<=[.!?])\\s+|\\n+"));
+    QStringList sentences;
+    for (const QString &part : text.split(boundary, Qt::SkipEmptyParts)) {
+        const QString sentence = part.simplified();
+        if (sentence.size() >= 8 && !sentence.startsWith(QLatin1Char('#'))) {
+            sentences.append(sentence);
+        }
+    }
+    return sentences;
+}
+}
+
+QList<MemoryReview> reviewMemories(CoreDatabase &database, const QString &libraryId, const QDateTime &now, int limit)
+{
+    QList<MemoryReview> reviews;
+    const QList<QVariantMap> memories = database
+                                            .prepare(QStringLiteral("SELECT id, kind, chat_id AS chatId, content, valid_from AS validFrom FROM memories "
+                                                                    "WHERE library_id = ? AND status = 'active' AND review_status <> 'rejected' "
+                                                                    "ORDER BY updated_at DESC, id LIMIT ?"))
+                                            .bind(1, libraryId)
+                                            .bind(2, limit)
+                                            .all();
+    // Wiki pages a note could belong with: titles of two words or more, and
+    // aliases (one word is too easily a coincidence).
+    struct PageName
+    {
+        QString pageId;
+        QString title;
+        QString normalized;
+    };
+    QList<PageName> pageNames;
+    for (const QVariantMap &page : database.prepare(QStringLiteral("SELECT id, title FROM knowledge_pages WHERE library_id = ? AND status = 'active' ORDER BY id LIMIT 500"))
+                                       .bind(1, libraryId)
+                                       .all()) {
+        const QString normalized = KnowledgeAliases::normalize(str(page, "title"));
+        if (normalized.count(QLatin1Char(' ')) >= 1) {
+            pageNames.append({str(page, "id"), str(page, "title"), normalized});
+        }
+    }
+
+    for (const QVariantMap &memory : memories) {
+        const QString memoryId = str(memory, "id");
+        const QString content = str(memory, "content");
+
+        // Curation: temporary notes outlive their conversation.
+        if (str(memory, "kind") == QStringLiteral("working") && !str(memory, "chatId").isEmpty()) {
+            const QString lastMessage = database.prepare(QStringLiteral("SELECT MAX(created_at) FROM messages WHERE chat_id = ?")).bind(1, str(memory, "chatId")).scalar().toString();
+            const QDateTime last = QDateTime::fromString(lastMessage, Qt::ISODateWithMs);
+            if (last.isValid() && last.daysTo(now) >= 30) {
+                reviews.append({FindingKind::staleMemory, memoryId, QStringLiteral("Temporary note from an old conversation: “%1”").arg(shortText(content)),
+                                QStringLiteral("It was for one conversation, last active %1. Set it aside if that work is done.").arg(last.date().toString(Qt::ISODate)),
+                                {}, {QVariantMap{{QStringLiteral("memoryId"), memoryId}}}, {memoryId, last.date().toString(Qt::ISODate)}});
+            }
+        }
+
+        // Verification: a note with a number that a current document states
+        // differently. Unconfirmed: the person decides which is right.
+        const Shape mine = shapeOf(content);
+        if (!mine.numbers.isEmpty() && mine.words.size() >= 1) {
+            LibraryRetrieval::SearchOptions options;
+            options.setAsideHistorical = true;
+            const QVariantMap found = LibraryRetrieval::search(database, content, libraryId, 3, options);
+            bool reported = false;
+            for (const QVariant &value : found.value(QStringLiteral("candidates")).toList()) {
+                if (reported) {
+                    break;
+                }
+                const QVariantMap candidate = value.toMap();
+                const QVariantMap metadata = candidate.value(QStringLiteral("metadata")).toMap();
+                const QString path = metadata.value(QStringLiteral("relativePath")).toString();
+                if (LibraryRetrieval::isHistoricalDocument(database, metadata.value(QStringLiteral("fileId")).toString(), path)) {
+                    continue;
+                }
+                for (const QString &sentence : sentencesOf(candidate.value(QStringLiteral("content")).toString())) {
+                    const Shape theirs = shapeOf(sentence);
+                    const qsizetype shared = QSet<QString>(mine.words).intersect(theirs.words).size();
+                    const bool sameThing = shared >= 1 && double(shared) / double(mine.words.size()) >= 0.5
+                        && std::any_of(mine.words.cbegin(), mine.words.cend(), [&theirs](const QString &w) { return w.size() >= 5 && theirs.words.contains(w); });
+                    const QSet<QString> a = plainNumbers(mine.numbers);
+                    const QSet<QString> b = plainNumbers(theirs.numbers);
+                    if (!sameThing || b.isEmpty() || QSet<QString>(a).intersects(b)) {
+                        continue;
+                    }
+                    reviews.append({FindingKind::memoryConflict, memoryId, QStringLiteral("Remembered note may be outdated: “%1”").arg(shortText(content)),
+                                    QStringLiteral("Unconfirmed: %1 says “%2”. If the document is current, correct or set aside the note.").arg(path, shortText(sentence, 160)),
+                                    {},
+                                    {QVariantMap{{QStringLiteral("memoryId"), memoryId}},
+                                     QVariantMap{{QStringLiteral("relativePath"), path}, {QStringLiteral("startLine"), metadata.value(QStringLiteral("startLine"))},
+                                                 {QStringLiteral("quote"), shortText(sentence, 200)}}},
+                                    {memoryId, metadata.value(QStringLiteral("contentHash")).toString(), sentence}});
+                    reported = true;
+                    break;
+                }
+            }
+        }
+
+        // Research: a note that names a Wiki page (title or alias) could
+        // join it. A suggestion only; nothing links them by itself.
+        const QString normalized = QLatin1Char(' ') + KnowledgeAliases::normalize(content) + QLatin1Char(' ');
+        QString pageId;
+        QString pageTitle;
+        for (const PageName &name : std::as_const(pageNames)) {
+            if (normalized.contains(QLatin1Char(' ') + name.normalized + QLatin1Char(' '))) {
+                pageId = name.pageId;
+                pageTitle = name.title;
+                break;
+            }
+        }
+        if (pageId.isEmpty()) {
+            const QList<KnowledgeAliases::Match> aliases = KnowledgeAliases::resolve(database, libraryId, content);
+            if (!aliases.isEmpty()) {
+                pageId = aliases.first().pageId;
+                pageTitle = aliases.first().pageTitle;
+            }
+        }
+        if (!pageId.isEmpty() && (str(memory, "kind") == QStringLiteral("semantic") || str(memory, "kind") == QStringLiteral("procedural"))) {
+            reviews.append({FindingKind::relationshipSuggestion, memoryId, QStringLiteral("Remembered note about “%1”").arg(shortText(pageTitle, 60)),
+                            QStringLiteral("“%1” is about a topic the Wiki has a page for. Add it to the page if it should be shared knowledge.").arg(shortText(content)),
+                            pageId, {QVariantMap{{QStringLiteral("memoryId"), memoryId}}}, {memoryId, pageId}});
+        }
+    }
+    return reviews;
 }
 
 Maintenance maintain(CoreDatabase &database, const Context &context)
@@ -377,6 +564,55 @@ Maintenance maintain(CoreDatabase &database, const Context &context)
                 result.refreshPageIds.append(pageId);
             }
         }
+
+        // Remembered notes that repeat each other: a finding for the person,
+        // never a change (they choose which to keep in the Hat's memories).
+        for (const Memory::DuplicateGroup &group : Memory::duplicates(database, libraryId)) {
+            LibrarianStore::FindingDraft finding;
+            finding.libraryId = libraryId;
+            finding.librarian = Kind::maintenance;
+            finding.kind = FindingKind::duplicateMemory;
+            finding.title = QStringLiteral("Remembered %1 times: “%2”").arg(group.memoryIds.size()).arg(shortText(group.content));
+            finding.detail = QStringLiteral("These memories say nearly the same thing. Keep one and set the others aside in the Agent's Remembered list.");
+            for (const QString &memoryId : group.memoryIds) {
+                finding.evidence.append(QVariantMap{{QStringLiteral("memoryId"), memoryId}});
+            }
+            finding.runId = context.runId;
+            finding.jobId = context.jobId;
+            QStringList identity = group.memoryIds;
+            identity.sort();
+            finding.identity = identity;
+            if (LibrarianStore::recordFinding(database, finding).created) {
+                ++result.findings;
+            }
+        }
+
+        // Remembered notes worth a look: temporary ones that outlived their
+        // conversation, ones a current document contradicts, ones that
+        // belong with a Wiki page. Findings only.
+        for (const MemoryReview &review : reviewMemories(database, libraryId, QDateTime::currentDateTimeUtc())) {
+            LibrarianStore::FindingDraft finding;
+            finding.libraryId = libraryId;
+            finding.librarian = review.kind == FindingKind::memoryConflict ? Kind::verification
+                : review.kind == FindingKind::relationshipSuggestion       ? Kind::research
+                                                                           : Kind::maintenance;
+            finding.kind = review.kind;
+            finding.title = review.title;
+            finding.detail = review.detail;
+            finding.pageId = review.pageId;
+            finding.evidence = review.evidence;
+            finding.runId = context.runId;
+            finding.jobId = context.jobId;
+            finding.identity = review.identity;
+            if (LibrarianStore::recordFinding(database, finding).created) {
+                ++result.findings;
+                result.memoryFindings.insert(review.kind, result.memoryFindings.value(review.kind).toInt() + 1);
+            }
+        }
+
+        // Derived indexes: repaired without asking, counted in the run.
+        result.searchRowsRepaired = repairMemorySearch(database);
+        result.staleVectorSources = EmbeddingIndex::removeStaleLibrarySources(database, libraryId);
 
         LibrarianStore::saveSnapshot(database, libraryId);
         LibrarianStore::clearChange(database, libraryId);
