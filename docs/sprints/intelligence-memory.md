@@ -1083,3 +1083,15 @@ recall works across conversations, so its fixture says "codename" now
 experiments and `lab:acceptance` updated). The isolation cases are
 unchanged and the isolation regression is still rejected
 (`npm run lab:acceptance` 9/9).
+
+**Verification of cc9faa3** (the code of this pass; later commits change
+this document only):
+
+| Platform | Build | Native tests | QML types | Smoke |
+| --- | --- | --- | --- | --- |
+| Linux (cloud, Qt 6.12.1) | passed | 70/70 programs, 1,249 tests; check:fast and lab:acceptance passed | match | not run (no QtWebEngine here) |
+| macOS 15.7.4 (Zach's Mac) | passed | 71/71 programs (core-ai-runtime 64 passed, 3 off-device skips: firewall) | passed | passed |
+| Windows 11 (Zach's PC) | passed | 71/71 programs (core-ai-runtime 67/67, no skips) | passed | passed |
+
+No migration changed, so the copy-of-profile migration check from a753991
+(35 → 40) still stands.
