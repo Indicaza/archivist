@@ -231,7 +231,8 @@ private slots:
         const QString hash = withCandidate.value(QStringLiteral("candidate")).toMap().value(QStringLiteral("hash")).toString();
 
         // Inactive: not one of the person's skills, not seen by a normal process.
-        QVERIFY(!SkillRegistry::find(SkillRegistry::discover({}), QStringLiteral("run-project-tests")));
+        const QList<SkillPackage::Package> before = SkillRegistry::discover({});
+        QVERIFY(!SkillRegistry::find(before, QStringLiteral("run-project-tests")));
         AITools::SkillsRequest offer;
         offer.config = {{QStringLiteral("mode"), QStringLiteral("auto")}};
         offer.message = QStringLiteral("Run the project's tests and tell me what fails");
@@ -288,7 +289,8 @@ private slots:
         // A person promotes it: now it is their skill, and the finding is resolved.
         const QVariantMap promoted = Toolsmith::promote(database, requestId);
         QCOMPARE(promoted.value(QStringLiteral("status")).toString(), QStringLiteral("promoted"));
-        const SkillPackage::Package *skill = SkillRegistry::find(SkillRegistry::discover({}), QStringLiteral("run-project-tests"));
+        const QList<SkillPackage::Package> after = SkillRegistry::discover({});
+        const SkillPackage::Package *skill = SkillRegistry::find(after, QStringLiteral("run-project-tests"));
         QVERIFY(skill);
         QCOMPARE(skill->source, SkillPackage::user);
         QCOMPARE(ImprovementStore::finding(database, finding.value(QStringLiteral("id")).toString())->value(QStringLiteral("status")).toString(), QStringLiteral("resolved"));
@@ -324,7 +326,8 @@ private slots:
         QCOMPARE(promotion.value(QStringLiteral("as")).toString(), QStringLiteral("export"));
         QVERIFY(QFileInfo::exists(QDir(promotion.value(QStringLiteral("path")).toString()).filePath(QStringLiteral("SKILL.md"))));
         // The built-in one is unchanged and still the one every Agent gets.
-        QCOMPARE(SkillRegistry::find(SkillRegistry::discover({}), QStringLiteral("review-diff"))->source, SkillPackage::builtIn);
+        const QList<SkillPackage::Package> skills = SkillRegistry::discover({});
+        QCOMPARE(SkillRegistry::find(skills, QStringLiteral("review-diff"))->source, SkillPackage::builtIn);
     }
 };
 

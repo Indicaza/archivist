@@ -88,6 +88,8 @@ struct SelectRequest
 
 // The package of that name the run could see, or one with problems.
 [[nodiscard]] const SkillPackage::Package *find(const QList<SkillPackage::Package> &available, const QString &name);
+// A pointer into a temporary list would dangle: keep the list in a local.
+const SkillPackage::Package *find(QList<SkillPackage::Package> &&, const QString &) = delete;
 
 // How a package's instructions reach a model: trusted text as is; other
 // text inside a frame that says it comes from someone else and grants
