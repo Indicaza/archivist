@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QVariantMap>
+
 // The execute and git AI tool families (see EXECUTION.md):
 //
 //   project_commands  the build, test and lint commands the project declares
@@ -24,4 +26,8 @@ namespace ExecutionTools
 {
 // Call once, before the AI runtime starts. Repeated calls are no-ops.
 void registerExecutionTools();
+
+// A job (CommandJobs::job) as run_command and job_wait return it: status,
+// exit code, first problems, test counts, the log artifact.
+[[nodiscard]] QVariantMap compact(const QVariantMap &job);
 }

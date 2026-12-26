@@ -9,6 +9,8 @@
 #include "harness_runs.h"
 #include "task_executor.h"
 #include "Core/Domains/AI/ai_provider.h"
+#include "Core/Domains/Execution/command_jobs.h"
+#include "Core/Domains/Execution/execution_tools.h"
 #include "Core/Domains/Observatory/live_events.h"
 #include "Core/Support/json_values.h"
 #include "Core/Domains/Context/token_estimator.h"
@@ -19,6 +21,8 @@
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QJsonArray>
+#include <QPointer>
+#include <mutex>
 #include <utility>
 
 using namespace CoreValues;
@@ -31,19 +35,45 @@ QString statusOf(const QVariantMap &task)
 }
 }
 
+// Job threads call the listener; it posts to the runner's thread while the
+// runner lives. The destructor clears the target under the same lock.
+struct TaskRunner::JobRelay
+{
+    std::mutex mutex;
+    TaskRunner *target = nullptr;
+};
+
 TaskRunner::TaskRunner(CoreDatabase &database, ModelFactory models, QString modelCachePath, Policy policy, QObject *parent)
     : QObject(parent)
     , m_database(database)
     , m_models(std::move(models))
     , m_modelCachePath(std::move(modelCachePath))
     , m_policy(policy)
+    , m_jobRelay(std::make_shared<JobRelay>())
 {
     m_timer.setInterval(m_policy.pollMs);
     connect(&m_timer, &QTimer::timeout, this, &TaskRunner::tick);
+    m_jobRelay->target = this;
+    CommandJobs::addFinishedListener([relay = std::weak_ptr<JobRelay>(m_jobRelay)](const QVariantMap &finished) {
+        const auto alive = relay.lock();
+        if (!alive || finished.value(QStringLiteral("taskId")).toString().isEmpty()) {
+            return;
+        }
+        const std::lock_guard<std::mutex> lock(alive->mutex);
+        if (alive->target) {
+            QMetaObject::invokeMethod(alive->target, [target = alive->target, jobId = finished.value(QStringLiteral("id")).toString()] {
+                target->jobFinished(jobId);
+            }, Qt::QueuedConnection);
+        }
+    });
 }
 
 TaskRunner::~TaskRunner()
 {
+    {
+        const std::lock_guard<std::mutex> lock(m_jobRelay->mutex);
+        m_jobRelay->target = nullptr;
+    }
     stop();
 }
 
@@ -202,6 +232,18 @@ void TaskRunner::tick()
 void TaskRunner::abortJob(const QString &taskId)
 {
     Job job = m_jobs.take(taskId);
+
+    // Commands it started stop with it (their records say cancelled).
+    try {
+        for (const QVariant &item : CommandJobs::jobs(m_database, QString(), taskId, 50)) {
+            const QString status = item.toMap().value(QStringLiteral("status")).toString();
+            if (status == CommandJobs::running || status == CommandJobs::queued) {
+                CommandJobs::cancel(item.toMap().value(QStringLiteral("id")).toString());
+            }
+        }
+    } catch (const std::exception &error) {
+        qWarning().noquote() << "[Tasks] Could not stop the commands of" << taskId << ":" << error.what();
+    }
 
     if (job.model) {
         job.model->abort();
@@ -494,15 +536,14 @@ void TaskRunner::finishRound(const QString &taskId, const TaskModel::Outcome &ou
 bool TaskRunner::runTools(const QString &taskId, Job &job, const TaskModel::Outcome &outcome)
 {
     const int round = TaskExecutor::nextRound(m_database, taskId);
-    QJsonArray callItems;
-    QJsonArray outputItems;
-    QJsonArray chatCalls;
     bool delegated = false;
     LiveEvents::Step span(QStringLiteral("agents"), QStringLiteral("task-tool-round"), {
         {QStringLiteral("round"), round},
         {QStringLiteral("calls"), outcome.toolCalls.size()},
     });
 
+    QList<Job::Delivered> calls;
+    QSet<QString> waiting;
     for (const QVariantMap &call : outcome.toolCalls) {
         const auto task = AgentTasks::taskById(m_database, taskId);
         if (!task || statusOf(*task) != TaskLifecycle::running) {
@@ -535,37 +576,13 @@ bool TaskRunner::runTools(const QString &taskId, Job &job, const TaskModel::Outc
             || (request.name == TaskExecutor::delegateTool && result.value(QStringLiteral("ok")).toBool()
                 && result.value(QStringLiteral("result")).toMap().value(QStringLiteral("created")).toBool());
 
-        // The model sees the full output; the record keeps a summary and hash.
-        QVariantMap sent = result;
-        sent.insert(QStringLiteral("callId"), request.callId);
-        QString serialized = JsonValues::toJsonString(sent);
-        if (serialized.size() > 60000) {
-            serialized = serialized.left(60000) + QStringLiteral("...[truncated by Archivist]");
-        }
-
-        if (job.chatCompletions) {
-            chatCalls.append(QJsonObject{
-                {QStringLiteral("id"), request.callId},
-                {QStringLiteral("type"), QStringLiteral("function")},
-                {QStringLiteral("function"), QJsonObject{{QStringLiteral("name"), request.name}, {QStringLiteral("arguments"), request.arguments}}},
-            });
-            outputItems.append(QJsonObject{
-                {QStringLiteral("role"), QStringLiteral("tool")},
-                {QStringLiteral("tool_call_id"), request.callId},
-                {QStringLiteral("content"), serialized},
-            });
-        } else {
-            callItems.append(QJsonObject{
-                {QStringLiteral("type"), QStringLiteral("function_call")},
-                {QStringLiteral("call_id"), request.callId},
-                {QStringLiteral("name"), request.name},
-                {QStringLiteral("arguments"), request.arguments},
-            });
-            outputItems.append(QJsonObject{
-                {QStringLiteral("type"), QStringLiteral("function_call_output")},
-                {QStringLiteral("call_id"), request.callId},
-                {QStringLiteral("output"), serialized},
-            });
+        calls.append({request.callId, request.name, request.arguments, result});
+        // A command still running holds the round until it ends.
+        const QVariantMap output = result.value(QStringLiteral("result")).toMap();
+        const QString jobStatus = output.value(QStringLiteral("status")).toString();
+        if (result.value(QStringLiteral("ok")).toBool() && !output.value(QStringLiteral("jobId")).toString().isEmpty()
+            && (jobStatus == CommandJobs::running || jobStatus == CommandJobs::queued)) {
+            waiting.insert(output.value(QStringLiteral("jobId")).toString());
         }
     }
     span.done(1);
@@ -589,6 +606,98 @@ bool TaskRunner::runTools(const QString &taskId, Job &job, const TaskModel::Outc
         });
         wake();
         return false;
+    }
+
+    // Started commands: hold the round, no request, until they end. Jobs
+    // that ended between the call and here count as ended.
+    for (auto it = waiting.begin(); it != waiting.end();) {
+        const QString status = CommandJobs::job(m_database, *it).value(QStringLiteral("status")).toString();
+        it = status == CommandJobs::running || status == CommandJobs::queued ? std::next(it) : waiting.erase(it);
+    }
+    if (!waiting.isEmpty()) {
+        job.held = calls;
+        job.heldOutcome = outcome;
+        job.waitingJobs = waiting;
+        attempt(taskId, "wait", [&] {
+            AgentTasks::recordEvent(m_database, taskId, QStringLiteral("tool.waiting"), {{QStringLiteral("jobIds"), QStringList(waiting.values())}});
+        });
+        return false;
+    }
+    return deliver(taskId, job, outcome, calls);
+}
+
+void TaskRunner::jobFinished(const QString &jobId)
+{
+    for (auto it = m_jobs.begin(); it != m_jobs.end(); ++it) {
+        Job &job = it.value();
+        if (!job.waitingJobs.remove(jobId) || !job.waitingJobs.isEmpty() || !job.heldOutcome) {
+            continue;
+        }
+        const QString taskId = it.key();
+        // The results the model gets carry each job's final outcome.
+        QList<Job::Delivered> calls = std::exchange(job.held, {});
+        const TaskModel::Outcome outcome = *std::exchange(job.heldOutcome, std::nullopt);
+        for (Job::Delivered &call : calls) {
+            const QString id = call.result.value(QStringLiteral("result")).toMap().value(QStringLiteral("jobId")).toString();
+            if (!id.isEmpty()) {
+                attempt(taskId, "job result", [&] {
+                    call.result.insert(QStringLiteral("result"), ExecutionTools::compact(CommandJobs::job(m_database, id)));
+                });
+            }
+        }
+        const auto task = AgentTasks::taskById(m_database, taskId);
+        if (!task || statusOf(*task) != TaskLifecycle::running) {
+            abortJob(taskId);
+        } else if (deliver(taskId, job, outcome, calls)) {
+            if (m_draining) {
+                checkpointJob(taskId);
+            } else {
+                sendRound(taskId);
+            }
+        }
+        emit taskChanged(taskId);
+        return; // m_jobs may have changed
+    }
+}
+
+bool TaskRunner::deliver(const QString &taskId, Job &job, const TaskModel::Outcome &outcome, const QList<Job::Delivered> &calls)
+{
+    QJsonArray callItems;
+    QJsonArray outputItems;
+    QJsonArray chatCalls;
+    for (const Job::Delivered &call : calls) {
+        // The model sees the full output; the record keeps a summary and hash.
+        QVariantMap sent = call.result;
+        sent.insert(QStringLiteral("callId"), call.callId);
+        QString serialized = JsonValues::toJsonString(sent);
+        if (serialized.size() > 60000) {
+            serialized = serialized.left(60000) + QStringLiteral("...[truncated by Archivist]");
+        }
+
+        if (job.chatCompletions) {
+            chatCalls.append(QJsonObject{
+                {QStringLiteral("id"), call.callId},
+                {QStringLiteral("type"), QStringLiteral("function")},
+                {QStringLiteral("function"), QJsonObject{{QStringLiteral("name"), call.name}, {QStringLiteral("arguments"), call.arguments}}},
+            });
+            outputItems.append(QJsonObject{
+                {QStringLiteral("role"), QStringLiteral("tool")},
+                {QStringLiteral("tool_call_id"), call.callId},
+                {QStringLiteral("content"), serialized},
+            });
+        } else {
+            callItems.append(QJsonObject{
+                {QStringLiteral("type"), QStringLiteral("function_call")},
+                {QStringLiteral("call_id"), call.callId},
+                {QStringLiteral("name"), call.name},
+                {QStringLiteral("arguments"), call.arguments},
+            });
+            outputItems.append(QJsonObject{
+                {QStringLiteral("type"), QStringLiteral("function_call_output")},
+                {QStringLiteral("call_id"), call.callId},
+                {QStringLiteral("output"), serialized},
+            });
+        }
     }
 
     if (job.chatCompletions) {
@@ -620,6 +729,20 @@ bool TaskRunner::runTools(const QString &taskId, Job &job, const TaskModel::Outc
             items.append(item);
         }
         job.body.insert(QStringLiteral("input"), items);
+    }
+
+    // A worktree started this round changes what the task may do (edits
+    // and commits there): the next round offers the tools as they are now.
+    for (const Job::Delivered &call : calls) {
+        if (call.name == QStringLiteral("worktree_start") && call.result.value(QStringLiteral("ok")).toBool()) {
+            attempt(taskId, "refresh tools", [&] {
+                const auto task = AgentTasks::taskById(m_database, taskId);
+                if (task) {
+                    job.body.insert(QStringLiteral("tools"), TaskPrompt::providerTools(TaskExecutor::toolsFor(m_database, *task), job.chatCompletions));
+                }
+            });
+            break;
+        }
     }
 
     ++job.toolRounds;

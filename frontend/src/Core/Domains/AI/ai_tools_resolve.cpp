@@ -155,7 +155,10 @@ Resolution resolve(const ResolveRequest &request)
             continue; // tools_find is added last, only when there is something to find
         }
         const auto needed = requiredAgentPermission(tool.id);
-        if (!request.allowedModes.isEmpty() && !request.allowedModes.contains(tool.executionMode)) {
+        // A task's own worktree is a delegated task's alone.
+        const bool notForConsumer = (!request.allowedModes.isEmpty() && !request.allowedModes.contains(tool.executionMode))
+            || (tool.executionMode == worktreeMode && request.consumer != QStringLiteral("task"));
+        if (notForConsumer) {
             offer.state = QStringLiteral("withheld");
             offer.reason = QStringLiteral("consumer");
             offer.detail = request.consumer;

@@ -13,6 +13,7 @@
 #include "Core/Domains/AI/ai_tools.h"
 #include "Core/Domains/Execution/execution_tools.h"
 #include "Core/Domains/Skills/skill_tools.h"
+#include "Core/Domains/Orchestration/task_worktree_tools.h"
 #include "Core/Support/secret_store.h"
 #include "Core/Domains/Agents/agent_defaults.h"
 #include "Core/Domains/Agents/agent_repository.h"
@@ -353,6 +354,7 @@ private slots:
         AgentDraftTool::registerAgentDraftTool();
         ExecutionTools::registerExecutionTools();
         SkillTools::registerSkillTools();
+        TaskWorktreeTools::registerTaskWorktreeTools();
     }
 
     void init()
@@ -3593,6 +3595,19 @@ private slots:
         }
         // Not a git repository: the git tools are withheld as unavailable.
         QVERIFY(!turn.tools().contains(QStringLiteral("git_status")));
+
+        // A task's own worktree is never a chat's, whatever it is granted.
+        setPermissions({AgentPolicy::libraryRead, AgentPolicy::codeExecute, AgentPolicy::codeWorktree, AgentPolicy::modelsPaid});
+        turn = providerTurn(QStringLiteral("Start a worktree and commit the fix."), {reply});
+        QVERIFY(!turn.tools().contains(QStringLiteral("worktree_start")));
+        QString worktreeReason;
+        for (const QVariant &offer : turn.payload(QStringLiteral("tools.resolved")).value(QStringLiteral("resolution")).toMap().value(QStringLiteral("withheld")).toList()) {
+            if (offer.toMap().value(QStringLiteral("tool")).toString() == QStringLiteral("worktree_start")) {
+                worktreeReason = offer.toMap().value(QStringLiteral("reason")).toString();
+            }
+        }
+        QCOMPARE(worktreeReason, QStringLiteral("consumer"));
+        setPermissions({AgentPolicy::libraryRead, AgentPolicy::codeExecute, AgentPolicy::modelsPaid});
 
         turn = providerTurn(QStringLiteral("What colour are the harbour lights?"), {reply});
         QVERIFY(!turn.tools().contains(QStringLiteral("run_command")));

@@ -4,6 +4,7 @@
 #include "Core/Database/core_database.h"
 
 #include <QHash>
+#include <QSet>
 #include <QJsonObject>
 #include <QObject>
 #include <QString>
@@ -11,6 +12,7 @@
 #include <QTimer>
 #include <functional>
 #include <memory>
+#include <optional>
 
 // Runs queued tasks (agent_tasks.h) with their pinned Agent.
 //
@@ -27,6 +29,9 @@
 // delegation is recorded, and the task parks (awaitDelegates) until the last
 // sub-task finishes, which queues it for a continuation that sees the
 // results. Harness review gates are reconciled every tick (harness_runs.h).
+// A round that started commands (run_command) holds the turn, with no model
+// request, until those jobs end: CommandJobs' completion event resumes it,
+// and the round's results carry each job's final outcome.
 //
 // The runner watches the tasks it is running: when one stops being running
 // (a person paused, cancelled or redirected it), the request in flight is
@@ -116,6 +121,18 @@ private:
         qint64 roundPromptTokens = 0;
         int toolRounds = 0;
         bool finalRound = false;
+        // A round held for its command jobs: its calls with their results,
+        // the outcome that asked for them, and the jobs still running.
+        struct Delivered
+        {
+            QString callId;
+            QString name;
+            QString arguments;
+            QVariantMap result;
+        };
+        QList<Delivered> held;
+        std::optional<TaskModel::Outcome> heldOutcome;
+        QSet<QString> waitingJobs;
     };
 
     void launch(const QString &taskId);
@@ -124,6 +141,11 @@ private:
     // Runs the round's tool calls and extends the request; false when the
     // turn ended (the task stopped running or parked for its delegates).
     bool runTools(const QString &taskId, Job &job, const TaskModel::Outcome &outcome);
+    // Extends the request with a round's calls and results; true when the
+    // turn goes on.
+    bool deliver(const QString &taskId, Job &job, const TaskModel::Outcome &outcome, const QList<Job::Delivered> &calls);
+    // A command job ended: a round held for it may go on.
+    void jobFinished(const QString &jobId);
     void answer(const QString &taskId, const TaskModel::Outcome &outcome);
     void abortJob(const QString &taskId);
     void checkpointJob(const QString &taskId);
@@ -140,4 +162,7 @@ private:
     QHash<QString, Job> m_jobs;
     bool m_ticking = false;
     bool m_draining = false;
+    // Lets job threads reach this runner while it lives (and never after).
+    struct JobRelay;
+    std::shared_ptr<JobRelay> m_jobRelay;
 };

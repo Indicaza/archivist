@@ -56,6 +56,11 @@ model a few hundred bytes. `job_output` reads more on demand, by line range
 or by matching text with context. A job still running comes back with its id;
 `job_wait` blocks until it ends, woken by the job itself.
 
+A delegated task never blocks its runner: for consumer `task` the wait is
+always 0, and the runner holds the round until the job's completion event
+(`CommandJobs::addFinishedListener`), then sends the model the job's final
+outcome. A task stopped meanwhile has its commands cancelled.
+
 The row is the evidence. A model saying "tests pass" proves nothing; the
 job's status, counts and log hash are what the executor saw, and reviewers
 read the same record. Statuses: queued, running, completed (exit 0), failed,

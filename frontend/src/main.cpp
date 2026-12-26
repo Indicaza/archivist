@@ -75,6 +75,7 @@
 #include "Core/Domains/Studio/studio_tools.h"
 #include "Core/Domains/Orchestration/task_service.h"
 #include "Core/Domains/Orchestration/task_tools.h"
+#include "Core/Domains/Orchestration/task_worktree_tools.h"
 #include "Core/Domains/Retrieval/semantic_index_service.h"
 #include "Core/Domains/Ide/ide_server.h"
 #include "Core/Domains/Identity/auth_backend.h"
@@ -262,6 +263,7 @@ int main(int argc, char *argv[])
     // their own thread, against the same database.
     // Tool families from domains AI doesn't include, before it starts.
     TaskTools::registerTaskTools();
+    TaskWorktreeTools::registerTaskWorktreeTools();
     AgentDraftTool::registerAgentDraftTool();
     StudioTools::registerStudioTools();
     ExecutionTools::registerExecutionTools();

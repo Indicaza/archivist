@@ -276,6 +276,9 @@ std::optional<QString> requiredPermission(const Definition &tool)
     if (tool.executionMode == gitMode && reads) {
         return AgentPolicy::libraryRead;
     }
+    if (tool.executionMode == worktreeMode) {
+        return AgentPolicy::codeWorktree;
+    }
     // Skills are instructions the run was already offered; a Library's own
     // skills are offered only to an Agent that may read the Library.
     if (tool.executionMode == skillsMode && reads) {

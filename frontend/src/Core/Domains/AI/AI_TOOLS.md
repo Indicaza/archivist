@@ -159,6 +159,7 @@ risky it is in `ai_tool_executions`; it grants nothing.
 | `lab_*` | `lab.experiment` (Run experiments), off by default: Intelligence Lab experiments with scripted models within the default limits; paid runs and higher limits stay with a person (see the Lab's [LAB.md](../Lab/LAB.md#for-agents-inside-archivist)) |
 | `run_command`, `job_*`, `project_commands` | `code.execute` (Run commands), off by default; see [EXECUTION.md](../Execution/EXECUTION.md) |
 | `git_*` (reads) | `library.read`, only when the Library is in a Git repository |
+| `worktree_start`, `git_commit` | `code.worktree` (Work on its own branch), off by default; delegated tasks only. Inside that worktree a task's `edit_file`, `create_file` and `patch_file` are written directly (`Context::isolatedWorktree`); see ORCHESTRATION.md "Engineering in a task" |
 | `tools_find` | none: it reads the registry and this run's resolution |
 | `skills_load`, `skills_read` | none: only skills this run listed (a Library's skills are listed only with `library.read`); see [SKILLS.md](../Skills/SKILLS.md) |
 | `help_*`, `agents_draft` | none: they read Archivist itself or save nothing (`agents_draft` proposes a new Agent the person creates) |

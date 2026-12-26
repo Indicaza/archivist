@@ -34,6 +34,10 @@ inline const QString labExperiment = QStringLiteral("lab.experiment");
 // Builds, tests and project commands in the Library's folder
 // (Execution/EXECUTION.md). Off by default.
 inline const QString codeExecute = QStringLiteral("code.execute");
+// Its own Git worktree and branch for a delegated task: edits there are
+// written without a proposal, and it may commit there. Never pushes, merges
+// or touches another checkout. Off by default.
+inline const QString codeWorktree = QStringLiteral("code.worktree");
 // Requests to a provider that bills (anything but provider "local").
 inline const QString modelsPaid = QStringLiteral("models.paid");
 

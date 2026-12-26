@@ -92,7 +92,10 @@ price      local: free; paid: the catalog or list price, or the task waits for a
 cap        the Agent's maxOutputTokens, else the runner's 4096, so every request has a ceiling
 reserve    prompt estimate + full output cap at the price; refused -> waiting_input (budget_exhausted)
 send       instructions + assignment; since schema 27 a turn has rounds with the tools the task is granted
-           (read-only Library tools, agents_delegate in a harness), see AGENT_FOUNDATION.md
+           (Library reads, agents_delegate in a harness, and since schema 41 commands, Git reads and its own
+           worktree; see "Engineering in a task" below and AGENT_FOUNDATION.md)
+hold       a round that started commands sends nothing until they end; the job's completion event resumes it
+           and the round's results carry each job's final outcome (no polling, no extra model round)
 settle     tokens as reported (else estimated) at the price; a refused request is released; one that may have been billed is charged its reservation
 result     Result v1 parsed and submitted; invalid or unanswered -> failAttempt with the reason saved to the
            checkpoint, which the next attempt's prompt quotes
@@ -102,6 +105,23 @@ quit       running tasks stay running in the database; the next start recovers t
 ```
 
 Spending precision: provider costs are estimates until a provider reports them, and an in-flight request can overshoot its reservation. The ledger keeps both numbers and never claims more precision than it has. A parent holds a child's whole cap while the child runs, so an overshoot is bounded by one request beyond the child's cap.
+
+### Engineering in a task (schema 41)
+
+A task's tool calls run through the shared engine (`AITools::invoke`, consumer `task`): the same parsing, permission and error rules as a chat, recorded in `agent_task_tool_calls`. What a task may use at all is narrower than a chat (`taskModes` in `task_executor.cpp`): Library reads, `run_command` and the job tools (`code.execute`), Git reads (`library.read`, in a Git repository) and its own worktree. Never the person's workspace or the Studio.
+
+Autonomous work needs "Work on its own branch" (`code.worktree`), off by default, plus "Propose Library edits" for the edits themselves:
+
+```text
+worktree_start   git worktree add on a new branch (agent/<title>-<id>) beside the checkout, opened as a
+                 Library linked to the anchor; recorded as agent_tasks.worktree_library_id
+afterwards       reads, commands and Git work in the worktree; edit_file, create_file and patch_file are
+                 written there directly (same path, link and stale checks as an applied proposal); the
+                 next round's tool list includes them
+git_commit       commits there with an Archivist-Task trailer; never pushes, merges or touches another checkout
+```
+
+A worktree separates source, not authority: commands in it run in the same sandbox, with the same environment and permissions, as anywhere else (see `../Execution/EXECUTION.md`). The person reviews the branch; nothing reaches `main` without them.
 
 ### Assigning from a Chat (1c)
 

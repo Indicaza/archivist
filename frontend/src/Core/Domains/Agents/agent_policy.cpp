@@ -34,6 +34,9 @@ const QList<Permission> &permissions()
         {AgentPolicy::codeExecute,
          QStringLiteral("Run commands"),
          QStringLiteral("Build, test and run project commands in the Library's folder. Sandboxed where the computer allows; results are recorded.")},
+        {AgentPolicy::codeWorktree,
+         QStringLiteral("Work on its own branch"),
+         QStringLiteral("In a delegated task, make a Git worktree and branch of its own, change files there without asking and commit there. It never pushes or merges.")},
         {AgentPolicy::modelsPaid, QStringLiteral("Use paid models"), QStringLiteral("Send requests to a provider that bills for them.")},
     };
     return list;

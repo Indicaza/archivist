@@ -39,3 +39,8 @@ CREATE INDEX IF NOT EXISTS tool_jobs_status_index ON tool_jobs(status);
 -- assigned: [names], pinned: {name: sha256}}. Part of its definition, so a
 -- version pins them too. '{}' reads as auto with nothing assigned.
 ALTER TABLE agents ADD COLUMN skills_config TEXT NOT NULL DEFAULT '{}';
+
+-- A delegated task's own worktree (code.worktree): the Library Archivist
+-- opened for it. Its edits are written there directly and it may commit
+-- there; nothing else is.
+ALTER TABLE agent_tasks ADD COLUMN worktree_library_id TEXT REFERENCES libraries(id);

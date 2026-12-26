@@ -138,10 +138,12 @@ QVariantMap ownJob(Context &context, const QString &jobId)
     return job;
 }
 
+// A chat's reply waits in its own worker; a delegated task never blocks
+// its runner: the runner holds the turn and resumes it when the job ends
+// (TaskRunner, CommandJobs::addFinishedListener).
 int waitMilliseconds(Context &context, int seconds)
 {
-    Q_UNUSED(context);
-    return std::max(0, seconds) * 1000;
+    return context.consumer == QStringLiteral("task") ? 0 : std::max(0, seconds) * 1000;
 }
 
 // ---- project_commands ----
@@ -608,6 +610,11 @@ QList<Definition> executionTools()
     });
     return tools;
 }
+}
+
+QVariantMap compact(const QVariantMap &job)
+{
+    return compactJob(job);
 }
 
 void registerExecutionTools()

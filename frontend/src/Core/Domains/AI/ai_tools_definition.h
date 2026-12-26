@@ -49,6 +49,9 @@ inline const QString studioMode = QStringLiteral("studio");
 inline const QString discoverMode = QStringLiteral("discover");
 // Opening the skills this run was offered (Skills/skill_tools.cpp).
 inline const QString skillsMode = QStringLiteral("skills");
+// A delegated task's own worktree: start it, commit in it
+// (Orchestration/task_worktree_tools.cpp).
+inline const QString worktreeMode = QStringLiteral("worktree");
 // Designing, running and reading Intelligence Lab experiments
 // (Lab/lab_tools): offered only when the run's Agent holds lab.experiment.
 inline const QString labMode = QStringLiteral("lab");

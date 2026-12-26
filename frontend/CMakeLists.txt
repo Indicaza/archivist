@@ -94,6 +94,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Orchestration/agent_draft_tool.cpp
     src/Core/Domains/Orchestration/agent_draft_tool.h
     src/Core/Domains/Orchestration/task_tools.cpp
+    src/Core/Domains/Orchestration/task_worktree_tools.cpp
+    src/Core/Domains/Orchestration/task_worktree_tools.h
     src/Core/Domains/Orchestration/task_tools.h
     src/Core/Domains/Studio/studio_document.cpp
     src/Core/Domains/Studio/studio_document.h

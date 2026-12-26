@@ -6,11 +6,17 @@
 #include "ai_tools_read.h"
 
 #include "Core/Domains/Libraries/library_edit_inspection.h"
+#include "Core/Domains/Libraries/library_files.h"
+#include "edit_file_system.h"
 #include "Core/Support/core_values.h"
 #include "Core/core_error.h"
 #include "edit_proposals.h"
 
 #include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QUuid>
 #include <QRegularExpression>
 #include <QSet>
 
@@ -93,6 +99,62 @@ QVariantMap finishProposal(Context &context, QVariantMap proposed, QVariantMap o
     return output;
 }
 
+// Autonomous mode (AI_TOOLS.md "Execution modes"): in a worktree Archivist
+// made for this task's work, an edit is written at once instead of
+// proposed. The same checks as a proposal's apply: inside the Library, no
+// links, the file unchanged since it was read (expectedHash), one atomic
+// replace. Never set for a chat or for a person's own checkout.
+QVariantMap writeInWorktree(Context &context, const QString &relativePath, const QString &expectedHash, const QString &content, const QVariantMap &extra)
+{
+    const QString libraryId = requireLibraryId(context);
+    const QString root = LibraryEditInspection::canonicalLibraryRoot(*context.database, libraryId);
+    const QString path = QDir(root).filePath(relativePath);
+    if (!LibraryEditInspection::isInsideRoot(root, path)) {
+        throw ToolError(QStringLiteral("permission_denied"), QStringLiteral("%1 is outside the worktree.").arg(relativePath));
+    }
+    QString beforeHash;
+    if (expectedHash.isEmpty()) {
+        QDir().mkpath(QFileInfo(path).absolutePath());
+        EditFileSystem::writeExclusive(path, content);
+    } else {
+        QFile current(path);
+        if (!current.open(QIODevice::ReadOnly)) {
+            throw ToolError(QStringLiteral("execution_failed"), QStringLiteral("%1 can't be read now.").arg(relativePath));
+        }
+        beforeHash = QString::fromLatin1(QCryptographicHash::hash(current.readAll(), QCryptographicHash::Sha256).toHex());
+        current.close();
+        if (beforeHash != expectedHash) {
+            throw ToolError(QStringLiteral("stale"), QStringLiteral("%1 changed after it was read; nothing was written.").arg(relativePath),
+                            {{QStringLiteral("hint"), QStringLiteral("Read the lines again and repeat the edit.")}});
+        }
+        const QString temporary = QDir(QFileInfo(path).absolutePath())
+                                      .filePath(QStringLiteral(".%1.archivist-%2.tmp").arg(QFileInfo(path).fileName(), QUuid::createUuid().toString(QUuid::Id128).left(8)));
+        EditFileSystem::writeExclusive(temporary, content);
+        try {
+            EditFileSystem::rename(temporary, path);
+        } catch (...) {
+            QFile::remove(temporary);
+            throw;
+        }
+    }
+    // Reads and search see the change at once.
+    try {
+        LibraryFiles::scan(*context.database, libraryId);
+    } catch (const std::exception &) {
+        // The file is written; the catalog catches up on its next scan.
+    }
+    QVariantMap result = extra;
+    result.insert(QStringLiteral("applied"), true);
+    result.insert(QStringLiteral("writesPerformed"), true);
+    result.insert(QStringLiteral("isolatedWorktree"), true);
+    result.insert(QStringLiteral("relativePath"), relativePath);
+    if (!beforeHash.isEmpty()) {
+        result.insert(QStringLiteral("beforeHash"), beforeHash);
+    }
+    result.insert(QStringLiteral("afterHash"), sha256Hex(content));
+    return result;
+}
+
 QVariantMap createFileTool(const QVariantMap &input, Context &context)
 {
     throwIfCancelled(context);
@@ -100,6 +162,9 @@ QVariantMap createFileTool(const QVariantMap &input, Context &context)
     const auto target = LibraryEditInspection::createTarget(*context.database, libraryId, input.value(QStringLiteral("path")).toString());
     throwIfCancelled(context);
     const QString content = input.value(QStringLiteral("content")).toString();
+    if (context.isolatedWorktree) {
+        return writeInWorktree(context, target.relativePath, {}, content, {{QStringLiteral("operationType"), QStringLiteral("create_file")}});
+    }
     const QVariantMap proposed = proposeAndAnnounce(
         context,
         QStringLiteral("Create %1").arg(target.relativePath),
@@ -125,6 +190,9 @@ QVariantMap patchFileTool(const QVariantMap &input, Context &context)
 
     if (source.content == content) {
         throw ToolError(QStringLiteral("invalid_input"), QStringLiteral("patch_file requires proposed content to differ from the current file."));
+    }
+    if (context.isolatedWorktree) {
+        return writeInWorktree(context, source.relativePath, source.sha256, content, {{QStringLiteral("operationType"), QStringLiteral("patch_file")}});
     }
 
     const QVariantMap proposed = proposeAndAnnounce(
@@ -288,6 +356,13 @@ QVariantMap editFileTool(const QVariantMap &input, Context &context)
     }
     if (content == source.content) {
         throw ToolError(QStringLiteral("invalid_input"), QStringLiteral("These edits leave %1 unchanged.").arg(source.relativePath));
+    }
+    if (context.isolatedWorktree) {
+        return writeInWorktree(context, source.relativePath, source.sha256, content, {
+            {QStringLiteral("operationType"), QStringLiteral("edit_file")},
+            {QStringLiteral("replacements"), edits.size()},
+            {QStringLiteral("changedLines"), QVariantMap{{QStringLiteral("from"), firstLine}, {QStringLiteral("to"), lastLine}}},
+        });
     }
 
     const QVariantMap proposed = proposeAndAnnounce(
