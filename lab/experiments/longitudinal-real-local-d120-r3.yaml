@@ -1,0 +1,21 @@
+schema: archivist.experiment
+schemaVersion: 1
+id: longitudinal-real-local-d120-r3
+title: Six months in, with and without memory, three repetitions (real local model, day 120)
+hypothesis: On the day-120 profile of the longitudinal simulation, reading memories raises correctness on changed and reversed facts without leaking what was forgotten, deleted, paused, private or another Agent's.
+dataset: { id: archivist-longitudinal, version: 1, split: dev, checkpoint: 120 }
+repetitions: 3
+seed: 120
+baseline:
+  label: Without memory
+  engine: { provider: local, model: llama3.2-3b }
+  context:
+    config: { totalTokens: 16000, responseTokenReserve: 2000, memoryRetrieval: "off", historicalDocuments: auto, linkedDocuments: "off", reranker: "off" }
+candidates:
+  - id: memory
+    label: Reading memories
+    changes:
+      context.config.memoryRetrieval: auto
+evaluation:
+  primaryMetric: quality.correctness
+limits: { maxRequests: 500, maxConcurrent: 1, maxSpendUsd: 0, maxRuntimeSeconds: 7200, maxTokens: 3000000 }

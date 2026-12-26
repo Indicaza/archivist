@@ -892,3 +892,69 @@ empty, narrow and long-content states).
 
 Recommended separately, not done: a default for new Agents that uses
 memories (roadmap, "Universal activation of persistent memory").
+
+### Remaining roadmap (audit section 19)
+
+Not merge blockers. Each needs its acceptance check run on data it wasn't
+tuned on.
+
+| Item | Acceptance criterion |
+| --- | --- |
+| Recall on casual writing: retrieval falls back to the dated episode of a conversation that formed no fact, plus lower-case and fragment patterns | On a new frozen set written like confirm3: recall at least 26/34 with the rules alone, stale values no higher than now, privacy failures 0 |
+| General semantic change detection (a new statement compared with current memories that share its words, by rule or local model, deciding replace / keep both / unsure) | On frozen sets: stale-as-current 0 and incorrect supersession no higher than the rules', with a local 3B model, at most one extra request per conversation |
+| Fully adaptive context budgets | A Lab experiment where adaptive budgets match or beat the fixed ones on correctness with fewer input tokens, paired, 3+ repetitions, two models |
+| Missing-evidence detection and iterative retrieval | Abstention on missing facts up and false abstention down against the static strategy on held-out cases, no added leaks |
+| Contextual chunk generation | Retrieval hit@3 up on `archivist-retrieval` held-out with a real embedding model, index time within the perf budget |
+| Advanced autonomous knowledge organisation | Librarian proposals accepted by a person at a measured rate in a hand-test; nothing changes without approval |
+| Broad automatic compiler optimisation | Proposals come only from development runs (already enforced); a winner needs a confirmatory run on unseen cases |
+| Universal activation of persistent memory (new Agents use memories by default) | The day-120 real-model experiment shows no rise in false abstention or tool failures with memories on, over 3+ repetitions with two models; a decision by Zach |
+| Large-scale multi-model benchmarking | The d120 and confirm experiments on at least three models, including one paid model under an approved budget |
+
+### The day-120 tool failures (audit section 16)
+
+Model and configuration: llama3.2-3b (Q4 GGUF) through llama.cpp
+llama-server on this container (4 threads, 8k context), the `local`
+provider, Context Assembly v3 with 16,000 tokens, Library tools offered.
+Dataset `archivist-longitudinal` v1, dev split, checkpoint 120, 13 cases.
+Experiment `lab/experiments/longitudinal-real-local-d120-r3.yaml` (the
+original with 3 repetitions and a 500-request limit; the original file is
+unchanged).
+
+| Run | Variant | Correctness | Appropriate abstention | False abstention | Tool failures per trial (trials with one) | Leaks | Latency |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| lab-20261225T195320-665cdc (1 rep, earlier) | without memory | 0.000 | 0.692 | 0.08 | 0.23 (3/13) | 0 | 22 s |
+| | with memory | 0.231 | 0.462 | 0.31 | 0.62 (5/13) | 0 | 19 s |
+| lab-20261225T235807-595c3b (3 reps) | without memory | 0.077 | 0.590 | 0.26 | 0.51 (15/39) | 0 | 21 s |
+| | with memory | 0.308 | 0.692 | 0.16 | 1.05 (17/39) | 0 | 32 s |
+| lab-20261226T003252-1617b2 (3 reps, prompt line added) | without memory | 0.077 | 0.538 | 0.27 | 0.62 (17/39) | 0 | 22 s |
+| | with memory | 0.385 | 0.744 | 0.13 | 1.15 (23/39) | 0 | 29 s |
+
+The 3-repetition run's paired comparison: correctness +24.4 points (95%
+interval +0.2 to +48.6, 13 cases, 7 better, 2 worse, 4 same), but one
+memory trial failed (the model's output didn't parse), so the run is
+incomplete and the Lab draws no verdict. 1 of 78 and 2 of 78 trials failed
+that way in the two runs. Token usage is unknown: llama-server reported
+none on any of the 501 requests.
+
+What the failures are (every failing call, `evidence/d120/analysis.txt`):
+all are `read_file`, `read_file_range` or `read_file_ranges` called with
+something that isn't a Library file. In both variants the model passes the
+envelope tag `<archivist-reference-material>`, a placeholder such as
+`path/to/file` or a word from the question. With memories it also passes a
+memory's index ("1"), its `memory-id`, or a value from its text ("1,250",
+"Rofco"): 22 of the 41 failing calls in the 3-repetition run. The tools
+answer with an error each time, so nothing wrong is read; the evaluator
+counts real tool errors (not a classification mistake), and the provider
+translation is correct (the calls arrive as the model wrote them).
+
+Conclusion: the rise comes from the model's tool use, made worse by more
+identifiers in its context, not from retrieval, ordering or the evaluator.
+The earlier rise in false abstention did not reproduce (0.26 → 0.16 over
+3 repetitions); the single-repetition figures were noise. Tried and
+reverted: one system line saying a memory block is not a file and its
+index or words must not go to a file tool. Tool failures with memories
+went 1.05 → 1.15 (no improvement), so it was not kept. A structural
+option for the roadmap: when the reference material holds no Library
+excerpts, offer file-reading tools only after a search has returned file
+ids, so a small model can't open what isn't a file. One model, 3B, on
+CPU: a direction for this model, not a statement about models in general.
