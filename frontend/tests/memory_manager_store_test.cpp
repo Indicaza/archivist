@@ -12,6 +12,9 @@
 #include "Core/core_runtime.h"
 
 #include <QDir>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -121,9 +124,20 @@ private slots:
         MemoryManagerStore store;
         store.reload();
         QCOMPARE(store.attention().size(), 1);
-        store.dismiss(store.attention().first().toMap().value(QStringLiteral("id")).toString());
+        const QVariantMap asked = store.attention().first().toMap();
+        store.dismiss(asked.value(QStringLiteral("id")).toString());
         settle(store);
         QVERIFY(store.errorMessage().isEmpty());
+        if (!store.attention().isEmpty()) {
+            // Says what is still asked, and what is recorded, so a failure on another machine can be read from its log.
+            qWarning().noquote() << "asked:" << QJsonDocument(QJsonObject::fromVariantMap(asked)).toJson(QJsonDocument::Compact);
+            qWarning().noquote() << "still asked:" << QJsonDocument(QJsonArray::fromVariantList(store.attention())).toJson(QJsonDocument::Compact);
+            CoreDatabase database;
+            database.open(m_databasePath);
+            for (const QVariantMap &row : database.prepare(QStringLiteral("SELECT id, library_id, kind, status, evidence, fingerprint FROM knowledge_librarian_findings")).all()) {
+                qWarning().noquote() << "finding:" << QJsonDocument(QJsonObject::fromVariantMap(row)).toJson(QJsonDocument::Compact);
+            }
+        }
         QVERIFY(store.attention().isEmpty());
         QCOMPARE(store.counts().value(QStringLiteral("current")).toInt(), 4); // nothing changed
 
