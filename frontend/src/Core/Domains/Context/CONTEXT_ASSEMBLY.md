@@ -92,7 +92,7 @@ Default policy (all in the v3 config, all optional except the two budgets):
 | attachment | 8000 (4000 per file) | 90 |
 | library-evidence | 6000, 8 items, 3 per file | 70 |
 | conversation-history | whatever is left | 60 (newest 2: 85) |
-| conversation-recall | 1500, current Chat | 40 |
+| conversation-recall | 1500, current Chat (`recallScope: all-chats`: other conversations the reader may read, Memory/MEMORY.md "Recall from other conversations") | 40 |
 | wiki-knowledge | 2000 (`wikiTokens`), 6 items (`maxWikiItems`) | 50 (`wikiPriority`) |
 | tool results | 6000 reserve | — |
 

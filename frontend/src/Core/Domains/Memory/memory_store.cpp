@@ -1057,6 +1057,37 @@ QString withheldMessageSql(const QString &column)
         .arg(column);
 }
 
+QString recallableMessageSql()
+{
+    return QStringLiteral(
+               "(msg.role = 'user' "
+               " AND msg.agent_id IS NOT NULL AND msg.agent_id = :agent "
+               " AND msg.hat_id IS NOT NULL AND :hat <> '' AND msg.hat_id = :hat "
+               " AND (chat.library_id IS NULL OR chat.library_id = :library) "
+               " AND NOT %1 "
+               // A conversation whose summary the person forgot isn't brought
+               // into others (the card stood for the whole conversation), nor
+               // what an archived or rejected summary quotes.
+               " AND NOT EXISTS (SELECT 1 FROM memory_suppressions esup WHERE esup.chat_id = msg.chat_id AND esup.kind = 'episodic' AND esup.source_id IS NULL) "
+               " AND NOT EXISTS (SELECT 1 FROM memory_sources esrc JOIN memories emem ON emem.id = esrc.memory_id WHERE esrc.source_type = 'chat-message' "
+               "   AND esrc.source_id = msg.id AND emem.kind = 'episodic' AND (emem.status = 'archived' OR emem.review_status = 'rejected')) "
+               " AND %2 "
+               " AND (:history = 1 OR NOT (EXISTS (SELECT 1 FROM memory_sources rsrc JOIN memories rmem ON rmem.id = rsrc.memory_id "
+               "   WHERE rsrc.source_type = 'chat-message' AND rsrc.source_id = msg.id AND rmem.kind <> 'episodic' AND rmem.status = 'superseded') "
+               "  AND NOT EXISTS (SELECT 1 FROM memory_sources csrc JOIN memories cmem ON cmem.id = csrc.memory_id "
+               "   WHERE csrc.source_type = 'chat-message' AND csrc.source_id = msg.id AND cmem.kind <> 'episodic' AND cmem.status = 'active'))))"
+    )
+        .arg(withheldMessageSql(QStringLiteral("msg.id")), outsidePausesSql());
+}
+
+void bindRecallReader(SqliteStatement &statement, const Reader &reader, bool history)
+{
+    statement.bind(QStringLiteral(":agent"), reader.agentId);
+    statement.bind(QStringLiteral(":hat"), reader.hatId);
+    statement.bind(QStringLiteral(":library"), reader.libraryId);
+    statement.bind(QStringLiteral(":history"), history ? 1 : 0);
+}
+
 int forgetDerivedFrom(CoreDatabase &database, const QStringList &messageIds)
 {
     if (messageIds.isEmpty()) {

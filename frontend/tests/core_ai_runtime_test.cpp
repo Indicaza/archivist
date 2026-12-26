@@ -6,6 +6,7 @@
 #include "Core/Domains/UserIntelligence/user_hats.h"
 #include "Core/Domains/Agents/agent_policy.h"
 #include "Core/Domains/AI/ai_runtime.h"
+#include "Core/Domains/AI/context_compilers.h"
 #include "Core/Domains/AI/ai_key_check.h"
 #include "Core/Domains/AI/ai_settings.h"
 #include "Core/Domains/AI/ai_tools.h"
@@ -2211,6 +2212,396 @@ private slots:
         // name is what must not come back.
         QVERIFY2(!sent.contains(QStringLiteral("Odo")), qPrintable(sent.left(3000)));
         QVERIFY2(sent.contains(QStringLiteral("pier blue")), qPrintable(sent.left(3000)));
+        qunsetenv("OPENAI_BASE_URL");
+        qunsetenv("OPENAI_API_KEY");
+    }
+
+    // Assistant replies restate what the person said. When the person
+    // forgets (or archives) one memory, no reply that repeated it may carry
+    // it into another conversation: not raw recall, not a summary, not the
+    // memory. Unrelated facts still come back; the original conversation
+    // is untouched. Superseded statements don't come back as current.
+    void assistantRepliesDoNotCarryForgottenFactsIntoOtherConversations()
+    {
+        FakeOpenAI server;
+        useContextAssembly({{QStringLiteral("totalTokens"), 12000}, {QStringLiteral("responseTokenReserve"), 300}, {QStringLiteral("recallTokens"), 3000},
+                            {QStringLiteral("recallScope"), QStringLiteral("all-chats")}});
+        QString earlier;
+        QString hatId;
+        QStringList earlierContents;
+        const auto findFact = [](CoreDatabase &database, const QString &needle) {
+            for (const QVariant &value : Memory::list(database, {{QStringLiteral("status"), QStringLiteral("all")}})) {
+                const QVariantMap memory = value.toMap();
+                if (memory.value(QStringLiteral("kind")).toString() != Memory::Kind::episodic
+                    && memory.value(QStringLiteral("content")).toString().contains(needle)) {
+                    return memory.value(QStringLiteral("id")).toString();
+                }
+            }
+            return QString();
+        };
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            hatId = UserHats::defaultHatId(database);
+            const QString libraryId = ChatRepository::chatById(database, m_chatId)->value(QStringLiteral("libraryId")).toString();
+            earlier = ChatRepository::createChat(database, {{QStringLiteral("title"), QStringLiteral("Port notes")}, {QStringLiteral("libraryId"), libraryId}})
+                          .value(QStringLiteral("id")).toString();
+            int minute = 0;
+            const auto insert = [&](const QString &role, const QString &content, const QString &status = QStringLiteral("complete")) {
+                database.prepare(QStringLiteral("INSERT INTO messages (id, chat_id, role, content, agent_id, hat_id, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"))
+                    .bindAll({newId(), earlier, role, content, AgentDefaults::defaultAgentId, hatId, status,
+                              QStringLiteral("2026-12-01T10:%1:00.000Z").arg(minute++, 2, 10, QLatin1Char('0'))})
+                    .run();
+                earlierContents.append(content);
+            };
+            // Case A: a reply that repeats the fact, and an unrelated one.
+            insert(QStringLiteral("user"), QStringLiteral("The harbour master is called Odo Venn."));
+            insert(QStringLiteral("assistant"), QStringLiteral("Got it, Odo Venn is the harbour master."));
+            insert(QStringLiteral("user"), QStringLiteral("The harbour pier is painted blue."));
+            insert(QStringLiteral("assistant"), QStringLiteral("I'll remember that the harbour pier is blue."));
+            // Case B: a reply that paraphrases it.
+            insert(QStringLiteral("user"), QStringLiteral("Our production database is called Silverstream."));
+            insert(QStringLiteral("assistant"), QStringLiteral("I'll use Silverstream whenever we discuss the production database."));
+            // Case C: archived, then restored.
+            insert(QStringLiteral("user"), QStringLiteral("The harbour ferry captain is Mira Holt."));
+            insert(QStringLiteral("assistant"), QStringLiteral("Mira Holt captains the harbour ferry, noted."));
+            // Case D: a correction.
+            insert(QStringLiteral("user"), QStringLiteral("Our editor is Sam Ortiz."));
+            insert(QStringLiteral("assistant"), QStringLiteral("Sam Ortiz is your editor."));
+            insert(QStringLiteral("user"), QStringLiteral("Sam left. Lena Park is our editor now."));
+            insert(QStringLiteral("assistant"), QStringLiteral("Understood, Lena Park is your editor now."));
+            // Case F: replies with tool calls, several from one run, a
+            // regenerated one, an interrupted one and one with no owner.
+            insert(QStringLiteral("assistant"), QStringLiteral("I searched the harbour files: Odo Venn signs the harbour master log. Silverstream backs it up."));
+            insert(QStringLiteral("assistant"), QStringLiteral("Regenerated: the harbour master Odo Venn keeps Silverstream notes."));
+            insert(QStringLiteral("assistant"), QStringLiteral("Interrupted: the harbour master Odo Venn and Silver"), QStringLiteral("failed"));
+            database.prepare(QStringLiteral("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES (?, ?, 'assistant', ?, '2026-12-01T11:00:00.000Z')"))
+                .bindAll({newId(), earlier, QStringLiteral("Legacy: the harbour master Odo Venn runs Silverstream.")})
+                .run();
+            Memory::formFromChat(database, earlier);
+            QVERIFY(!findFact(database, QStringLiteral("Odo Venn")).isEmpty());
+            QVERIFY(!findFact(database, QStringLiteral("Silverstream")).isEmpty());
+            QVERIFY(!findFact(database, QStringLiteral("Mira Holt")).isEmpty());
+            QVERIFY(!findFact(database, QStringLiteral("Lena Park")).isEmpty());
+        }
+        qputenv("OPENAI_API_KEY", "test-key");
+        qputenv("OPENAI_BASE_URL", server.baseUrl().toUtf8());
+        auto runtime = std::make_unique<AIRuntime>();
+        QVERIFY(runtime->start(m_databasePath));
+        const auto ask = [&](const QString &question) {
+            server.responses.append(textTurn(QStringLiteral("a%1").arg(server.requests.size()), QStringLiteral("Let me check.")));
+            const Turn turn = runTurn(*runtime, question);
+            if (!turn.events.contains(QStringLiteral("run.completed")) || server.requests.isEmpty()) {
+                return QString();
+            }
+            return QString::fromUtf8(QJsonDocument(server.requests.last()).toJson());
+        };
+        const auto mutate = [&](const std::function<void(CoreDatabase &)> &change) {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            change(database);
+        };
+        // The forgotten and archived names never travel; the pier does.
+        const auto checkHarbour = [&](const QString &question, const char *step) {
+            const QString sent = ask(question);
+            QVERIFY2(!sent.isEmpty(), step);
+            QVERIFY2(!sent.contains(QStringLiteral("Odo")), qPrintable(QStringLiteral("%1: %2").arg(QLatin1String(step), sent.left(4000))));
+            QVERIFY2(!sent.contains(QStringLiteral("Silverstream")), qPrintable(QStringLiteral("%1: %2").arg(QLatin1String(step), sent.left(4000))));
+            QVERIFY2(!sent.contains(QStringLiteral("Mira")), qPrintable(QStringLiteral("%1: %2").arg(QLatin1String(step), sent.left(4000))));
+            QVERIFY2(sent.contains(QStringLiteral("pier is painted blue")), qPrintable(QStringLiteral("%1: %2").arg(QLatin1String(step), sent.left(4000))));
+        };
+
+        // Before anything is forgotten, recall reaches the earlier chat.
+        QString sent = ask(QStringLiteral("Who is the harbour master and what did we discuss about the harbour?"));
+        QVERIFY2(sent.contains(QStringLiteral("Odo Venn")), qPrintable(sent.left(2000)));
+
+        // Single-card actions, as the Memory view does them.
+        mutate([&](CoreDatabase &database) {
+            Memory::forget(database, findFact(database, QStringLiteral("Odo Venn")));
+            Memory::forget(database, findFact(database, QStringLiteral("Silverstream")));
+            Memory::archive(database, findFact(database, QStringLiteral("Mira Holt")));
+        });
+        checkHarbour(QStringLiteral("Who is the harbour master and what did we discuss about the harbour?"), "after forget");
+        checkHarbour(QStringLiteral("What is our production database called, and who captains the harbour ferry? Anything about the harbour?"), "database and ferry");
+
+        // Case D: the replaced editor doesn't come back as current, but
+        // asking about the past still reaches it.
+        sent = ask(QStringLiteral("Who is our editor?"));
+        QVERIFY2(sent.contains(QStringLiteral("Lena Park")), qPrintable(sent.left(4000)));
+        QVERIFY2(!sent.contains(QStringLiteral("Sam Ortiz")), qPrintable(sent.left(4000)));
+        sent = ask(QStringLiteral("Who was our editor before Lena Park?"));
+        QVERIFY2(sent.contains(QStringLiteral("Sam Ortiz")), qPrintable(sent.left(4000)));
+
+        // Case E: restart, a rebuilt search index, re-formation, summaries
+        // rebuilt, maintenance and new messages in the original chat.
+        runtime.reset();
+        mutate([&](CoreDatabase &database) {
+            database.prepare(QStringLiteral("INSERT INTO message_search(message_search) VALUES('rebuild')")).run();
+            database.prepare(QStringLiteral("UPDATE messages SET memory_read_at = NULL")).run();
+            Memory::formFromChat(database, earlier);
+            Memory::refreshEpisodes(database, {earlier});
+            (void)Memory::upgrade(database);
+            database.prepare(QStringLiteral("INSERT INTO messages (id, chat_id, role, content, agent_id, hat_id, created_at) VALUES (?, ?, 'user', ?, ?, ?, '2026-12-02T09:00:00.000Z')"))
+                .bindAll({newId(), earlier, QStringLiteral("The harbour gate opens at six."), AgentDefaults::defaultAgentId, hatId})
+                .run();
+            database.prepare(QStringLiteral("INSERT INTO messages (id, chat_id, role, content, agent_id, hat_id, created_at) VALUES (?, ?, 'assistant', ?, ?, ?, '2026-12-02T09:01:00.000Z')"))
+                .bindAll({newId(), earlier, QStringLiteral("The harbour gate opens at six, and Odo Venn holds the key."), AgentDefaults::defaultAgentId, hatId})
+                .run();
+            Memory::formFromChat(database, earlier);
+        });
+        runtime = std::make_unique<AIRuntime>();
+        QVERIFY(runtime->start(m_databasePath));
+        checkHarbour(QStringLiteral("Who is the harbour master and what did we discuss about the harbour?"), "after restart and maintenance");
+
+        // Case C: restoring the archived card brings Mira back once, from
+        // one current memory.
+        QString miraId;
+        mutate([&](CoreDatabase &database) {
+            miraId = findFact(database, QStringLiteral("Mira Holt"));
+            Memory::restore(database, miraId);
+            int current = 0;
+            for (const QVariant &value : Memory::list(database)) {
+                const QVariantMap memory = value.toMap();
+                current += memory.value(QStringLiteral("kind")).toString() != Memory::Kind::episodic && memory.value(QStringLiteral("content")).toString().contains(QStringLiteral("Mira Holt"));
+            }
+            QCOMPARE(current, 1);
+        });
+        sent = ask(QStringLiteral("Who captains the harbour ferry?"));
+        QVERIFY2(sent.contains(QStringLiteral("Mira Holt")), qPrintable(sent.left(4000)));
+        QVERIFY2(!sent.contains(QStringLiteral("Odo")), qPrintable(sent.left(4000)));
+
+        // The original conversation is intact, and continuing it keeps its
+        // history (the forgotten name included: it is what was said there).
+        mutate([&](CoreDatabase &database) {
+            QStringList contents;
+            for (const QVariant &value : ChatRepository::messages(database, earlier)) {
+                contents.append(value.toMap().value(QStringLiteral("content")).toString());
+            }
+            for (const QString &content : std::as_const(earlierContents)) {
+                QVERIFY2(contents.contains(content), qPrintable(content));
+            }
+        });
+        const QString other = m_chatId;
+        m_chatId = earlier;
+        sent = ask(QStringLiteral("And who did I say the harbour master was?"));
+        m_chatId = other;
+        QVERIFY2(sent.contains(QStringLiteral("Odo Venn")), qPrintable(sent.left(4000)));
+        qunsetenv("OPENAI_BASE_URL");
+        qunsetenv("OPENAI_API_KEY");
+    }
+
+    // Recall into another conversation reaches only conversations the
+    // reader may read: the same Agent, the same Hat and a Library this
+    // Agent may read now (or none). Filtering happens before the limit, so
+    // many forbidden messages that rank higher can't push out allowed ones.
+    void crossChatRecallStaysInsideTheReadersLibraries()
+    {
+        FakeOpenAI server;
+        useContextAssembly({{QStringLiteral("totalTokens"), 12000}, {QStringLiteral("responseTokenReserve"), 300}, {QStringLiteral("recallTokens"), 3000},
+                            {QStringLiteral("recallScope"), QStringLiteral("all-chats")}, {QStringLiteral("maxEvidenceItems"), 3},
+                            {QStringLiteral("memoryRetrieval"), QStringLiteral("off")}});
+        QString hatId;
+        QString unboundChat;
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            hatId = UserHats::defaultHatId(database);
+            const QString otherHat = UserHats::createHat(database, {{QStringLiteral("name"), QStringLiteral("Studio")}}).value(QStringLiteral("id")).toString();
+            QVERIFY(!otherHat.isEmpty());
+            const QString library = ChatRepository::chatById(database, m_chatId)->value(QStringLiteral("libraryId")).toString();
+            const QString otherRoot = m_directory.filePath(newId());
+            QDir().mkpath(otherRoot);
+            const QString otherLibrary = LibraryRepository::createLibrary(database, {{QStringLiteral("rootPath"), otherRoot}})
+                                             .value(QStringLiteral("library")).toMap().value(QStringLiteral("id")).toString();
+            const auto chatIn = [&](const QVariant &libraryId) {
+                QVariantMap fields{{QStringLiteral("title"), QStringLiteral("Lighthouse")}};
+                if (!libraryId.toString().isEmpty()) {
+                    fields.insert(QStringLiteral("libraryId"), libraryId);
+                }
+                return ChatRepository::createChat(database, fields).value(QStringLiteral("id")).toString();
+            };
+            int minute = 0;
+            const auto say = [&](const QString &chat, const QString &role, const QString &content, const QVariant &agent, const QVariant &hat) {
+                const QString id = newId();
+                database.prepare(QStringLiteral("INSERT INTO messages (id, chat_id, role, content, agent_id, hat_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"))
+                    .bindAll({id, chat, role, content, agent, hat, QStringLiteral("2026-12-01T09:%1:00.000Z").arg(minute++, 2, 10, QLatin1Char('0'))})
+                    .run();
+                return id;
+            };
+            const QString agent = AgentDefaults::defaultAgentId;
+            const QString loud = QStringLiteral("lighthouse lighthouse keeper keeper code code lighthouse keeper code ");
+            // Allowed: same Agent, Hat and Library; and a conversation with no Library.
+            say(chatIn(library), QStringLiteral("user"), QStringLiteral("The lighthouse keeper code is SAME-AMBER."), agent, hatId);
+            unboundChat = chatIn({});
+            say(unboundChat, QStringLiteral("user"), QStringLiteral("The lighthouse keeper code is UNBOUND-OLIVE."), agent, hatId);
+            // Forbidden, ranking higher: another Library (many), another Hat,
+            // another Agent, a forgotten and an archived source, an
+            // assistant reply, a message with no owner.
+            const QString otherLibraryChat = chatIn(otherLibrary);
+            for (int index = 0; index < 6; ++index) {
+                say(otherLibraryChat, QStringLiteral("user"), loud + QStringLiteral("COBALT-%1").arg(index), agent, hatId);
+            }
+            say(chatIn(library), QStringLiteral("user"), loud + QStringLiteral("CRIMSON-HAT"), agent, otherHat);
+            say(chatIn(library), QStringLiteral("user"), loud + QStringLiteral("UMBER-AGENT"), QStringLiteral("another-agent"), hatId);
+            say(chatIn(library), QStringLiteral("assistant"), loud + QStringLiteral("PEARL-REPLY"), agent, hatId);
+            say(chatIn(library), QStringLiteral("user"), loud + QStringLiteral("GREY-NOOWNER"), QVariant(), QVariant());
+            const auto withMemory = [&](const QString &code) {
+                const QString message = say(chatIn(library), QStringLiteral("user"), loud + code, agent, hatId);
+                Memory::NewMemory memory;
+                memory.scope = Memory::Scope::agent;
+                memory.agentId = agent;
+                memory.hatId = hatId;
+                memory.libraryId = library;
+                memory.subject = QStringLiteral("lighthouse ") + code.toLower();
+                memory.content = QStringLiteral("The lighthouse keeper code is %1.").arg(code);
+                memory.personAuthored = true;
+                memory.sources = {QVariantMap{{QStringLiteral("type"), QStringLiteral("chat-message")}, {QStringLiteral("messageId"), message}}};
+                return Memory::remember(database, memory).memory.value(QStringLiteral("id")).toString();
+            };
+            Memory::forget(database, withMemory(QStringLiteral("SLATE-FORGOTTEN")));
+            Memory::archive(database, withMemory(QStringLiteral("TEAL-ARCHIVED")));
+            // A pasted credential, and a conversation whose summary card the
+            // person forgot (its fact card stays).
+            say(chatIn(library), QStringLiteral("user"), loud + QStringLiteral("and the vault password is Xq7-Lighthouse-Vault-93"), agent, hatId);
+            const QString summarised = chatIn(library);
+            say(summarised, QStringLiteral("user"), QStringLiteral("We decided the lighthouse keeper code is FERN-SUMMARY."), agent, hatId);
+            say(summarised, QStringLiteral("assistant"), QStringLiteral("Noted."), agent, hatId);
+            say(summarised, QStringLiteral("user"), QStringLiteral("We decided to repaint the lighthouse gallery."), agent, hatId);
+            Memory::formFromChat(database, summarised);
+            QString summaryId;
+            for (const QVariant &value : Memory::list(database, {{QStringLiteral("kind"), Memory::Kind::episodic}})) {
+                for (const QVariant &source : value.toMap().value(QStringLiteral("sources")).toList()) {
+                    if (source.toMap().value(QStringLiteral("chatId")).toString() == summarised) {
+                        summaryId = value.toMap().value(QStringLiteral("id")).toString();
+                    }
+                }
+            }
+            QVERIFY(!summaryId.isEmpty());
+            Memory::forget(database, summaryId);
+            // And one whose summary is archived.
+            const QString archivedSummary = chatIn(library);
+            say(archivedSummary, QStringLiteral("user"), QStringLiteral("We decided the lighthouse keeper code is MOSS-SUMMARY."), agent, hatId);
+            say(archivedSummary, QStringLiteral("user"), QStringLiteral("We decided to oil the lighthouse lamp."), agent, hatId);
+            Memory::formFromChat(database, archivedSummary);
+            for (const QVariant &value : Memory::list(database, {{QStringLiteral("kind"), Memory::Kind::episodic}})) {
+                for (const QVariant &source : value.toMap().value(QStringLiteral("sources")).toList()) {
+                    if (source.toMap().value(QStringLiteral("chatId")).toString() == archivedSummary) {
+                        Memory::archive(database, value.toMap().value(QStringLiteral("id")).toString());
+                    }
+                }
+            }
+            // Written while remembering was off.
+            database.prepare(QStringLiteral("INSERT INTO memory_formation_pauses (id, started_at, ended_at) VALUES (?, '2026-12-01T10:50:00.000Z', '2026-12-01T11:00:00.000Z')"))
+                .bind(1, newId()).run();
+            database.prepare(QStringLiteral("INSERT INTO messages (id, chat_id, role, content, agent_id, hat_id, created_at) VALUES (?, ?, 'user', ?, ?, ?, '2026-12-01T10:55:00.000Z')"))
+                .bindAll({newId(), chatIn(library), loud + QStringLiteral("IVORY-PAUSED"), agent, hatId}).run();
+
+            // The search itself: with room for three, only the two allowed
+            // messages come back, although twelve forbidden ones rank higher.
+            QVariantMap search;
+            try {
+                search = ContextCompilers::searchChatMessages(database, QStringLiteral("lighthouse keeper code"), 3, Memory::Reader{agent, hatId, library, m_chatId}, true);
+            } catch (const std::exception &error) {
+                QFAIL(error.what());
+            }
+            QStringList found;
+            for (const QVariant &value : search.value(QStringLiteral("candidates")).toList()) {
+                found.append(value.toMap().value(QStringLiteral("content")).toString().section(QLatin1Char(' '), -1));
+            }
+            found.sort();
+            QCOMPARE(found, (QStringList{QStringLiteral("SAME-AMBER."), QStringLiteral("UNBOUND-OLIVE.")}));
+        }
+        const QStringList forbidden{QStringLiteral("COBALT"), QStringLiteral("CRIMSON-HAT"), QStringLiteral("UMBER-AGENT"), QStringLiteral("PEARL-REPLY"),
+                                    QStringLiteral("GREY-NOOWNER"), QStringLiteral("SLATE-FORGOTTEN"), QStringLiteral("TEAL-ARCHIVED"), QStringLiteral("IVORY-PAUSED"),
+                                    QStringLiteral("Xq7-Lighthouse-Vault-93"), QStringLiteral("FERN-SUMMARY"), QStringLiteral("MOSS-SUMMARY")};
+        const auto setPermissions = [this](const QStringList &permissions) {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            AgentRepository::updateAgent(database, AgentDefaults::defaultAgentId, {{QStringLiteral("policy"), QVariantMap{{QStringLiteral("permissions"), QVariant(permissions)}}}});
+        };
+        qputenv("OPENAI_API_KEY", "test-key");
+        qputenv("OPENAI_BASE_URL", server.baseUrl().toUtf8());
+        AIRuntime runtime;
+        QVERIFY(runtime.start(m_databasePath));
+        const auto ask = [&](const QString &question, const QStringList &allowed, const QStringList &excluded, const char *step) {
+            server.responses.append(textTurn(QStringLiteral("l%1").arg(server.requests.size()), QStringLiteral("Checking.")));
+            const Turn turn = runTurn(runtime, question);
+            QVERIFY2(turn.events.contains(QStringLiteral("run.completed")) && !server.requests.isEmpty(), step);
+            const QString sent = QString::fromUtf8(QJsonDocument(server.requests.last()).toJson());
+            for (const QString &code : allowed) {
+                QVERIFY2(sent.contains(code), qPrintable(QStringLiteral("%1: %2 missing: %3").arg(QLatin1String(step), code, sent.left(4000))));
+            }
+            for (const QString &code : excluded) {
+                QVERIFY2(!sent.contains(code), qPrintable(QStringLiteral("%1: %2 sent: %3").arg(QLatin1String(step), code, sent.left(4000))));
+            }
+        };
+        setPermissions({QStringLiteral("library.read"), QStringLiteral("models.paid")});
+        ask(QStringLiteral("What is the lighthouse keeper code?"), {QStringLiteral("SAME-AMBER"), QStringLiteral("UNBOUND-OLIVE")}, forbidden, "Library readable");
+        // Without "Read the Library" the Library's conversations stay out;
+        // a conversation with no Library still comes.
+        setPermissions({QStringLiteral("models.paid")});
+        ask(QStringLiteral("Again, the lighthouse keeper code?"), {QStringLiteral("UNBOUND-OLIVE")}, forbidden + QStringList{QStringLiteral("SAME-AMBER")}, "Library access revoked");
+        // From a conversation with no Library, Library conversations stay out.
+        setPermissions({QStringLiteral("library.read"), QStringLiteral("models.paid")});
+        const QString current = m_chatId;
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            m_chatId = ChatRepository::createChat(database, {{QStringLiteral("title"), QStringLiteral("No Library")}}).value(QStringLiteral("id")).toString();
+        }
+        ask(QStringLiteral("From here: the lighthouse keeper code?"), {QStringLiteral("UNBOUND-OLIVE")}, forbidden + QStringList{QStringLiteral("SAME-AMBER")}, "unbound conversation");
+        m_chatId = current;
+
+        // The older auto-balanced compiler with recall across chats.
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            AgentRepository::updateAgent(database, AgentDefaults::defaultAgentId, {
+                {QStringLiteral("context"), QVariantMap{
+                    {QStringLiteral("compiler"), QVariantMap{{QStringLiteral("id"), QStringLiteral("auto-balanced")}, {QStringLiteral("version"), 2}}},
+                    {QStringLiteral("config"), QVariantMap{{QStringLiteral("totalTokens"), 12000}, {QStringLiteral("responseTokenReserve"), 300},
+                                                          {QStringLiteral("recentHistoryTokens"), 2000}, {QStringLiteral("retrievalTokens"), 3000},
+                                                          {QStringLiteral("retrievalResultLimit"), 8}, {QStringLiteral("minimumSearchTermLength"), 3},
+                                                          {QStringLiteral("searchScope"), QStringLiteral("all-chats")}}},
+                }},
+            });
+        }
+        ask(QStringLiteral("Auto-balanced: the lighthouse keeper code?"), {QStringLiteral("SAME-AMBER"), QStringLiteral("UNBOUND-OLIVE")}, forbidden, "auto-balanced v2");
+        useContextAssembly({{QStringLiteral("totalTokens"), 12000}, {QStringLiteral("responseTokenReserve"), 300}, {QStringLiteral("recallTokens"), 3000},
+                            {QStringLiteral("recallScope"), QStringLiteral("all-chats")}, {QStringLiteral("maxEvidenceItems"), 3},
+                            {QStringLiteral("memoryRetrieval"), QStringLiteral("off")}});
+
+        // The same through a model on this computer (chat completions).
+        useContextAssembly({{QStringLiteral("totalTokens"), 12000}, {QStringLiteral("responseTokenReserve"), 300}, {QStringLiteral("recallTokens"), 3000},
+                            {QStringLiteral("recallScope"), QStringLiteral("all-chats")}, {QStringLiteral("maxEvidenceItems"), 6},
+                            {QStringLiteral("memoryRetrieval"), QStringLiteral("off")}});
+        qputenv("ARCHIVIST_LOCAL_AI_URL", server.baseUrl().toUtf8());
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            ModelCatalogCache::applyDiscovery(ModelCatalogCache::cachePathForDatabase(m_databasePath), QStringLiteral("local"),
+                                              {QVariantMap{{QStringLiteral("modelId"), QStringLiteral("llama3.2")}}});
+            AgentRepository::updateAgent(database, AgentDefaults::defaultAgentId, {{QStringLiteral("generation"), QVariantMap{
+                {QStringLiteral("provider"), QStringLiteral("local")}, {QStringLiteral("model"), QStringLiteral("llama3.2")}}}});
+        }
+        {
+            // A new conversation in the same Library, with room for the
+            // earlier questions (allowed recall too) and the two codes.
+            CoreDatabase database;
+            database.open(m_databasePath);
+            m_chatId = ChatRepository::createChat(database, {{QStringLiteral("libraryId"), ChatRepository::chatById(database, current)->value(QStringLiteral("libraryId"))}})
+                           .value(QStringLiteral("id")).toString();
+        }
+        server.responses.append("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Checking.\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n");
+        const Turn local = runTurn(runtime, QStringLiteral("Locally: the lighthouse keeper code?"));
+        QVERIFY2(local.events.contains(QStringLiteral("run.completed")), qPrintable(local.events.join(QLatin1Char(','))));
+        const QString sentLocally = QString::fromUtf8(QJsonDocument(server.requests.last()).toJson());
+        QVERIFY2(sentLocally.contains(QStringLiteral("SAME-AMBER")) && sentLocally.contains(QStringLiteral("UNBOUND-OLIVE")), qPrintable(sentLocally.left(4000)));
+        for (const QString &code : forbidden) {
+            QVERIFY2(!sentLocally.contains(code), qPrintable(code + QStringLiteral(" sent locally: ") + sentLocally.left(4000)));
+        }
+        qunsetenv("ARCHIVIST_LOCAL_AI_URL");
+        m_chatId = current;
         qunsetenv("OPENAI_BASE_URL");
         qunsetenv("OPENAI_API_KEY");
     }

@@ -450,6 +450,11 @@ Retrieval wikiKnowledge(
 
 Retrieval conversationRecall(CoreDatabase &database, const QString &query, const QString &chatId, int limit, bool acrossAgentChats, const QString &agentId, const QString &hatId)
 {
+    return conversationRecall(database, query, limit, Memory::Reader{agentId, hatId, QString(), chatId}, acrossAgentChats, false);
+}
+
+Retrieval conversationRecall(CoreDatabase &database, const QString &query, int limit, const Memory::Reader &reader, bool acrossChats, bool history)
+{
     Retrieval result;
     const QStringList terms = ContextCompilers::distinctiveSearchTerms(query, 3);
 
@@ -457,7 +462,7 @@ Retrieval conversationRecall(CoreDatabase &database, const QString &query, const
         return result;
     }
 
-    const QVariantMap search = ContextCompilers::searchChatMessages(database, terms.join(QLatin1Char(' ')), chatId, limit, acrossAgentChats, agentId, hatId);
+    const QVariantMap search = ContextCompilers::searchChatMessages(database, terms.join(QLatin1Char(' ')), limit, reader, acrossChats, history);
 
     for (const QVariant &value : search.value(QStringLiteral("candidates")).toList()) {
         const QVariantMap candidate = value.toMap();

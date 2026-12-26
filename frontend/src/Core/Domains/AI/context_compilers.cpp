@@ -3,6 +3,7 @@
 #include "Core/Domains/Agents/agent_defaults.h"
 
 #include "Core/Domains/Agents/context_compiler_catalog.h"
+#include "Core/Domains/Memory/memory_admission.h"
 #include "Core/Domains/Memory/memory_store.h"
 #include "Core/Domains/Observatory/live_events.h"
 #include "Core/Support/core_values.h"
@@ -587,11 +588,10 @@ Compiled autoBalancedV1(
         const QVariantMap retrieval = ContextCompilers::searchChatMessages(
             database,
             searchTerms.join(QLatin1Char(' ')),
-            chatId,
             configInt(config, "retrievalResultLimit"),
-            config.value(QStringLiteral("searchScope")).toString() != QStringLiteral("current-chat"),
-            config.value(QStringLiteral("__agentId")).toString(),
-            config.value(QStringLiteral("__hatId")).toString()
+            Memory::Reader{config.value(QStringLiteral("__agentId")).toString(), config.value(QStringLiteral("__hatId")).toString(),
+                           config.value(QStringLiteral("__libraryId")).toString(), chatId},
+            config.value(QStringLiteral("searchScope")).toString() != QStringLiteral("current-chat")
         );
 
         for (const QVariant &warning : retrieval.value(QStringLiteral("warnings")).toList()) {
@@ -796,11 +796,10 @@ Compiled autoBalancedV2(
         const QVariantMap retrieval = ContextCompilers::searchChatMessages(
             database,
             searchTerms.join(QLatin1Char(' ')),
-            chatId,
             configInt(config, "retrievalResultLimit"),
-            config.value(QStringLiteral("searchScope")).toString() != QStringLiteral("current-chat"),
-            config.value(QStringLiteral("__agentId")).toString(),
-            config.value(QStringLiteral("__hatId")).toString()
+            Memory::Reader{config.value(QStringLiteral("__agentId")).toString(), config.value(QStringLiteral("__hatId")).toString(),
+                           config.value(QStringLiteral("__libraryId")).toString(), chatId},
+            config.value(QStringLiteral("searchScope")).toString() != QStringLiteral("current-chat")
         );
 
         for (const QVariant &warning : retrieval.value(QStringLiteral("warnings")).toList()) {
@@ -1032,7 +1031,8 @@ Compiled compile(
     const QList<SourceMessage> &messages,
     const QVariantMap &config,
     const QString &agentId,
-    const QString &hatId
+    const QString &hatId,
+    const QString &libraryId
 )
 {
     const QVariantMap compiler = descriptor(id, version);
@@ -1072,6 +1072,7 @@ Compiled compile(
     QVariantMap scoped = config;
     scoped.insert(QStringLiteral("__agentId"), agentId);
     scoped.insert(QStringLiteral("__hatId"), hatId);
+    scoped.insert(QStringLiteral("__libraryId"), libraryId);
     if (version == 1) {
         return autoBalancedV1(database, compiler, chatId, currentMessageId, messages, scoped);
     }
@@ -1086,9 +1087,16 @@ QStringList distinctiveSearchTerms(const QString &content, int minimumLength)
 
 QVariantMap searchChatMessages(CoreDatabase &database, const QString &query, const QString &chatId, int limit, bool acrossAgentChats, const QString &agentId, const QString &hatId)
 {
+    // No Library given: conversations in a Library stay out of recall.
+    return searchChatMessages(database, query, limit, Memory::Reader{agentId, hatId, QString(), chatId}, acrossAgentChats);
+}
+
+QVariantMap searchChatMessages(CoreDatabase &database, const QString &query, int limit, const Memory::Reader &reader, bool acrossChats, bool history)
+{
+    const QString &chatId = reader.chatId;
     // Without the executing Agent and the run's Hat there is no owner to
     // reach beyond the chat.
-    acrossAgentChats = acrossAgentChats && !agentId.isEmpty() && !hatId.isEmpty() && hatId != QStringLiteral("none");
+    const bool acrossAgentChats = acrossChats && !reader.agentId.isEmpty() && !reader.hatId.isEmpty() && reader.hatId != QStringLiteral("none");
     QElapsedTimer timer;
     timer.start();
     const QString normalizedQuery = JsCompat::trimmed(query);
@@ -1111,9 +1119,6 @@ QVariantMap searchChatMessages(CoreDatabase &database, const QString &query, con
         {QStringLiteral("scope"), acrossAgentChats ? QStringLiteral("agent-chats") : QStringLiteral("current-chat")},
         {QStringLiteral("limit"), clampedLimit},
     });
-    // Recall never crosses identities: beyond the current chat it reaches
-    // only the conversations of the Agent that answers in it, so a coding
-    // agent never sees a companion's history because both share a profile.
     // Without a current chat there is nothing to scope by, so nothing.
     if (chatId.isEmpty()) {
         result.insert(QStringLiteral("candidates"), QVariantList());
@@ -1123,43 +1128,43 @@ QVariantMap searchChatMessages(CoreDatabase &database, const QString &query, con
         return result;
     }
     // The current chat is shared context: everything said in it, whoever
-    // answered. Beyond it, recall reaches only messages that belong to the
-    // Agent executing this request (messages.agent_id, recorded from the
-    // run that answered them), never by which Agent a chat is assigned to
-    // today: a reassigned chat or a deleted Agent's history stays with its
-    // owner, and a message with no reliable owner (NULL) reaches no one.
+    // answered. Beyond it, only what Memory::recallableMessageSql allows
+    // this reader (the person's own words, the same Agent and Hat as
+    // recorded when the message was written, a Library the reader may read
+    // now or none, nothing withheld, paused or replaced). The condition is
+    // part of the search, so forbidden messages never take a place under
+    // the limit.
     const QString chatFilter = acrossAgentChats
-        // ...and only messages written under the Hat this run is pinned to
-        // (messages.hat_id, fixed when the message was written), never by
-        // which Hat a conversation wears today: what was said under one Hat
-        // never surfaces under another, and a message with no Hat reaches
-        // no other conversation.
-        // A message whose memory the person forgot, archived or rejected
-        // is not brought into another conversation (Memory/MEMORY.md,
-        // "Forgetting"); in its own conversation it is history.
-        ? QStringLiteral("AND (message_search.chat_id = ?2 OR (message_search.message_id IN (SELECT id FROM messages WHERE agent_id = ?4 AND hat_id = ?5) "
-                         "AND NOT %1))")
-              .arg(Memory::withheldMessageSql(QStringLiteral("message_search.message_id")))
-        : QStringLiteral("AND message_search.chat_id = ?2");
+        ? QStringLiteral("AND (message_search.chat_id = :chat OR %1)").arg(Memory::recallableMessageSql())
+        : QStringLiteral("AND message_search.chat_id = :chat");
     auto statement = database.prepare(QStringLiteral(
-        "SELECT message_search.message_id AS messageId, message_search.chat_id AS chatId, chats.title AS chatTitle, "
+        "SELECT message_search.message_id AS messageId, message_search.chat_id AS chatId, chat.title AS chatTitle, "
         "message_search.role AS role, message_search.content AS content, message_search.created_at AS createdAt, "
         "bm25(message_search) AS rank, snippet(message_search, 3, '[', ']', ' … ', 24) AS excerpt "
-        "FROM message_search INNER JOIN chats ON chats.id = message_search.chat_id "
-        "WHERE message_search MATCH ?1 %1 ORDER BY rank ASC, message_search.created_at DESC LIMIT ?3"
+        "FROM message_search INNER JOIN chats chat ON chat.id = message_search.chat_id "
+        "INNER JOIN messages msg ON msg.id = message_search.message_id "
+        "WHERE message_search MATCH :query %1 ORDER BY rank ASC, message_search.created_at DESC LIMIT :limit"
     ).arg(chatFilter));
-    statement.bind(1, ftsQuery);
-
-    statement.bind(2, chatId);
-    statement.bind(3, clampedLimit);
+    statement.bind(QStringLiteral(":query"), ftsQuery);
+    statement.bind(QStringLiteral(":chat"), chatId);
+    // Room for what the credential rule below drops.
+    statement.bind(QStringLiteral(":limit"), acrossAgentChats ? std::min(100, clampedLimit * 2) : clampedLimit);
     if (acrossAgentChats) {
-        statement.bind(4, agentId);
-        statement.bind(5, hatId);
+        Memory::bindRecallReader(statement, reader, history);
     }
     QVariantList candidates;
 
     for (const QVariantMap &row : statement.all()) {
         const QString content = row.value(QStringLiteral("content")).toString();
+        // A message with a credential is never memory material
+        // (Memory::Admission), so it doesn't travel to other conversations
+        // either; in its own it is history.
+        if (row.value(QStringLiteral("chatId")).toString() != chatId && Memory::Admission::containsCredential(content)) {
+            continue;
+        }
+        if (candidates.size() >= clampedLimit) {
+            break;
+        }
         const double rank = row.value(QStringLiteral("rank")).toDouble();
         candidates.append(QVariantMap{
             {QStringLiteral("id"), row.value(QStringLiteral("messageId"))},

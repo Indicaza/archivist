@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/Domains/Memory/memory_store.h"
 #include "Core/Database/core_database.h"
 
 #include <QList>
@@ -67,7 +68,11 @@ struct Compiled
     const QString &agentId = {},
     // The Hat the run is pinned to: recall beyond the chat reaches only
     // messages written under it. Empty: recall stays in the current chat.
-    const QString &hatId = {}
+    const QString &hatId = {},
+    // The Library the Agent may read in this chat (empty when it may read
+    // none): recall beyond the chat reaches conversations in it or in no
+    // Library (Memory::recallableMessageSql).
+    const QString &libraryId = {}
 );
 
 // The distinctive terms auto-balanced v2 searches for: quoted phrases first,
@@ -84,5 +89,12 @@ struct Compiled
 // Agent) in other chats; with no agentId it stays in the current chat.
 // Beyond the current chat it also needs `hatId`, the Hat the run is pinned
 // to, and reaches only messages written under that Hat (messages.hat_id).
+// Without a Library: conversations in a Library stay out (the overload
+// below with the run's Memory::Reader is what the runtime uses).
 [[nodiscard]] QVariantMap searchChatMessages(CoreDatabase &database, const QString &query, const QString &chatId, int limit, bool acrossAgentChats = false, const QString &agentId = {}, const QString &hatId = {});
+// `reader.chatId` is the current chat (all of it is searched). With
+// acrossChats, other conversations add what Memory::recallableMessageSql
+// lets this reader see; `history` keeps statements whose memories were all
+// replaced (the request asks about the past).
+[[nodiscard]] QVariantMap searchChatMessages(CoreDatabase &database, const QString &query, int limit, const Memory::Reader &reader, bool acrossChats, bool history = false);
 }

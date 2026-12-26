@@ -197,7 +197,7 @@ What each action does, from the person's side:
 | Correct | the wrong revision is rejected, the correction takes its place | the wrong one's are withheld | rebuilt without them | untouched |
 | Delete a message | memories formed only from it, and every summary citing it, are deleted (triggers) | gone | gone with it | the rest stays |
 | Delete a conversation | everything formed from it is deleted | gone | gone | gone |
-| Forget a summary | the summary is deleted and not formed again for that conversation | not withheld | — | untouched |
+| Forget a summary | the summary is deleted and not formed again for that conversation | not withheld; the conversation is no longer recalled into others | — | untouched |
 
 A *withheld* message (`withheldMessageSql`) stays in its conversation, where
 it is history the person can read and the model sees when that conversation
@@ -220,6 +220,51 @@ What this can't guarantee: the rule is about provenance and exact text. The
 same fact written again in a new message in other words, or a different
 memory that happens to mention the same name, is not recognised as the
 forgotten fact. Archivist doesn't claim semantic forgetting.
+
+### Recall from other conversations
+
+Besides memories, Context Assembly v3 (`recallScope: all-chats`) and the
+auto-balanced compilers (`searchScope: all-chats`) bring raw messages from
+other conversations (`ContextCompilers::searchChatMessages`). Who may see
+which message is one rule, `Memory::recallableMessageSql()`, applied inside
+the search before its limit, so forbidden messages never take a place:
+
+- **Only what the person wrote.** Assistant replies are never recalled into
+  another conversation. A reply restates, paraphrases or adds to what it
+  was told, and its link to the facts it repeats can't be established
+  reliably (a reply may draw on any earlier turn, a tool result or its own
+  guess). In its own conversation a reply is history as before.
+- **The same owner:** the Agent and Hat recorded when the message was
+  written (`messages.agent_id`, `messages.hat_id`); a message with neither
+  reaches no other conversation.
+- **The same Library rule as memories:** a message in a conversation with no
+  Library may be recalled anywhere; one in a Library only where the reader
+  may read that Library now (the Agent's "Read the Library" permission, as
+  for memories: `memoryReader()`). So a Library's conversations never reach
+  another Library's, nor a conversation with no Library, and revoking the
+  permission takes effect on the next turn. A conversation moved to another
+  Library follows it (its messages are judged by where it is now); a deleted
+  Library's conversations are deleted with it.
+- **Not withheld** (a forgotten, archived or rejected memory's source), not
+  quoted by an archived or rejected summary, and not in a conversation whose
+  summary the person forgot (the card stood for the whole conversation).
+- **Not written while remembering was off** (`outsidePausesSql`), unless the
+  person included the period.
+- **Not replaced:** a message every one of whose memories was superseded
+  ("Our editor is Sam Ortiz.") is recalled only when the request asks about
+  the past (`asksAboutThePast`), like a superseded memory.
+- A message with a credential (`Admission::containsCredential`) doesn't
+  travel either (checked on the rows the search returns, which fetches twice
+  the limit to leave room).
+
+`all-chats` therefore means every conversation this reader may read, never
+a wider one. Archiving a conversation doesn't change recall (it isn't
+forgetting). What the guarantee doesn't cover: the person's own later words
+that repeat a forgotten fact in a new message, and any text that doesn't
+come from a message (a file in the Library). Tests:
+`assistantRepliesDoNotCarryForgottenFactsIntoOtherConversations` and
+`crossChatRecallStaysInsideTheReadersLibraries` (core-ai-runtime), and the
+recall check of `archivist-lab longitudinal`.
 
 ### Late answers
 
@@ -251,6 +296,7 @@ the settings it started under.
 `Memory::search` binds a `Reader {agentId, hatId, libraryId, chatId}` and
 reads only what that reader may (`readableSql()`, the same rule as
 `readable()`; a test checks they agree for every combination). Chat recall
+(see "Recall from other conversations")
 never crosses Hats, and neither do memories. Scoring:
 `relevance × origin weight + subject named + importance + confidence +
 recency`; superseded memories count only when the request asks about the

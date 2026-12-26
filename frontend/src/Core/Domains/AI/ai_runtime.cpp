@@ -1788,7 +1788,8 @@ ChatRunJob::PreparedContext ChatRunJob::prepareCompiled(
         {QStringLiteral("sourceMessages"), sourceMessages.size()},
     });
     const ContextCompilers::Compiled compiled =
-        ContextCompilers::compile(db(), compilerId, compilerVersion, m_chatId, userMessageId, sourceMessages, config, m_agent.value(QStringLiteral("id")).toString(), m_hatId);
+        ContextCompilers::compile(db(), compilerId, compilerVersion, m_chatId, userMessageId, sourceMessages, config, m_agent.value(QStringLiteral("id")).toString(), m_hatId,
+                                  mayReadLibrary() ? m_libraryId : QString());
     compileStep.done(1, {
         {QStringLiteral("included"), compiled.manifest.value(QStringLiteral("includedMessageIds")).toList().size()},
         {QStringLiteral("omitted"), compiled.manifest.value(QStringLiteral("omittedMessageIds")).toList().size()},
@@ -1961,12 +1962,14 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
         : ContextSources::conversationRecall(
               db(),
               userContent,
-              m_chatId,
               recallLimit,
-              // "all-chats" reaches this Agent's own messages, never another's.
+              // "all-chats" means every conversation this reader may read
+              // (Memory::recallableMessageSql): this Agent's and Hat's, in
+              // this Library while the Agent may read it or in none; never
+              // another Library's, whatever the setting says.
+              memoryReader(),
               config.value(QStringLiteral("recallScope")).toString() == QStringLiteral("all-chats"),
-              m_agent.value(QStringLiteral("id")).toString(),
-              m_hatId
+              keepHistorical
           );
     // Living Wiki interpretations, ranked below original evidence by policy.
     const int wikiLimit = config.value(QStringLiteral("maxWikiItems")).toInt() * 2;

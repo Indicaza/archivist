@@ -215,6 +215,19 @@ void forget(CoreDatabase &database, const QString &id);
 // memory material, because a memory formed from it was forgotten, or is
 // archived or rejected (for as long as it stays so).
 [[nodiscard]] QString withheldMessageSql(const QString &messageIdColumn);
+// Recall into another conversation (Memory/MEMORY.md, "Recall from other
+// conversations"): an SQL condition over messages alias `msg` and chats
+// alias `chat` saying whether `reader` may be shown that message outside
+// its own conversation. Only what the person wrote (an assistant's reply
+// may restate anything, so it never travels), owned by the reader's Agent
+// and Hat, in a conversation with no Library or in the Library the reader
+// may read now, not withheld, not in a conversation whose summary was
+// forgotten or is archived or rejected, not written while remembering was off, and,
+// unless `history` is bound to 1, not a statement every memory of which
+// has since been replaced. Binds :agent, :hat, :library and :history
+// (bindRecallReader).
+[[nodiscard]] QString recallableMessageSql();
+void bindRecallReader(SqliteStatement &statement, const Reader &reader, bool history);
 // Whether automatic formation must skip this memory: forgotten before, in
 // the same owner and place (exact text, or a conversation's summary).
 [[nodiscard]] bool suppressed(CoreDatabase &database, const NewMemory &memory);
