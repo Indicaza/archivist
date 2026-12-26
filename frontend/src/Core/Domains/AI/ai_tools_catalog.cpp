@@ -288,6 +288,14 @@ std::optional<QString> requiredPermission(const Definition &tool)
     if (tool.executionMode == discoverMode && reads) {
         return QString();
     }
+    // An improvement request is a note for a person; candidates and reviews
+    // need the Agent to be allowed to develop capabilities.
+    if (tool.executionMode == requestsMode && (reads || changes)) {
+        return QString();
+    }
+    if (tool.executionMode == toolsmithMode && (reads || changes)) {
+        return AgentPolicy::capabilitiesDevelop;
+    }
     // Archivist's own lessons, and a draft the person reviews before
     // anything is saved.
     if ((tool.executionMode == helpMode || tool.executionMode == agentsMode) && reads) {

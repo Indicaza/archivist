@@ -1,0 +1,22 @@
+# Intelligence Lab dataset (src/Core/Domains/Lab/LAB.md, "Tools benchmark").
+schema: "archivist.lab-dataset"
+schemaVersion: 1
+id: "archivist-tools"
+version: 1
+title: "Archivist tools: choosing, calling and not over-calling"
+description: "A small Git repository with a failing test and an uncommitted change, and a non-coding Library of campaign notes. Each case says which tools it needs, which it must not touch and how many calls are enough. Written for the Intelligence Lab; no real person's data."
+libraries:
+  - id: "calc"
+    title: "Till calculator"
+    path: "libraries/calc"
+    domain: "software"
+    access: "open"
+    git: true
+    committedFrom: "committed/calc"
+    uncommitted: ["notes/todo.md"]
+  - id: "rivers"
+    title: "River cities campaign"
+    path: "libraries/rivers"
+    domain: "worldbuilding"
+    access: "open"
+caseFiles: ["cases/dev.yaml", "cases/heldout.yaml"]

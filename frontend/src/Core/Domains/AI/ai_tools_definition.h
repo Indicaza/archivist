@@ -59,6 +59,12 @@ inline const QString labMode = QStringLiteral("lab");
 inline const QString executeMode = QStringLiteral("execute");
 // Git: reads need library.read; nothing in this mode writes yet.
 inline const QString gitMode = QStringLiteral("git");
+// Asking for a better capability (Improvement/improvement_tools.cpp): any
+// Agent may file an improvement request; it needs no permission and changes
+// nothing but the request list a person reviews.
+inline const QString requestsMode = QStringLiteral("requests");
+// The Quartermaster's review and Toolsmith candidates: capabilities.develop.
+inline const QString toolsmithMode = QStringLiteral("toolsmith");
 // Runs a program on this computer (recorded risk level, like the others).
 inline const QString localExecutionPermission = QStringLiteral("local-execution");
 

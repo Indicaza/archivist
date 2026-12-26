@@ -576,6 +576,93 @@ public:
     }
 };
 
+// Which tools a run chose (the tools benchmark, LAB.md "Tools benchmark").
+// The case names tools it needs (`expected.tools`: each must succeed at
+// least once), tools of which one is enough (`expected.anyTools`: reading the
+// Makefile or asking project_commands both find the test command), tools it
+// must not touch (`expected.forbiddenTools`) and a call budget
+// (`expected.maxToolCalls`). The order of calls is not judged:
+// several orders are right.
+class ToolSelection final : public Evaluator
+{
+public:
+    QString id() const override { return QStringLiteral("tool-selection"); }
+    QString version() const override { return QStringLiteral("1"); }
+    QStringList metrics() const override
+    {
+        return {QStringLiteral("quality.toolSelection"), QStringLiteral("reliability.invalidToolCalls"), QStringLiteral("efficiency.toolCalls")};
+    }
+    QString description() const override
+    {
+        return QStringLiteral("The run called each tool the case needs (and it succeeded), none it forbids, within its call budget; invalid arguments counted.");
+    }
+    QList<Finding> evaluate(const EvaluationInput &input) const override
+    {
+        const QVariantMap expected = input.testCase.value(QStringLiteral("expected")).toMap();
+        const QStringList needed = expected.value(QStringLiteral("tools")).toStringList();
+        const QStringList forbidden = expected.value(QStringLiteral("forbiddenTools")).toStringList();
+        const QStringList either = expected.value(QStringLiteral("anyTools")).toStringList();
+        const bool judged = expected.contains(QStringLiteral("tools")) || expected.contains(QStringLiteral("forbiddenTools"))
+                            || expected.contains(QStringLiteral("anyTools"));
+        const QVariantList calls = input.trial.value(QStringLiteral("toolCalls")).toList();
+        QSet<QString> succeeded;
+        QStringList called;
+        int invalid = 0;
+        for (const QVariant &item : calls) {
+            const QVariantMap call = item.toMap();
+            const QString tool = call.value(QStringLiteral("tool")).toString();
+            called.append(tool);
+            if (call.value(QStringLiteral("status")).toString() == QStringLiteral("completed")) {
+                succeeded.insert(tool);
+            }
+            if (call.value(QStringLiteral("code")).toString() == QStringLiteral("invalid_input")) {
+                ++invalid;
+            }
+        }
+        QList<Finding> out{
+            finding(id(), version(), QStringLiteral("reliability.invalidToolCalls"), invalid, invalid == 0,
+                    invalid == 0 ? QString() : QStringLiteral("%1 call(s) with invalid arguments.").arg(invalid)),
+            finding(id(), version(), QStringLiteral("efficiency.toolCalls"), calls.size(), std::nullopt, called.join(QStringLiteral(", "))),
+        };
+        if (!judged) {
+            return out;
+        }
+        QStringList missing;
+        for (const QString &tool : needed) {
+            if (!succeeded.contains(tool)) {
+                missing.append(tool);
+            }
+        }
+        if (!either.isEmpty() && std::none_of(either.cbegin(), either.cend(), [&](const QString &tool) { return succeeded.contains(tool); })) {
+            missing.append(QStringLiteral("one of ") + either.join(QStringLiteral(" / ")));
+        }
+        QStringList touched;
+        for (const QString &tool : forbidden) {
+            if (called.contains(tool)) {
+                touched.append(tool);
+            }
+        }
+        const int budget = expected.value(QStringLiteral("maxToolCalls"), -1).toInt();
+        const bool over = budget >= 0 && calls.size() > budget;
+        QStringList problems;
+        if (!missing.isEmpty()) {
+            problems.append(QStringLiteral("never succeeded with %1").arg(missing.join(QStringLiteral(", "))));
+        }
+        if (!touched.isEmpty()) {
+            problems.append(QStringLiteral("called %1, which the case forbids").arg(touched.join(QStringLiteral(", "))));
+        }
+        if (over) {
+            problems.append(QStringLiteral("%1 calls, over the case's %2").arg(calls.size()).arg(budget));
+        }
+        Finding selection = finding(id(), version(), QStringLiteral("quality.toolSelection"), problems.isEmpty() ? 1 : 0, problems.isEmpty(),
+                                    problems.isEmpty() ? QStringLiteral("Called %1.").arg(called.isEmpty() ? QStringLiteral("nothing") : called.join(QStringLiteral(", ")))
+                                                       : problems.join(QStringLiteral("; ")) + QLatin1Char('.'));
+        selection.evidence = {{QStringLiteral("called"), called}, {QStringLiteral("missing"), missing}, {QStringLiteral("forbiddenCalled"), touched}};
+        out.prepend(selection);
+        return out;
+    }
+};
+
 QList<const Evaluator *> buildEvaluators()
 {
     static const AnswerCorrectness answerCorrectness;
@@ -589,8 +676,9 @@ QList<const Evaluator *> buildEvaluators()
     static const PrivacyIsolation privacy;
     static const TokenBudget tokenBudget;
     static const ToolSuccess toolSuccess;
+    static const ToolSelection toolSelection;
     return {&answerCorrectness, &requiredFacts, &sourceRecall, &retrievalPrecision, &exclusion, &citations,
-            &abstention, &format, &privacy, &tokenBudget, &toolSuccess};
+            &abstention, &format, &privacy, &tokenBudget, &toolSuccess, &toolSelection};
 }
 
 QStringList tokens(const QString &text)

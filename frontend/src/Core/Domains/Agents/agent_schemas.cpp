@@ -280,7 +280,21 @@ std::optional<QVariantMap> outputContract(const QVariant &value, bool partial)
 
 std::optional<QVariantMap> generation(const QVariant &value, bool partial)
 {
-    return object(value, generationFields(), partial);
+    auto output = object(value, generationFields(), partial);
+    // Optional even in a complete object, so settings saved before it read
+    // unchanged: the tool profile (AIModelProfiles ids), or null to choose it
+    // from the model's name.
+    if (output && value.toMap().contains(QStringLiteral("toolProfile"))) {
+        const QVariant profile = value.toMap().value(QStringLiteral("toolProfile"));
+        if (isNull(profile) || !profile.isValid()) {
+            output->insert(QStringLiteral("toolProfile"), QVariant::fromValue(nullptr));
+        } else if (const auto checked = oneOf({QStringLiteral("frontier"), QStringLiteral("standard"), QStringLiteral("compact")})(profile)) {
+            output->insert(QStringLiteral("toolProfile"), *checked);
+        } else {
+            return std::nullopt;
+        }
+    }
+    return output;
 }
 
 QVariantMap defaultSkills()

@@ -268,6 +268,9 @@ struct ResolveRequest
     QSet<QString> askedFamilies;
     // Tools tools_find activated earlier in this run.
     QSet<QString> activated;
+    // Tools the prompt tells the model to call (listed skills need
+    // skills_load): offered whenever permitted, never deferred for budget.
+    QSet<QString> required;
     int maxTools = 24;
     int toolBudgetBytes = 24000;
 };

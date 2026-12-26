@@ -108,3 +108,53 @@ CREATE INDEX ai_tool_executions_run_requested_at_index
 
 CREATE INDEX ai_tool_executions_tool_requested_at_index
   ON ai_tool_executions(tool_id, requested_at DESC);
+
+-- Capability maintenance (Core/Domains/Improvement/IMPROVEMENT.md).
+-- The Quartermaster's findings about tools and skills, each with the
+-- evidence it rests on; one row per fingerprint, refreshed on every review.
+CREATE TABLE IF NOT EXISTS capability_findings (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (length(trim(kind)) > 0),
+  subject TEXT NOT NULL DEFAULT '',
+  severity TEXT NOT NULL DEFAULT 'info' CHECK (severity IN ('info', 'warning', 'problem')),
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'dismissed', 'requested', 'resolved')),
+  title TEXT NOT NULL,
+  detail TEXT NOT NULL DEFAULT '',
+  evidence TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(evidence)),
+  fingerprint TEXT NOT NULL UNIQUE,
+  request_id TEXT,
+  first_seen_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  last_seen_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS capability_findings_status_index ON capability_findings(status, last_seen_at);
+
+-- Toolsmith improvement requests: what an agent or the Quartermaster asked
+-- for, a person's decision, the candidate made for it and its evaluation.
+-- A candidate is never active until a person promotes it.
+CREATE TABLE IF NOT EXISTS capability_requests (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('new-skill', 'improve-skill', 'new-tool', 'improve-tool', 'new-integration')),
+  subject TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'open' CHECK (
+    status IN ('open', 'approved', 'declined', 'candidate', 'evaluated', 'promoted', 'withdrawn')
+  ),
+  title TEXT NOT NULL CHECK (length(trim(title)) > 0),
+  outcome TEXT NOT NULL DEFAULT '',
+  limitation TEXT NOT NULL DEFAULT '',
+  alternatives TEXT NOT NULL DEFAULT '',
+  suggestion TEXT NOT NULL DEFAULT '',
+  benefit TEXT NOT NULL DEFAULT '',
+  evidence TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(evidence)),
+  occurrences INTEGER NOT NULL DEFAULT 1 CHECK (occurrences > 0),
+  requested_by TEXT NOT NULL DEFAULT '',
+  finding_id TEXT,
+  fingerprint TEXT NOT NULL,
+  candidate TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(candidate)),
+  evaluation TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(evaluation)),
+  decided_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS capability_requests_fingerprint_index ON capability_requests(fingerprint, status);
+CREATE INDEX IF NOT EXISTS capability_requests_status_index ON capability_requests(status, updated_at);

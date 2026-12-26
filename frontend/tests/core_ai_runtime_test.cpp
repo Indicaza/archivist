@@ -38,6 +38,8 @@
 #include "support/fake_openai.h"
 
 #include <QDir>
+#include <QProcess>
+#include <QStandardPaths>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -3750,6 +3752,34 @@ private slots:
         QVERIFY(turn.tools().contains(QStringLiteral("tools_find")));
         QVERIFY2(turn.tools().size() <= 11, qPrintable(turn.tools().join(QLatin1Char(',')))); // 10, plus tools_find
 
+        // A question only about Git history gets the Git tools, not commands,
+        // even on a small model's budget. (Found by the Lab tools benchmark:
+        // "What have I changed since the last commit?" was offered
+        // run_command and no git_diff, and Qwen3-4B said it couldn't tell.)
+        if (!QStandardPaths::findExecutable(QStringLiteral("git")).isEmpty()) {
+            QString root;
+            {
+                CoreDatabase database;
+                database.open(m_databasePath);
+                const QString libraryId = ChatRepository::chatById(database, m_chatId).value().value(QStringLiteral("libraryId")).toString();
+                root = LibraryRepository::libraryById(database, libraryId)->value(QStringLiteral("rootPath")).toString();
+            }
+            QProcess git;
+            git.setWorkingDirectory(root);
+            git.start(QStringLiteral("git"), {QStringLiteral("init"), QStringLiteral("-q")});
+            QVERIFY(git.waitForFinished(30000) && git.exitCode() == 0);
+            qputenv("ARCHIVIST_TOOL_PROFILE", "compact");
+            turn = providerTurn(QStringLiteral("What have I changed in the code since the last commit?"), {reply});
+            const QStringList gitOffer = turn.tools();
+            turn = providerTurn(ask, {reply});
+            qunsetenv("ARCHIVIST_TOOL_PROFILE");
+            QVERIFY2(gitOffer.contains(QStringLiteral("git_diff")) && gitOffer.contains(QStringLiteral("git_status")), qPrintable(gitOffer.join(QLatin1Char(','))));
+            QVERIFY2(!gitOffer.contains(QStringLiteral("run_command")), qPrintable(gitOffer.join(QLatin1Char(','))));
+            // Asked to run the tests in a repository, the command still comes first.
+            QVERIFY2(turn.tools().contains(QStringLiteral("run_command")), qPrintable(turn.tools().join(QLatin1Char(','))));
+            QDir(QDir(root).filePath(QStringLiteral(".git"))).removeRecursively();
+        }
+
         // A task's own worktree is never a chat's, whatever it is granted.
         setPermissions({AgentPolicy::libraryRead, AgentPolicy::codeExecute, AgentPolicy::codeWorktree, AgentPolicy::modelsPaid});
         turn = providerTurn(QStringLiteral("Start a worktree and commit the fix."), {reply});
@@ -3842,6 +3872,23 @@ private slots:
 
         turn = providerTurn(QStringLiteral("/review-diff on my last change"), {reply});
         QVERIFY(turn.requests.value(0).value(QStringLiteral("instructions")).toString().contains(QStringLiteral("<skill name=\"review-diff\"")));
+
+        // On a small model's budget, commands fill the ten slots; the listing
+        // still comes with skills_load, the tool it tells the model to call.
+        // (Found by the Lab tools benchmark: Qwen3-4B was told to call
+        // skills_load on five coding cases, and it wasn't offered.)
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            const QString agentId = ChatRepository::chatById(database, m_chatId)->value(QStringLiteral("agentId")).toString();
+            AgentRepository::updateAgent(database, agentId, {{QStringLiteral("policy"), QVariantMap{{QStringLiteral("permissions"), QVariantList{AgentPolicy::libraryRead, AgentPolicy::codeExecute, AgentPolicy::modelsPaid}}}}});
+        }
+        qputenv("ARCHIVIST_TOOL_PROFILE", "compact");
+        turn = providerTurn(QStringLiteral("Run the tests, the build fails; diagnose the build failure."), {reply});
+        qunsetenv("ARCHIVIST_TOOL_PROFILE");
+        QVERIFY(turn.requests.value(0).value(QStringLiteral("instructions")).toString().contains(QStringLiteral("<skills>")));
+        QVERIFY2(turn.tools().contains(QStringLiteral("skills_load")) && turn.tools().contains(QStringLiteral("run_command")), qPrintable(turn.tools().join(QLatin1Char(','))));
+        QVERIFY2(turn.tools().size() <= 12, qPrintable(turn.tools().join(QLatin1Char(',')))); // 10, skills_load, tools_find
 
         setSkills({{QStringLiteral("mode"), QStringLiteral("off")}});
         turn = providerTurn(ask, {reply});

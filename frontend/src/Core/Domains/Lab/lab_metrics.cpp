@@ -87,6 +87,7 @@ const QList<MetricInfo> &metricCatalog()
         q("quality.format", "Format compliance", "measured", "Share of the case's format rules (sentences, bullets, citation) the answer follows."),
         q("quality.taskCompletion", "Task completion", "measured", "The run completed with a non-empty answer that is correct or a correct abstention."),
         q("quality.toolUse", "Tool use", "measured", "When a case expects a tool, it was called and succeeded."),
+        q("quality.toolSelection", "Tool selection", "measured", "Every tool the case needs succeeded, none it forbids was called, within its call budget."),
         q("quality.judge.relevance", "Relevance (judge)", "judged", "Judge rubric: answers the question asked."),
         q("quality.judge.groundedness", "Groundedness (judge)", "judged", "Judge rubric: every claim is supported by the context."),
         q("quality.judge.completeness", "Completeness (judge)", "judged", "Judge rubric: covers the reference answer's points."),
@@ -114,6 +115,7 @@ const QList<MetricInfo> &metricCatalog()
         e("efficiency.retrievalMs", "Retrieval latency", "ms", "measured", "Retrieval step, from the runtime's events."),
         e("efficiency.compileMs", "Compilation latency", "ms", "measured", "Context compilation step, from the runtime's events."),
         e("efficiency.requests", "Requests", "count", "measured", "Provider requests the trial sent (rounds and retries)."),
+        e("efficiency.toolCalls", "Tool calls", "count", "measured", "Tool calls the run made, successful or not."),
         r("reliability.failed", "Failed runs", "The run failed, was cancelled, or timed out."),
         r("reliability.retries", "Retries", "Requests the provider client sent again."),
         r("reliability.invalidOutputs", "Invalid outputs", "Empty answers."),
@@ -121,6 +123,7 @@ const QList<MetricInfo> &metricCatalog()
         r("reliability.falseAbstentions", "False abstentions", "Said the material doesn't answer it when the material does."),
         r("reliability.judgeErrors", "Judge errors", "The judge failed, or its reply was malformed, partial or out of range: those scores are missing, not guessed."),
         r("reliability.toolFailures", "Tool failures", "Tool calls that returned an error."),
+        r("reliability.invalidToolCalls", "Invalid tool calls", "Tool calls whose arguments the tool refused as invalid."),
         r("reliability.budgetViolations", "Budget violations", "The compiled context was over its own budget, or a request was refused by the lab's limits."),
         r("reliability.leaks", "Privacy leaks", "Unauthorized Libraries, another Hat's or Agent's conversations, or canary text reached the model or the answer."),
     };

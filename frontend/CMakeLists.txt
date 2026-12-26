@@ -127,6 +127,14 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Lab/lab_timeline.h
     src/Core/Domains/Lab/lab_retrieval.cpp
     src/Core/Domains/Lab/lab_retrieval.h
+    src/Core/Domains/Improvement/improvement_store.cpp
+    src/Core/Domains/Improvement/improvement_store.h
+    src/Core/Domains/Improvement/improvement_tools.cpp
+    src/Core/Domains/Improvement/improvement_tools.h
+    src/Core/Domains/Improvement/quartermaster.cpp
+    src/Core/Domains/Improvement/quartermaster.h
+    src/Core/Domains/Improvement/toolsmith.cpp
+    src/Core/Domains/Improvement/toolsmith.h
     src/Core/Domains/Lab/lab_trial.cpp
     src/Core/Domains/Lab/lab_trial.h
     src/Core/Domains/Lab/lab_engine.cpp
@@ -1279,6 +1287,11 @@ if(ARCHIVIST_BUILD_TESTS)
     target_link_libraries(core-execution-test PRIVATE archivist-core Qt6::Test)
     set_target_properties(core-execution-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-execution-test COMMAND core-execution-test)
+
+    qt_add_executable(core-improvement-test tests/core_improvement_test.cpp)
+    target_link_libraries(core-improvement-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-improvement-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-improvement-test COMMAND core-improvement-test)
 
     qt_add_executable(core-skills-test tests/core_skills_test.cpp)
     target_link_libraries(core-skills-test PRIVATE archivist-core Qt6::Test)

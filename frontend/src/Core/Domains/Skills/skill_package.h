@@ -19,6 +19,10 @@ inline const QString builtIn = QStringLiteral("built-in");   // ships with Archi
 inline const QString user = QStringLiteral("user");          // written in Archivist by the person
 inline const QString imported = QStringLiteral("imported");  // copied in from elsewhere
 inline const QString library = QStringLiteral("library");    // found in a Library (.agents/skills)
+// A Toolsmith candidate under evaluation (Improvement/IMPROVEMENT.md):
+// only in a process started with ARCHIVIST_SKILL_CANDIDATES (the Lab's
+// trials), never in the app, and listed only when a variant assigns it.
+inline const QString candidate = QStringLiteral("candidate");
 
 struct File
 {

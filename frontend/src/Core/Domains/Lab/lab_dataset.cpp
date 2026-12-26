@@ -274,6 +274,21 @@ std::optional<Dataset> loadDataset(const QString &directory, QString *error)
         if (access != QStringLiteral("open") && access != QStringLiteral("restricted")) {
             problems.append(QStringLiteral("Library %1: access must be open or restricted.").arg(id));
         }
+        // A Git Library (lab_fixtures.cpp, commitLibrary).
+        if (const QString committed = library.value(QStringLiteral("committedFrom")).toString(); !committed.isEmpty()) {
+            QString committedProblem;
+            const QString committedPath = insideDataset(dataset.directory, committed, &committedProblem);
+            if (!library.value(QStringLiteral("git")).toBool()) {
+                problems.append(QStringLiteral("Library %1: committedFrom needs git: true.").arg(id));
+            } else if (committedPath.isEmpty() || !QFileInfo(committedPath).isDir()) {
+                problems.append(QStringLiteral("Library %1's committedFrom \"%2\" isn't a folder in the dataset.").arg(id, committed));
+            }
+        }
+        for (const QString &file : strings(library.value(QStringLiteral("uncommitted")))) {
+            if (file.contains(QStringLiteral("..")) || QDir::isAbsolutePath(file)) {
+                problems.append(QStringLiteral("Library %1: uncommitted paths are relative to the Library.").arg(id));
+            }
+        }
     }
     QSet<QString> hats;
     for (const QVariant &item : manifest->value(QStringLiteral("hats")).toList()) {

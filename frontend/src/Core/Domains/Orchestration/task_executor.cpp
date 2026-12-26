@@ -55,7 +55,8 @@ bool hasLibrary(const QVariantMap &task)
 // workspace, the Studio or another chat's state.
 const QStringList &taskModes()
 {
-    static const QStringList modes{AITools::directMode, AITools::executeMode, AITools::gitMode, AITools::worktreeMode, AITools::proposalMode};
+    static const QStringList modes{AITools::directMode, AITools::executeMode, AITools::gitMode,     AITools::worktreeMode,
+                                   AITools::proposalMode, AITools::requestsMode, AITools::toolsmithMode};
     return modes;
 }
 

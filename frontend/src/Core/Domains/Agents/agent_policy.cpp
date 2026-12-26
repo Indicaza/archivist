@@ -37,6 +37,9 @@ const QList<Permission> &permissions()
         {AgentPolicy::codeWorktree,
          QStringLiteral("Work on its own branch"),
          QStringLiteral("In a delegated task, make a Git worktree and branch of its own, change files there without asking and commit there. It never pushes or merges.")},
+        {AgentPolicy::capabilitiesDevelop,
+         QStringLiteral("Improve skills"),
+         QStringLiteral("Review how tools and skills are doing and write candidate skills for requests you approved. A candidate is tested in the Lab and used only once you promote it.")},
         {AgentPolicy::modelsPaid, QStringLiteral("Use paid models"), QStringLiteral("Send requests to a provider that bills for them.")},
     };
     return list;

@@ -145,7 +145,7 @@ QVariantMap agentInput(const QVariantMap &config)
     const QVariantMap engine = config.value(QStringLiteral("engine")).toMap();
     const EngineRoute route = engineRoute(engine);
     QVariantMap generation{{QStringLiteral("provider"), route.agentProvider}, {QStringLiteral("model"), engine.value(QStringLiteral("model"))}};
-    for (const QString &key : {QStringLiteral("temperature"), QStringLiteral("maxOutputTokens"), QStringLiteral("topP")}) {
+    for (const QString &key : {QStringLiteral("temperature"), QStringLiteral("maxOutputTokens"), QStringLiteral("topP"), QStringLiteral("toolProfile")}) {
         if (engine.contains(key) && !engine.value(key).isNull()) {
             generation.insert(key, engine.value(key));
         }
@@ -162,6 +162,10 @@ QVariantMap agentInput(const QVariantMap &config)
         {QStringLiteral("context"), config.value(QStringLiteral("context"))},
         {QStringLiteral("policy"), QVariantMap{{QStringLiteral("permissions"), permissions}}},
     };
+    // Skills: as the variant sets them, or the Agent default (auto).
+    if (const QVariant skills = config.value(QStringLiteral("tools")).toMap().value(QStringLiteral("skills")); skills.isValid()) {
+        input.insert(QStringLiteral("skills"), skills);
+    }
     for (const QString &key : {QStringLiteral("role"), QStringLiteral("personality"), QStringLiteral("instructions")}) {
         if (!agent.value(key).toString().trimmed().isEmpty()) {
             input.insert(key, agent.value(key));
@@ -442,7 +446,7 @@ QVariantMap TrialRunner::collect(const QString &status, const QString &error)
             QVariantList calls;
             if (!m_runId.isEmpty()) {
                 for (const QVariantMap &row : database.prepare(QStringLiteral(
-                                                  "SELECT tool_id AS tool, status, error_message AS error FROM ai_tool_executions WHERE run_id = ? ORDER BY rowid"))
+                                                  "SELECT tool_id AS tool, status, error_code AS code, error_message AS error, duration_ms AS durationMs FROM ai_tool_executions WHERE run_id = ? ORDER BY rowid"))
                                                   .bind(1, m_runId)
                                                   .all()) {
                     calls.append(row);

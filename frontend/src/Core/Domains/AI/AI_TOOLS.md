@@ -82,7 +82,7 @@ each with a reason:
 
 | State | Reasons | Meaning |
 | --- | --- | --- |
-| `offered` | `core`, `asked`, `activated` | sent with the request |
+| `offered` | `core`, `asked`, `activated`, `required` | sent with the request; `required` is a tool the prompt itself tells the model to call (`skills_load` when skills are listed), never trimmed for budget |
 | `deferred` | `not_asked`, `budget` | not sent, but `tools_find` can activate it |
 | `withheld` | `permission`, `unavailable`, `consumer` | out of reach this run; `tools_find` never returns it |
 
@@ -162,6 +162,8 @@ risky it is in `ai_tool_executions`; it grants nothing.
 | `worktree_start`, `git_commit` | `code.worktree` (Work on its own branch), off by default; delegated tasks only. Inside that worktree a task's `edit_file`, `create_file` and `patch_file` are written directly (`Context::isolatedWorktree`); see ORCHESTRATION.md "Engineering in a task" |
 | `tools_find` | none: it reads the registry and this run's resolution |
 | `skills_load`, `skills_read` | none: only skills this run listed (a Library's skills are listed only with `library.read`); see [SKILLS.md](../Skills/SKILLS.md) |
+| `capability_request` | none: it files a request for a person to review and changes nothing else; see [IMPROVEMENT.md](../Improvement/IMPROVEMENT.md) |
+| `quartermaster_review`, `toolsmith_skill_candidate` | `capabilities.develop` (Improve skills), off by default: review capability health, and write a candidate skill for an approved request, which stays inactive until a person promotes it |
 | `help_*`, `agents_draft` | none: they read Archivist itself or save nothing (`agents_draft` proposes a new Agent the person creates) |
 | a chat reply on a paid provider | `models.paid` (Use paid models) |
 

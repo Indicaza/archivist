@@ -43,7 +43,7 @@ bool needsLibrary(const QString &family)
 int deferralRank(const QString &family)
 {
     static const QStringList order{
-        QStringLiteral("lab"), QStringLiteral("help"), QStringLiteral("agents"), QStringLiteral("tasks"),
+        QStringLiteral("lab"), QStringLiteral("toolsmith"), QStringLiteral("help"), QStringLiteral("agents"), QStringLiteral("tasks"),
         QStringLiteral("integration"), QStringLiteral("requests"), QStringLiteral("skills"), QStringLiteral("artifacts"),
         QStringLiteral("verify"), QStringLiteral("git"), QStringLiteral("execute"), QStringLiteral("workspace"),
         QStringLiteral("edit"), QStringLiteral("studio"),
@@ -191,6 +191,9 @@ Resolution resolve(const ResolveRequest &request)
         } else if (request.activated.contains(tool.id)) {
             offer.state = QStringLiteral("offered");
             offer.reason = QStringLiteral("activated");
+        } else if (request.required.contains(tool.id)) {
+            offer.state = QStringLiteral("offered");
+            offer.reason = QStringLiteral("required");
         } else if (tool.traits.core && alwaysOn(tool.traits.family)) {
             offer.state = QStringLiteral("offered");
             offer.reason = QStringLiteral("core");
@@ -208,7 +211,7 @@ Resolution resolve(const ResolveRequest &request)
     // Budget: count and bytes. Defer the least central family first, one
     // tool at a time, its non-lead tools (Traits::lead) before its lead
     // ones, so a small profile keeps run_command without job_cancel.
-    // Never a core tool or one the run activated.
+    // Never a core, required or activated tool.
     const auto offeredCost = [&]() {
         qint64 bytes = 0;
         int count = 0;

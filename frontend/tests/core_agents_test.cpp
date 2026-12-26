@@ -199,6 +199,17 @@ private slots:
             m_cachePath
         );
         QCOMPARE(agent.value(QStringLiteral("generation")).toMap().value(QStringLiteral("temperature")).toDouble(), 0.7);
+        // Without a tool profile it's chosen from the model's name (absent, not null).
+        QVERIFY(!agent.value(QStringLiteral("generation")).toMap().contains(QStringLiteral("toolProfile")));
+
+        // A tool profile is kept; one that isn't a profile is refused.
+        const QVariantMap compact = AgentRepository::createAgent(
+            m_database, {{QStringLiteral("generation"), QVariantMap{{QStringLiteral("model"), QStringLiteral("gpt-test")}, {QStringLiteral("toolProfile"), QStringLiteral("compact")}}}},
+            m_cachePath);
+        QCOMPARE(compact.value(QStringLiteral("generation")).toMap().value(QStringLiteral("toolProfile")).toString(), QStringLiteral("compact"));
+        QCOMPARE(AgentRepository::agentById(m_database, compact.value(QStringLiteral("id")).toString())->value(QStringLiteral("generation")).toMap().value(QStringLiteral("toolProfile")).toString(),
+                 QStringLiteral("compact"));
+        QVERIFY(!generation({{QStringLiteral("model"), QStringLiteral("gpt-test")}, {QStringLiteral("toolProfile"), QStringLiteral("huge")}}).isEmpty());
     }
 
     void validatesContextCompilerConfig()

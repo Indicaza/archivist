@@ -1,0 +1,22 @@
+schema: archivist.experiment
+schemaVersion: 1
+id: tools-skills-local
+title: Tool choice with and without skills (real local model)
+hypothesis: Listing matching skills helps a small local model choose the right tools and stop sooner, without costing correctness.
+dataset: { id: archivist-tools, version: 1, split: dev }
+repetitions: 1
+seed: 7
+baseline:
+  label: Skills off
+  engine: { provider: local, model: qwen3-4b, toolProfile: compact }
+  agent:
+    instructions: "Help with this project. Use the tools when the answer depends on running, Git or files you haven't seen. Cite the file you used."
+  tools: { permissions: [library.read, code.execute], skills: { mode: "off" } }
+candidates:
+  - id: skills-auto
+    label: Skills listed automatically
+    changes:
+      tools.skills.mode: auto
+evaluation:
+  primaryMetric: quality.toolSelection
+limits: { maxRequests: 300, maxConcurrent: 1, maxSpendUsd: 0, maxRuntimeSeconds: 5400, maxTokens: 5000000 }

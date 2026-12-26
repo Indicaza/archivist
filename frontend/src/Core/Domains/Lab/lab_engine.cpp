@@ -9,11 +9,13 @@
 #include "Core/Domains/Lab/lab_trial.h"
 #include "Core/Domains/Models/model_prices.h"
 #include "Core/Domains/Orchestration/harness_profile.h"
+#include "Core/Domains/Skills/skill_registry.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -1162,6 +1164,38 @@ bool Engine::start(QString *error)
         if (!models.value(route.agentProvider).contains(engine.value(QStringLiteral("model")).toString())) {
             models[route.agentProvider].append(engine.value(QStringLiteral("model")).toString());
         }
+    }
+    // Candidate skills: copied into the run, so what was evaluated is kept
+    // with its results even if the candidate changes later, and offered to
+    // this process's trials only.
+    if (const QString candidates = m_definition.value(QStringLiteral("skillCandidates")).toString(); !candidates.isEmpty()) {
+        const QString source = QDir(m_root).filePath(QStringLiteral("skill-candidates/") + candidates);
+        const QString copy = QDir(m_directory).filePath(QStringLiteral("skill-candidates"));
+        QDir(copy).removeRecursively();
+        QVariantList recorded;
+        QDirIterator files(source, QDir::Files, QDirIterator::Subdirectories);
+        while (files.hasNext()) {
+            const QString file = files.next();
+            const QString target = QDir(copy).filePath(QDir(source).relativeFilePath(file));
+            QDir().mkpath(QFileInfo(target).absolutePath());
+            QFile::copy(file, target);
+        }
+        SkillRegistry::Roots roots;
+        roots.builtIn = QStringLiteral(":/archivist/skills");
+        roots.user = QDir(copy).filePath(QStringLiteral(".no-user-skills"));
+        roots.candidates = copy;
+        for (const SkillPackage::Package &package : SkillRegistry::discover(roots)) {
+            if (package.source == SkillPackage::candidate) {
+                recorded.append(QVariantMap{{QStringLiteral("name"), package.name}, {QStringLiteral("hash"), package.hash}, {QStringLiteral("valid"), package.valid()}});
+            }
+        }
+        if (recorded.isEmpty()) {
+            const QString problem = QStringLiteral("No candidate skill for %1 in %2.").arg(candidates, QDir(m_root).filePath(QStringLiteral("skill-candidates")));
+            setStatus(Records::failed, problem);
+            return fail(problem);
+        }
+        m_run.insert(QStringLiteral("skillCandidates"), recorded);
+        qputenv("ARCHIVIST_SKILL_CANDIDATES", QFile::encodeName(copy));
     }
     QString snapshotError;
     m_snapshot = Fixtures::buildSnapshot(*m_dataset, QDir(profiles).filePath(QStringLiteral("snapshot")), models, &snapshotError,

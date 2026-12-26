@@ -31,7 +31,9 @@
 // variables are removed before anything runs. Paid requests need the
 // definition's limits.maxSpendUsd AND --allow-paid --max-spend here; the
 // key is then borrowed read-only from Archivist's vault and never written.
+#include "Core/Domains/Execution/execution_tools.h"
 #include "Core/Domains/Identity/local_profiles.h"
+#include "Core/Domains/Skills/skill_tools.h"
 #include "Core/Domains/Lab/lab_formation.h"
 #include "Core/Domains/Lab/lab_perf.h"
 #include "Core/Domains/Lab/lab_longitudinal.h"
@@ -48,6 +50,7 @@
 #include "Core/Support/app_profile.h"
 #include "Core/Support/database_location.h"
 
+#include <algorithm>
 #include <QCommandLineParser>
 #include <QCoreApplication>
 #include <QDir>
@@ -386,6 +389,10 @@ int executeRun(const QString &root, const QString &runId, const QCommandLinePars
     if (parser.isSet(QStringLiteral("no-latency"))) {
         options.mockLatencyScale = 0;
     }
+    // A local model on a laptop CPU can need minutes for one tool-using turn.
+    if (const int seconds = parser.value(QStringLiteral("trial-timeout")).toInt(); seconds > 0) {
+        options.trialTimeoutMs = std::min(seconds, 3600) * 1000;
+    }
     QFile runLog(QDir(Records::runDirectory(root, runId)).filePath(QStringLiteral("engine.log")));
     if (runLog.open(QIODevice::WriteOnly | QIODevice::Append)) {
         g_runLog = &runLog;
@@ -439,6 +446,9 @@ int detach(const QString &root, const QString &runId, const QCommandLineParser &
     if (parser.isSet(QStringLiteral("no-latency"))) {
         arguments << QStringLiteral("--no-latency");
     }
+    if (parser.isSet(QStringLiteral("trial-timeout"))) {
+        arguments << QStringLiteral("--trial-timeout") << parser.value(QStringLiteral("trial-timeout"));
+    }
     if (parser.isSet(QStringLiteral("keep-profiles"))) {
         arguments << QStringLiteral("--keep-profiles");
     }
@@ -472,6 +482,11 @@ int main(int argc, char **argv)
     QCoreApplication::setApplicationName(QStringLiteral("Archivist Lab"));
     // Never inherit a key or endpoint from the shell.
     HarnessProfile::scrubAmbientCredentials();
+    // The tool families a trial's Agent may be granted (the tools benchmark):
+    // commands in the sandbox and skills, as in the app. Not the Lab's own
+    // tools, so a trial can't start experiments.
+    ExecutionTools::registerExecutionTools();
+    SkillTools::registerSkillTools();
 
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("Design, run and compare Archivist intelligence experiments."));
@@ -485,6 +500,7 @@ int main(int argc, char **argv)
         {QStringLiteral("allow-paid"), QStringLiteral("run: allow paid requests (needs --max-spend)")},
         {QStringLiteral("max-spend"), QStringLiteral("run: the most this run may spend, in US dollars"), QStringLiteral("usd")},
         {QStringLiteral("no-latency"), QStringLiteral("run: scripted models answer without simulated latency")},
+        {QStringLiteral("trial-timeout"), QStringLiteral("run, resume: seconds one trial may take (default 120, at most 3600)"), QStringLiteral("seconds")},
         {QStringLiteral("keep-profiles"), QStringLiteral("run: keep each trial's disposable profile for inspection")},
         {QStringLiteral("started-by"), QStringLiteral("run: who started it (person, app, agent name)"), QStringLiteral("name"), QStringLiteral("cli")},
         {QStringLiteral("group"), QStringLiteral("dimensions: only this group"), QStringLiteral("group")},

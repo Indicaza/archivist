@@ -38,6 +38,10 @@ inline const QString codeExecute = QStringLiteral("code.execute");
 // written without a proposal, and it may commit there. Never pushes, merges
 // or touches another checkout. Off by default.
 inline const QString codeWorktree = QStringLiteral("code.worktree");
+// Reviewing capability health and writing candidate skills for improvement
+// requests a person approved (Improvement/IMPROVEMENT.md). A candidate is
+// never used until the person promotes it. Off by default.
+inline const QString capabilitiesDevelop = QStringLiteral("capabilities.develop");
 // Requests to a provider that bills (anything but provider "local").
 inline const QString modelsPaid = QStringLiteral("models.paid");
 

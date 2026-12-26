@@ -22,6 +22,7 @@ permission, never runs on its own, and never changes what an Agent may touch.
 | user | `<profile data>/skills/<name>` | yes | same |
 | imported | the user folder with an `.archivist-skill.json` provenance note | no | assigned to the Agent or asked for by name |
 | library | `<Library>/.agents/skills`, `<Library>/.archivist/skills` | no | as imported, and only for an Agent with `library.read` |
+| candidate | `ARCHIVIST_SKILL_CANDIDATES` (a Lab run's copy of a Toolsmith candidate) | no | assigned or asked for by name; searched last, so it never shadows another skill |
 
 Earlier sources win on names: a Library can't shadow a built-in skill or the
 person's own. Untrusted text reaches the model inside a frame that says

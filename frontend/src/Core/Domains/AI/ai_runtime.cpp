@@ -207,6 +207,38 @@ const QRegularExpression &workspaceFollowUpPattern()
 
 // Building, testing, running or Git: offers the engineering families now
 // instead of after a tools_find round. A hint, never authority.
+// "I need a tool that ...", "request a skill for ...", "improve the X tool".
+const QRegularExpression &capabilityRequestPattern()
+{
+    static const QRegularExpression pattern(
+        QStringLiteral("\\b(?:(?:request|propose|suggest|need|missing|want|add)\\s+(?:a\\s+|an\\s+|the\\s+)?(?:new\\s+|better\\s+)?(?:tool|skill|integration)s?|"
+                       "improvement\\s+requests?|improve\\s+(?:the\\s+|a\\s+)?\\S+\\s+(?:tool|skill))\\b"),
+        QRegularExpression::CaseInsensitiveOption);
+    return pattern;
+}
+
+// Git words: history and changes. Asked alone, Git gets the tool slots
+// before commands (the tools benchmark: "what have I changed since the last
+// commit?" was offered run_command and no git_diff under the compact profile).
+const QRegularExpression &gitPattern()
+{
+    static const QRegularExpression pattern(
+        QStringLiteral("\\b(?:git|commits?|committed|diffs?|branch(?:es)?|worktree|staged|unstaged|untracked|tracked|stash|"
+                       "changed\\s+since|changes\\s+since|uncommitted|history\\s+of|last\\s+commit|blame)\\b"),
+        QRegularExpression::CaseInsensitiveOption);
+    return pattern;
+}
+
+// Build, test and run words.
+const QRegularExpression &commandPattern()
+{
+    static const QRegularExpression pattern(
+        QStringLiteral("\\b(?:build|rebuild|compile|compiler|tests?|unit\\s+tests?|ctest|lint|linter|format(?:ter)?|run\\s+(?:the\\s+)?(?:app|script|command|program)|"
+                       "npm\\s+run|cmake|ninja|make|cargo|pytest|build\\s+log|stack\\s+trace)\\b"),
+        QRegularExpression::CaseInsensitiveOption);
+    return pattern;
+}
+
 const QRegularExpression &engineeringPattern()
 {
     static const QRegularExpression pattern(
@@ -2705,11 +2737,19 @@ ChatRunJob::ToolPlan ChatRunJob::planTools(int initialRetrievalSourceCount, cons
     if (mutationAsked) {
         request.askedFamilies.insert(QStringLiteral("edit"));
     }
-    if (engineeringPattern().match(userContent).hasMatch()) {
+    // A question only about Git history or changes doesn't ask for
+    // commands, so they don't crowd Git out under a small tool budget. A
+    // build or test request still gets Git (to see what it changed); over
+    // budget Git yields first (R11).
+    const bool gitAsked = gitPattern().match(userContent).hasMatch();
+    const bool commandsAsked = commandPattern().match(userContent).hasMatch() || (!gitAsked && engineeringPattern().match(userContent).hasMatch());
+    if (commandsAsked) {
         request.askedFamilies.insert(QStringLiteral("execute"));
         request.askedFamilies.insert(QStringLiteral("verify"));
-        request.askedFamilies.insert(QStringLiteral("git"));
         request.askedFamilies.insert(QStringLiteral("artifacts"));
+    }
+    if (gitAsked || commandsAsked) {
+        request.askedFamilies.insert(QStringLiteral("git"));
     }
     if (m_workspaceIntent.layoutOnly) {
         // A pure layout request: the Library isn't part of it.
@@ -2729,6 +2769,14 @@ ChatRunJob::ToolPlan ChatRunJob::planTools(int initialRetrievalSourceCount, cons
     }
     if (m_granted.contains(AgentPolicy::labExperiment)) {
         request.askedFamilies.insert(QStringLiteral("lab"));
+    }
+    if (m_granted.contains(AgentPolicy::capabilitiesDevelop)) {
+        request.askedFamilies.insert(QStringLiteral("toolsmith"));
+    }
+    // An improvement request is offered when the message is about a missing
+    // or poor capability; otherwise it is one tools_find away.
+    if (capabilityRequestPattern().match(userContent).hasMatch()) {
+        request.askedFamilies.insert(QStringLiteral("requests"));
     }
     if (helpQuestionPattern().match(userContent).hasMatch()) {
         request.askedFamilies.insert(QStringLiteral("help"));
@@ -2788,6 +2836,9 @@ ChatRunJob::ToolPlan ChatRunJob::planTools(int initialRetrievalSourceCount, cons
         request.unavailableFamilies.insert(QStringLiteral("skills"), QStringLiteral("No skills are listed for this Agent and message."));
     } else {
         request.askedFamilies.insert(QStringLiteral("skills"));
+        // The listing tells the model to call skills_load: a full budget
+        // must not trim it away (found by the Qwen3-4B tools benchmark).
+        request.required.insert(QStringLiteral("skills_load"));
     }
     request.activated = m_activatedTools;
     m_resolveRequest = request;

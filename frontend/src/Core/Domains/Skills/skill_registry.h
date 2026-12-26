@@ -24,6 +24,9 @@ struct Roots
     QString builtIn = QStringLiteral(":/archivist/skills");
     QString user;        // empty: <AppProfile::dataLocation()>/skills
     QString libraryRoot; // empty: no Library skills
+    // Toolsmith candidates being evaluated; empty: $ARCHIVIST_SKILL_CANDIDATES
+    // (unset in the app, so none). Searched last: a candidate never shadows.
+    QString candidates;
 };
 
 // Every package found, valid or not, in source order then by name. Cached
