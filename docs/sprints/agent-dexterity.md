@@ -94,6 +94,10 @@ rebuild. Scenarios A–G each have a deterministic test (see "Scenarios").
   are untrusted text. Archivist's own server is stdio-only and scoped to
   one folder. Code Mode is deferred (no isolate runtime). See
   `frontend/src/Core/Domains/Mcp/MCP.md`.
+- **R17. A repeated read isn't run again.** In a chat reply, the same read
+  with the same input gets a short "already above" note (until something
+  with side effects runs). Small models re-read the same file; the second
+  copy cost tokens and a round's context.
 - **R16. A command's call is not its outcome.** A task's earlier-work list
   shows each command with its job's status, so a crash mid-test reads
   `interrupted`, never `completed`.
@@ -369,8 +373,8 @@ budget violations or leaks in either run. Latency is CPU-bound (about
 - MCP: stdio servers only (no Streamable HTTP client yet); no resources or
   prompts; tool lists refresh by hand and take effect at the next start;
   `input_required` results fail the call. Code Mode not built.
-- No repeated-call guard beyond the round limit: a small model can still
-  call the same read twice.
+- Identical repeated reads are caught in chats only (R17); delegated tasks
+  still run them again.
 - Skills listed automatically showed no quality gain with Qwen3-4B; only one
   repetition per case, so small effects are invisible.
 - Windows has no command sandbox (allowlist only, reported as

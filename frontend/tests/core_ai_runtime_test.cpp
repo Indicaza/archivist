@@ -634,6 +634,55 @@ private slots:
         QVERIFY(!AIRunWork::attach(database, messages).first().toMap().contains(QStringLiteral("work")));
     }
 
+    // A small model that makes the same read twice gets a short note, not
+    // the file again; a call with side effects in between would reset it.
+    void aRepeatedReadIsAnsweredFromTheTranscript()
+    {
+        FakeOpenAI openai;
+        QVERIFY(openai.server.isListening());
+        qputenv("OPENAI_API_KEY", "test-key");
+        qputenv("OPENAI_BASE_URL", openai.baseUrl().toUtf8());
+        const auto readCall = [&](const QString &response, const QString &callId) {
+            return FakeOpenAI::sse({
+                created(response),
+                event(QStringLiteral("response.output_item.done"), {{QStringLiteral("item"), QJsonObject{
+                    {QStringLiteral("type"), QStringLiteral("function_call")},
+                    {QStringLiteral("call_id"), callId},
+                    {QStringLiteral("name"), QStringLiteral("read_file")},
+                    {QStringLiteral("arguments"), QStringLiteral(R"({"fileId":"notes.txt"})")},
+                }}}),
+                completed(response),
+            });
+        };
+        openai.responses.append(readCall(QStringLiteral("resp_1"), QStringLiteral("call_1")));
+        openai.responses.append(readCall(QStringLiteral("resp_2"), QStringLiteral("call_2")));
+        openai.responses.append(FakeOpenAI::sse({created(QStringLiteral("resp_3")), delta(QStringLiteral("Green.")), completed(QStringLiteral("resp_3"))}));
+
+        AIRuntime runtime;
+        QVERIFY(runtime.start(m_databasePath));
+        QStringList events;
+        connect(&runtime, &AIRuntime::runEvent, this, [&](const QVariantMap &value) { events.append(value.value(QStringLiteral("eventType")).toString()); });
+        const CoreResult started = call([&](AIRuntime::Callback done) {
+            runtime.startChatRun(m_chatId, QStringLiteral("Test the library tools: read notes.txt and tell me what colour the harbour lights are."), this, done);
+        });
+        QVERIFY2(started.ok, qPrintable(started.errorMessage));
+        const QString runId = started.value.toMap().value(QStringLiteral("run")).toMap().value(QStringLiteral("id")).toString();
+        QTRY_VERIFY_WITH_TIMEOUT(events.contains(QStringLiteral("run.completed")) || events.contains(QStringLiteral("run.failed")), 15000);
+        QVERIFY2(events.contains(QStringLiteral("run.completed")), qPrintable(events.join(QLatin1Char(','))));
+        QCOMPARE(openai.requests.size(), 3);
+
+        const QString first = openai.requests.at(1).value(QStringLiteral("input")).toArray().first().toObject().value(QStringLiteral("output")).toString();
+        const QString second = openai.requests.at(2).value(QStringLiteral("input")).toArray().first().toObject().value(QStringLiteral("output")).toString();
+        QVERIFY2(first.contains(QStringLiteral("notes.txt")), qPrintable(first.left(400)));
+        QVERIFY2(second.contains(QStringLiteral("\"repeated\":true")), qPrintable(second.left(400)));
+        QVERIFY(second.size() < 400);
+        QVERIFY(events.contains(QStringLiteral("tool.repeated")));
+
+        CoreDatabase database;
+        database.open(m_databasePath);
+        QCOMPARE(database.prepare(QStringLiteral("SELECT COUNT(*) AS n FROM ai_tool_executions WHERE run_id = ? AND tool_id = 'read_file'")).bind(1, runId).all().value(0).value(QStringLiteral("n")).toInt(), 1);
+    }
+
     // A complete mocked turn, recorded: the trace nests by cause from the
     // call that started it, through preparation, provider rounds with their
     // HTTP attempts (one refused and retried), the tool round and the
@@ -3918,7 +3967,9 @@ private slots:
             QStringLiteral("What colour are the harbour lights? Verify it in the library."),
             {
                 toolCall(QStringLiteral("read_file_ranges"), ranges, QStringLiteral("resp_1")),
-                toolCall(QStringLiteral("read_file_ranges"), ranges, QStringLiteral("resp_2")),
+                // A different read: an identical one is answered from the
+                // transcript (aRepeatedReadIsAnsweredFromTheTranscript).
+                toolCall(QStringLiteral("read_file_ranges"), QStringLiteral(R"({"ranges":[{"fileId":"notes.txt","startLine":1,"endLine":2}]})"), QStringLiteral("resp_2")),
                 textTurn(QStringLiteral("resp_3"), QStringLiteral("Green.")),
             }
         );

@@ -104,6 +104,12 @@ profile: compact models get each tool's "Use when / Not for" guidance and an
 example in the description. An invalid input's error carries the tool's
 example in `details.example`, so a model can correct itself in one round.
 
+In a chat reply, a read (families read, search, git) repeated with the
+exact same input is not run again: the model gets `{"repeated": true}` and a
+note that the result is above, and the run records `tool.repeated`. Any call
+with side effects (a command, an edit proposal) clears the list, so a read
+after a change runs.
+
 `AITools::validateCatalog` checks every registered tool (family set, schema is
 an object, the example passes the tool's own parser, guidance names only real
 tools). The contract test calls it for the built-in families, and the task,

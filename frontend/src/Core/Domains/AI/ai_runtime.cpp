@@ -31,6 +31,7 @@
 #include "ai_provider.h"
 #include "ai_run_repository.h"
 #include "ai_tools.h"
+#include "ai_tools_definition.h"
 #include "chat_evidence.h"
 #include "context_compilers.h"
 #include "edit_proposals.h"
@@ -1233,6 +1234,10 @@ private:
     AITools::ResolveRequest m_resolveRequest;
     AITools::Resolution m_resolution;
     QSet<QString> m_activatedTools;
+    // Reads already made in this reply, by tool and exact input. A repeat
+    // is answered from the transcript instead of run again; anything with
+    // side effects (a command, an edit) clears the list.
+    QSet<QString> m_readsMade;
     AITools::SkillsOffer m_skillsOffer;
     // Context Assembly v3: the turn's ledger keeps counting tool output.
     bool m_assemblyActive = false;
@@ -3329,8 +3334,37 @@ QVariantMap ChatRunJob::executeToolCall(const QVariantMap &call)
     QString code;
     QString message;
 
+    const QVariant arguments = toolArguments(call.value(QStringLiteral("arguments")).toString());
+    const AITools::Definition *definition = nullptr;
+    for (const AITools::Definition &candidate : AITools::definitions()) {
+        if (candidate.id == name) {
+            definition = &candidate;
+            break;
+        }
+    }
+    const QString family = definition ? definition->traits.family : QString();
+    const bool read = family == QStringLiteral("read") || family == QStringLiteral("search") || family == QStringLiteral("git");
+    const QString readKey = name + QLatin1Char('\n') + QString::fromUtf8(QJsonDocument::fromVariant(arguments).toJson(QJsonDocument::Compact));
+    if (read && m_readsMade.contains(readKey)) {
+        emitEvent(QStringLiteral("tool.repeated"), {{QStringLiteral("tool"), name}});
+        return {
+            {QStringLiteral("ok"), true},
+            {QStringLiteral("tool"), name},
+            {QStringLiteral("result"), QVariantMap{
+                {QStringLiteral("repeated"), true},
+                {QStringLiteral("note"), QStringLiteral("You already made this exact call in this reply and nothing has changed since; "
+                                                        "its result is above. Use it, or call with different input.")},
+            }},
+        };
+    }
+
     try {
-        const QVariantMap execution = AITools::execute(context, name, toolArguments(call.value(QStringLiteral("arguments")).toString()));
+        const QVariantMap execution = AITools::execute(context, name, arguments);
+        if (read) {
+            m_readsMade.insert(readKey);
+        } else if (!definition || definition->traits.sideEffects != QStringLiteral("none")) {
+            m_readsMade.clear();
+        }
         return {
             {QStringLiteral("ok"), true},
             {QStringLiteral("executionId"), execution.value(QStringLiteral("id"))},
