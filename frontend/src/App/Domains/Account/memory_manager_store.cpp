@@ -27,12 +27,19 @@ namespace
 const QString unavailable = QStringLiteral("Archivist's database isn't ready.");
 namespace MF = Memory::ModelFormation;
 
-const QStringList memoryFindingKinds{
-    Librarian::FindingKind::duplicateMemory,
-    Librarian::FindingKind::staleMemory,
-    Librarian::FindingKind::memoryConflict,
-    Librarian::FindingKind::relationshipSuggestion,
-};
+// Built on first use: a namespace-scope list built from the inline
+// Librarian::FindingKind strings can be initialised before them (MSVC
+// does), leaving four empty strings, so no memory finding matched.
+const QStringList &memoryFindingKinds()
+{
+    static const QStringList kinds{
+        Librarian::FindingKind::duplicateMemory,
+        Librarian::FindingKind::staleMemory,
+        Librarian::FindingKind::memoryConflict,
+        Librarian::FindingKind::relationshipSuggestion,
+    };
+    return kinds;
+}
 
 QString statusFor(const QString &view)
 {
@@ -191,7 +198,7 @@ void MemoryManagerStore::reload()
             for (const QVariant &value : LibrarianStore::findings(database, libraryId, QStringLiteral("all"), 200)) {
                 const QVariantMap finding = value.toMap();
                 const QString kind = finding.value(QStringLiteral("kind")).toString();
-                if (!memoryFindingKinds.contains(kind)) {
+                if (!memoryFindingKinds().contains(kind)) {
                     continue;
                 }
                 const QStringList ids = memoryIdsOf(finding.value(QStringLiteral("evidence")).toList());
