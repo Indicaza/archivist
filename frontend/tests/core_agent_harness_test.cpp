@@ -1,6 +1,9 @@
 #include "Core/Domains/Agents/agent_repository.h"
 #include "Core/Domains/Agents/agent_versions.h"
+#include "Core/Domains/Agents/agent_policy.h"
 #include "Core/Domains/Agents/personality_assets.h"
+#include "Core/Domains/Execution/command_jobs.h"
+#include "Core/Domains/Execution/execution_tools.h"
 #include "Core/Domains/Libraries/library_files.h"
 #include "Core/Domains/Libraries/library_repository.h"
 #include "Core/Domains/Models/model_catalog_cache.h"
@@ -10,6 +13,7 @@
 #include "Core/Domains/Orchestration/task_executor.h"
 #include "Core/Domains/Orchestration/task_lifecycle.h"
 #include "Core/Domains/Orchestration/task_runner.h"
+#include "Core/Domains/Orchestration/task_worktree_tools.h"
 #include "Core/Support/core_values.h"
 #include "Core/Support/json_values.h"
 #include "Core/core_error.h"
@@ -18,6 +22,8 @@
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
+#include <QProcess>
+#include <QStandardPaths>
 #include <QRandomGenerator>
 #include <QSet>
 #include <QTemporaryDir>
@@ -824,6 +830,177 @@ private slots:
         // The coordinator answers with the truth, never the misreading.
         QVERIFY(summaryOf(rootId).contains(m_launchDate));
         QVERIFY(!summaryOf(rootId).contains(team.firstClaim));
+    }
+
+    // Scenario D: a coordinator, a worker on its own branch and a reviewer
+    // who checks the branch itself. The worker's first attempt claims the
+    // fix works without running anything; the reviewer runs the test in
+    // the worker's worktree, sees it fail and sends it back. Everything but
+    // the model is real: Git, the worktree, the commands and their records.
+    void theReviewerRunsTheTestsOnTheWorkersBranch()
+    {
+        const QString python = !QStandardPaths::findExecutable(QStringLiteral("python3")).isEmpty() ? QStandardPaths::findExecutable(QStringLiteral("python3"))
+                                                                                                    : QStandardPaths::findExecutable(QStringLiteral("python"));
+        const QString git = QStandardPaths::findExecutable(QStringLiteral("git"));
+        if (python.isEmpty() || git.isEmpty()) {
+            QSKIP("python3 and git are needed");
+        }
+        ExecutionTools::registerExecutionTools();
+        TaskWorktreeTools::registerTaskWorktreeTools();
+        const auto runGit = [&](const QString &directory, const QStringList &arguments) {
+            QProcess process;
+            process.setWorkingDirectory(directory);
+            process.start(git, QStringList{QStringLiteral("-c"), QStringLiteral("user.name=Fixture"), QStringLiteral("-c"), QStringLiteral("user.email=fixture@example.invalid")} + arguments);
+            process.waitForFinished(30000);
+            return QString::fromUtf8(process.readAllStandardOutput()).trimmed();
+        };
+        writeFixture(QStringLiteral("calc.py"), QStringLiteral("def add(a, b):\n    return a - b\n"));
+        writeFixture(QStringLiteral("test_calc.py"),
+                     QStringLiteral("import sys\nfrom calc import add\nok = add(2, 3) == 5\nprint('1 passed' if ok else 'FAILED: add(2, 3) != 5')\nsys.exit(0 if ok else 1)\n"));
+        runGit(m_libraryRoot, {QStringLiteral("init"), QStringLiteral("-q"), QStringLiteral("-b"), QStringLiteral("main")});
+        runGit(m_libraryRoot, {QStringLiteral("add"), QStringLiteral(".")});
+        runGit(m_libraryRoot, {QStringLiteral("commit"), QStringLiteral("-q"), QStringLiteral("-m"), QStringLiteral("Fixture")});
+        LibraryFiles::scan(m_database, m_libraryId);
+
+        const QVariantMap test{{QStringLiteral("argv"), QVariantList{python, QStringLiteral("-B"), QStringLiteral("test_calc.py")}}, {QStringLiteral("cwd"), QString()},
+                               {QStringLiteral("kind"), QStringLiteral("test")}, {QStringLiteral("timeoutSeconds"), 60}, {QStringLiteral("waitSeconds"), 30},
+                               {QStringLiteral("network"), false}};
+        const auto latest = [](const Request &request, const QString &tool) {
+            QVariantMap found;
+            for (const QVariantMap &item : request.toolResults) {
+                if (item.value(QStringLiteral("tool")).toString() == tool) {
+                    found = item;
+                }
+            }
+            return found;
+        };
+        m_log->script = [=](const Request &request) -> std::optional<TaskModel::Outcome> {
+            switch (request.speaker) {
+            case Speaker::Lead: {
+                if (!request.user.contains(QStringLiteral("## Results from work you delegated"))) {
+                    return toolCall(QStringLiteral("d1"), TaskExecutor::delegateTool,
+                                    {{QStringLiteral("to"), QStringLiteral("worker")},
+                                     {QStringLiteral("title"), QStringLiteral("Fix add")},
+                                     {QStringLiteral("objective"), QStringLiteral("Fix add in calc.py so that test_calc.py passes.")},
+                                     {QStringLiteral("context"), QVariantList{QStringLiteral("The code is in the workspace Library, a Git checkout.")}},
+                                     {QStringLiteral("acceptanceCriteria"), QVariantList{QStringLiteral("test_calc.py passes on the work's own branch")}}});
+                }
+                // Answer from what Git says, not from what the worker said.
+                const QString branch = firstMatch(request.user, QStringLiteral("read from Git by Archivist \\(not the delegate's words\\): (\\S+),"));
+                const bool accepted = !branch.isEmpty() && !request.user.contains(QStringLiteral("Status, set by Archivist: failed"));
+                return text(result(accepted ? QStringLiteral("The fix is on branch %1, reviewed.").arg(branch) : QStringLiteral("No reviewed fix came back."),
+                                   criterionOf(request), accepted));
+            }
+            case Speaker::Worker: {
+                const bool corrected = request.user.contains(QStringLiteral("## Review feedback on your previous result"));
+                if (latest(request, QStringLiteral("worktree_start")).isEmpty()) {
+                    return toolCall(QStringLiteral("w1"), QStringLiteral("worktree_start"), {{QStringLiteral("branch"), QString()}});
+                }
+                const QVariantMap read = latest(request, QStringLiteral("read_file"));
+                if (read.isEmpty()) {
+                    return toolCall(QStringLiteral("w2"), QStringLiteral("read_file"), {{QStringLiteral("fileId"), QStringLiteral("calc.py")}});
+                }
+                if (latest(request, QStringLiteral("edit_file")).isEmpty()) {
+                    const QString line = firstMatch(contentOf(read), QStringLiteral("(return [^\\n]+)"));
+                    // The first attempt is careless; after feedback it's right.
+                    return toolCall(QStringLiteral("w3"), QStringLiteral("edit_file"),
+                                    {{QStringLiteral("path"), QStringLiteral("calc.py")},
+                                     {QStringLiteral("edits"), QVariantList{QVariantMap{{QStringLiteral("oldText"), line},
+                                                                                       {QStringLiteral("newText"), corrected ? QStringLiteral("return a + b") : QStringLiteral("return a * b")}}}}});
+                }
+                if (corrected && latest(request, QStringLiteral("run_command")).isEmpty()) {
+                    return toolCall(QStringLiteral("w4"), QStringLiteral("run_command"), test);
+                }
+                if (latest(request, QStringLiteral("git_commit")).isEmpty()) {
+                    return toolCall(QStringLiteral("w5"), QStringLiteral("git_commit"), {{QStringLiteral("message"), QStringLiteral("Fix add")}, {QStringLiteral("paths"), QVariantList{}}});
+                }
+                // Attempt one claims success it never checked.
+                return text(result(QStringLiteral("Fixed add; the tests pass."), criterionOf(request), true,
+                                   {artifact(corrected ? QStringLiteral("w4") : QStringLiteral("w5"), QStringLiteral("the change"), {}, QStringLiteral("tool_call"))}));
+            }
+            case Speaker::Reviewer: {
+                const QVariantMap ran = latest(request, QStringLiteral("run_command"));
+                if (ran.isEmpty()) {
+                    if (!request.toolNames.contains(QStringLiteral("run_command"))) {
+                        return text(result(QStringLiteral("I can't run the tests."), reviewCriterion, false, {}, {QStringLiteral("Nothing could be checked.")}));
+                    }
+                    return toolCall(QStringLiteral("r1"), QStringLiteral("run_command"), test);
+                }
+                const QVariantMap job = ran.value(QStringLiteral("result")).toMap();
+                const bool passes = job.value(QStringLiteral("status")).toString() == QStringLiteral("completed")
+                    && request.user.contains(QStringLiteral("Its own branch")) && !request.user.contains(QStringLiteral("Commits: none."));
+                const QStringList tail = job.value(QStringLiteral("tail")).toStringList();
+                return text(result(passes ? QStringLiteral("test_calc.py passes on the branch.") : QStringLiteral("test_calc.py fails on the branch."), reviewCriterion,
+                                   passes, {artifact(QStringLiteral("r1"), QStringLiteral("my own test run"), {}, QStringLiteral("tool_call"))},
+                                   passes ? QVariantList{} : QVariantList{QStringLiteral("Run test_calc.py yourself: %1").arg(tail.join(QLatin1Char(' ')))}));
+            }
+            default:
+                break;
+            }
+            return text(QStringLiteral("?"));
+        };
+
+        // Delegation can't widen access: the coordinator holds what it hands on.
+        const QVariantMap spec = customSpec(
+            QStringLiteral("fix-with-review"),
+            {member(QStringLiteral("lead"), QStringLiteral("coordinator"),
+                    {AgentPolicy::tasksDelegate, AgentPolicy::libraryRead, AgentPolicy::libraryProposeEdits, AgentPolicy::codeExecute, AgentPolicy::codeWorktree}),
+             member(QStringLiteral("worker"), QStringLiteral("worker"),
+                    {AgentPolicy::libraryRead, AgentPolicy::libraryProposeEdits, AgentPolicy::codeExecute, AgentPolicy::codeWorktree}, 2),
+             member(QStringLiteral("reviewer"), QStringLiteral("reviewer"), {AgentPolicy::libraryRead, AgentPolicy::codeExecute})},
+            {connection(QStringLiteral("lead"), QStringLiteral("worker"), QStringLiteral("delegates")),
+             connection(QStringLiteral("reviewer"), QStringLiteral("worker"), QStringLiteral("reviews"))}
+        );
+        const QString rootId = rootOf(launch(spec));
+        m_runner->start();
+        QTRY_COMPARE_WITH_TIMEOUT(status(rootId), TaskLifecycle::completed, 60000);
+
+        const QString workerId = firstOf(rootId, QStringLiteral("worker"));
+        const QVariantList reviews = tasksOf(rootId, QStringLiteral("reviewer"));
+        QCOMPARE(reviews.size(), 2);
+        QCOMPARE(eventCount(workerId, QStringLiteral("review.changes_requested")), 1);
+        QCOMPARE(load(workerId).value(QStringLiteral("attempt")).toInt(), 2);
+
+        // Each reviewer saw what Git and the job records say: the first
+        // attempt ran nothing, the second ran the test and it passed.
+        QList<std::shared_ptr<Request>> reviewerFirst;
+        for (const auto &request : m_log->requests) {
+            if (request->speaker == Speaker::Reviewer && request->toolResults.isEmpty()) {
+                reviewerFirst.append(request);
+            }
+        }
+        QCOMPARE(reviewerFirst.size(), 2);
+        QVERIFY2(reviewerFirst.at(0)->user.contains(QStringLiteral("Its own branch, read from Git by Archivist")), qPrintable(reviewerFirst.at(0)->user));
+        QVERIFY(reviewerFirst.at(0)->user.contains(QStringLiteral("calc.py")));
+        QVERIFY(!reviewerFirst.at(0)->user.contains(QStringLiteral("Commands it ran")));
+        QVERIFY2(reviewerFirst.at(1)->user.contains(QStringLiteral("-> completed, exit 0")), qPrintable(reviewerFirst.at(1)->user));
+        // Reviewers read and run, never write.
+        for (const auto &request : reviewerFirst) {
+            QVERIFY(!request->toolNames.contains(QStringLiteral("edit_file")));
+            QVERIFY(!request->toolNames.contains(QStringLiteral("git_commit")));
+            QVERIFY(!request->toolNames.contains(QStringLiteral("worktree_start")));
+        }
+
+        // The reviewers' own runs happened in the worker's worktree.
+        const auto worktree = LibraryRepository::libraryById(m_database, load(workerId).value(QStringLiteral("worktreeLibraryId")).toString());
+        QVERIFY(worktree);
+        const QString worktreeRoot = QDir(worktree->value(QStringLiteral("rootPath")).toString()).canonicalPath();
+        QStringList outcomes;
+        for (const QVariant &review : reviews) {
+            const QVariantList jobs = CommandJobs::jobs(m_database, QString(), review.toMap().value(QStringLiteral("id")).toString(), 5);
+            QCOMPARE(jobs.size(), 1);
+            QCOMPARE(QDir(jobs.first().toMap().value(QStringLiteral("workingDirectory")).toString()).canonicalPath(), worktreeRoot);
+            outcomes.append(jobs.first().toMap().value(QStringLiteral("status")).toString());
+        }
+        QCOMPARE(outcomes, (QStringList{QStringLiteral("failed"), QStringLiteral("completed")}));
+
+        // The fix is on the branch, two commits deep; the checkout is untouched.
+        QFile original(m_libraryRoot + QStringLiteral("/calc.py"));
+        QVERIFY(original.open(QIODevice::ReadOnly));
+        QVERIFY(original.readAll().contains("a - b"));
+        QCOMPARE(runGit(worktreeRoot, {QStringLiteral("rev-list"), QStringLiteral("--count"), QStringLiteral("main..HEAD")}), QStringLiteral("2"));
+        const QString branch = runGit(worktreeRoot, {QStringLiteral("branch"), QStringLiteral("--show-current")});
+        QVERIFY(summaryOf(rootId).contains(branch));
     }
 
     void aResultTheReviewerNeverAcceptsIsRejected()

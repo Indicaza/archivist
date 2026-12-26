@@ -21,11 +21,12 @@ evidence, decisions, results and what is left. Keep it current.
 
 ## Status
 
-Phases 1–2 and 6 done; 3 and 4 mostly (resolver, `tools_find`, shared
-`invoke`; Execution domain with sandboxed jobs, Git reads, `edit_file`).
-Migration 41 (unshipped, still editable on this branch): `tool_jobs`,
-`agents.skills_config`. Next: UI for skills and execution (phase 11), then
-delegated tasks on the shared engine (phase 7), fast paths (phase 5).
+Phases 1–4, 6 and 7 done (Scenario C and D pass deterministically); the
+agent editor's Skills section is in (phase 11, partly). Migration 41
+(unshipped, still editable on this branch): `tool_jobs`,
+`agents.skills_config`, `agent_tasks.worktree_library_id`. Next: execution
+feedback UI (phase 11), fast paths (phase 5), Lab tools benchmark with local
+models (phase 8), Quartermaster/Toolsmith (9), MCP (10).
 
 ### Decisions so far
 
@@ -60,6 +61,18 @@ delegated tasks on the shared engine (phase 7), fast paths (phase 5).
   twice), so greetings and one-word overlaps list nothing and ordinary chats
   are unchanged. Runs pin the hash they listed; a pinned skill that changed
   is withheld. See `frontend/src/Core/Domains/Skills/SKILLS.md`.
+- **R8. Tasks never block on commands.** A task's `run_command` returns at
+  once; the runner holds the round (no model request) until the job's
+  completion event, then sends the final outcome. A round costs one request
+  however long the build runs, and nothing polls.
+- **R9. Autonomous means its own branch, not a sandbox.** `code.worktree`
+  ("Work on its own branch", off by default) lets a delegated task make a
+  worktree and branch, edit there directly and commit there; it never pushes
+  or merges, and chats never get these tools. Commands in the worktree run in
+  the same sandbox as anywhere else.
+- **R10. Reviewers check the branch, not the story.** Review context carries
+  job records and a Git report read at review time; a reviewer scoped to the
+  same Library reads and runs checks in the worker's worktree, read-only.
 
 ## Current architecture (verified against source at a536dfd)
 
@@ -219,11 +232,11 @@ Details and decisions are added below as each phase lands.
 
 - [x] 1. Audit and baseline (this document, `core-tool-bench-test`).
 - [x] 2. Contracts: traits, guidance, examples, model profiles, presenter.
-- [ ] 3. Shared engine, resolver, discovery (`tools_find`), artifacts, compact results; fix D1–D8.
-- [ ] 4. Engineering tools: `edit_file`, Git, commands and jobs with isolation, worktrees, verification evidence.
+- [x] 3. Shared engine, resolver, discovery (`tools_find`), artifacts, compact results; fix D1–D8.
+- [x] 4. Engineering tools: `edit_file`, Git, commands and jobs with isolation, worktrees, verification evidence.
 - [ ] 5. Native app operations and fast paths.
 - [x] 6. Skills registry, built-in skills, agent assignment, context budgets (UI in phase 11).
-- [ ] 7. Delegated agents and swarms on the shared engine; Scenario C and D.
+- [x] 7. Delegated agents and swarms on the shared engine; Scenario C and D.
 - [ ] 8. Lab tools benchmark, Observatory, local-model experiments.
 - [ ] 9. Quartermaster and Toolsmith.
 - [ ] 10. MCP adapter (client and narrow server).

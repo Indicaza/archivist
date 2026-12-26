@@ -4,18 +4,21 @@
 #include "harness_spec.h"
 #include "task_executor.h"
 #include "task_lifecycle.h"
+#include "task_worktree_tools.h"
 #include "Core/Domains/AI/ai_provider.h"
 #include "Core/Domains/AI/ai_tools_input.h"
 #include "Core/Domains/Agents/agent_policy.h"
 #include "Core/Domains/Agents/agent_repository.h"
 #include "Core/Domains/Agents/agent_versions.h"
 #include "Core/Domains/Agents/personality_assets.h"
+#include "Core/Domains/Execution/command_jobs.h"
 #include "Core/Domains/Libraries/library_repository.h"
 #include "Core/Support/core_values.h"
 #include "Core/Support/json_values.h"
 #include "Core/core_error.h"
 
 #include <QDebug>
+#include <QFileInfo>
 #include <QStringList>
 
 using namespace CoreValues;
@@ -250,6 +253,35 @@ QString describeEvidence(const QVariantMap &evidence)
     return text + QStringLiteral(". The summary is the delegate's reading, not verified");
 }
 
+// The commands a task ran, as the job records have them: what ran, how it
+// ended, test counts and the log's hash. Never the model's account of them.
+QStringList commandLines(CoreDatabase &database, const QString &taskId)
+{
+    QStringList lines;
+    const QVariantList jobs = CommandJobs::jobs(database, QString(), taskId, 20);
+    for (qsizetype index = jobs.size() - 1; index >= 0; --index) {
+        const QVariantMap job = jobs.at(index).toMap();
+        QStringList argv = job.value(QStringLiteral("argv")).toStringList();
+        if (!argv.isEmpty()) {
+            argv[0] = QFileInfo(argv.first()).fileName();
+        }
+        QString line = QStringLiteral("- job %1: %2 -> %3").arg(job.value(QStringLiteral("id")).toString(), clip(argv.join(QLatin1Char(' ')), 300), job.value(QStringLiteral("status")).toString());
+        if (!job.value(QStringLiteral("exitCode")).isNull()) {
+            line += QStringLiteral(", exit %1").arg(job.value(QStringLiteral("exitCode")).toInt());
+        }
+        const QVariantMap tests = job.value(QStringLiteral("summary")).toMap().value(QStringLiteral("tests")).toMap();
+        if (!tests.isEmpty()) {
+            line += QStringLiteral(", tests %1 passed %2 failed").arg(tests.value(QStringLiteral("passed")).toInt()).arg(tests.value(QStringLiteral("failed")).toInt());
+        }
+        const QString sha = job.value(QStringLiteral("log")).toMap().value(QStringLiteral("sha256")).toString();
+        if (!sha.isEmpty()) {
+            line += QStringLiteral(", log job:%1 sha256 %2").arg(job.value(QStringLiteral("id")).toString(), sha.left(16));
+        }
+        lines.append(line);
+    }
+    return lines;
+}
+
 QString renderResult(CoreDatabase &database, const QVariantMap &task, const QString &share)
 {
     const QVariantMap provenance = TaskExecutor::provenance(database, task.value(QStringLiteral("id")).toString());
@@ -313,6 +345,16 @@ QString renderResult(CoreDatabase &database, const QVariantMap &task, const QStr
                                   record.value(QStringLiteral("status")).toString(),
                                   detail.isEmpty() ? QString() : QStringLiteral(" (") + detail + QLatin1Char(')')));
         }
+        const QStringList commands = commandLines(database, task.value(QStringLiteral("id")).toString());
+        if (!commands.isEmpty()) {
+            lines.append(QStringLiteral("Commands it ran (job records, written by Archivist):"));
+            lines += commands;
+        }
+        // Work on its own branch, as Git has it now.
+        const QString work = TaskWorktreeTools::workReport(database, AgentTasks::requireTask(database, task.value(QStringLiteral("id")).toString()));
+        if (!work.isEmpty()) {
+            lines.append(work);
+        }
     }
     return lines.join(QLatin1Char('\n'));
 }
@@ -373,6 +415,16 @@ void requestReview(CoreDatabase &database, const QVariantMap &task, const QVaria
         const qint64 available = std::max<qint64>(0, reviewedBudget.value(QStringLiteral("availableMicros")).toLongLong());
         cap = isNullish(cap) ? QVariant(available) : QVariant(std::min<qint64>(cap.toLongLong(), available));
     }
+    // A reviewer scoped to the Library the work branched from reads the
+    // branch itself: the worker's worktree, a checkout of that Library. It
+    // gets no write access there (the worktree belongs to the reviewed task).
+    const QVariantMap reviewed = AgentTasks::requireTask(database, task.value(QStringLiteral("id")).toString());
+    QString reviewLibrary = libraryFor(reviewer, bindingsOf(database, runId), reviewed.value(QStringLiteral("libraryId")).toString());
+    const QString worktree = reviewed.value(QStringLiteral("worktreeLibraryId")).toString();
+    if (!worktree.isEmpty() && !reviewLibrary.isEmpty() && reviewLibrary == reviewed.value(QStringLiteral("libraryId")).toString()) {
+        reviewLibrary = worktree;
+        context.append(QStringLiteral("Your tools read the work's own branch (its worktree), not the original checkout. Run its checks there yourself where you can."));
+    }
     const QVariantMap created = AgentTasks::createTask(
         database,
         {{QStringLiteral("agentId"), row->value(QStringLiteral("agent_id"))},
@@ -382,7 +434,7 @@ void requestReview(CoreDatabase &database, const QVariantMap &task, const QVaria
          {QStringLiteral("harnessRunId"), runId},
          {QStringLiteral("memberId"), reviewerId},
          {QStringLiteral("ceilingPermissions"), permissionsOf(spec, reviewerId)},
-         {QStringLiteral("libraryId"), nullIfEmpty(libraryFor(reviewer, bindingsOf(database, runId), task.value(QStringLiteral("libraryId")).toString()))},
+         {QStringLiteral("libraryId"), nullIfEmpty(reviewLibrary)},
          {QStringLiteral("idempotencyKey"), QStringLiteral("review:%1:%2").arg(task.value(QStringLiteral("id")).toString()).arg(round)},
          {QStringLiteral("assignment"),
           QVariantMap{

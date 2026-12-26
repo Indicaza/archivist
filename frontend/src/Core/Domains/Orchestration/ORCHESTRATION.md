@@ -121,6 +121,8 @@ afterwards       reads, commands and Git work in the worktree; edit_file, create
 git_commit       commits there with an Archivist-Task trailer; never pushes, merges or touches another checkout
 ```
 
+Reviewing branch work: a reviewer or coordinator that is shown evidence (`share: result_and_evidence`, the default) gets, beside the delegate's claims, the task's command jobs as recorded (what ran, status, exit code, test counts, log hash) and `TaskWorktreeTools::workReport`, read from Git at review time (branch, base, commits, diff stat, anything uncommitted). A reviewer scoped to the Library the work branched from reads, and with `code.execute` runs checks in, the worker's worktree; it gets no edit or commit tools there. Delegation still can't widen access: a coordinator must hold `code.worktree` to hand it on. Covered by `theReviewerRunsTheTestsOnTheWorkersBranch` (Scenario D).
+
 A worktree separates source, not authority: commands in it run in the same sandbox, with the same environment and permissions, as anywhere else (see `../Execution/EXECUTION.md`). The person reviews the branch; nothing reaches `main` without them.
 
 ### Assigning from a Chat (1c)

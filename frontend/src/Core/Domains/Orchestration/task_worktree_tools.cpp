@@ -11,6 +11,7 @@
 #include "Core/Support/core_values.h"
 #include "Core/core_error.h"
 
+#include <QFileInfo>
 #include <QRegularExpression>
 
 using namespace AITools::Input;
@@ -72,9 +73,11 @@ QVariantMap start(const QVariantMap &input, Context &context)
     context.database->prepare(QStringLiteral("UPDATE agent_tasks SET worktree_library_id = ? WHERE id = ?")).bind(1, worktreeLibraryId).bind(2, context.taskId).run();
     // Reads and search work in it from the next call.
     LibraryFiles::scan(*context.database, worktreeLibraryId);
+    // The commit it starts from: reviewers see the work as base..HEAD.
+    const QString base = GitWorktrees::run(library.value(QStringLiteral("rootPath")).toString(), {QStringLiteral("rev-parse"), QStringLiteral("HEAD")}).output.trimmed();
     AgentTasks::recordEvent(*context.database, context.taskId, QStringLiteral("worktree.started"),
                             {{QStringLiteral("libraryId"), worktreeLibraryId}, {QStringLiteral("branch"), branch},
-                             {QStringLiteral("path"), library.value(QStringLiteral("rootPath"))}});
+                             {QStringLiteral("path"), library.value(QStringLiteral("rootPath"))}, {QStringLiteral("base"), base}});
     return {
         {QStringLiteral("libraryId"), worktreeLibraryId},
         {QStringLiteral("branch"), branch},
@@ -159,6 +162,41 @@ QList<AITools::Definition> tools()
     });
     return list;
 }
+}
+
+QString workReport(CoreDatabase &database, const QVariantMap &task)
+{
+    const QString worktreeLibraryId = task.value(QStringLiteral("worktreeLibraryId")).toString();
+    if (worktreeLibraryId.isEmpty()) {
+        return {};
+    }
+    QString branch;
+    QString base;
+    for (const QVariant &item : AgentTasks::events(database, task.value(QStringLiteral("id")).toString())) {
+        const QVariantMap event = item.toMap();
+        if (event.value(QStringLiteral("eventType")).toString() == QStringLiteral("worktree.started")) {
+            branch = event.value(QStringLiteral("payload")).toMap().value(QStringLiteral("branch")).toString();
+            base = event.value(QStringLiteral("payload")).toMap().value(QStringLiteral("base")).toString();
+        }
+    }
+    const auto library = LibraryRepository::libraryById(database, worktreeLibraryId);
+    const QString root = library ? library->value(QStringLiteral("rootPath")).toString() : QString();
+    QStringList lines{QStringLiteral("Its own branch, read from Git by Archivist (not the delegate's words): %1, worktree Library %2%3")
+                          .arg(branch.isEmpty() ? QStringLiteral("(unknown)") : branch, worktreeLibraryId,
+                               base.isEmpty() ? QString() : QStringLiteral(", from %1").arg(base.left(12)))};
+    if (root.isEmpty() || !QFileInfo::exists(root)) {
+        lines.append(QStringLiteral("The worktree is gone; its changes can't be inspected."));
+        return lines.join(QLatin1Char('\n'));
+    }
+    const QString range = base.isEmpty() ? QStringLiteral("HEAD") : base + QStringLiteral("..HEAD");
+    const QString commits = GitWorktrees::run(root, {QStringLiteral("log"), QStringLiteral("--format=%h %s"), QStringLiteral("-20"), range}).output.trimmed();
+    lines.append(commits.isEmpty() ? QStringLiteral("Commits: none.") : QStringLiteral("Commits:\n") + commits);
+    if (!base.isEmpty() && !commits.isEmpty()) {
+        lines.append(QStringLiteral("Changed since %1:\n%2").arg(base.left(12), GitWorktrees::run(root, {QStringLiteral("diff"), QStringLiteral("--stat"), range}).output.trimmed().left(2000)));
+    }
+    const QString pending = GitWorktrees::run(root, {QStringLiteral("status"), QStringLiteral("--porcelain")}).output.trimmed();
+    lines.append(pending.isEmpty() ? QStringLiteral("Nothing uncommitted.") : QStringLiteral("Uncommitted:\n") + pending.left(2000));
+    return lines.join(QLatin1Char('\n'));
 }
 
 void registerTaskWorktreeTools()
