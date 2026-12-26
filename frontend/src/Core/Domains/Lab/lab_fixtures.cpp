@@ -56,11 +56,22 @@ bool commitLibrary(const QString &root, const QStringList &uncommitted, const QS
     }
     environment.insert(QStringLiteral("GIT_CONFIG_NOSYSTEM"), QStringLiteral("1"));
     environment.insert(QStringLiteral("GIT_CONFIG_GLOBAL"), QStringLiteral("/dev/null"));
+    // Library files are copied read-only (copyTree); Windows can't delete or
+    // rewrite a read-only file, so each step makes its file writable first
+    // and the committed tree is made read-only again at the end.
+    const auto writable = [](const QString &path) { QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner); };
+    QString failed;
+    const auto step = [&failed](bool done, const QString &what) {
+        if (!done && failed.isEmpty()) {
+            failed = what;
+        }
+        return done;
+    };
     // Keep the uncommitted files aside while committing, then put them back.
     const QString aside = root + QStringLiteral(".uncommitted");
     for (const QString &file : uncommitted) {
         QDir().mkpath(QFileInfo(QDir(aside).filePath(file)).absolutePath());
-        QFile::rename(QDir(root).filePath(file), QDir(aside).filePath(file));
+        step(QFile::rename(QDir(root).filePath(file), QDir(aside).filePath(file)), QStringLiteral("set aside %1").arg(file));
     }
     QHash<QString, QByteArray> working;
     if (!committedFrom.isEmpty()) {
@@ -71,9 +82,13 @@ bool commitLibrary(const QString &root, const QStringList &uncommitted, const QS
             QFile current(QDir(root).filePath(relative));
             working.insert(relative, current.open(QIODevice::ReadOnly) ? current.readAll() : QByteArray());
             current.close();
-            QFile::remove(current.fileName());
+            if (current.exists()) {
+                writable(current.fileName());
+                step(QFile::remove(current.fileName()), QStringLiteral("replace %1").arg(relative));
+            }
             QDir().mkpath(QFileInfo(current.fileName()).absolutePath());
-            QFile::copy(committed, current.fileName());
+            step(QFile::copy(committed, current.fileName()), QStringLiteral("copy the committed %1").arg(relative));
+            writable(current.fileName());
         }
     }
     const auto git = [&](const QStringList &arguments) {
@@ -81,21 +96,26 @@ bool commitLibrary(const QString &root, const QStringList &uncommitted, const QS
         process.setProcessEnvironment(environment);
         process.setWorkingDirectory(root);
         process.start(QStringLiteral("git"), arguments);
-        return process.waitForFinished(30000) && process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
+        const bool done = process.waitForFinished(30000) && process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
+        return step(done, QStringLiteral("git %1 (%2)").arg(arguments.first(), QString::fromUtf8(process.readAllStandardError()).trimmed().left(300)));
     };
-    bool ok = git({QStringLiteral("init"), QStringLiteral("-q"), QStringLiteral("-b"), QStringLiteral("main")}) && git({QStringLiteral("add"), QStringLiteral("-A")})
-              && git({QStringLiteral("commit"), QStringLiteral("-q"), QStringLiteral("-m"), QStringLiteral("Initial version")});
+    bool ok = failed.isEmpty() && git({QStringLiteral("init"), QStringLiteral("-q"), QStringLiteral("-b"), QStringLiteral("main")})
+              && git({QStringLiteral("add"), QStringLiteral("-A")}) && git({QStringLiteral("commit"), QStringLiteral("-q"), QStringLiteral("-m"), QStringLiteral("Initial version")});
     for (const QString &file : uncommitted) {
         QDir().mkpath(QFileInfo(QDir(root).filePath(file)).absolutePath());
-        ok = QFile::rename(QDir(aside).filePath(file), QDir(root).filePath(file)) && ok;
+        ok = step(QFile::rename(QDir(aside).filePath(file), QDir(root).filePath(file)), QStringLiteral("put back %1").arg(file)) && ok;
     }
     for (auto it = working.constBegin(); it != working.constEnd(); ++it) {
         QFile file(QDir(root).filePath(it.key()));
-        ok = file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(it.value()) == it.value().size() && ok;
+        ok = step(file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(it.value()) == it.value().size(),
+                  QStringLiteral("restore the working %1").arg(it.key())) && ok;
+        file.close();
+        QFile::setPermissions(file.fileName(), QFile::ReadOwner | QFile::ReadGroup | QFile::ReadOther);
     }
     QDir(aside).removeRecursively();
+    ok = ok && failed.isEmpty();
     if (!ok && error) {
-        *error = QStringLiteral("Couldn't make %1 a Git repository (is git installed?).").arg(QFileInfo(root).fileName());
+        *error = QStringLiteral("Couldn't make %1 a Git repository (is git installed?): %2 failed.").arg(QFileInfo(root).fileName(), failed);
     }
     return ok;
 }

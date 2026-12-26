@@ -11,6 +11,9 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <filesystem>
+#include <system_error>
+
 namespace
 {
 struct NullRecorder final : AITools::Recorder
@@ -109,7 +112,15 @@ private slots:
 
         // A link out of the package is refused, never followed.
         writeFile(dir.filePath(QStringLiteral("linked/SKILL.md")), skillMd(QStringLiteral("linked"), QStringLiteral("Has a link.")));
-        QVERIFY(QFile::link(QStringLiteral("/etc/hostname"), dir.filePath(QStringLiteral("linked/outside.txt"))));
+        // A real symbolic link where the system allows one (Windows needs
+        // Developer Mode); otherwise, on Windows, the shortcut QFile::link
+        // makes there. Both are refused.
+        const QString outside = QDir::toNativeSeparators(QFileInfo(dir.filePath(QStringLiteral("good-skill/SKILL.md"))).absoluteFilePath());
+        std::error_code linkError;
+        std::filesystem::create_symlink(outside.toStdWString(), dir.filePath(QStringLiteral("linked/outside.txt")).toStdWString(), linkError);
+        if (linkError) {
+            QVERIFY(QFile::link(outside, dir.filePath(QStringLiteral("linked/outside.lnk"))));
+        }
         QVERIFY(!SkillPackage::load(dir.filePath(QStringLiteral("linked")), SkillPackage::imported).valid());
     }
 

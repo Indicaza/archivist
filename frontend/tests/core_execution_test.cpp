@@ -272,6 +272,9 @@ private slots:
         qputenv("ARCHIVIST_COMMAND_ISOLATION", "none");
         QCOMPARE(CommandSandbox::available().mechanism, QStringLiteral("none"));
         QCOMPARE(code(spec({QStringLiteral("sh"), QStringLiteral("-c"), QStringLiteral("true")})), QStringLiteral("NOT_ALLOWED_WITHOUT_ISOLATION"));
+        // Policy before lookup: refused whether or not it is installed
+        // (Windows has no sh on PATH).
+        QCOMPARE(code(spec({QStringLiteral("not-installed-anywhere-xyz")})), QStringLiteral("NOT_ALLOWED_WITHOUT_ISOLATION"));
         qunsetenv("ARCHIVIST_COMMAND_ISOLATION");
     }
 

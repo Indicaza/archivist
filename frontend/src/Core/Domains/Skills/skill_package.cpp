@@ -186,7 +186,8 @@ Package load(const QString &directory, const QString &source)
         if (relative == QStringLiteral("SKILL.md") || relative == QStringLiteral(".archivist-skill.json")) {
             continue;
         }
-        if (info.isSymLink()) {
+        // Symbolic links, and on Windows shortcuts (.lnk) and junctions.
+        if (info.isSymLink() || info.isShortcut() || info.isJunction()) {
             package.problems.append(QStringLiteral("%1 is a link; a skill may only hold its own files.").arg(relative));
             continue;
         }

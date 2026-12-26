@@ -317,24 +317,13 @@ QString start(CoreDatabase &database, const Spec &input)
     const QString scratch = QDir(artifactsDirectory()).filePath(jobId + QStringLiteral(".scratch"));
     QDir().mkpath(scratch);
     const QProcessEnvironment environment = CommandSandbox::environment(QProcessEnvironment::systemEnvironment(), scratch);
-    // Resolve the program the way the command will see it: a path inside the
-    // work folder, or a name on the allowlisted PATH.
-    QString resolved;
-    if (QDir::isAbsolutePath(program)) {
-        // An installed program named by its full path (/usr/bin/python3).
-        resolved = QFileInfo(program).isExecutable() && QFileInfo(program).isFile() ? program : QString();
-    } else if (program.contains(QLatin1Char('/')) || program.contains(QLatin1Char('\\'))) {
-        // A project script (./scripts/check.sh): must be the project's own.
-        const QString candidate = QDir(spec.workingDirectory).absoluteFilePath(program);
-        if (!inside(candidate, spec.workRoot)) {
-            refuse(QStringLiteral("OUTSIDE_WORK_ROOT"), QStringLiteral("A program given by path must be inside the Library."));
-        }
-        resolved = QFileInfo(candidate).isExecutable() ? candidate : QString();
-    } else {
-        resolved = QStandardPaths::findExecutable(program, environment.value(QStringLiteral("PATH")).split(QDir::listSeparator(), Qt::SkipEmptyParts));
-    }
-    if (resolved.isEmpty()) {
-        refuse(QStringLiteral("PROGRAM_NOT_FOUND"), QStringLiteral("%1 isn't installed or isn't on PATH.").arg(program));
+    // A program given by path must be the project's own, checked before
+    // anything else. Then policy before lookup: without a sandbox, a program
+    // outside the build and test list is refused whether or not it is
+    // installed.
+    if (!QDir::isAbsolutePath(program) && (program.contains(QLatin1Char('/')) || program.contains(QLatin1Char('\\')))
+        && !inside(QDir(spec.workingDirectory).absoluteFilePath(program), spec.workRoot)) {
+        refuse(QStringLiteral("OUTSIDE_WORK_ROOT"), QStringLiteral("A program given by path must be inside the Library."));
     }
     const CommandSandbox::Isolation isolation = CommandSandbox::available();
     if (!isolation.isolated() && !CommandSandbox::allowedWithoutIsolation(program)) {
@@ -342,6 +331,22 @@ QString start(CoreDatabase &database, const Spec &input)
                QStringLiteral("There's no sandbox on this computer, so only build and test programs may run (npm, cmake, ctest, ninja, make, "
                               "cargo, go, python, pytest, dotnet, ...). %1 isn't one.").arg(program),
                {{QStringLiteral("isolation"), isolation.toMap()}});
+    }
+    // Resolve the program the way the command will see it: a path inside the
+    // work folder, or a name on the allowlisted PATH.
+    QString resolved;
+    if (QDir::isAbsolutePath(program)) {
+        // An installed program named by its full path (/usr/bin/python3).
+        resolved = QFileInfo(program).isExecutable() && QFileInfo(program).isFile() ? program : QString();
+    } else if (program.contains(QLatin1Char('/')) || program.contains(QLatin1Char('\\'))) {
+        // A project script (./scripts/check.sh), inside the work root (above).
+        const QString candidate = QDir(spec.workingDirectory).absoluteFilePath(program);
+        resolved = QFileInfo(candidate).isExecutable() ? candidate : QString();
+    } else {
+        resolved = QStandardPaths::findExecutable(program, environment.value(QStringLiteral("PATH")).split(QDir::listSeparator(), Qt::SkipEmptyParts));
+    }
+    if (resolved.isEmpty()) {
+        refuse(QStringLiteral("PROGRAM_NOT_FOUND"), QStringLiteral("%1 isn't installed or isn't on PATH.").arg(program));
     }
 
     {
