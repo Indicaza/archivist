@@ -300,6 +300,20 @@ QVariantMap run(const Options &options)
                     loads.append(ms(one));
                 }
                 result.insert(QStringLiteral("conversationLoad"), distribution(loads));
+                // Recall into a new conversation of the same reader (v3,
+                // recallScope all-chats): the long conversation's messages,
+                // through Memory::recallableMessageSql.
+                QList<double> recalls;
+                QRandomGenerator recallQueries(11);
+                for (int q = 0; q < std::min(options.queries, 100); ++q) {
+                    QString subject;
+                    const QString query = QStringLiteral("What did we decide about %1?").arg(world.statement(recallQueries, &subject).section(QStringLiteral(" is "), 0, 0).trimmed());
+                    QElapsedTimer one;
+                    one.start();
+                    (void)ContextSources::conversationRecall(database, query, 16, Memory::Reader{profile.agents.first(), profile.hats.first(), profile.libraryIds.first(), QStringLiteral("perf-new-conversation")}, true, false);
+                    recalls.append(ms(one));
+                }
+                result.insert(QStringLiteral("recall"), distribution(recalls.mid(1)));
                 result.insert(QStringLiteral("formation"), QVariantMap{{QStringLiteral("messages"), options.conversationMessages},
                                                                        {QStringLiteral("firstPassMs"), bulkMs},
                                                                        {QStringLiteral("firstPassStored"), bulk.created},
@@ -514,6 +528,7 @@ const Budget budgets[] = {
     {"retrieval.semantic.p95Ms", "semantic memory retrieval p95", 30, 200},
     {"assembly.p95Ms", "context assembly p95", 60, 150},
     {"conversationLoad.p95Ms", "loading a 2,000-message conversation p95", 25, 25},
+    {"recall.p95Ms", "recall from other conversations p95", 15, 15},
     {"formation.perTurn.p95Ms", "memory formation per turn p95", 60, 200},
     {"index.incrementalMs", "indexing 100 new memories", 50, 400},
     {"duplicates.ms", "duplicate scan", 800, 1500},
@@ -560,6 +575,8 @@ QString describe(const QVariantMap &record)
         {QStringLiteral("assembly p50"), QStringLiteral("assembly.p50Ms")},
         {QStringLiteral("assembly p95"), QStringLiteral("assembly.p95Ms")},
         {QStringLiteral("conversation load p50"), QStringLiteral("conversationLoad.p50Ms")},
+        {QStringLiteral("recall from other chats p50"), QStringLiteral("recall.p50Ms")},
+        {QStringLiteral("recall from other chats p95"), QStringLiteral("recall.p95Ms")},
         {QStringLiteral("formation first pass"), QStringLiteral("formation.firstPassMs")},
         {QStringLiteral("formation per turn p95"), QStringLiteral("formation.perTurn.p95Ms")},
         {QStringLiteral("duplicate scan, similar"), QStringLiteral("duplicates.ms")},

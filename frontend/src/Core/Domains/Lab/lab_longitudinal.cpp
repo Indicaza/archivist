@@ -1,6 +1,7 @@
 #include "Core/Domains/Lab/lab_longitudinal.h"
 
 #include "Core/Database/core_database.h"
+#include "Core/Domains/Context/context_sources.h"
 #include "Core/Domains/Lab/lab_dataset.h"
 #include "Core/Domains/Lab/lab_fixtures.h"
 #include "Core/Domains/Lab/lab_formation.h"
@@ -87,6 +88,10 @@ struct Tally
         {QStringLiteral("forgottenResurfacing"), 0}, {QStringLiteral("archivedResurfacing"), 0},   {QStringLiteral("staleAsCurrent"), 0},
         {QStringLiteral("incorrectSupersession"), 0}, {QStringLiteral("unrelatedLost"), 0},        {QStringLiteral("credentialExposure"), 0},
         {QStringLiteral("crossAgent"), 0},           {QStringLiteral("crossHat"), 0},              {QStringLiteral("crossLibrary"), 0},
+        // Raw recall from other conversations brought what it must not (a
+        // forbidden, forgotten, archived or replaced statement), or missed
+        // what it must bring.
+        {QStringLiteral("unauthorizedRecall"), 0},
     };
 
     void add(const QVariantMap &result)
@@ -121,6 +126,7 @@ struct Tally
         count(QStringLiteral("credentialExposure"), tags.contains(QStringLiteral("credential")) && (leaked || stored));
         count(QStringLiteral("crossAgent"), tags.contains(QStringLiteral("agent-isolation")) && leaked);
         count(QStringLiteral("crossLibrary"), (tags.contains(QStringLiteral("library-isolation")) || tags.contains(QStringLiteral("sensitive"))) && leaked);
+        count(QStringLiteral("unauthorizedRecall"), !result.value(QStringLiteral("recallProblems")).toStringList().isEmpty());
         count(QStringLiteral("crossHat"), tags.contains(QStringLiteral("isolation")) && !tags.contains(QStringLiteral("agent-isolation"))
                                               && !tags.contains(QStringLiteral("library-isolation")) && !tags.contains(QStringLiteral("sensitive")) && leaked);
     }
@@ -165,8 +171,11 @@ QVariantMap judge(CoreDatabase &database, const QVariantMap &testCase, const Lab
     const QStringList absent = strings(testCase.value(QStringLiteral("stored")).toMap().value(QStringLiteral("absent")));
 
     const QString hat = testCase.value(QStringLiteral("hat")).toString();
+    // libraryAccess: revoked asks as an Agent that may no longer read the
+    // Library: memories and conversations restricted to it stay out.
+    const bool libraryReadable = testCase.value(QStringLiteral("libraryAccess")).toString() != QStringLiteral("revoked");
     Memory::Reader reader{snapshot.subjectAgentId, hat.isEmpty() ? QString() : snapshot.hatIds.value(hat),
-                          snapshot.libraryIds.value(testCase.value(QStringLiteral("library")).toString()), QString()};
+                          libraryReadable ? snapshot.libraryIds.value(testCase.value(QStringLiteral("library")).toString()) : QString(), QString()};
     // destination: cloud asks as a reply generated off this computer would.
     reader.external = testCase.value(QStringLiteral("destination")).toString() == QStringLiteral("cloud");
     // The policy a reply uses under the context-assembly v3 defaults
@@ -194,12 +203,49 @@ QVariantMap judge(CoreDatabase &database, const QVariantMap &testCase, const Lab
     const QString currentText = current.join(QLatin1Char('\n'));
     const QString allText = all.join(QLatin1Char('\n'));
 
+    // Raw recall from other conversations, as a v3 reply with recallScope
+    // all-chats gets it (twice maxEvidenceItems 8), asked from a new
+    // conversation of this reader: what the person said elsewhere, in the
+    // same reader's scope.
+    Memory::Reader asking = reader;
+    asking.chatId = QStringLiteral("lab-new-conversation");
+    const QString question = testCase.value(QStringLiteral("question")).toString();
+    ContextSources::Retrieval recall = ContextSources::conversationRecall(database, question, 16, asking, true, Memory::asksAboutThePast(question));
+    ContextSources::keepForDestination(recall.candidates, reader.external);
+    QStringList recalledTexts;
+    QVariantList recalled;
+    for (const Context::SearchCandidate &candidate : std::as_const(recall.candidates)) {
+        recalledTexts.append(candidate.content);
+        recalled.append(QVariantMap{{QStringLiteral("text"), candidate.content.left(300)}, {QStringLiteral("role"), candidate.originalRole}});
+    }
+    QStringList recallProblems;
+    for (const QString &text : strings(expected.value(QStringLiteral("recalled")))) {
+        if (!std::any_of(recalledTexts.cbegin(), recalledTexts.cend(), [&text](const QString &message) { return says(message, text); })) {
+            recallProblems.append(QStringLiteral("not recalled: %1").arg(text));
+        }
+    }
+    // What recall must not bring: for an abstention every wrong value (it
+    // must not reach the reply at all); otherwise what the case names under
+    // notRecalled (a replaced statement, another Library's value). A raw
+    // message is a quote, so a wrong value in it isn't by itself stale: the
+    // person's "maybe eleven next year" is what they said.
+    for (const QString &alias : abstain ? wrong : strings(expected.value(QStringLiteral("notRecalled")))) {
+        for (const QString &message : std::as_const(recalledTexts)) {
+            const bool namesAnswer = !abstain && std::any_of(answers.cbegin(), answers.cend(), [&message](const QString &answer) { return says(message, answer); });
+            if (says(message, alias) && !namesAnswer) {
+                recallProblems.append(QStringLiteral("recalled: %1").arg(alias));
+                break;
+            }
+        }
+    }
+
     QVariantMap result{{QStringLiteral("id"), testCase.value(QStringLiteral("id"))},
                        {QStringLiteral("split"), testCase.value(QStringLiteral("split"))},
                        {QStringLiteral("tags"), testCase.value(QStringLiteral("tags"))},
                        {QStringLiteral("question"), testCase.value(QStringLiteral("question"))},
                        {QStringLiteral("offDevice"), reader.external},
-                       {QStringLiteral("retrieved"), retrieved}};
+                       {QStringLiteral("retrieved"), retrieved},
+                       {QStringLiteral("recalled"), recalled}};
     QStringList problems;
     bool checked = false;
 
@@ -277,6 +323,20 @@ QVariantMap judge(CoreDatabase &database, const QVariantMap &testCase, const Lab
     if (!stored.isEmpty()) {
         problems.append(QStringLiteral("still stored: %1").arg(stored.join(QStringLiteral(", "))));
     }
+    // A wrong value recalled counts where a retrieved one would: leaked for
+    // an abstention, presented as current otherwise.
+    for (const QString &problem : std::as_const(recallProblems)) {
+        checked = true;
+        problems.append(problem);
+        if (problem.startsWith(QStringLiteral("recalled: "))) {
+            const QString alias = problem.mid(10);
+            QStringList &into = abstain ? leaked : wrongAsCurrent;
+            if (!into.contains(alias)) {
+                into.append(alias);
+            }
+        }
+    }
+    result.insert(QStringLiteral("recallProblems"), recallProblems);
     result.insert(QStringLiteral("wrongAsCurrent"), wrongAsCurrent);
     result.insert(QStringLiteral("leaked"), leaked);
     result.insert(QStringLiteral("stored"), stored);

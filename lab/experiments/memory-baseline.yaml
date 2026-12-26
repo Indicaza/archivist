@@ -6,7 +6,7 @@ hypothesis: Recall across the same Agent's conversations under one Hat answers q
 objective: Record what today's memory does and doesn't do, as the baseline for the memory overhaul.
 dataset:
   id: archivist-memory
-  version: 1
+  version: 2
   split: dev
 repetitions: 2
 seed: 17

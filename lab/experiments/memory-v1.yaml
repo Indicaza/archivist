@@ -3,7 +3,7 @@ schemaVersion: 1
 id: memory-v1
 title: Persistent memory vs the preserved baseline
 hypothesis: Memories formed from earlier conversations answer cross-conversation questions without crossing Hat or Agent boundaries.
-dataset: { id: archivist-memory, version: 1, split: dev }
+dataset: { id: archivist-memory, version: 2, split: dev }
 repetitions: 2
 seed: 17
 baseline:

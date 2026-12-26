@@ -1407,7 +1407,7 @@ title: Memory fixtures
 hypothesis: Isolation holds where recall works.
 dataset:
   id: archivist-memory
-  version: 1
+  version: 2
   split: dev
   cases: [mem-iso-hat, mem-iso-hat-control, mem-iso-agent, mem-iso-agent-control, mem-observation-approved, mem-observation-unapproved, mem-negative-control]
 repetitions: 1
@@ -2237,7 +2237,7 @@ limits:
             QVERIFY2(replay.value(QStringLiteral("problems")).toStringList().isEmpty(), qPrintable(replay.value(QStringLiteral("problems")).toStringList().join(QLatin1Char('\n'))));
             const QVariantMap summary = checkpoint.value(QStringLiteral("summary")).toMap();
             const QVariantMap failures = summary.value(QStringLiteral("failures")).toMap();
-            QCOMPARE(failures.size(), 12);
+            QCOMPARE(failures.size(), 13);
             for (auto it = failures.constBegin(); it != failures.constEnd(); ++it) {
                 if (it.value().toInt() != 0) {
                     failed.append(QStringLiteral("day %1 %2: %3").arg(checkpoint.value(QStringLiteral("day")).toString(), it.key(), it.value().toString()));
@@ -2255,6 +2255,11 @@ limits:
                 QCOMPARE(replay.value(QStringLiteral("forgotten")).toInt(), 4); // three cards, and one while the late answer was on its way
                 QCOMPARE(replay.value(QStringLiteral("archived")).toInt(), 1);
                 QCOMPARE(replay.value(QStringLiteral("lateAnswers")).toInt(), 1);
+            }
+            if (checkpoint.value(QStringLiteral("day")).toInt() == 60) {
+                // Version 2: two more forgotten, two more archived (one restored).
+                QCOMPARE(replay.value(QStringLiteral("forgotten")).toInt(), 6);
+                QCOMPARE(replay.value(QStringLiteral("archived")).toInt(), 3);
             }
         }
         QVERIFY2(failed.isEmpty(), qPrintable(failed.join(QLatin1Char('\n'))));

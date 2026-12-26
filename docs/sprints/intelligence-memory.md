@@ -993,3 +993,93 @@ What verification found:
 - **Windows under Git Bash:** `core-ide-test`'s terminal test fails when
   verify is started from Git Bash (the terminal inherits its environment)
   and passes from PowerShell. Not from this branch.
+
+## Final corrective pass (Zach's brief, 2026-12-26 04:07Z, audit of 1085952)
+
+Two P0 findings about raw recall from other conversations, both confirmed
+on the production path (requests captured from the fake provider) before
+any change.
+
+**Root causes.** `searchChatMessages` (the one SQL path behind v3
+conversation recall and the auto-balanced compilers' `all-chats` search)
+admitted any message of the same Agent and Hat that wasn't withheld. So
+(1) an assistant reply that repeated a forgotten or archived fact ("Got it,
+Odo Venn is the harbour master.") still travelled, because withholding
+follows memory provenance and replies are never a memory's source; and
+(2) nothing checked the Library: the query joined `chats` but never looked
+at `chats.library_id`, and `conversationRecall` wasn't given one. Nothing
+downstream filtered either (the requests carried the forbidden text), and
+because the filter wasn't in the search, another Library's messages that
+ranked higher took the places under the limit.
+
+**Correction (decision D20).** One rule, `Memory::recallableMessageSql()`,
+next to the memory rules and using the same Reader as memory retrieval
+(`memoryReader()`: Library only while the Agent may read it), applied in
+the search before its limit (MEMORY.md, "Recall from other
+conversations"). Assistant replies don't travel at all: the brief allowed
+this conservative choice, and provenance can't do better reliably (a reply
+may restate any earlier turn, a tool result or a guess; regenerated,
+interrupted and legacy replies have no reliable link). The same rule also
+excludes messages written while remembering was off, statements whose
+memories were all replaced (unless the past is asked about), conversations
+whose summary was forgotten, what an archived summary quotes, and messages
+with a credential. No migration; no new index (every added condition is an
+indexed lookup by message or chat id).
+
+**Regression tests** (core-ai-runtime, the real runtime and serialized
+requests; both failed on the audited code, evidence/final-pass/before-fix.txt):
+- `assistantRepliesDoNotCarryForgottenFactsIntoOtherConversations`: cases
+  A–F of the brief (repeated, paraphrased, archived then restored without a
+  duplicate, a correction with history still answerable, restart + FTS
+  rebuild + re-formation + summary refresh + maintenance + new messages,
+  replies with tool output, a regenerated, an interrupted and an ownerless
+  reply); the original conversation intact and still answering from its
+  own history.
+- `crossChatRecallStaysInsideTheReadersLibraries`: the brief's matrix (same
+  Library allowed, no-Library allowed; another Library, Hat or Agent, an
+  assistant reply, no owner, forgotten, archived, paused, a credential, a
+  forgotten and an archived summary excluded), revoked access, a
+  conversation with no Library, the auto-balanced compiler, a local model
+  and the raw search with room for 3 under 12 higher-ranking forbidden
+  messages.
+- Removing any one clause of the rule fails a test
+  (evidence/final-pass/mutations.txt).
+
+**Longitudinal coverage.** The native judge now also runs raw recall and
+counts `unauthorizedRecall` apart. `archivist-longitudinal-ops` v2 adds the
+brief's nine cases (assistant repetition, paraphrase, unrelated survivor,
+another Library, revoked access, a louder forbidden Library, archived
+repetition, a restore, a correction): 26/26 with the fix; 17/26 with the
+audited recall rule, 7 privacy failures, including two day-30 cases of v1
+(a journal key and a paused-week name) that the old judge couldn't see.
+The six-month set with the old rule: 6 privacy failures (a pasted
+password, a sensitive journal detail, a forgotten summary's "Lisbon", the
+paused week, in dev and held-out); with the fix 0, and the scores are
+unchanged (dev 26/29, held-out 18/19). Records in
+evidence/final-pass/.
+
+**Performance.** `archivist-lab perf` now measures recall into a new
+conversation over a 2,000-message history: p95 5.6 ms at 10k and 6.0 ms at
+100k memories (the old rule: 4.7 and 5.8 ms); budget 15 ms. Every budget met.
+
+**Adjacent paths checked** (source): the planner, the reranker, compaction
+and the Lab engine use the same runtime and add no recall of their own; no
+Agent tool reads other conversations; permissions are read when a turn
+starts, so a change applies from the next turn. Not changed: the Hats
+learning path (PR 214) reads the current conversation only.
+
+**Limits.** Provenance and exact text, not meaning: the person's own new
+message repeating a forgotten fact is recalled; an assistant reply's
+content stays available only in its own conversation. A conversation moved
+between Libraries is judged by where it is now.
+
+**A fixture that relied on recalling a credential.** The memory benchmark's
+positive control for Hat isolation (`mem-iso-hat-control`) asked for "the
+deploy passphrase", recalled from another conversation; core-memory already
+classes "The deploy passphrase is Tamarind." as a credential, so the new
+credential rule keeps it out of recall. The control's purpose is to show
+recall works across conversations, so its fixture says "codename" now
+(`archivist-memory` v2, the held-out isolation case's question with it;
+experiments and `lab:acceptance` updated). The isolation cases are
+unchanged and the isolation regression is still rejected
+(`npm run lab:acceptance` 9/9).

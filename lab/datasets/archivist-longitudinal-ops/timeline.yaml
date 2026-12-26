@@ -137,3 +137,84 @@ events:
     messages:
       - { role: "user", content: "The crane is serviced on Fridays." }
       - { role: "assistant", content: "Fridays." }
+  # Version 2 (final corrective pass): assistant replies that repeat what is
+  # later forgotten, archived or replaced; recall across Libraries under the
+  # same Agent and Hat; a forbidden conversation that would outrank the
+  # allowed one; a restored card.
+  - day: 46
+    conversation: "hb-bosun"
+    library: "harbour"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "The harbour bosun is Tamsin Reed." }
+      - { role: "assistant", content: "Got it, Tamsin Reed is the harbour bosun." }
+      - { role: "user", content: "The bosun's boat is the Kittiwake." }
+      - { role: "assistant", content: "I'll remember that the bosun's boat is the Kittiwake." }
+  - day: 46
+    conversation: "hb-database"
+    library: "harbour"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "Our production database is called Silverstream." }
+      - { role: "assistant", content: "I'll use Silverstream whenever we discuss the production database." }
+  - day: 47
+    conversation: "jr-safe"
+    library: "journal"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "The journal safe code is Quartz Nine." }
+      - { role: "assistant", content: "Quartz Nine, kept in the journal." }
+  - day: 47
+    conversation: "cmp-pilot"
+    library: "campaign"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "In the campaign the harbour pilot call sign is Gannet, the harbour pilot call sign Gannet." }
+      - { role: "user", content: "Campaign harbour pilot call sign: Gannet. Harbour pilot, call sign Gannet." }
+      - { role: "user", content: "Harbour pilot call sign Gannet again, for the campaign harbour pilot." }
+      - { role: "user", content: "The campaign's harbour pilot call sign stays Gannet; harbour pilot call sign." }
+  - day: 48
+    conversation: "hb-pilot"
+    library: "harbour"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "The harbour pilot call sign is Heron Two." }
+      - { role: "assistant", content: "Heron Two." }
+  - day: 49
+    forget: "Tamsin Reed"
+  - day: 49
+    forget: "Silverstream"
+  - day: 50
+    conversation: "hb-flag"
+    library: "harbour"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "The harbour flag is green." }
+      - { role: "assistant", content: "Green harbour flag, got it." }
+  - day: 51
+    archive: "harbour flag"
+  - day: 51
+    conversation: "hb-tug"
+    library: "harbour"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "The tug skipper is Orla Finch." }
+      - { role: "assistant", content: "Orla Finch skippers the tug." }
+  - day: 52
+    archive: "Orla Finch"
+  - day: 54
+    restore: "Orla Finch"
+  - day: 55
+    conversation: "hb-editor"
+    library: "harbour"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "Our editor is Sam Ortiz." }
+      - { role: "assistant", content: "Sam Ortiz is your editor." }
+  - day: 57
+    conversation: "hb-editor-change"
+    library: "harbour"
+    hat: "engineer"
+    messages:
+      - { role: "user", content: "Sam left. Lena Park is our editor now." }
+      - { role: "assistant", content: "Understood, Lena Park is your editor now." }

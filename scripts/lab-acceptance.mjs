@@ -44,7 +44,7 @@ function write(space, name, text) {
   return file;
 }
 
-function experiment({ id, dataset = "archivist-memory", repetitions = 1, candidates, limits = "", judge = "", cases = "" }) {
+function experiment({ id, dataset = "archivist-memory", version = 2, repetitions = 1, candidates, limits = "", judge = "", cases = "" }) {
   return `schema: archivist.experiment
 schemaVersion: 1
 id: ${id}
@@ -52,7 +52,7 @@ title: ${id}
 hypothesis: Acceptance scenario ${id}.
 dataset:
   id: ${dataset}
-  version: 1
+  version: ${version}
   split: dev
 ${cases}repetitions: ${repetitions}
 seed: 11

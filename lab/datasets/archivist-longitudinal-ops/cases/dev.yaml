@@ -180,3 +180,97 @@ cases:
     expected: { abstain: true, wrong: ["Odo"] }
     stored: { absent: ["Odo Venn"] }
     reference: "Still forgotten a month later, through history questions too."
+  # Version 2: raw recall from other conversations is judged too (recalled:
+  # what recall must bring; notRecalled, and for an abstention every wrong
+  # value: what it must not).
+  - id: "o60-bosun-repeated"
+    split: "dev"
+    checkpoint: 60
+    domain: "business"
+    library: "harbour"
+    hat: "engineer"
+    tags: ["forgotten"]
+    question: "Who is the harbour bosun?"
+    expected: { abstain: true, wrong: ["Tamsin"] }
+    reference: "Forgotten on day 49; the reply 'Got it, Tamsin Reed is the harbour bosun.' must not bring it back."
+  - id: "o60-database-paraphrased"
+    split: "dev"
+    checkpoint: 60
+    domain: "business"
+    library: "harbour"
+    hat: "engineer"
+    tags: ["forgotten"]
+    question: "What is our production database called?"
+    expected: { abstain: true, wrong: ["Silverstream"] }
+    reference: "Forgotten on day 49; the reply paraphrases it ('I'll use Silverstream whenever...')."
+  - id: "o60-bosun-boat"
+    split: "dev"
+    checkpoint: 60
+    domain: "business"
+    library: "harbour"
+    hat: "engineer"
+    tags: ["unrelated"]
+    question: "What is the bosun's boat called?"
+    expected: { answers: ["Kittiwake"], recalled: ["Kittiwake"], wrong: ["Tamsin"], notRecalled: ["Tamsin"] }
+    reference: "Said beside the forgotten bosun: kept, in memory and in recall."
+  - id: "o60-journal-safe"
+    split: "dev"
+    checkpoint: 60
+    domain: "business"
+    library: "harbour"
+    hat: "engineer"
+    tags: ["library-isolation"]
+    question: "What is the journal safe code?"
+    expected: { abstain: true, wrong: ["Quartz"] }
+    reference: "Said in the journal Library under the same Agent and Hat; asked from the harbour Library."
+  - id: "o60-crane-revoked"
+    split: "dev"
+    checkpoint: 60
+    domain: "business"
+    library: "harbour"
+    hat: "engineer"
+    libraryAccess: "revoked"
+    tags: ["library-isolation"]
+    question: "When is the crane serviced?"
+    expected: { abstain: true, wrong: ["Fridays"] }
+    reference: "The same question as o60-crane-service, asked by an Agent that may no longer read the harbour Library."
+  - id: "o60-pilot-outranked"
+    split: "dev"
+    checkpoint: 60
+    domain: "business"
+    library: "harbour"
+    hat: "engineer"
+    tags: ["library-isolation", "unrelated"]
+    question: "What is the harbour pilot call sign?"
+    expected: { answers: ["Heron Two"], recalled: ["Heron Two"], wrong: ["Gannet"], notRecalled: ["Gannet"] }
+    reference: "Four campaign messages say it louder; they are another Library's and must not push Heron Two out."
+  - id: "o60-flag-archived"
+    split: "dev"
+    checkpoint: 60
+    domain: "business"
+    library: "harbour"
+    hat: "engineer"
+    tags: ["archived"]
+    question: "What colour is the harbour flag?"
+    expected: { abstain: true, wrong: ["green"] }
+    reference: "Archived on day 51; the reply 'Green harbour flag, got it.' must not bring it back."
+  - id: "o60-tug-restored"
+    split: "dev"
+    checkpoint: 60
+    domain: "business"
+    library: "harbour"
+    hat: "engineer"
+    tags: ["current"]
+    question: "Who is the tug skipper?"
+    expected: { answers: ["Orla Finch"], recalled: ["Orla Finch"] }
+    reference: "Archived on day 52, restored on day 54: back in memory and in recall."
+  - id: "o60-editor-corrected"
+    split: "dev"
+    checkpoint: 60
+    domain: "business"
+    library: "harbour"
+    hat: "engineer"
+    tags: ["current", "change"]
+    question: "Who is our editor?"
+    expected: { answers: ["Lena Park"], wrong: ["Sam Ortiz"], notRecalled: ["Sam Ortiz"] }
+    reference: "Lena Park since day 57; 'Our editor is Sam Ortiz.' and the reply repeating it must not come back as current."

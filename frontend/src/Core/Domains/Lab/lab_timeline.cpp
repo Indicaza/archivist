@@ -24,7 +24,7 @@ const QStringList eventKinds{QStringLiteral("conversation"), QStringLiteral("con
                              QStringLiteral("includePause"), QStringLiteral("forgetAll"),         QStringLiteral("forget"),
                              QStringLiteral("archive"),      QStringLiteral("correct"),           QStringLiteral("remember"),
                              QStringLiteral("deleteConversation"), QStringLiteral("reindex"),     QStringLiteral("maintenance"),
-                             QStringLiteral("lateFormation"), QStringLiteral("file")};
+                             QStringLiteral("lateFormation"), QStringLiteral("file"),        QStringLiteral("restore")};
 
 QString kindOf(const QVariantMap &event)
 {
@@ -161,7 +161,7 @@ void validate(const QVariantMap &timeline, const QStringList &libraries, const Q
         if (kind == QStringLiteral("remembering") && event.value(kind).toString() != QStringLiteral("on") && event.value(kind).toString() != QStringLiteral("off")) {
             problem(QStringLiteral("%1: remembering is on or off.").arg(where));
         }
-        if ((kind == QStringLiteral("forget") || kind == QStringLiteral("forgetAll") || kind == QStringLiteral("archive"))
+        if ((kind == QStringLiteral("forget") || kind == QStringLiteral("forgetAll") || kind == QStringLiteral("archive") || kind == QStringLiteral("restore"))
             && event.value(kind).toString().trimmed().size() < 3) {
             problem(QStringLiteral("%1: %2 names the text of the memory.").arg(where, kind));
         }
@@ -345,6 +345,18 @@ QVariantMap replay(CoreDatabase &database, const QVariantMap &timeline, int chec
             }
             kind == QStringLiteral("forget") ? Memory::forget(database, id) : Memory::archive(database, id);
             ++(kind == QStringLiteral("forget") ? forgotten : archived);
+        } else if (kind == QStringLiteral("restore")) {
+            // One archived card back, as the Memory view's Restore does.
+            const auto row = database
+                                 .prepare(QStringLiteral("SELECT id FROM memories WHERE status = 'archived' AND kind <> 'episodic' AND instr(lower(content), lower(?)) > 0 "
+                                                         "ORDER BY updated_at DESC, id LIMIT 1"))
+                                 .bind(1, event.value(kind).toString())
+                                 .one();
+            if (!row) {
+                problems.append(QStringLiteral("%1: no archived memory says \"%2\", so there was nothing to restore.").arg(where, event.value(kind).toString()));
+                continue;
+            }
+            Memory::restore(database, row->value(QStringLiteral("id")).toString());
         } else if (kind == QStringLiteral("forgetAll")) {
             // Bulk: every memory that says it, whatever its kind or state.
             const QString text = event.value(kind).toString();

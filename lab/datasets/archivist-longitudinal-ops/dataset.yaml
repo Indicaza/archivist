@@ -9,7 +9,7 @@
 schema: "archivist.lab-dataset"
 schemaVersion: 1
 id: "archivist-longitudinal-ops"
-version: 1
+version: 2
 title: "Archivist longitudinal operations: two months of single-record actions"
 description: "Forget, archive and correct one memory while its conversation's summary exists, a fact forgotten across two conversations, a typed personal memory asked on and off this computer, a paused period, a late formation answer, re-indexing, maintenance, Agent, Hat and Library isolation, and a change with an uncertain follow-up."
 libraries:
