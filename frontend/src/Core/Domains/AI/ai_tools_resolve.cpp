@@ -19,6 +19,14 @@ namespace AITools
 namespace
 {
 // Families that work on the run's Library (no Library: unavailable).
+// Families whose core tools come with every run that can use them: reading
+// and searching the Library. Every other family is offered when the message
+// points at it, or activated through tools_find.
+bool alwaysOn(const QString &family)
+{
+    return family == QStringLiteral("read") || family == QStringLiteral("search");
+}
+
 bool needsLibrary(const QString &family)
 {
     static const QSet<QString> families{
@@ -178,7 +186,7 @@ Resolution resolve(const ResolveRequest &request)
         } else if (request.activated.contains(tool.id)) {
             offer.state = QStringLiteral("offered");
             offer.reason = QStringLiteral("activated");
-        } else if (tool.traits.core) {
+        } else if (tool.traits.core && alwaysOn(tool.traits.family)) {
             offer.state = QStringLiteral("offered");
             offer.reason = QStringLiteral("core");
         } else if (request.askedFamilies.contains(tool.traits.family)) {

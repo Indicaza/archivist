@@ -334,6 +334,16 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Themes/code_theme_library.cpp
     src/Core/Domains/Themes/code_theme_library.h
     src/Core/Domains/Worktrees/git_worktrees.cpp
+    src/Core/Domains/Execution/command_diagnostics.cpp
+    src/Core/Domains/Execution/command_diagnostics.h
+    src/Core/Domains/Execution/command_jobs.cpp
+    src/Core/Domains/Execution/command_jobs.h
+    src/Core/Domains/Execution/command_sandbox.cpp
+    src/Core/Domains/Execution/command_sandbox.h
+    src/Core/Domains/Execution/execution_tools.cpp
+    src/Core/Domains/Execution/execution_tools.h
+    src/Core/Domains/Execution/project_commands.cpp
+    src/Core/Domains/Execution/project_commands.h
     src/Core/Domains/Worktrees/git_worktrees.h
     src/Core/Domains/Worktrees/workspace_change_journal.cpp
     src/Core/Domains/Worktrees/workspace_change_journal.h
@@ -1241,6 +1251,11 @@ if(ARCHIVIST_BUILD_TESTS)
     target_link_libraries(core-task-tools-test PRIVATE archivist-core Qt6::Test)
     set_target_properties(core-task-tools-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-task-tools-test COMMAND core-task-tools-test)
+
+    qt_add_executable(core-execution-test tests/core_execution_test.cpp)
+    target_link_libraries(core-execution-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-execution-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-execution-test COMMAND core-execution-test)
 
     qt_add_executable(core-libraries-test tests/core_libraries_test.cpp)
     target_link_libraries(core-libraries-test PRIVATE archivist-core Qt6::Test)

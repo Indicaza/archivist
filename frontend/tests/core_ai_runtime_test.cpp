@@ -11,6 +11,7 @@
 #include "Core/Domains/AI/ai_key_check.h"
 #include "Core/Domains/AI/ai_settings.h"
 #include "Core/Domains/AI/ai_tools.h"
+#include "Core/Domains/Execution/execution_tools.h"
 #include "Core/Support/secret_store.h"
 #include "Core/Domains/Agents/agent_defaults.h"
 #include "Core/Domains/Agents/agent_repository.h"
@@ -349,6 +350,7 @@ private slots:
         // As main.cpp does: offered only to an Agent holding tasks.delegate.
         TaskTools::registerTaskTools();
         AgentDraftTool::registerAgentDraftTool();
+        ExecutionTools::registerExecutionTools();
     }
 
     void init()
@@ -3435,7 +3437,7 @@ private slots:
             QStringLiteral("tools_find"),
         };
         const QStringList proposals{
-            QStringLiteral("create_directory"), QStringLiteral("create_file"), QStringLiteral("move_file"),
+            QStringLiteral("create_directory"), QStringLiteral("create_file"), QStringLiteral("edit_file"), QStringLiteral("move_file"),
             QStringLiteral("patch_file"), QStringLiteral("rename_file"),
         };
         QStringList both = reads + proposals;
@@ -3497,7 +3499,7 @@ private slots:
             AgentRepository::updateAgent(database, agentId, {{QStringLiteral("policy"), QVariantMap{{QStringLiteral("permissions"), list}}}});
         };
         const QStringList proposals{
-            QStringLiteral("create_directory"), QStringLiteral("create_file"), QStringLiteral("move_file"),
+            QStringLiteral("create_directory"), QStringLiteral("create_file"), QStringLiteral("edit_file"), QStringLiteral("move_file"),
             QStringLiteral("patch_file"), QStringLiteral("rename_file"),
         };
         const QByteArray reply = textTurn(QStringLiteral("resp_1"), QStringLiteral("I can't."));
@@ -3560,6 +3562,43 @@ private slots:
         QVERIFY(openai.requests.isEmpty());
         qunsetenv("OPENAI_API_KEY");
         qunsetenv("OPENAI_BASE_URL");
+    }
+
+    // Asking to build or test offers the command tools to an Agent with
+    // "Run commands"; without it they are withheld and the model is told
+    // which permission to turn on. An ordinary question leaves them findable.
+    void engineeringRequestsGetTheCommandTools()
+    {
+        const auto setPermissions = [this](const QVariantList &permissions) {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            const QString agentId = ChatRepository::chatById(database, m_chatId)->value(QStringLiteral("agentId")).toString();
+            AgentRepository::updateAgent(database, agentId, {{QStringLiteral("policy"), QVariantMap{{QStringLiteral("permissions"), permissions}}}});
+        };
+        const QByteArray reply = textTurn(QStringLiteral("resp_1"), QStringLiteral("Done."));
+        const QString ask = QStringLiteral("Run the tests and tell me what fails.");
+
+        setPermissions({AgentPolicy::libraryRead, AgentPolicy::modelsPaid});
+        ProviderTurn turn = providerTurn(ask, {reply});
+        QVERIFY(!turn.tools().contains(QStringLiteral("run_command")));
+        const QString instructions = turn.requests.value(0).value(QStringLiteral("instructions")).toString();
+        QVERIFY2(instructions.contains(QStringLiteral("\"Run commands\" (code.execute)")), qPrintable(instructions.right(1500)));
+
+        setPermissions({AgentPolicy::libraryRead, AgentPolicy::codeExecute, AgentPolicy::modelsPaid});
+        turn = providerTurn(ask, {reply});
+        for (const QString &name : {QStringLiteral("run_command"), QStringLiteral("project_commands"), QStringLiteral("job_wait")}) {
+            QVERIFY2(turn.tools().contains(name), qPrintable(name));
+        }
+        // Not a git repository: the git tools are withheld as unavailable.
+        QVERIFY(!turn.tools().contains(QStringLiteral("git_status")));
+
+        turn = providerTurn(QStringLiteral("What colour are the harbour lights?"), {reply});
+        QVERIFY(!turn.tools().contains(QStringLiteral("run_command")));
+        bool findable = false;
+        for (const QVariant &offer : turn.payload(QStringLiteral("tools.resolved")).value(QStringLiteral("resolution")).toMap().value(QStringLiteral("deferred")).toList()) {
+            findable = findable || offer.toMap().value(QStringLiteral("tool")).toString() == QStringLiteral("run_command");
+        }
+        QVERIFY(findable);
     }
 
     // M1 7b (G8): after retrieval the tool limit is one round. Calls made at

@@ -366,7 +366,7 @@ private slots:
         QStringList sorted = AITools::toolIds();
         std::sort(sorted.begin(), sorted.end());
         QCOMPARE(AITools::toolIds(), sorted);
-        QCOMPARE(AITools::toolIds().size(), 24);
+        QCOMPARE(AITools::toolIds().size(), 25);
     }
 
     // Every registered tool has a family, an example its own parser accepts

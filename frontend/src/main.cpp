@@ -69,6 +69,8 @@
 #include "Core/Domains/AI/ai_settings.h"
 #include "Core/Domains/Knowledge/knowledge_service.h"
 #include "Core/Domains/Orchestration/agent_draft_tool.h"
+#include "Core/Domains/Execution/command_jobs.h"
+#include "Core/Domains/Execution/execution_tools.h"
 #include "Core/Domains/Studio/studio_tools.h"
 #include "Core/Domains/Orchestration/task_service.h"
 #include "Core/Domains/Orchestration/task_tools.h"
@@ -261,6 +263,7 @@ int main(int argc, char *argv[])
     TaskTools::registerTaskTools();
     AgentDraftTool::registerAgentDraftTool();
     StudioTools::registerStudioTools();
+    ExecutionTools::registerExecutionTools();
     LabTools::registerLabTools([](const QString &labRoot, const QString &runId, QString *error) {
         return LabStore::launchRunner(labRoot, runId, {}, error);
     });
@@ -288,6 +291,8 @@ int main(int argc, char *argv[])
     // Quitting is a deliberate stop: running tasks get a short grace period,
     // then are checkpointed to continue the same attempt on the next start.
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &app, [&taskService]() { taskService.stop(); });
+    // Agent commands stop with the app (recorded as cancelled), never left running.
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &app, []() { CommandJobs::shutdown(3000); });
 
     // Semantic indexing of the Libraries that opted in, on its own thread.
     Retrieval::SemanticIndexService semanticIndex;

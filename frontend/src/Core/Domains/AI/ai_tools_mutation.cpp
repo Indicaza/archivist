@@ -11,6 +11,8 @@
 #include "edit_proposals.h"
 
 #include <QCryptographicHash>
+#include <QRegularExpression>
+#include <QSet>
 
 #include <limits>
 
@@ -147,6 +149,169 @@ QVariantMap patchFileTool(const QVariantMap &input, Context &context)
         {QStringLiteral("beforeSizeBytes"), source.sizeBytes},
         {QStringLiteral("afterSizeBytes"), content.toUtf8().size()},
         {QStringLiteral("sourceModifiedAt"), source.modifiedAt},
+    });
+}
+
+// ---- edit_file: targeted replacements, proposed as one patch_file ----
+
+// Line number (1-based) of character offset `at`.
+int lineAt(const QString &text, qsizetype at)
+{
+    return int(QStringView(text).left(at).count(QLatin1Char('\n'))) + 1;
+}
+
+// Lines that look like the first line of `oldText`, for an edit that
+// matched nothing: shared words, best first. The model fixes its text from
+// these instead of reading the whole file again.
+QVariantList closestLines(const QString &content, const QString &oldText)
+{
+    QString probe;
+    for (const QString &line : oldText.split(QLatin1Char('\n'))) {
+        if (!line.trimmed().isEmpty()) {
+            probe = line.trimmed();
+            break;
+        }
+    }
+    static const QRegularExpression word(QStringLiteral("\\w+"));
+    QSet<QString> wanted;
+    for (auto it = word.globalMatch(probe.toLower()); it.hasNext();) {
+        wanted.insert(it.next().captured(0));
+    }
+    if (wanted.isEmpty()) {
+        return {};
+    }
+    struct Candidate
+    {
+        double score;
+        int line;
+        QString text;
+    };
+    QList<Candidate> candidates;
+    const QStringList lines = content.split(QLatin1Char('\n'));
+    for (int index = 0; index < lines.size(); ++index) {
+        QSet<QString> have;
+        for (auto it = word.globalMatch(lines.at(index).toLower()); it.hasNext();) {
+            have.insert(it.next().captured(0));
+        }
+        const qsizetype shared = QSet<QString>(have).intersect(wanted).size();
+        if (shared == 0) {
+            continue;
+        }
+        candidates.append({double(shared) / double(wanted.size() + have.size() - shared), index + 1, lines.at(index)});
+    }
+    std::stable_sort(candidates.begin(), candidates.end(), [](const Candidate &a, const Candidate &b) { return a.score > b.score; });
+    QVariantList result;
+    for (const Candidate &candidate : candidates.mid(0, 3)) {
+        result.append(QVariantMap{{QStringLiteral("line"), candidate.line}, {QStringLiteral("text"), candidate.text.left(300)}});
+    }
+    return result;
+}
+
+QVariantMap parseEditFile(const QVariant &input)
+{
+    const QVariantMap map = strictObject(input, {QStringLiteral("path"), QStringLiteral("edits")});
+    const QVariant edits = map.value(QStringLiteral("edits"));
+    if (edits.typeId() != QMetaType::QVariantList) {
+        invalid(QStringLiteral("edits"), QStringLiteral("Expected array."));
+    }
+    const QVariantList items = edits.toList();
+    if (items.isEmpty() || items.size() > 20) {
+        invalid(QStringLiteral("edits"), QStringLiteral("Give 1 to 20 edits."));
+    }
+    QVariantList parsed;
+    for (int index = 0; index < items.size(); ++index) {
+        const QString path = QStringLiteral("edits[%1]").arg(index);
+        if (items.at(index).typeId() != QMetaType::QVariantMap) {
+            invalid(path, QStringLiteral("Expected an object with oldText and newText."));
+        }
+        const QVariantMap item = strictObject(items.at(index), {QStringLiteral("oldText"), QStringLiteral("newText")});
+        const QVariant oldText = item.value(QStringLiteral("oldText"));
+        const QVariant newText = item.value(QStringLiteral("newText"));
+        if (oldText.typeId() != QMetaType::QString || oldText.toString().isEmpty()) {
+            invalid(path + QStringLiteral(".oldText"), QStringLiteral("Expected the exact text to replace (not empty)."));
+        }
+        if (newText.typeId() != QMetaType::QString) {
+            invalid(path + QStringLiteral(".newText"), QStringLiteral("Expected string (\"\" deletes)."));
+        }
+        parsed.append(QVariantMap{{QStringLiteral("oldText"), oldText}, {QStringLiteral("newText"), newText}});
+    }
+    return {
+        {QStringLiteral("path"), stringField(map, QStringLiteral("path"), 1, 1024, true)},
+        {QStringLiteral("edits"), parsed},
+    };
+}
+
+QVariantMap editFileTool(const QVariantMap &input, Context &context)
+{
+    throwIfCancelled(context);
+    const QString libraryId = requireLibraryId(context);
+    const auto source = LibraryEditInspection::textFile(*context.database, libraryId, input.value(QStringLiteral("path")).toString());
+    throwIfCancelled(context);
+    // Match in the file's own line endings, so a CRLF file stays CRLF.
+    const bool crlf = source.content.contains(QStringLiteral("\r\n"));
+    const auto native = [crlf](QString text) {
+        if (crlf) {
+            text.replace(QStringLiteral("\r\n"), QStringLiteral("\n")).replace(QLatin1Char('\n'), QStringLiteral("\r\n"));
+        }
+        return text;
+    };
+    QString content = source.content;
+    int firstLine = std::numeric_limits<int>::max();
+    int lastLine = 0;
+    const QVariantList edits = input.value(QStringLiteral("edits")).toList();
+    for (int index = 0; index < edits.size(); ++index) {
+        const QVariantMap edit = edits.at(index).toMap();
+        const QString oldText = native(edit.value(QStringLiteral("oldText")).toString());
+        const QString newText = native(edit.value(QStringLiteral("newText")).toString());
+        const qsizetype at = content.indexOf(oldText);
+        if (at < 0) {
+            throw ToolError(QStringLiteral("invalid_input"),
+                            QStringLiteral("Edit %1: oldText isn't in %2 (it must match exactly, spaces included).").arg(index).arg(source.relativePath),
+                            {{QStringLiteral("editIndex"), index}, {QStringLiteral("reason"), QStringLiteral("not_found")},
+                             {QStringLiteral("closestLines"), closestLines(content, oldText)},
+                             {QStringLiteral("hint"), QStringLiteral("Copy the text from read_file_range for those lines, then try again. No edit was made.")}});
+        }
+        const qsizetype again = content.indexOf(oldText, at + 1);
+        if (again >= 0) {
+            QVariantList lines;
+            for (qsizetype found = at; found >= 0 && lines.size() < 10; found = content.indexOf(oldText, found + 1)) {
+                lines.append(lineAt(content, found));
+            }
+            throw ToolError(QStringLiteral("invalid_input"),
+                            QStringLiteral("Edit %1: oldText appears more than once in %2.").arg(index).arg(source.relativePath),
+                            {{QStringLiteral("editIndex"), index}, {QStringLiteral("reason"), QStringLiteral("ambiguous")}, {QStringLiteral("lines"), lines},
+                             {QStringLiteral("hint"), QStringLiteral("Add a neighbouring line to oldText so it matches once. No edit was made.")}});
+        }
+        firstLine = std::min(firstLine, lineAt(content, at));
+        content.replace(at, oldText.size(), newText);
+        lastLine = std::max(lastLine, lineAt(content, at + newText.size()));
+    }
+    if (content == source.content) {
+        throw ToolError(QStringLiteral("invalid_input"), QStringLiteral("These edits leave %1 unchanged.").arg(source.relativePath));
+    }
+
+    const QVariantMap proposed = proposeAndAnnounce(
+        context,
+        QStringLiteral("Edit %1").arg(source.relativePath),
+        {
+            {QStringLiteral("type"), QStringLiteral("patch_file")},
+            {QStringLiteral("sourcePath"), source.relativePath},
+            {QStringLiteral("expectedHash"), source.sha256},
+            {QStringLiteral("beforeContent"), source.content},
+            {QStringLiteral("afterContent"), content},
+        },
+        QStringLiteral("The edit proposal did not retain its operation."),
+        source.sha256
+    );
+    return finishProposal(context, proposed, {
+        {QStringLiteral("operationType"), QStringLiteral("patch_file")},
+        {QStringLiteral("relativePath"), source.relativePath},
+        {QStringLiteral("expectedHash"), source.sha256},
+        {QStringLiteral("proposedContentSha256"), sha256Hex(content)},
+        {QStringLiteral("replacements"), edits.size()},
+        {QStringLiteral("changedLines"), QVariantMap{{QStringLiteral("from"), firstLine}, {QStringLiteral("to"), lastLine}}},
+        {QStringLiteral("beforeSizeBytes"), source.sizeBytes},
+        {QStringLiteral("afterSizeBytes"), content.toUtf8().size()},
     });
 }
 
@@ -288,6 +453,38 @@ QList<Definition> libraryMutationTools()
     });
 
     tools.append({
+        QStringLiteral("edit_file"),
+        QStringLiteral("Propose Library File Edit"),
+        QStringLiteral("Propose targeted changes to an existing Library text file: each edit replaces oldText, which must appear exactly "
+                       "once (copy it from read_file_range, spaces included), with newText (\"\" deletes). Edits apply in order. A missed or "
+                       "ambiguous match changes nothing and says where to look. Archivist snapshots the file first; this tool never writes it."),
+        mutation, proposal,
+        objectSchema(
+            {
+                {QStringLiteral("path"), stringSchema(1, 1024, QStringLiteral("Library-relative path of the existing text file."))},
+                {QStringLiteral("edits"), QVariantMap{
+                    {QStringLiteral("type"), QStringLiteral("array")},
+                    {QStringLiteral("minItems"), 1},
+                    {QStringLiteral("maxItems"), 20},
+                    {QStringLiteral("items"), objectSchema({
+                        {QStringLiteral("oldText"), stringSchema(1, 0, QStringLiteral("Exact current text, unique in the file."))},
+                        {QStringLiteral("newText"), stringSchema(0, 0, QStringLiteral("Replacement text."))},
+                    }, {QStringLiteral("oldText"), QStringLiteral("newText")})},
+                }},
+            },
+            {QStringLiteral("path"), QStringLiteral("edits")}
+        ),
+        parseEditFile,
+        editFileTool,
+        [](const QVariantMap &input) {
+            return QVariantMap{{QStringLiteral("path"), input.value(QStringLiteral("path"))}, {QStringLiteral("edits"), input.value(QStringLiteral("edits")).toList().size()}};
+        },
+        [](const QVariantMap &output) {
+            return proposalOutputSummary(output, {QStringLiteral("relativePath"), QStringLiteral("expectedHash"), QStringLiteral("replacements")});
+        },
+    });
+
+    tools.append({
         QStringLiteral("create_directory"),
         QStringLiteral("Propose Library Directory Creation"),
         QStringLiteral("Create a reviewable proposal for a new directory in the active Library. The parent directory must already exist. This tool never creates the directory; execution requires later user approval."),
@@ -348,8 +545,9 @@ QList<Definition> libraryMutationTools()
     });
 
     AITools::applyTraits(tools, {
-        {QStringLiteral("create_file"), AITools::Traits{.family = QStringLiteral("edit"), .useWhen = QStringLiteral("Add a new text file."), .avoidWhen = QStringLiteral("The file already exists: change it with patch_file."), .example = QStringLiteral("{\"path\":\"docs/notes.md\",\"content\":\"# Notes\\n\"}"), .sideEffects = QStringLiteral("proposal"), .idempotent = false, .undo = QStringLiteral("Undo on the applied proposal")}},
-        {QStringLiteral("patch_file"), AITools::Traits{.family = QStringLiteral("edit"), .useWhen = QStringLiteral("Rewrite a small file from top to bottom."), .avoidWhen = QStringLiteral("Creating a new file: create_file."), .example = QStringLiteral("{\"path\":\"notes.txt\",\"content\":\"the complete new text\\n\"}"), .sideEffects = QStringLiteral("proposal"), .idempotent = false, .undo = QStringLiteral("Undo on the applied proposal")}},
+        {QStringLiteral("edit_file"), AITools::Traits{.family = QStringLiteral("edit"), .useWhen = QStringLiteral("Change a few lines of an existing file."), .avoidWhen = QStringLiteral("Creating a file: create_file. Rewriting most of a file: patch_file."), .example = QStringLiteral("{\"path\":\"config/network.yaml\",\"edits\":[{\"oldText\":\"retry: 3\",\"newText\":\"retry: 5\"}]}"), .sideEffects = QStringLiteral("proposal"), .idempotent = false, .core = true, .undo = QStringLiteral("Undo on the applied proposal")}},
+        {QStringLiteral("create_file"), AITools::Traits{.family = QStringLiteral("edit"), .useWhen = QStringLiteral("Add a new text file."), .avoidWhen = QStringLiteral("The file already exists: change it with edit_file."), .example = QStringLiteral("{\"path\":\"docs/notes.md\",\"content\":\"# Notes\\n\"}"), .sideEffects = QStringLiteral("proposal"), .idempotent = false, .undo = QStringLiteral("Undo on the applied proposal")}},
+        {QStringLiteral("patch_file"), AITools::Traits{.family = QStringLiteral("edit"), .useWhen = QStringLiteral("Rewrite a small file from top to bottom."), .avoidWhen = QStringLiteral("Changing a few lines: edit_file sends only the changed text."), .example = QStringLiteral("{\"path\":\"notes.txt\",\"content\":\"the complete new text\\n\"}"), .sideEffects = QStringLiteral("proposal"), .idempotent = false, .undo = QStringLiteral("Undo on the applied proposal")}},
         {QStringLiteral("create_directory"), AITools::Traits{.family = QStringLiteral("edit"), .useWhen = QStringLiteral("Add a new folder whose parent exists."), .avoidWhen = QStringLiteral("Creating a file creates nothing else: make the folder first."), .example = QStringLiteral("{\"path\":\"docs/guides\"}"), .sideEffects = QStringLiteral("proposal"), .idempotent = false, .undo = QStringLiteral("Undo on the applied proposal")}},
         {QStringLiteral("rename_file"), AITools::Traits{.family = QStringLiteral("edit"), .useWhen = QStringLiteral("Give a file a new name in the same folder."), .avoidWhen = QStringLiteral("Moving to another folder: move_file."), .example = QStringLiteral("{\"sourcePath\":\"notes.txt\",\"destinationPath\":\"notes-old.txt\"}"), .sideEffects = QStringLiteral("proposal"), .idempotent = false, .undo = QStringLiteral("Undo on the applied proposal")}},
         {QStringLiteral("move_file"), AITools::Traits{.family = QStringLiteral("edit"), .useWhen = QStringLiteral("Move a file to another existing folder, keeping its name."), .avoidWhen = QStringLiteral("Renaming in place: rename_file."), .example = QStringLiteral("{\"sourcePath\":\"notes.txt\",\"destinationPath\":\"archive/notes.txt\"}"), .sideEffects = QStringLiteral("proposal"), .idempotent = false, .undo = QStringLiteral("Undo on the applied proposal")}},

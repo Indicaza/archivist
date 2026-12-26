@@ -15,7 +15,8 @@ proposals and `workspace_*` arrangement tools. The rest of the app uses only
 | `ai_tools_input.{h,cpp}` | Validation | strict-object parsing, field checks, `InvalidInput`, JSON schema builders |
 | `ai_tools_catalog.cpp` | Catalog | combines the families, sorts by id, provider discovery rules |
 | `ai_tools_read.{h,cpp}` | Library adapter (read) | six read-only tools: definitions and handlers |
-| `ai_tools_mutation.cpp` | Library adapter (proposals) | five proposal tools: definitions and handlers; never writes files |
+| `ai_tools_mutation.cpp` | Library adapter (proposals) | six proposal tools (`edit_file` makes targeted replacements into one `patch_file` operation); never writes files |
+| `../Execution/execution_tools.{h,cpp}` | Commands and Git (registered) | `run_command`, `job_wait`, `job_output`, `job_cancel`, `project_commands`, `git_status`, `git_diff`, `git_log`, `git_show` (see [EXECUTION.md](../Execution/EXECUTION.md)) |
 | `ai_tools_workspace.cpp` | Workspace adapter | eight `workspace_*` tools (`workspace_template` lists, applies, saves, defines and deletes workspace templates); the only tools file that includes Workspace headers |
 | `ai_tools_help.cpp` | Lessons and capabilities adapter | `help_lessons`: Archivist's own lessons for "how do I ..." questions (see the [Tutorials README](../Tutorials/README.md)); `help_capabilities`: what the app can do and whether it can now (see the [Capabilities README](../Capabilities/README.md)) |
 | `../Orchestration/task_tools.{h,cpp}` | Tasks adapter (registered) | `tasks_assign`, `tasks_list`, `tasks_get`, `tasks_steer`: assigning and steering delegated Agent tasks, offered only to an Agent with `tasks.delegate` (see [ORCHESTRATION.md](../Orchestration/ORCHESTRATION.md#assigning-from-a-chat-1c)) |
@@ -153,6 +154,9 @@ risky it is in `ai_tool_executions`; it grants nothing.
 | `studio_*` | `studio.edit` (Edit drafts), and only from the Studio's own conversation (`Context::studio`) |
 | `agents_edit` | `studio.edit` (Edit drafts), the same permission: it changes the unsaved draft open in the agent editor beside the chat (in the Workbench, or a saved Agent selected in the Studio), never permissions or budgets; the person saves |
 | `lab_*` | `lab.experiment` (Run experiments), off by default: Intelligence Lab experiments with scripted models within the default limits; paid runs and higher limits stay with a person (see the Lab's [LAB.md](../Lab/LAB.md#for-agents-inside-archivist)) |
+| `run_command`, `job_*`, `project_commands` | `code.execute` (Run commands), off by default; see [EXECUTION.md](../Execution/EXECUTION.md) |
+| `git_*` (reads) | `library.read`, only when the Library is in a Git repository |
+| `tools_find` | none: it reads the registry and this run's resolution |
 | `help_*`, `agents_draft` | none: they read Archivist itself or save nothing (`agents_draft` proposes a new Agent the person creates) |
 | a chat reply on a paid provider | `models.paid` (Use paid models) |
 

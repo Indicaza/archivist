@@ -31,6 +31,9 @@ const QList<Permission> &permissions()
         {AgentPolicy::labExperiment,
          QStringLiteral("Run experiments"),
          QStringLiteral("Design, start and read Intelligence Lab experiments with free scripted models. Paid runs and higher limits stay with you.")},
+        {AgentPolicy::codeExecute,
+         QStringLiteral("Run commands"),
+         QStringLiteral("Build, test and run project commands in the Library's folder. Sandboxed where the computer allows; results are recorded.")},
         {AgentPolicy::modelsPaid, QStringLiteral("Use paid models"), QStringLiteral("Send requests to a provider that bills for them.")},
     };
     return list;

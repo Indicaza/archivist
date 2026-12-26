@@ -128,6 +128,7 @@
             "tools": [
                 "create_directory",
                 "create_file",
+                "edit_file",
                 "move_file",
                 "patch_file",
                 "rename_file"
@@ -144,6 +145,7 @@
             "tools": [
                 "create_directory",
                 "create_file",
+                "edit_file",
                 "list_directory",
                 "move_file",
                 "patch_file",
@@ -165,6 +167,7 @@
             "tools": [
                 "create_directory",
                 "create_file",
+                "edit_file",
                 "move_file",
                 "patch_file",
                 "read_file",
@@ -184,6 +187,7 @@
             "tools": [
                 "create_directory",
                 "create_file",
+                "edit_file",
                 "list_directory",
                 "move_file",
                 "patch_file",
@@ -206,6 +210,7 @@
             "tools": [
                 "create_directory",
                 "create_file",
+                "edit_file",
                 "move_file",
                 "patch_file",
                 "read_file_ranges",
@@ -223,6 +228,7 @@
             "tools": [
                 "create_directory",
                 "create_file",
+                "edit_file",
                 "list_directory",
                 "move_file",
                 "patch_file",
@@ -244,6 +250,7 @@
             "tools": [
                 "create_directory",
                 "create_file",
+                "edit_file",
                 "move_file",
                 "patch_file",
                 "read_file",
@@ -263,6 +270,7 @@
             "tools": [
                 "create_directory",
                 "create_file",
+                "edit_file",
                 "list_directory",
                 "move_file",
                 "patch_file",
@@ -466,6 +474,7 @@
             "tools": [
                 "create_directory",
                 "create_file",
+                "edit_file",
                 "move_file",
                 "patch_file",
                 "rename_file",
@@ -490,6 +499,7 @@
             "tools": [
                 "create_directory",
                 "create_file",
+                "edit_file",
                 "list_directory",
                 "move_file",
                 "patch_file",
@@ -519,6 +529,7 @@
             "tools": [
                 "create_directory",
                 "create_file",
+                "edit_file",
                 "move_file",
                 "patch_file",
                 "read_file",
@@ -546,6 +557,7 @@
             "tools": [
                 "create_directory",
                 "create_file",
+                "edit_file",
                 "list_directory",
                 "move_file",
                 "patch_file",
@@ -576,6 +588,7 @@
             "tools": [
                 "create_directory",
                 "create_file",
+                "edit_file",
                 "move_file",
                 "patch_file",
                 "read_file_ranges",
@@ -601,6 +614,7 @@
             "tools": [
                 "create_directory",
                 "create_file",
+                "edit_file",
                 "list_directory",
                 "move_file",
                 "patch_file",
@@ -630,6 +644,7 @@
             "tools": [
                 "create_directory",
                 "create_file",
+                "edit_file",
                 "move_file",
                 "patch_file",
                 "read_file",
@@ -657,6 +672,7 @@
             "tools": [
                 "create_directory",
                 "create_file",
+                "edit_file",
                 "list_directory",
                 "move_file",
                 "patch_file",
@@ -826,6 +842,83 @@
                             "errorCode": "invalid_input",
                             "message": "AI tool \"create_file\" received invalid input.",
                             "toolId": "create_file"
+                        },
+                        "type": "tool.failed"
+                    }
+                ]
+            }
+        },
+        "edit_file": {
+            "notAnObject": {
+                "error": {
+                    "code": "invalid_input",
+                    "details": {
+                        "example": "{\"path\":\"config/network.yaml\",\"edits\":[{\"oldText\":\"retry: 3\",\"newText\":\"retry: 5\"}]}",
+                        "issues": [
+                            {
+                                "code": "custom",
+                                "message": "Expected object.",
+                                "path": [
+                                ]
+                            }
+                        ]
+                    },
+                    "message": "AI tool \"edit_file\" received invalid input.",
+                    "thrown": true
+                },
+                "events": [
+                    {
+                        "payload": {
+                            "executionMode": "proposal",
+                            "permission": "safe-local-mutation",
+                            "toolId": "edit_file",
+                            "toolName": "Propose Library File Edit"
+                        },
+                        "type": "tool.requested"
+                    },
+                    {
+                        "payload": {
+                            "errorCode": "invalid_input",
+                            "message": "AI tool \"edit_file\" received invalid input.",
+                            "toolId": "edit_file"
+                        },
+                        "type": "tool.failed"
+                    }
+                ]
+            },
+            "unknownKey": {
+                "error": {
+                    "code": "invalid_input",
+                    "details": {
+                        "example": "{\"path\":\"config/network.yaml\",\"edits\":[{\"oldText\":\"retry: 3\",\"newText\":\"retry: 5\"}]}",
+                        "issues": [
+                            {
+                                "code": "custom",
+                                "message": "Unrecognized key.",
+                                "path": [
+                                    "__unexpected"
+                                ]
+                            }
+                        ]
+                    },
+                    "message": "AI tool \"edit_file\" received invalid input.",
+                    "thrown": true
+                },
+                "events": [
+                    {
+                        "payload": {
+                            "executionMode": "proposal",
+                            "permission": "safe-local-mutation",
+                            "toolId": "edit_file",
+                            "toolName": "Propose Library File Edit"
+                        },
+                        "type": "tool.requested"
+                    },
+                    {
+                        "payload": {
+                            "errorCode": "invalid_input",
+                            "message": "AI tool \"edit_file\" received invalid input.",
+                            "toolId": "edit_file"
                         },
                         "type": "tool.failed"
                     }
@@ -2520,6 +2613,11 @@
             "mutationProposal": true,
             "workspace": false
         },
+        "edit_file": {
+            "agentPermission": "library.propose_edits",
+            "mutationProposal": true,
+            "workspace": false
+        },
         "help_capabilities": {
             "agentPermission": "",
             "mutationProposal": false,
@@ -3453,7 +3551,7 @@
                 "status": "completed"
             }
         },
-        "storedExecutionCount": 67,
+        "storedExecutionCount": 69,
         "workspace_arrange": {
             "events": [
                 {
@@ -4150,6 +4248,50 @@
                 "required": [
                     "path",
                     "content"
+                ],
+                "type": "object"
+            }
+        },
+        {
+            "description": "Propose targeted changes to an existing Library text file: each edit replaces oldText, which must appear exactly once (copy it from read_file_range, spaces included), with newText (\"\" deletes). Edits apply in order. A missed or ambiguous match changes nothing and says where to look. Archivist snapshots the file first; this tool never writes it.",
+            "name": "edit_file",
+            "parameters": {
+                "additionalProperties": false,
+                "properties": {
+                    "edits": {
+                        "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                                "newText": {
+                                    "description": "Replacement text.",
+                                    "type": "string"
+                                },
+                                "oldText": {
+                                    "description": "Exact current text, unique in the file.",
+                                    "minLength": 1,
+                                    "type": "string"
+                                }
+                            },
+                            "required": [
+                                "oldText",
+                                "newText"
+                            ],
+                            "type": "object"
+                        },
+                        "maxItems": 20,
+                        "minItems": 1,
+                        "type": "array"
+                    },
+                    "path": {
+                        "description": "Library-relative path of the existing text file.",
+                        "maxLength": 1024,
+                        "minLength": 1,
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "path",
+                    "edits"
                 ],
                 "type": "object"
             }
@@ -4868,6 +5010,7 @@
     "toolIds": [
         "create_directory",
         "create_file",
+        "edit_file",
         "help_capabilities",
         "help_compose",
         "help_lessons",

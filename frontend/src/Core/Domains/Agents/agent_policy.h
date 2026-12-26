@@ -31,6 +31,9 @@ inline const QString studioEdit = QStringLiteral("studio.edit");
 inline const QString tasksDelegate = QStringLiteral("tasks.delegate");
 // Intelligence Lab experiments from a conversation (scripted models only).
 inline const QString labExperiment = QStringLiteral("lab.experiment");
+// Builds, tests and project commands in the Library's folder
+// (Execution/EXECUTION.md). Off by default.
+inline const QString codeExecute = QStringLiteral("code.execute");
 // Requests to a provider that bills (anything but provider "local").
 inline const QString modelsPaid = QStringLiteral("models.paid");
 

@@ -1,0 +1,617 @@
+#include "execution_tools.h"
+
+#include "command_jobs.h"
+#include "command_sandbox.h"
+#include "project_commands.h"
+
+#include "Core/Domains/AI/ai_tools_definition.h"
+#include "Core/Domains/AI/ai_tools_input.h"
+#include "Core/Domains/AI/ai_tools_read.h"
+#include "Core/Domains/Worktrees/git_worktrees.h"
+#include "Core/core_error.h"
+
+#include <QDir>
+#include <QFileInfo>
+#include <QRegularExpression>
+
+namespace ExecutionTools
+{
+namespace
+{
+using namespace AITools::Input;
+using AITools::Context;
+using AITools::Definition;
+using AITools::ToolError;
+
+QString workRoot(const Context &context)
+{
+    if (context.libraryRoot.isEmpty() || !QFileInfo(context.libraryRoot).isDir()) {
+        throw ToolError(QStringLiteral("invalid_input"), QStringLiteral("This conversation has no Library folder to work in."));
+    }
+    return QFileInfo(context.libraryRoot).absoluteFilePath();
+}
+
+// A path relative to the Library root, checked: no traversal, no option-like
+// names, never absolute.
+QString relativePath(const QString &value, const QString &key)
+{
+    QString path = QDir::fromNativeSeparators(value.trimmed());
+    while (path.startsWith(QStringLiteral("./"))) {
+        path = path.mid(2);
+    }
+    if (path == QStringLiteral(".")) {
+        path.clear();
+    }
+    if (path.startsWith(QLatin1Char('/')) || path.startsWith(QLatin1Char('-')) || QDir::isAbsolutePath(path)
+        || path.split(QLatin1Char('/')).contains(QStringLiteral(".."))) {
+        invalid(key, QStringLiteral("Use a path inside the Library, without \"..\"."));
+    }
+    return path;
+}
+
+QString refField(const QVariantMap &map, const QString &key)
+{
+    // A branch, tag or commit; never an option, a range or a path escape.
+    const QString ref = stringField(map, key, 0, 200, true);
+    static const QRegularExpression safe(QStringLiteral(R"(^[A-Za-z0-9._/@{}~^-]*$)"));
+    if (ref.startsWith(QLatin1Char('-')) || !safe.match(ref).hasMatch() || ref.contains(QStringLiteral(".."))) {
+        invalid(key, QStringLiteral("Expected a branch, tag or commit (letters, digits, . _ / - ~ ^), not a range."));
+    }
+    return ref;
+}
+
+// ---- job results ----
+
+// What the model sees of a job: outcome, the first problems, test counts,
+// a short tail and where the full log is. Never the whole log.
+QVariantMap compactJob(const QVariantMap &job, int tailLines = 12)
+{
+    const QVariantMap summary = job.value(QStringLiteral("summary")).toMap();
+    const QVariantMap log = job.value(QStringLiteral("log")).toMap();
+    QStringList tail = summary.value(QStringLiteral("tail")).toStringList();
+    if (tail.size() > tailLines) {
+        tail = tail.mid(tail.size() - tailLines);
+    }
+    const QString status = job.value(QStringLiteral("status")).toString();
+    QVariantMap result{
+        {QStringLiteral("jobId"), job.value(QStringLiteral("id"))},
+        {QStringLiteral("status"), status},
+        {QStringLiteral("exitCode"), job.value(QStringLiteral("exitCode"))},
+        {QStringLiteral("label"), job.value(QStringLiteral("label"))},
+        {QStringLiteral("isolation"), job.value(QStringLiteral("isolation"))},
+        {QStringLiteral("log"), QVariantMap{
+            {QStringLiteral("artifact"), log.value(QStringLiteral("artifact"))},
+            {QStringLiteral("lines"), summary.value(QStringLiteral("lines"))},
+            {QStringLiteral("bytes"), log.value(QStringLiteral("bytes"))},
+            {QStringLiteral("sha256"), log.value(QStringLiteral("sha256"))},
+        }},
+    };
+    if (job.contains(QStringLiteral("durationMs"))) {
+        result.insert(QStringLiteral("durationMs"), job.value(QStringLiteral("durationMs")));
+    }
+    if (status == CommandJobs::queued || status == CommandJobs::running) {
+        result.insert(QStringLiteral("next"), QStringLiteral("Still running: call job_wait with this jobId, or do other work first."));
+        return result;
+    }
+    result.insert(QStringLiteral("problems"), summary.value(QStringLiteral("problems")));
+    result.insert(QStringLiteral("errorCount"), summary.value(QStringLiteral("errorCount")));
+    result.insert(QStringLiteral("warningCount"), summary.value(QStringLiteral("warningCount")));
+    if (summary.contains(QStringLiteral("tests"))) {
+        result.insert(QStringLiteral("tests"), summary.value(QStringLiteral("tests")));
+    }
+    if (summary.contains(QStringLiteral("note"))) {
+        result.insert(QStringLiteral("note"), summary.value(QStringLiteral("note")));
+    }
+    if (summary.contains(QStringLiteral("logCutAtBytes"))) {
+        result.insert(QStringLiteral("logCutAtBytes"), summary.value(QStringLiteral("logCutAtBytes")));
+    }
+    result.insert(QStringLiteral("tail"), tail);
+    if (status != CommandJobs::completed) {
+        result.insert(QStringLiteral("next"), QStringLiteral("job_output reads more of the log: pass a pattern (an error text or a file name) or a line range."));
+    }
+    return result;
+}
+
+QVariantMap jobSummary(const QVariantMap &output)
+{
+    QVariantMap summary = pick(output, {QStringLiteral("jobId"), QStringLiteral("status"), QStringLiteral("exitCode"), QStringLiteral("isolation"),
+                                        QStringLiteral("durationMs"), QStringLiteral("errorCount")});
+    if (output.contains(QStringLiteral("tests"))) {
+        const QVariantMap tests = output.value(QStringLiteral("tests")).toMap();
+        summary.insert(QStringLiteral("tests"), pick(tests, {QStringLiteral("passed"), QStringLiteral("failed"), QStringLiteral("skipped")}));
+    }
+    summary.insert(QStringLiteral("logSha256"), output.value(QStringLiteral("log")).toMap().value(QStringLiteral("sha256")));
+    return summary;
+}
+
+// A job of this conversation or task, or an error that says so.
+QVariantMap ownJob(Context &context, const QString &jobId)
+{
+    const QVariantMap job = CommandJobs::job(*context.database, jobId);
+    const bool ours = !job.isEmpty()
+        && ((!context.chatId.isEmpty() && job.value(QStringLiteral("chatId")).toString() == context.chatId)
+            || (!context.taskId.isEmpty() && job.value(QStringLiteral("taskId")).toString() == context.taskId));
+    if (!ours) {
+        throw ToolError(QStringLiteral("invalid_input"), QStringLiteral("No job %1 in this conversation.").arg(jobId),
+                        {{QStringLiteral("hint"), QStringLiteral("Use the jobId run_command returned.")}});
+    }
+    return job;
+}
+
+int waitMilliseconds(Context &context, int seconds)
+{
+    Q_UNUSED(context);
+    return std::max(0, seconds) * 1000;
+}
+
+// ---- project_commands ----
+
+QVariantMap parseNothing(const QVariant &input)
+{
+    return strictObject(input, {});
+}
+
+QVariantMap projectCommands(const QVariantMap &, Context &context)
+{
+    const QString root = workRoot(context);
+    const CommandSandbox::Isolation isolation = CommandSandbox::available();
+    return {
+        {QStringLiteral("commands"), ProjectCommands::detect(root)},
+        {QStringLiteral("isolation"), isolation.toMap()},
+    };
+}
+
+// ---- run_command ----
+
+const QStringList &runKeys()
+{
+    static const QStringList keys{QStringLiteral("argv"), QStringLiteral("cwd"), QStringLiteral("kind"), QStringLiteral("timeoutSeconds"),
+                                  QStringLiteral("waitSeconds"), QStringLiteral("network")};
+    return keys;
+}
+
+QVariantMap parseRun(const QVariant &input)
+{
+    const QVariantMap map = strictObject(input, runKeys());
+    const QStringList argv = stringListField(map, QStringLiteral("argv"), 64, 2000, true);
+    if (argv.isEmpty()) {
+        invalid(QStringLiteral("argv"), QStringLiteral("Give the program and its arguments, like [\"npm\", \"test\"]."));
+    }
+    return {
+        {QStringLiteral("argv"), argv},
+        {QStringLiteral("cwd"), relativePath(stringField(map, QStringLiteral("cwd"), 0, 500, true), QStringLiteral("cwd"))},
+        {QStringLiteral("kind"), enumField(map, QStringLiteral("kind"), {QStringLiteral("command"), QStringLiteral("build"), QStringLiteral("test"), QStringLiteral("lint")})},
+        {QStringLiteral("timeoutSeconds"), intField(map, QStringLiteral("timeoutSeconds"), 1, 3600)},
+        {QStringLiteral("waitSeconds"), intField(map, QStringLiteral("waitSeconds"), 0, 600)},
+        {QStringLiteral("network"), boolField(map, QStringLiteral("network"))},
+    };
+}
+
+QVariantMap runCommand(const QVariantMap &input, Context &context)
+{
+    const QString root = workRoot(context);
+    CommandJobs::Spec spec;
+    spec.toolId = context.toolId.isEmpty() ? QStringLiteral("run_command") : context.toolId;
+    spec.runId = context.runId;
+    spec.chatId = context.chatId;
+    spec.taskId = context.taskId;
+    spec.kind = input.value(QStringLiteral("kind")).toString();
+    spec.argv = input.value(QStringLiteral("argv")).toStringList();
+    spec.label = spec.argv.join(QLatin1Char(' ')).left(200);
+    spec.workRoot = root;
+    spec.workingDirectory = QDir(root).filePath(input.value(QStringLiteral("cwd")).toString());
+    spec.network = input.value(QStringLiteral("network")).toBool();
+    spec.timeoutSeconds = input.value(QStringLiteral("timeoutSeconds")).toInt();
+    QString jobId;
+    try {
+        jobId = CommandJobs::start(*context.database, spec);
+    } catch (const CoreError &error) {
+        throw ToolError(QStringLiteral("execution_failed"), error.message(), error.details());
+    }
+    const QVariantMap job = CommandJobs::wait(*context.database, jobId, waitMilliseconds(context, input.value(QStringLiteral("waitSeconds")).toInt()),
+                                              context.cancelled);
+    if (context.cancelled && context.cancelled()) {
+        // The reply was cancelled: the command goes with it.
+        CommandJobs::cancel(jobId);
+    }
+    return compactJob(job);
+}
+
+// ---- job_wait / job_cancel / job_output ----
+
+QVariantMap parseWait(const QVariant &input)
+{
+    const QVariantMap map = strictObject(input, {QStringLiteral("jobId"), QStringLiteral("waitSeconds")});
+    return {
+        {QStringLiteral("jobId"), stringField(map, QStringLiteral("jobId"), 1, 80, true)},
+        {QStringLiteral("waitSeconds"), intField(map, QStringLiteral("waitSeconds"), 0, 600)},
+    };
+}
+
+QVariantMap jobWait(const QVariantMap &input, Context &context)
+{
+    const QString jobId = ownJob(context, input.value(QStringLiteral("jobId")).toString()).value(QStringLiteral("id")).toString();
+    return compactJob(CommandJobs::wait(*context.database, jobId, waitMilliseconds(context, input.value(QStringLiteral("waitSeconds")).toInt()), context.cancelled));
+}
+
+QVariantMap parseJobId(const QVariant &input)
+{
+    const QVariantMap map = strictObject(input, {QStringLiteral("jobId")});
+    return {{QStringLiteral("jobId"), stringField(map, QStringLiteral("jobId"), 1, 80, true)}};
+}
+
+QVariantMap jobCancel(const QVariantMap &input, Context &context)
+{
+    const QString jobId = ownJob(context, input.value(QStringLiteral("jobId")).toString()).value(QStringLiteral("id")).toString();
+    const bool stopping = CommandJobs::cancel(jobId);
+    return compactJob(CommandJobs::wait(*context.database, jobId, stopping ? 8000 : 0));
+}
+
+QVariantMap parseOutput(const QVariant &input)
+{
+    const QVariantMap map = strictObject(input, {QStringLiteral("jobId"), QStringLiteral("startLine"), QStringLiteral("lineCount"), QStringLiteral("pattern"), QStringLiteral("context")});
+    return {
+        {QStringLiteral("jobId"), stringField(map, QStringLiteral("jobId"), 1, 80, true)},
+        {QStringLiteral("startLine"), intField(map, QStringLiteral("startLine"), 0, 100000000)},
+        {QStringLiteral("lineCount"), intField(map, QStringLiteral("lineCount"), 0, 400)},
+        {QStringLiteral("pattern"), stringField(map, QStringLiteral("pattern"), 0, 200)},
+        {QStringLiteral("context"), intField(map, QStringLiteral("context"), 0, 20)},
+    };
+}
+
+QVariantMap jobOutput(const QVariantMap &input, Context &context)
+{
+    const QVariantMap job = ownJob(context, input.value(QStringLiteral("jobId")).toString());
+    const int budget = std::clamp(context.resultBudgetChars - 1000, 2000, 24000);
+    QVariantMap result = CommandJobs::output(*context.database, job.value(QStringLiteral("id")).toString(), input.value(QStringLiteral("startLine")).toInt(),
+                                             input.value(QStringLiteral("lineCount")).toInt(), input.value(QStringLiteral("pattern")).toString(),
+                                             input.value(QStringLiteral("context")).toInt(), budget);
+    result.insert(QStringLiteral("status"), job.value(QStringLiteral("status")));
+    return result;
+}
+
+// ---- git ----
+
+QString repositoryRoot(const Context &context)
+{
+    const QString root = workRoot(context);
+    const GitWorktrees::Repository repository = GitWorktrees::inspect(root);
+    if (!repository.repository) {
+        throw ToolError(QStringLiteral("invalid_input"), QStringLiteral("This Library isn't inside a Git repository."));
+    }
+    return root;
+}
+
+QString git(const QString &root, const QStringList &arguments, int timeoutMs = 30000)
+{
+    const GitWorktrees::CommandResult result = GitWorktrees::run(root, QStringList{QStringLiteral("-c"), QStringLiteral("core.quotepath=off"), QStringLiteral("--no-pager")} + arguments, timeoutMs);
+    if (!result.ok()) {
+        const QString message = result.errors.trimmed().isEmpty() ? result.output.trimmed() : result.errors.trimmed();
+        throw ToolError(QStringLiteral("execution_failed"), message.isEmpty() ? QStringLiteral("git failed.") : message.left(600));
+    }
+    return result.output;
+}
+
+QVariantMap gitStatus(const QVariantMap &, Context &context)
+{
+    const QString root = repositoryRoot(context);
+    const GitWorktrees::Status status = GitWorktrees::status(root);
+    if (!status.available) {
+        throw ToolError(QStringLiteral("execution_failed"), status.error.isEmpty() ? QStringLiteral("git status failed.") : status.error);
+    }
+    QVariantList changes;
+    for (const auto &change : status.changes) {
+        if (changes.size() >= 200) {
+            break;
+        }
+        changes.append(QVariantMap{{QStringLiteral("path"), change.path}, {QStringLiteral("code"), QString(change.code)}});
+    }
+    return {
+        {QStringLiteral("branch"), status.branch},
+        {QStringLiteral("head"), status.head.left(12)},
+        {QStringLiteral("detached"), status.detached},
+        {QStringLiteral("upstream"), status.upstream},
+        {QStringLiteral("ahead"), status.ahead},
+        {QStringLiteral("behind"), status.behind},
+        {QStringLiteral("dirty"), status.dirty()},
+        {QStringLiteral("changes"), changes},
+        {QStringLiteral("changeCount"), status.changes.size()},
+        {QStringLiteral("operation"), status.operation},
+        {QStringLiteral("codes"), QStringLiteral("? untracked, A added, M modified, D deleted, R renamed, U conflicted, S staged only")},
+    };
+}
+
+QVariantMap parseDiff(const QVariant &input)
+{
+    const QVariantMap map = strictObject(input, {QStringLiteral("base"), QStringLiteral("paths"), QStringLiteral("staged"), QStringLiteral("statOnly")});
+    QStringList paths;
+    for (const QString &path : stringListField(map, QStringLiteral("paths"), 40, 500)) {
+        paths.append(relativePath(path, QStringLiteral("paths")));
+    }
+    return {
+        {QStringLiteral("base"), refField(map, QStringLiteral("base"))},
+        {QStringLiteral("paths"), paths},
+        {QStringLiteral("staged"), boolField(map, QStringLiteral("staged"))},
+        {QStringLiteral("statOnly"), boolField(map, QStringLiteral("statOnly"))},
+    };
+}
+
+QVariantMap gitDiff(const QVariantMap &input, Context &context)
+{
+    const QString root = repositoryRoot(context);
+    QStringList base{QStringLiteral("diff"), QStringLiteral("--no-color"), QStringLiteral("--no-ext-diff")};
+    if (input.value(QStringLiteral("staged")).toBool()) {
+        base.append(QStringLiteral("--cached"));
+    }
+    const QString ref = input.value(QStringLiteral("base")).toString();
+    if (!ref.isEmpty()) {
+        base.append(ref);
+    }
+    QStringList pathspec{QStringLiteral("--")};
+    pathspec.append(input.value(QStringLiteral("paths")).toStringList());
+
+    QVariantList files;
+    int added = 0;
+    int removed = 0;
+    for (const QString &line : git(root, base + QStringList{QStringLiteral("--numstat")} + pathspec).split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+        const QStringList parts = line.split(QLatin1Char('\t'));
+        if (parts.size() < 3) {
+            continue;
+        }
+        const bool binary = parts.at(0) == QStringLiteral("-");
+        added += parts.at(0).toInt();
+        removed += parts.at(1).toInt();
+        if (files.size() < 300) {
+            files.append(QVariantMap{{QStringLiteral("path"), parts.mid(2).join(QLatin1Char('\t'))}, {QStringLiteral("added"), binary ? 0 : parts.at(0).toInt()},
+                                     {QStringLiteral("removed"), binary ? 0 : parts.at(1).toInt()}, {QStringLiteral("binary"), binary}});
+        }
+    }
+    QVariantMap result{
+        {QStringLiteral("files"), files},
+        {QStringLiteral("fileCount"), files.size()},
+        {QStringLiteral("added"), added},
+        {QStringLiteral("removed"), removed},
+    };
+    if (input.value(QStringLiteral("statOnly")).toBool() || files.isEmpty()) {
+        return result;
+    }
+    const QString patch = git(root, base + QStringList{QStringLiteral("-U3")} + pathspec, 60000);
+    const int budget = std::clamp(context.resultBudgetChars - 2000, 2000, 30000);
+    if (patch.size() <= budget) {
+        result.insert(QStringLiteral("patch"), patch);
+        return result;
+    }
+    // Whole files only, in order, until the budget: a cut hunk misleads.
+    QString shown;
+    QStringList left;
+    const QStringList perFile = patch.split(QStringLiteral("\ndiff --git "));
+    for (int index = 0; index < perFile.size(); ++index) {
+        const QString piece = index == 0 ? perFile.at(index) : QStringLiteral("diff --git ") + perFile.at(index);
+        if (shown.size() + piece.size() + 1 <= budget) {
+            shown += piece + QLatin1Char('\n');
+        } else {
+            static const QRegularExpression header(QStringLiteral(R"(^diff --git a/(.+?) b/)"));
+            left.append(header.match(piece).captured(1));
+        }
+    }
+    result.insert(QStringLiteral("patch"), shown);
+    result.insert(QStringLiteral("omittedFiles"), left);
+    result.insert(QStringLiteral("next"), QStringLiteral("The patch was too long to show whole; call git_diff again with paths set to the omitted files you need."));
+    return result;
+}
+
+QVariantMap parseLog(const QVariant &input)
+{
+    const QVariantMap map = strictObject(input, {QStringLiteral("ref"), QStringLiteral("path"), QStringLiteral("limit")});
+    return {
+        {QStringLiteral("ref"), refField(map, QStringLiteral("ref"))},
+        {QStringLiteral("path"), relativePath(stringField(map, QStringLiteral("path"), 0, 500, true), QStringLiteral("path"))},
+        {QStringLiteral("limit"), intField(map, QStringLiteral("limit"), 1, 100)},
+    };
+}
+
+QVariantMap gitLog(const QVariantMap &input, Context &context)
+{
+    const QString root = repositoryRoot(context);
+    QStringList arguments{QStringLiteral("log"), QStringLiteral("--no-color"), QStringLiteral("-n"), QString::number(input.value(QStringLiteral("limit")).toInt()),
+                          QStringLiteral("--format=%H%x1f%an%x1f%aI%x1f%s")};
+    if (!input.value(QStringLiteral("ref")).toString().isEmpty()) {
+        arguments.append(input.value(QStringLiteral("ref")).toString());
+    }
+    arguments.append(QStringLiteral("--"));
+    if (!input.value(QStringLiteral("path")).toString().isEmpty()) {
+        arguments.append(input.value(QStringLiteral("path")).toString());
+    }
+    QVariantList commits;
+    for (const QString &line : git(root, arguments).split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+        const QStringList parts = line.split(QChar(0x1f));
+        if (parts.size() == 4) {
+            commits.append(QVariantMap{{QStringLiteral("commit"), parts.at(0).left(12)}, {QStringLiteral("author"), parts.at(1)},
+                                       {QStringLiteral("date"), parts.at(2)}, {QStringLiteral("subject"), parts.at(3).left(300)}});
+        }
+    }
+    return {{QStringLiteral("commits"), commits}};
+}
+
+QVariantMap parseShow(const QVariant &input)
+{
+    const QVariantMap map = strictObject(input, {QStringLiteral("ref"), QStringLiteral("path"), QStringLiteral("startLine"), QStringLiteral("endLine")});
+    QString ref = refField(map, QStringLiteral("ref"));
+    if (ref.isEmpty()) {
+        invalid(QStringLiteral("ref"), QStringLiteral("Give a commit, branch or tag, like HEAD."));
+    }
+    return {
+        {QStringLiteral("ref"), ref},
+        {QStringLiteral("path"), relativePath(stringField(map, QStringLiteral("path"), 0, 500, true), QStringLiteral("path"))},
+        {QStringLiteral("startLine"), intField(map, QStringLiteral("startLine"), 0, 10000000)},
+        {QStringLiteral("endLine"), intField(map, QStringLiteral("endLine"), 0, 10000000)},
+    };
+}
+
+QVariantMap gitShow(const QVariantMap &input, Context &context)
+{
+    const QString root = repositoryRoot(context);
+    const QString ref = input.value(QStringLiteral("ref")).toString();
+    const QString path = input.value(QStringLiteral("path")).toString();
+    const int budget = std::clamp(context.resultBudgetChars - 2000, 2000, 30000);
+    if (path.isEmpty()) {
+        const QString header = git(root, {QStringLiteral("show"), QStringLiteral("--no-color"), QStringLiteral("--stat"), QStringLiteral("--format=%H%n%an <%ae>%n%aI%n%n%B"), ref, QStringLiteral("--")});
+        return {{QStringLiteral("ref"), ref}, {QStringLiteral("commit"), header.left(budget)}, {QStringLiteral("truncated"), header.size() > budget}};
+    }
+    // Relative to the Library root, which may be below the repository's top.
+    const GitWorktrees::Repository repository = GitWorktrees::inspect(root);
+    const QString full = repository.prefix.isEmpty() ? path : repository.prefix + QLatin1Char('/') + path;
+    const QStringList lines = git(root, {QStringLiteral("show"), ref + QLatin1Char(':') + full}).split(QLatin1Char('\n'));
+    const int first = std::max(1, input.value(QStringLiteral("startLine")).toInt());
+    const int requestedLast = input.value(QStringLiteral("endLine")).toInt();
+    const int last = std::min<int>(lines.size(), requestedLast > 0 ? requestedLast : int(lines.size()));
+    QString text;
+    int shownLast = first - 1;
+    for (int line = first; line <= last; ++line) {
+        const QString next = QStringLiteral("%1: %2\n").arg(line).arg(lines.at(line - 1));
+        if (text.size() + next.size() > budget) {
+            break;
+        }
+        text += next;
+        shownLast = line;
+    }
+    QVariantMap result{{QStringLiteral("ref"), ref}, {QStringLiteral("path"), path}, {QStringLiteral("startLine"), first},
+                       {QStringLiteral("endLine"), shownLast}, {QStringLiteral("totalLines"), lines.size()}, {QStringLiteral("text"), text}};
+    if (shownLast < last) {
+        result.insert(QStringLiteral("next"), QStringLiteral("More lines: call again with startLine %1.").arg(shownLast + 1));
+    }
+    return result;
+}
+
+QVariantMap noSummary(const QVariantMap &)
+{
+    return {};
+}
+
+QList<Definition> executionTools()
+{
+    using AITools::executeMode;
+    using AITools::gitMode;
+    using AITools::localExecutionPermission;
+    using AITools::readOnlyPermission;
+
+    QList<Definition> tools;
+    tools.append({
+        QStringLiteral("project_commands"), QStringLiteral("List Project Commands"),
+        QStringLiteral("The build, test and lint commands this project declares (package.json scripts, CMake, Make, Cargo, Go, pytest), "
+                       "each as the argv to pass to run_command, and whether commands are sandboxed here."),
+        readOnlyPermission, executeMode, objectSchema({}, {}), parseNothing, projectCommands,
+        noSummary,
+        [](const QVariantMap &output) { return QVariantMap{{QStringLiteral("count"), output.value(QStringLiteral("commands")).toList().size()}}; },
+    });
+    tools.append({
+        QStringLiteral("run_command"), QStringLiteral("Run Command"),
+        QStringLiteral("Run one program in the Library's folder: build, test, lint or a project script. argv is the program and its "
+                       "arguments, no shell (no pipes, &&, or globs). cwd: a folder inside the Library, \"\" for its root. Waits up to "
+                       "waitSeconds, then returns the job: status, exit code, the first errors with file and line, test counts and the "
+                       "last lines. The full log stays in the job: read it with job_output. Never runs git (use git_*)."),
+        localExecutionPermission, executeMode,
+        objectSchema({
+            {QStringLiteral("argv"), stringArraySchema(64, 2000, QStringLiteral("Program, then arguments."))},
+            {QStringLiteral("cwd"), stringSchema(0, 500, QStringLiteral("Folder inside the Library; \"\" = root."))},
+            {QStringLiteral("kind"), enumSchema({QStringLiteral("command"), QStringLiteral("build"), QStringLiteral("test"), QStringLiteral("lint")})},
+            {QStringLiteral("timeoutSeconds"), integerSchema(1, 3600)},
+            {QStringLiteral("waitSeconds"), integerSchema(0, 600)},
+            {QStringLiteral("network"), booleanSchema(QStringLiteral("Needs the network (installing packages). Usually false."))},
+        }, runKeys()),
+        parseRun, runCommand,
+        [](const QVariantMap &input) { return pick(input, {QStringLiteral("argv"), QStringLiteral("cwd"), QStringLiteral("kind"), QStringLiteral("network")}); },
+        jobSummary,
+    });
+    tools.append({
+        QStringLiteral("job_wait"), QStringLiteral("Wait for Job"),
+        QStringLiteral("Wait up to waitSeconds for a job run_command started, then return it as run_command does. Returns as soon as the job ends."),
+        readOnlyPermission, executeMode,
+        objectSchema({{QStringLiteral("jobId"), stringSchema(1, 80)}, {QStringLiteral("waitSeconds"), integerSchema(0, 600)}},
+                     {QStringLiteral("jobId"), QStringLiteral("waitSeconds")}),
+        parseWait, jobWait, [](const QVariantMap &input) { return pick(input, {QStringLiteral("jobId"), QStringLiteral("waitSeconds")}); }, jobSummary,
+    });
+    tools.append({
+        QStringLiteral("job_output"), QStringLiteral("Read Job Output"),
+        QStringLiteral("Lines of a job's log: from startLine for lineCount lines, or the lines containing pattern (any case) with context "
+                       "lines around each. Use it to see more of an error run_command summarised."),
+        readOnlyPermission, executeMode,
+        objectSchema({
+            {QStringLiteral("jobId"), stringSchema(1, 80)},
+            {QStringLiteral("startLine"), integerSchema(0, 100000000)},
+            {QStringLiteral("lineCount"), integerSchema(0, 400)},
+            {QStringLiteral("pattern"), stringSchema(0, 200, QStringLiteral("Plain text to find; \"\" for a line range."))},
+            {QStringLiteral("context"), integerSchema(0, 20)},
+        }, {QStringLiteral("jobId"), QStringLiteral("startLine"), QStringLiteral("lineCount"), QStringLiteral("pattern"), QStringLiteral("context")}),
+        parseOutput, jobOutput,
+        [](const QVariantMap &input) { return pick(input, {QStringLiteral("jobId"), QStringLiteral("startLine"), QStringLiteral("lineCount"), QStringLiteral("pattern")}); },
+        [](const QVariantMap &output) { return QVariantMap{{QStringLiteral("lines"), output.value(QStringLiteral("lines")).toList().size()}, {QStringLiteral("totalLines"), output.value(QStringLiteral("totalLines"))}}; },
+    });
+    tools.append({
+        QStringLiteral("job_cancel"), QStringLiteral("Cancel Job"),
+        QStringLiteral("Stop a running job and everything it started."),
+        localExecutionPermission, executeMode,
+        objectSchema({{QStringLiteral("jobId"), stringSchema(1, 80)}}, {QStringLiteral("jobId")}),
+        parseJobId, jobCancel, [](const QVariantMap &input) { return pick(input, {QStringLiteral("jobId")}); }, jobSummary,
+    });
+    tools.append({
+        QStringLiteral("git_status"), QStringLiteral("Git Status"),
+        QStringLiteral("The Library's Git branch, upstream, ahead/behind counts and changed files."),
+        readOnlyPermission, gitMode, objectSchema({}, {}), parseNothing, gitStatus, noSummary,
+        [](const QVariantMap &output) { return pick(output, {QStringLiteral("branch"), QStringLiteral("changeCount"), QStringLiteral("dirty")}); },
+    });
+    tools.append({
+        QStringLiteral("git_diff"), QStringLiteral("Git Diff"),
+        QStringLiteral("Changed files with added/removed line counts, and the patch. base: \"\" compares the working tree with the index "
+                       "(staged: true compares the index with HEAD); a branch, tag or commit compares the working tree with it. paths: "
+                       "limit to these files or folders. statOnly: counts without the patch."),
+        readOnlyPermission, gitMode,
+        objectSchema({
+            {QStringLiteral("base"), stringSchema(0, 200, QStringLiteral("\"\", or a branch, tag or commit."))},
+            {QStringLiteral("paths"), stringArraySchema(40, 500)},
+            {QStringLiteral("staged"), booleanSchema()},
+            {QStringLiteral("statOnly"), booleanSchema()},
+        }, {QStringLiteral("base"), QStringLiteral("paths"), QStringLiteral("staged"), QStringLiteral("statOnly")}),
+        parseDiff, gitDiff, [](const QVariantMap &input) { return pick(input, {QStringLiteral("base"), QStringLiteral("paths"), QStringLiteral("staged")}); },
+        [](const QVariantMap &output) { return pick(output, {QStringLiteral("fileCount"), QStringLiteral("added"), QStringLiteral("removed")}); },
+    });
+    tools.append({
+        QStringLiteral("git_log"), QStringLiteral("Git Log"),
+        QStringLiteral("Recent commits (hash, author, date, subject), newest first. ref: \"\" for the current branch. path: only commits touching it."),
+        readOnlyPermission, gitMode,
+        objectSchema({{QStringLiteral("ref"), stringSchema(0, 200)}, {QStringLiteral("path"), stringSchema(0, 500)}, {QStringLiteral("limit"), integerSchema(1, 100)}},
+                     {QStringLiteral("ref"), QStringLiteral("path"), QStringLiteral("limit")}),
+        parseLog, gitLog, [](const QVariantMap &input) { return pick(input, {QStringLiteral("ref"), QStringLiteral("path"), QStringLiteral("limit")}); },
+        [](const QVariantMap &output) { return QVariantMap{{QStringLiteral("commits"), output.value(QStringLiteral("commits")).toList().size()}}; },
+    });
+    tools.append({
+        QStringLiteral("git_show"), QStringLiteral("Git Show"),
+        QStringLiteral("A commit's message and changed files (path \"\"), or a file as it was at ref, by line range (endLine 0 = to the end)."),
+        readOnlyPermission, gitMode,
+        objectSchema({{QStringLiteral("ref"), stringSchema(1, 200)}, {QStringLiteral("path"), stringSchema(0, 500)}, {QStringLiteral("startLine"), integerSchema(0, 10000000)},
+                      {QStringLiteral("endLine"), integerSchema(0, 10000000)}},
+                     {QStringLiteral("ref"), QStringLiteral("path"), QStringLiteral("startLine"), QStringLiteral("endLine")}),
+        parseShow, gitShow, [](const QVariantMap &input) { return pick(input, {QStringLiteral("ref"), QStringLiteral("path")}); },
+        [](const QVariantMap &output) { return pick(output, {QStringLiteral("ref"), QStringLiteral("path"), QStringLiteral("endLine")}); },
+    });
+
+    AITools::applyTraits(tools, {
+        {QStringLiteral("project_commands"), AITools::Traits{.family = QStringLiteral("execute"), .useWhen = QStringLiteral("Find out how to build or test this project."), .avoidWhen = QStringLiteral("You already know the command."), .example = QStringLiteral("{}"), .latency = QStringLiteral("fast"), .core = true}},
+        {QStringLiteral("run_command"), AITools::Traits{.family = QStringLiteral("execute"), .useWhen = QStringLiteral("Build, test, lint or run a project script and see the real result."), .avoidWhen = QStringLiteral("Reading or searching files: the Library tools are faster. Git: git_status, git_diff."), .example = QStringLiteral("{\"argv\":[\"npm\",\"test\"],\"cwd\":\"\",\"kind\":\"test\",\"timeoutSeconds\":600,\"waitSeconds\":120,\"network\":false}"), .sideEffects = QStringLiteral("process"), .concurrency = QStringLiteral("serial"), .latency = QStringLiteral("slow"), .idempotent = false, .core = true, .undo = QStringLiteral("None: commands aren't undone")}},
+        {QStringLiteral("job_wait"), AITools::Traits{.family = QStringLiteral("execute"), .useWhen = QStringLiteral("A command is still running and you need its result."), .avoidWhen = QStringLiteral("The job already ended: its result is in hand."), .example = QStringLiteral("{\"jobId\":\"<id from run_command>\",\"waitSeconds\":120}"), .latency = QStringLiteral("slow"), .core = true}},
+        {QStringLiteral("job_output"), AITools::Traits{.family = QStringLiteral("execute"), .useWhen = QStringLiteral("See more of a failed command's log than the summary showed."), .avoidWhen = QStringLiteral("The summary's errors and tail already answer it."), .example = QStringLiteral("{\"jobId\":\"<id>\",\"startLine\":0,\"lineCount\":0,\"pattern\":\"error\",\"context\":3}")}},
+        {QStringLiteral("job_cancel"), AITools::Traits{.family = QStringLiteral("execute"), .useWhen = QStringLiteral("Stop a command that hangs or is no longer needed."), .example = QStringLiteral("{\"jobId\":\"<id>\"}"), .sideEffects = QStringLiteral("process")}},
+        {QStringLiteral("git_status"), AITools::Traits{.family = QStringLiteral("git"), .useWhen = QStringLiteral("See the branch and which files changed."), .example = QStringLiteral("{}"), .latency = QStringLiteral("fast"), .core = true}},
+        {QStringLiteral("git_diff"), AITools::Traits{.family = QStringLiteral("git"), .useWhen = QStringLiteral("Review what changed, before or after an edit or for a review."), .avoidWhen = QStringLiteral("Reading a whole current file: read_file_range."), .example = QStringLiteral("{\"base\":\"\",\"paths\":[],\"staged\":false,\"statOnly\":false}"), .latency = QStringLiteral("fast"), .core = true}},
+        {QStringLiteral("git_log"), AITools::Traits{.family = QStringLiteral("git"), .useWhen = QStringLiteral("Find recent commits, or who changed a file and when."), .example = QStringLiteral("{\"ref\":\"\",\"path\":\"\",\"limit\":10}"), .latency = QStringLiteral("fast")}},
+        {QStringLiteral("git_show"), AITools::Traits{.family = QStringLiteral("git"), .useWhen = QStringLiteral("Read a commit, or a file as it was before a change."), .example = QStringLiteral("{\"ref\":\"HEAD\",\"path\":\"\",\"startLine\":0,\"endLine\":0}"), .latency = QStringLiteral("fast")}},
+    });
+    return tools;
+}
+}
+
+void registerExecutionTools()
+{
+    AITools::registerToolFamily(executionTools);
+}
+}

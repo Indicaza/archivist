@@ -1,0 +1,78 @@
+# Execution
+
+How an agent builds, tests and inspects Git: commands as durable jobs,
+sandboxed where the operating system allows, with compact results and
+executor-made evidence. The AI tools live in `execution_tools.cpp`; the
+rules below hold for every caller (a chat today, delegated tasks next).
+
+## Files
+
+| File | Owns |
+| --- | --- |
+| `command_sandbox.{h,cpp}` | the allowlisted environment, isolation probing (bwrap, sandbox-exec, none) and wrapping argv |
+| `command_jobs.{h,cpp}` | `tool_jobs` rows (migration 41), the job thread, timeouts, cancellation, waiting, log reads, restart recovery |
+| `command_diagnostics.{h,cpp}` | a streaming parser: first errors with file and line, test counts, failing tests, the tail |
+| `project_commands.{h,cpp}` | the commands a project declares (package.json, CMake, Make, Cargo, Go, pytest) |
+| `execution_tools.{h,cpp}` | the `execute` and `git` tool families, registered with `AITools::registerToolFamily` |
+
+Execution depends on AI and Worktrees; AI never includes it.
+
+## What a command may do
+
+- **No shell.** `run_command` takes argv. Pipes, `&&` and globs don't exist,
+  so a model can't smuggle a second command into the first.
+- **Never git, gh, sudo, su, ssh.** Git goes through the `git_*` tools, which
+  are read-only. Nothing here commits, pushes, merges or switches branches.
+- **Inside the Library.** The working directory and any program given by a
+  relative path must be inside the Library's folder. An installed program
+  can be named by its absolute path.
+- **No secrets.** The environment is rebuilt from an allowlist (PATH,
+  locale, toolchain variables, Windows system variables); anything named
+  like a key, token, secret, password, cookie or session is dropped. HOME,
+  TMPDIR and ARCHIVIST_PROFILE_DIR point into the job's scratch folder, so a
+  command can't read the person's dotfiles and Archivist's own tests never
+  touch the real profile.
+- **Isolation where available.** Linux: bubblewrap, filesystem read-only
+  except the Library and the scratch folder, no network unless the call
+  sets `network`, its own PID namespace. macOS: Seatbelt (`sandbox-exec`),
+  writes only to the Library and scratch, no network unless asked (awaiting
+  OS verification). Elsewhere (Windows, or bwrap blocked by a container):
+  no sandbox, and only build and test programs run (npm, node, cmake, ctest,
+  ninja, make, cargo, go, python, pytest, dotnet, ...). Every result names
+  its isolation. A Git worktree is never counted as isolation.
+- **Bounded.** A timeout (default 600 s, at most 3600 s), at most four jobs at
+  once, and a 64 MB log cap (the summary says when it was cut). Cancelling
+  stops the whole process group on macOS and Linux; on Windows only the top
+  process is stopped (awaiting OS verification).
+
+## Jobs and evidence
+
+`run_command` writes the `tool_jobs` row, starts the process on its own
+thread and waits up to `waitSeconds`. A finished job comes back compact:
+status, exit code, duration, isolation, the first problems (file, line,
+message), test counts and failing tests, the last lines, and the log's
+artifact id (`job:<id>`), size and SHA-256. A 5,000-line build log costs the
+model a few hundred bytes. `job_output` reads more on demand, by line range
+or by matching text with context. A job still running comes back with its id;
+`job_wait` blocks until it ends, woken by the job itself.
+
+The row is the evidence. A model saying "tests pass" proves nothing; the
+job's status, counts and log hash are what the executor saw, and reviewers
+read the same record. Statuses: queued, running, completed (exit 0), failed,
+cancelled, timed_out, interrupted.
+
+A job an earlier process left queued or running becomes `interrupted` the
+next time jobs are read, with a note that its outcome is unknown. It is
+never started again on its own. Quitting Archivist cancels running jobs.
+
+## Permissions
+
+| Tools | Agent permission |
+| --- | --- |
+| `run_command`, `job_cancel`, `project_commands`, `job_wait`, `job_output` | `code.execute` (Run commands), off by default |
+| `git_status`, `git_diff`, `git_log`, `git_show` | `library.read`, and only when the Library is in a Git repository |
+
+## Adding a recognised log format
+
+Add a pattern to `command_diagnostics.cpp` and a case to
+`diagnosticsFindTheErrorsInALog` in `tests/core_execution_test.cpp`.

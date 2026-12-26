@@ -50,6 +50,12 @@ inline const QString discoverMode = QStringLiteral("discover");
 // Designing, running and reading Intelligence Lab experiments
 // (Lab/lab_tools): offered only when the run's Agent holds lab.experiment.
 inline const QString labMode = QStringLiteral("lab");
+// Commands, builds and tests (Execution/execution_tools.cpp): code.execute.
+inline const QString executeMode = QStringLiteral("execute");
+// Git: reads need library.read; nothing in this mode writes yet.
+inline const QString gitMode = QStringLiteral("git");
+// Runs a program on this computer (recorded risk level, like the others).
+inline const QString localExecutionPermission = QStringLiteral("local-execution");
 
 // What the registry knows about a tool beyond its schema, for discovery,
 // presentation, policy and the Quartermaster. Every field earns its place:
@@ -67,7 +73,9 @@ inline const QString labMode = QStringLiteral("lab");
 //                | exclusive (one at a time per resource, e.g. a worktree)
 //   latency      instant (< 50 ms) | fast (< 1 s) | slow | background (a job)
 //   idempotent   running it twice with the same input changes nothing more
-//   core         offered whenever its family applies, without discovery
+//   core         central to its family: in read and search (always on) it is
+//                offered whenever the Library can be read; elsewhere it marks
+//                the tools a family is known by (shown first, in its summary)
 //   undo         how a person reverses it ("" when nothing to reverse)
 //   provenance   built-in | <domain> (registered) | mcp:<server>
 struct Traits

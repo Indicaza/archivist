@@ -249,6 +249,14 @@ std::optional<QString> requiredPermission(const Definition &tool)
     if (tool.executionMode == agentsMode && changes) {
         return AgentPolicy::studioEdit;
     }
+    // Commands run programs as the person (sandboxed where the OS allows);
+    // reading their output needs the same permission.
+    if (tool.executionMode == executeMode && (reads || tool.permission == localExecutionPermission)) {
+        return AgentPolicy::codeExecute;
+    }
+    if (tool.executionMode == gitMode && reads) {
+        return AgentPolicy::libraryRead;
+    }
     // Finding tools: reads the registry and this run's resolution only.
     if (tool.executionMode == discoverMode && reads) {
         return QString();

@@ -147,6 +147,53 @@ QVariantMap enumSchema(const QStringList &values, const QString &description)
     return schema;
 }
 
+QStringList stringListField(const QVariantMap &map, const QString &key, int maximumItems, int maximumLength, bool keepSpaces)
+{
+    const QVariant value = map.value(key);
+    if (value.typeId() != QMetaType::QVariantList && value.typeId() != QMetaType::QStringList) {
+        invalid(key, QStringLiteral("Expected array."));
+    }
+    const QVariantList items = value.toList();
+    if (items.size() > maximumItems) {
+        invalid(key, QStringLiteral("At most %1 items.").arg(maximumItems));
+    }
+    QStringList list;
+    for (int index = 0; index < items.size(); ++index) {
+        const QString path = QStringLiteral("%1[%2]").arg(key).arg(index);
+        if (items.at(index).typeId() != QMetaType::QString) {
+            invalid(path, QStringLiteral("Expected string."));
+        }
+        const QString text = keepSpaces ? items.at(index).toString() : items.at(index).toString().trimmed();
+        if (text.isEmpty() || text.size() > maximumLength) {
+            invalid(path, QStringLiteral("Expected 1 to %1 characters.").arg(maximumLength));
+        }
+        list.append(text);
+    }
+    return list;
+}
+
+QVariantMap stringArraySchema(int maximumItems, int maximumLength, const QString &description)
+{
+    QVariantMap schema{
+        {QStringLiteral("type"), QStringLiteral("array")},
+        {QStringLiteral("items"), stringSchema(1, maximumLength)},
+        {QStringLiteral("maxItems"), maximumItems},
+    };
+    if (!description.isEmpty()) {
+        schema.insert(QStringLiteral("description"), description);
+    }
+    return schema;
+}
+
+QVariantMap booleanSchema(const QString &description)
+{
+    QVariantMap schema{{QStringLiteral("type"), QStringLiteral("boolean")}};
+    if (!description.isEmpty()) {
+        schema.insert(QStringLiteral("description"), description);
+    }
+    return schema;
+}
+
 QVariantMap pick(const QVariantMap &map, const QStringList &keys)
 {
     QVariantMap result;
