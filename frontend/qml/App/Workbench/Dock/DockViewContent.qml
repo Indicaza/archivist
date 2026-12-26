@@ -7,6 +7,7 @@ import "../IdeHost"
 import "../Observatory"
 import "../Lab"
 import "../../Memory"
+import "../../Toolbox"
 import "../Studio"
 
 // The content of one view, positioned over its Anchor's content area. It is
@@ -151,6 +152,8 @@ Item {
                 return labComponent
             case "archivist.memory":
                 return memoryComponent
+            case "archivist.toolbox":
+                return toolboxComponent
             case "archivist.studio.graph":
                 return studioGraphComponent
             case "archivist.studio.yaml":
@@ -249,6 +252,14 @@ Item {
         id: memoryComponent
 
         MemoryView {
+            theme: root.theme
+        }
+    }
+
+    Component {
+        id: toolboxComponent
+
+        ToolboxView {
             theme: root.theme
         }
     }

@@ -292,6 +292,9 @@ Item {
         if (typeId === "archivist.memory") {
             return "context-memory"
         }
+        if (typeId === "archivist.toolbox") {
+            return "tools"
+        }
         if (typeId.indexOf("archivist.studio.") === 0) {
             return ({ graph: "graph", yaml: "code", inspector: "sliders", runs: "play" })[typeId.slice(17)] || "graph"
         }

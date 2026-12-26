@@ -4117,6 +4117,65 @@ Module {
     }
 
     Component {
+        name: "ToolboxStore"
+        prototype: "QObject"
+        exports: ["Archivist.Services/Toolbox 1.0"]
+        exportMetaObjectRevisions: [256]
+        isSingleton: true
+        isCreatable: false
+        Property { name: "tools"; type: "QVariantList"; isReadonly: true; notify: "changed" }
+        Property { name: "skills"; type: "QVariantList"; isReadonly: true; notify: "changed" }
+        Property { name: "findings"; type: "QVariantList"; isReadonly: true; notify: "changed" }
+        Property { name: "requests"; type: "QVariantList"; isReadonly: true; notify: "changed" }
+        Property { name: "counts"; type: "QVariantMap"; isReadonly: true; notify: "changed" }
+        Property { name: "insufficient"; type: "QStringList"; isReadonly: true; notify: "changed" }
+        Property { name: "reviewedAt"; type: "QString"; isReadonly: true; notify: "changed" }
+        Property { name: "busy"; type: "bool"; isReadonly: true; notify: "busyChanged" }
+        Property { name: "errorMessage"; type: "QString"; isReadonly: true; notify: "errorMessageChanged" }
+        Signal {
+            name: "changed"
+        }
+        Signal {
+            name: "busyChanged"
+        }
+        Signal {
+            name: "errorMessageChanged"
+        }
+        Method {
+            name: "reload"
+        }
+        Method {
+            name: "review"
+        }
+        Method {
+            name: "dismissFinding"
+            Parameter { name: "findingId"; type: "QString" }
+        }
+        Method {
+            name: "requestFromFinding"
+            Parameter { name: "findingId"; type: "QString" }
+        }
+        Method {
+            name: "decide"
+            Parameter { name: "requestId"; type: "QString" }
+            Parameter { name: "decision"; type: "QString" }
+        }
+        Method {
+            name: "promote"
+            Parameter { name: "requestId"; type: "QString" }
+            Parameter { name: "exportFolder"; type: "QString" }
+        }
+        Method {
+            name: "promote"
+            isCloned: true
+            Parameter { name: "requestId"; type: "QString" }
+        }
+        Method {
+            name: "clearError"
+        }
+    }
+
+    Component {
         name: "TutorialStore"
         prototype: "QObject"
         exports: ["Archivist.Services/Tutorials 1.0"]

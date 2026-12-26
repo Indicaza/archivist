@@ -68,6 +68,8 @@ Item {
             return "flask"
         case "archivist.memory":
             return "context-memory"
+        case "archivist.toolbox":
+            return "tools"
         case "archivist.studio.graph":
             return "graph"
         case "archivist.studio.yaml":

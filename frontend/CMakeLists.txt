@@ -655,6 +655,8 @@ qt_add_executable(archivist-qt
     src/App/Domains/Account/memory_inspector_store.h
     src/App/Domains/Account/memory_manager_store.cpp
     src/App/Domains/Account/memory_manager_store.h
+    src/App/Domains/Toolbox/toolbox_store.cpp
+    src/App/Domains/Toolbox/toolbox_store.h
     src/App/Domains/Account/memory_presentation.cpp
     src/App/Domains/Account/memory_presentation.h
     src/App/Domains/Lab/lab_store.cpp
@@ -851,6 +853,10 @@ qt_add_qml_module(archivist-qt
         qml/App/Memory/MemoryControls.qml
         qml/App/Memory/MemoryFilters.qml
         qml/App/Memory/MemoryView.qml
+        qml/App/Toolbox/ToolboxFindingCard.qml
+        qml/App/Toolbox/ToolboxRequestCard.qml
+        qml/App/Toolbox/ToolboxRow.qml
+        qml/App/Toolbox/ToolboxView.qml
         qml/App/Hats/HatButton.qml
         qml/App/Hats/HatPicker.qml
         qml/App/Hats/HatPortrait.qml
@@ -1456,6 +1462,17 @@ if(ARCHIVIST_BUILD_TESTS)
     target_link_libraries(memory-manager-store-test PRIVATE archivist-core Qt6::Test)
     set_target_properties(memory-manager-store-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME memory-manager-store-test COMMAND memory-manager-store-test)
+
+    # The Tools and Skills view's store over the real core (Improvement).
+    qt_add_executable(toolbox-store-test
+        tests/toolbox_store_test.cpp
+        src/App/Domains/Toolbox/toolbox_store.cpp
+        src/App/Domains/Toolbox/toolbox_store.h
+    )
+    target_include_directories(toolbox-store-test PRIVATE src)
+    target_link_libraries(toolbox-store-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(toolbox-store-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME toolbox-store-test COMMAND toolbox-store-test)
 
     qt_add_executable(chat-store-runs-test
         tests/chat_store_runs_test.cpp

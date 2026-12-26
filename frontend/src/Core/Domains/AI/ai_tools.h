@@ -248,7 +248,7 @@ struct Offer
     QString toolId;
     QString family;
     QString state;      // offered | deferred | withheld
-    QString reason;     // core | asked | activated | budget | not_asked | permission | unavailable | consumer
+    QString reason;     // core | asked | activated | required | budget | not_asked | permission | unavailable | consumer
     QString detail;     // the permission needed, or why it is unavailable
 };
 
