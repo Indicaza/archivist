@@ -104,6 +104,8 @@ supervise  every tick (1 s, and on wake): a task of ours that is no longer runni
 quit       running tasks stay running in the database; the next start recovers them
 ```
 
+After a crash, a command the task started is `interrupted` (outcome unknown, never run again on its own), and the retried attempt's "earlier work" lists each command call with its job's own status, so a call that only started a job never reads as done (`core-task-runner-test` aCrashWhileACommandRunsLeavesNoClaimedResult).
+
 Spending precision: provider costs are estimates until a provider reports them, and an in-flight request can overshoot its reservation. The ledger keeps both numbers and never claims more precision than it has. A parent holds a child's whole cap while the child runs, so an overshoot is bounded by one request beyond the child's cap.
 
 ### Engineering in a task (schema 41)

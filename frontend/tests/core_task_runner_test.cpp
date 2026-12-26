@@ -1,5 +1,6 @@
 #include "Core/Domains/Agents/agent_policy.h"
 #include "Core/Domains/Agents/agent_repository.h"
+#include "Core/Domains/Execution/command_jobs.h"
 #include "Core/Domains/Execution/execution_tools.h"
 #include "Core/Domains/AI/edit_proposals.h"
 #include "Core/Domains/Libraries/library_files.h"
@@ -854,6 +855,71 @@ private slots:
             recovered = recovered || event.toMap().value(QStringLiteral("eventType")).toString() == QStringLiteral("task.recovered");
         }
         QVERIFY(!recovered);
+    }
+
+    // Scenario G: Archivist dies while a task's command runs. On the next
+    // start the task is recovered, the command is reported as interrupted
+    // with an unknown outcome (never as passed, never run again on its own),
+    // and the retried attempt is told so.
+    void aCrashWhileACommandRunsLeavesNoClaimedResult()
+    {
+        const QString python = QStandardPaths::findExecutable(QStringLiteral("python3")).isEmpty()
+            ? QStandardPaths::findExecutable(QStringLiteral("python")) : QStandardPaths::findExecutable(QStringLiteral("python3"));
+        if (python.isEmpty()) {
+            QSKIP("python3 is needed to run a portable command");
+        }
+        ExecutionTools::registerExecutionTools();
+        QTemporaryDir folder;
+        QFile script(folder.filePath(QStringLiteral("slow.py")));
+        QVERIFY(script.open(QIODevice::WriteOnly));
+        script.write("import time\ntime.sleep(30)\nprint('all passed')\n");
+        script.close();
+        const QString libraryId = LibraryRepository::createLibrary(m_database, {{QStringLiteral("name"), QStringLiteral("Slow")}, {QStringLiteral("rootPath"), folder.path()}})
+                                      .value(QStringLiteral("library")).toMap().value(QStringLiteral("id")).toString();
+        const QVariantMap worker = agent(QStringLiteral("local"), QStringLiteral("local-test"),
+                                         {{QStringLiteral("permissions"), QVariantList{AgentPolicy::libraryRead, AgentPolicy::codeExecute}}});
+        const QString id = AgentTasks::createTask(m_database, {{QStringLiteral("agentId"), worker.value(QStringLiteral("id"))},
+                                                               {QStringLiteral("libraryId"), libraryId},
+                                                               {QStringLiteral("assignment"), QVariantMap{{QStringLiteral("title"), QStringLiteral("Run the suite")}, {QStringLiteral("objective"), QStringLiteral("Run slow.py.")}, {QStringLiteral("acceptanceCriteria"), QVariantList{QStringLiteral("The suite ran")}}}}})
+                               .value(QStringLiteral("task")).toMap().value(QStringLiteral("id")).toString();
+        m_runner->tick();
+        QTRY_COMPARE(m_log->sent.size(), 1);
+        TaskModel::Outcome round{true, {}, 100, 20, {}};
+        const QString arguments = QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("argv"), QJsonArray{python, QStringLiteral("slow.py")}}, {QStringLiteral("cwd"), QString()}, {QStringLiteral("kind"), QStringLiteral("test")}, {QStringLiteral("timeoutSeconds"), 120}, {QStringLiteral("waitSeconds"), 0}, {QStringLiteral("network"), false}}).toJson(QJsonDocument::Compact));
+        round.toolCalls = {{{QStringLiteral("callId"), QStringLiteral("c1")}, {QStringLiteral("name"), QStringLiteral("run_command")}, {QStringLiteral("arguments"), arguments}}};
+        answer(0, round);
+        const auto jobOf = [&] {
+            return m_database.prepare(QStringLiteral("SELECT id, status FROM tool_jobs WHERE task_id = ?")).bind(1, id).all().value(0);
+        };
+        QTRY_COMPARE(jobOf().value(QStringLiteral("status")).toString(), CommandJobs::running);
+        const QString jobId = jobOf().value(QStringLiteral("id")).toString();
+
+        // The process dies: the runner goes without a word, the task stays
+        // running, and the row still says running. (Here the child is
+        // stopped and the row put back as a dead process would leave it.)
+        m_runner.reset();
+        QVERIFY(CommandJobs::cancel(jobId));
+        QTRY_VERIFY(jobOf().value(QStringLiteral("status")).toString() != CommandJobs::running);
+        m_database.prepare(QStringLiteral("UPDATE tool_jobs SET status = 'running', finished_at = NULL, created_at = '2000-01-01T00:00:00.000Z' WHERE id = ?")).bind(1, jobId).run();
+        QCOMPARE(status(id), TaskLifecycle::running);
+
+        makeRunner();
+        QCOMPARE(m_runner->recover(), 1);
+        QCOMPARE(status(id), TaskLifecycle::queued);
+        m_runner->tick();
+        QTRY_COMPARE(m_log->sent.size(), 2);
+
+        // The command's record says what is known: it didn't finish.
+        const QVariantMap job = CommandJobs::job(m_database, jobId);
+        QCOMPARE(job.value(QStringLiteral("status")).toString(), CommandJobs::interrupted);
+        QVERIFY(job.value(QStringLiteral("summary")).toMap().value(QStringLiteral("note")).toString().contains(QStringLiteral("unknown")));
+        QCOMPARE(m_database.prepare(QStringLiteral("SELECT COUNT(*) AS n FROM tool_jobs WHERE task_id = ?")).bind(1, id).all().value(0).value(QStringLiteral("n")).toInt(), 1);
+
+        // The retried attempt hears that its earlier command was cut off.
+        const QByteArray retried = QJsonDocument(m_log->sent.at(1)->body).toJson();
+        QVERIFY2(retried.contains("interrupted"), retried.left(3000).constData());
+        QVERIFY(!retried.contains("all passed"));
+        AgentTasks::cancel(m_database, id);
     }
 
     void aRestartRecoversWhatWasRunning()

@@ -8,6 +8,7 @@
 #include "Core/Domains/AI/ai_tools_input.h"
 #include "Core/Domains/AI/ai_tools_read.h"
 #include "Core/Domains/Agents/agent_policy.h"
+#include "Core/Domains/Execution/command_jobs.h"
 #include "Core/Domains/Libraries/library_repository.h"
 #include "Core/Domains/Observatory/live_events.h"
 #include "Core/Support/core_values.h"
@@ -646,6 +647,23 @@ QString progress(CoreDatabase &database, const QString &taskId)
             line += QStringLiteral(", task %1").arg(summary.value(QStringLiteral("taskId")).toString());
         } else if (!record.value(QStringLiteral("errorCode")).toString().isEmpty()) {
             line += QStringLiteral(" (%1)").arg(record.value(QStringLiteral("errorCode")).toString());
+        }
+        // A command's call "completes" when the job starts. Say what the job
+        // itself did, from its row: after a crash it is interrupted, with
+        // an unknown outcome, and must not read as done.
+        const QString jobId = summary.value(QStringLiteral("jobId")).toString();
+        if (!jobId.isEmpty()) {
+            const QVariantMap job = CommandJobs::job(database, jobId);
+            if (!job.isEmpty()) {
+                line += QStringLiteral("; command %1").arg(job.value(QStringLiteral("status")).toString());
+                if (job.contains(QStringLiteral("exitCode")) && !job.value(QStringLiteral("exitCode")).isNull()) {
+                    line += QStringLiteral(", exit code %1").arg(job.value(QStringLiteral("exitCode")).toInt());
+                }
+                const QString note = job.value(QStringLiteral("summary")).toMap().value(QStringLiteral("note")).toString();
+                if (!note.isEmpty()) {
+                    line += QStringLiteral(" (%1)").arg(note);
+                }
+            }
         }
         lines.append(line);
     }
