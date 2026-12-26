@@ -1188,6 +1188,7 @@ private:
     bool m_workspaceNative = false;       // carried out without the model at all
     QVariantMap m_workspaceCommand;       // a built-in command the message is, if any
     QVariantMap m_jobCommand;             // "open the last build log": job_show, without the model
+    QString m_modelProblem;               // why the model can't be used, raised only if it's needed
     bool m_workspaceLastingPreference = false;
     QString m_instructions;
     QJsonArray m_initialInput;
@@ -1540,12 +1541,12 @@ void ChatRunJob::embedQueryThenPrepare()
 
 void ChatRunJob::prepare()
 {
-    if (!ModelCatalogCache::definition(ModelCatalogCache::cachePathForDatabase(m_worker.databasePath()), m_provider, m_model)) {
-        throw CoreError(QStringLiteral("Model \"%1\" is not registered for provider \"%2\".").arg(m_model, m_provider));
-    }
-
+    // A missing model or key fails the turn only when it needs the model:
+    // a native command ("open the last build log") still works offline.
     if (!AIProvider::isKnownProvider(m_provider)) {
-        throw CoreError(QStringLiteral("AI provider \"%1\" is not registered.").arg(m_provider));
+        m_modelProblem = QStringLiteral("AI provider \"%1\" is not registered.").arg(m_provider);
+    } else if (!ModelCatalogCache::definition(ModelCatalogCache::cachePathForDatabase(m_worker.databasePath()), m_provider, m_model)) {
+        m_modelProblem = QStringLiteral("Model \"%1\" is not registered for provider \"%2\".").arg(m_model, m_provider);
     }
 
     m_prepareTimer.start();
@@ -1700,10 +1701,8 @@ void ChatRunJob::prepare()
 
     m_config = AIProvider::configFor(m_provider, m_worker.databasePath());
 
-    if (m_config.apiKey.isEmpty() && !m_config.chatCompletions) {
-        throw CoreError(QStringLiteral(
-            "The OpenAI API key is not configured. Add it in Settings > AI Providers."
-        ));
+    if (m_modelProblem.isEmpty() && m_config.apiKey.isEmpty() && !m_config.chatCompletions) {
+        m_modelProblem = QStringLiteral("The OpenAI API key is not configured. Add it in Settings > AI Providers.");
     }
 
     m_maximumToolRounds = std::max(1, std::min(12, m_maximumToolRounds));
@@ -1761,6 +1760,9 @@ void ChatRunJob::prepare()
         // Not applied as asked (say a lock refused it): the model explains.
     }
 
+    if (!m_modelProblem.isEmpty()) {
+        throw CoreError(m_modelProblem);
+    }
     startRound();
 }
 

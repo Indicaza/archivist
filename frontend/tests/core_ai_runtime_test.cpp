@@ -960,6 +960,29 @@ private slots:
         QVERIFY2(location.value(QStringLiteral("path")).toString().endsWith(QStringLiteral("/notes.txt")), qPrintable(JsonValues::toJsonString(location)));
         QCOMPARE(location.value(QStringLiteral("line")).toInt(), 1);
         QVERIFY2(turn.streamed.startsWith(QStringLiteral("Opened notes.txt:1")), qPrintable(turn.streamed));
+
+        // Showing a log isn't running a command: the work line counts only
+        // the build.
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            const QVariantList messages = AIRunWork::attach(database, ChatRepository::messages(database, m_chatId));
+            int commands = 0;
+            for (const QVariant &message : messages) {
+                commands += message.toMap().value(QStringLiteral("work")).toMap().value(QStringLiteral("commands")).toInt();
+            }
+            QCOMPARE(commands, 1);
+        }
+
+        // Without a key (or with the model gone) these still work: they never
+        // needed the model. Anything else still fails as before.
+        qunsetenv("OPENAI_API_KEY");
+        turn = runTurn(runtime, QStringLiteral("Open the last build log"));
+        QVERIFY2(turn.events.contains(QStringLiteral("run.completed")), qPrintable(turn.events.join(QLatin1Char(','))));
+        QVERIFY(turn.streamed.contains(QStringLiteral("exit 2")));
+        turn = runTurn(runtime, QStringLiteral("What colour are the harbour lights?"));
+        QVERIFY(turn.events.contains(QStringLiteral("run.failed")));
+        qputenv("OPENAI_API_KEY", "test-key");
     }
 
     void composeRepliesFromTheResult()

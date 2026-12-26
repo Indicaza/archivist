@@ -108,7 +108,9 @@ QVariantMap byMessage(CoreDatabase &database, const QStringList &assistantMessag
             }
         }
         const QString jobId = row.value(QStringLiteral("job_id")).toString();
-        if (!jobId.isEmpty() && family == QStringLiteral("execute")) {
+        // run_command starts a job; job_wait and job_cancel only update one,
+        // and job_show only looks at one.
+        if (!jobId.isEmpty() && (toolId == QStringLiteral("run_command") || (tally.jobs.contains(jobId) && toolId != QStringLiteral("job_show")))) {
             if (!tally.jobs.contains(jobId)) {
                 tally.jobOrder.append(jobId);
             }
