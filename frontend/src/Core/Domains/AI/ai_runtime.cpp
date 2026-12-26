@@ -2656,7 +2656,7 @@ ChatRunJob::ToolPlan ChatRunJob::planTools(int initialRetrievalSourceCount, cons
         AITools::SkillsRequest skillsRequest;
         skillsRequest.config = m_agent.value(QStringLiteral("skills")).toMap();
         skillsRequest.message = userContent;
-        skillsRequest.libraryRoot = m_run.value(QStringLiteral("workspace")).toMap().value(QStringLiteral("workspaceRoot")).toString();
+        skillsRequest.libraryRoot = m_run.value(QStringLiteral("workspace")).toMap().value(QStringLiteral("root")).toString();
         skillsRequest.libraryReadable = !m_libraryId.isEmpty() && m_granted.contains(AgentPolicy::libraryRead);
         const bool compact = m_profile.id == QStringLiteral("compact");
         skillsRequest.maxListed = compact ? 4 : m_profile.id == QStringLiteral("frontier") ? 16 : 8;
@@ -3141,7 +3141,8 @@ QVariantMap ChatRunJob::executeToolCall(const QVariantMap &call)
     context.grantedPermissions = m_granted;
     context.consumer = QStringLiteral("chat");
     context.resultBudgetChars = m_profile.resultBudgetChars;
-    context.libraryRoot = m_run.value(QStringLiteral("workspace")).toMap().value(QStringLiteral("workspaceRoot")).toString();
+    // The run's workspace as AIRunRepository maps it: {root, repositoryKey, ...}.
+    context.libraryRoot = m_run.value(QStringLiteral("workspace")).toMap().value(QStringLiteral("root")).toString();
     context.skills = m_skillsOffer.allowed;
     context.discover = [this](const QVariantMap &request) {
         const QVariantMap found = AITools::discover(m_resolution, request.value(QStringLiteral("query")).toString(),

@@ -7,6 +7,7 @@
 #include "Core/Domains/UserIntelligence/user_hats.h"
 #include "Core/Domains/Agents/agent_policy.h"
 #include "Core/Domains/AI/ai_run_work.h"
+#include "Core/Domains/AI/ai_tools_definition.h"
 #include "Core/Domains/AI/ai_runtime.h"
 #include "Core/Domains/AI/context_compilers.h"
 #include "Core/Domains/AI/ai_key_check.h"
@@ -3646,6 +3647,41 @@ private slots:
     // question gets none, a matching request lists the skill and its
     // loading tool, "/name" brings its instructions, and "off" turns them
     // all off.
+    // A chat really runs a command: the execution is recorded with its
+    // permission level and the reply's work line counts it. (Found with
+    // Qwen3-4B: the record's permission level was refused by the table, so
+    // every chat run_command failed before the process started.)
+    void aChatRunsACommandAndRecordsIt()
+    {
+        const QString python = !QStandardPaths::findExecutable(QStringLiteral("python3")).isEmpty() ? QStandardPaths::findExecutable(QStringLiteral("python3"))
+                                                                                                    : QStandardPaths::findExecutable(QStringLiteral("python"));
+        if (python.isEmpty()) {
+            QSKIP("python3 is needed");
+        }
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            const QString agentId = ChatRepository::chatById(database, m_chatId)->value(QStringLiteral("agentId")).toString();
+            AgentRepository::updateAgent(database, agentId, {{QStringLiteral("policy"), QVariantMap{{QStringLiteral("permissions"), QVariantList{AgentPolicy::libraryRead, AgentPolicy::codeExecute, AgentPolicy::modelsPaid}}}}});
+        }
+        const QJsonObject arguments{{QStringLiteral("argv"), QJsonArray{python, QStringLiteral("-c"), QStringLiteral("print('3 passed')")}}, {QStringLiteral("cwd"), QString()},
+                                    {QStringLiteral("kind"), QStringLiteral("test")}, {QStringLiteral("timeoutSeconds"), 60}, {QStringLiteral("waitSeconds"), 30}, {QStringLiteral("network"), false}};
+        const ProviderTurn turn = providerTurn(QStringLiteral("Run the tests and tell me what fails."),
+                                               {toolTurn(QStringLiteral("resp_run"), QStringLiteral("run_command"), QString::fromUtf8(QJsonDocument(arguments).toJson(QJsonDocument::Compact))),
+                                                textTurn(QStringLiteral("resp_done"), QStringLiteral("Nothing fails."))});
+        QCOMPARE(turn.toolExecutions, 1);
+        CoreDatabase database;
+        database.open(m_databasePath);
+        const auto row = database.prepare(QStringLiteral("SELECT status, permission_level, error_message FROM ai_tool_executions WHERE run_id = ?")).bind(1, turn.runId).one();
+        QVERIFY(row);
+        QVERIFY2(row->value(QStringLiteral("status")).toString() == QStringLiteral("completed"), qPrintable(row->value(QStringLiteral("error_message")).toString()));
+        QCOMPARE(row->value(QStringLiteral("permission_level")).toString(), AITools::localExecutionPermission);
+        const QVariantList messages = AIRunWork::attach(database, ChatRepository::messages(database, m_chatId));
+        const QVariantMap work = messages.last().toMap().value(QStringLiteral("work")).toMap();
+        QCOMPARE(work.value(QStringLiteral("commands")).toInt(), 1);
+        QCOMPARE(work.value(QStringLiteral("commandsFailed")).toInt(), 0);
+    }
+
     void skillsArePickedFromTheAgentSettingAndTheMessage()
     {
         const auto setSkills = [this](const QVariantMap &skills) {

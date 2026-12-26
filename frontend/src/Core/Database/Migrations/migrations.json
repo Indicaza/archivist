@@ -245,8 +245,8 @@
     {
       "version": 41,
       "file": "0041.sql",
-      "foreignKeysDisabled": false,
-      "checkForeignKeys": false
+      "foreignKeysDisabled": true,
+      "checkForeignKeys": true
     }
   ]
 }
