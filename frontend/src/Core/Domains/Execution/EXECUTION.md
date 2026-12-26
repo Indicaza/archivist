@@ -71,11 +71,21 @@ A job an earlier process left queued or running becomes `interrupted` the
 next time jobs are read, with a note that its outcome is unknown. It is
 never started again on its own. Quitting Archivist cancels running jobs.
 
+## Showing a job without the model
+
+`job_show` answers "open the last build log" (status, exit code, the last
+20 lines and the log's artifact id) and "go to the first compilation error"
+(the first problem with a file and line, opened in the editor through the
+workspace's `location` request, a path relative to the job's folder made
+absolute). The chat runtime recognises those phrasings (`jobCommand` in
+`ai_runtime.cpp`) and runs the tool natively: no model request, no Library
+search. "Nothing has run yet" is answered the same way.
+
 ## Permissions
 
 | Tools | Agent permission |
 | --- | --- |
-| `run_command`, `job_cancel`, `project_commands`, `job_wait`, `job_output` | `code.execute` (Run commands), off by default |
+| `run_command`, `job_cancel`, `project_commands`, `job_wait`, `job_output`, `job_show` | `code.execute` (Run commands), off by default |
 | `git_status`, `git_diff`, `git_log`, `git_show` | `library.read`, and only when the Library is in a Git repository |
 
 ## Adding a recognised log format

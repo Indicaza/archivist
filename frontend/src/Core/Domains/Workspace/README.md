@@ -687,6 +687,9 @@ with more panels are in the layout picker.
     typing or clicking.
   - Each applied request is one step in the workspace history (below).
   - Everything is logged in `agentActivity`.
+  - `location` {path, line, column} ("go to the first error", `job_show`)
+    emits `locationRequested`; DockWorkspace opens it like a click on a
+    compiler message. Same rule: only from the conversation in front.
 - Temporary arrangements. The first agent change in a task remembers the
   arrangement before it (`temporaryArrangement`).
   - It is kept per collection under

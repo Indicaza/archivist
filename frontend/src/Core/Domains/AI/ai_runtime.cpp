@@ -455,6 +455,35 @@ QVariantMap workspaceCommand(const QString &message, const QStringList &layoutNa
                 {QStringLiteral("focus"), QString()}, {QStringLiteral("save_as"), QString()}})},
         };
     }
+    // "Open a terminal beside the editor": one show, no model.
+    static const QRegularExpression terminal(
+        QStringLiteral("^(?:open|show|give\\s+me|bring\\s+up)\\s+(?:a\\s+|the\\s+|my\\s+)?(new\\s+)?terminal"
+                       "(?:\\s+((?:beside|next\\s+to|by|under|below|above|to\\s+the\\s+(?:right|left)\\s+of)\\s+(?:the\\s+|my\\s+)?(?:editor|code|chat|files?)))?$"),
+        QRegularExpression::CaseInsensitiveOption
+    );
+    const QRegularExpressionMatch terminalMatch = terminal.match(text);
+    if (terminalMatch.hasMatch()) {
+        return {
+            {QStringLiteral("name"), QStringLiteral("workspace_show")},
+            {QStringLiteral("arguments"), JsonValues::toJsonString(QVariantMap{
+                {QStringLiteral("items"), QVariantList{QVariantMap{{QStringLiteral("kind"), QStringLiteral("terminal")},
+                                                                   {QStringLiteral("reference"), terminalMatch.captured(1).isEmpty() ? QString() : QStringLiteral("new")},
+                                                                   {QStringLiteral("library"), QString()}}}},
+                {QStringLiteral("where"), terminalMatch.captured(2).simplified()},
+                {QStringLiteral("purpose"), QString()},
+                {QStringLiteral("focus"), false}})},
+        };
+    }
+    static const QRegularExpression previous(
+        QStringLiteral("^(?:restore|go\\s+back\\s+to|bring\\s+back|back\\s+to|return\\s+to)\\s+(?:my\\s+|the\\s+)?(?:previous|last|old|earlier)\\s+(?:layout|arrangement|workspace)$"),
+        QRegularExpression::CaseInsensitiveOption
+    );
+    if (previous.match(text).hasMatch()) {
+        return {
+            {QStringLiteral("name"), QStringLiteral("workspace_restore")},
+            {QStringLiteral("arguments"), JsonValues::toJsonString(QVariantMap{{QStringLiteral("scope"), QStringLiteral("last_change")}, {QStringLiteral("layout"), QString()}})},
+        };
+    }
     static const QRegularExpression putBack(
         QStringLiteral("^(?:put|set)\\s+(?:it|everything|things|the\\s+workspace|my\\s+workspace|it\\s+all)\\s+back(?:\\s+(?:how|the\\s+way|as)\\s+it\\s+was)?$|^restore\\s+(?:my\\s+|the\\s+)?workspace$"),
         QRegularExpression::CaseInsensitiveOption
@@ -472,6 +501,43 @@ QVariantMap workspaceCommand(const QString &message, const QStringList &layoutNa
         {QStringLiteral("name"), QStringLiteral("workspace_restore")},
         {QStringLiteral("arguments"), JsonValues::toJsonString(QVariantMap{{QStringLiteral("scope"), scope}, {QStringLiteral("layout"), QString()}})},
     };
+}
+
+// "Open the last build log", "go to the first compilation error": the
+// conversation's own jobs, shown without a model round (job_show).
+QVariantMap jobCommand(const QString &message)
+{
+    QString text = message.trimmed();
+    static const QRegularExpression politeness(QStringLiteral("^(?:please|ok(?:ay)?|now|and)[,\\s]+|[\\s,]*(?:please|thanks|thank you)?[.!\\s]*$"), QRegularExpression::CaseInsensitiveOption);
+    for (int pass = 0; pass < 2; ++pass) {
+        text.remove(politeness);
+    }
+    if (text.isEmpty() || text.size() > 80) {
+        return {};
+    }
+    static const QRegularExpression log(
+        QStringLiteral("^(?:open|show)(?:\\s+me)?\\s+the\\s+(?:last|latest|most\\s+recent)\\s+(?:(build|test)\\s+)?(?:log|output|run)$"),
+        QRegularExpression::CaseInsensitiveOption
+    );
+    static const QRegularExpression firstError(
+        QStringLiteral("^(?:(?:go|jump|take\\s+me)\\s+to|open|show(?:\\s+me)?)\\s+the\\s+first\\s+(?:(compile|compiler|compilation|build|test)\\s+)?(?:error|failure|problem)$"),
+        QRegularExpression::CaseInsensitiveOption
+    );
+    const auto call = [](const QString &target, const QString &word) {
+        const QString lower = word.toLower();
+        const QString kind = lower == QStringLiteral("test") ? QStringLiteral("test") : lower.isEmpty() ? QString() : QStringLiteral("build");
+        return QVariantMap{
+            {QStringLiteral("name"), QStringLiteral("job_show")},
+            {QStringLiteral("arguments"), JsonValues::toJsonString(QVariantMap{{QStringLiteral("target"), target}, {QStringLiteral("kind"), kind}, {QStringLiteral("jobId"), QString()}})},
+        };
+    };
+    if (const auto match = log.match(text); match.hasMatch()) {
+        return call(QStringLiteral("log"), match.captured(1));
+    }
+    if (const auto match = firstError.match(text); match.hasMatch()) {
+        return call(QStringLiteral("first_error"), match.captured(1));
+    }
+    return {};
 }
 
 // A short reply built from what the workspace reported, so a layout-only
@@ -1121,6 +1187,7 @@ private:
     bool m_workspaceAcknowledged = false; // replied from the results, without a model round
     bool m_workspaceNative = false;       // carried out without the model at all
     QVariantMap m_workspaceCommand;       // a built-in command the message is, if any
+    QVariantMap m_jobCommand;             // "open the last build log": job_show, without the model
     bool m_workspaceLastingPreference = false;
     QString m_instructions;
     QJsonArray m_initialInput;
@@ -1537,9 +1604,39 @@ void ChatRunJob::prepare()
             }
             m_workspaceIntent = classifyWorkspaceIntent(userContent, earlierUser.mid(std::max<qsizetype>(0, earlierUser.size() - 1)), lastAssistant, layoutNames);
             m_workspaceCommand = workspaceCommand(userContent, layoutNames);
+            // "Show this file": the one file attached to this conversation.
+            static const QRegularExpression thisFile(
+                QStringLiteral("^\\s*(?:please\\s+)?(?:show|open)(?:\\s+me)?\\s+(?:this|that|the\\s+attached)\\s+(?:file|document)[.!\\s]*$"),
+                QRegularExpression::CaseInsensitiveOption
+            );
+            if (m_workspaceCommand.isEmpty() && thisFile.match(userContent).hasMatch()) {
+                QVariantList available;
+                for (const QVariant &value : ChatRepository::attachments(db(), m_chatId)) {
+                    if (value.toMap().value(QStringLiteral("fileStatus")).toString() == QStringLiteral("available")) {
+                        available.append(value);
+                    }
+                }
+                if (available.size() == 1) {
+                    const QVariantMap file = available.first().toMap();
+                    m_workspaceCommand = {
+                        {QStringLiteral("name"), QStringLiteral("workspace_show")},
+                        {QStringLiteral("arguments"), JsonValues::toJsonString(QVariantMap{
+                            {QStringLiteral("items"), QVariantList{QVariantMap{{QStringLiteral("kind"), QStringLiteral("file")},
+                                                                               {QStringLiteral("reference"), file.value(QStringLiteral("relativePath"))},
+                                                                               {QStringLiteral("library"), file.value(QStringLiteral("libraryId"))}}}},
+                            {QStringLiteral("where"), QString()}, {QStringLiteral("purpose"), QString()}, {QStringLiteral("focus"), false}})},
+                    };
+                    // Nothing to look up: the file is named by the attachment.
+                    m_workspaceIntent.wanted = true;
+                    m_workspaceIntent.layoutOnly = true;
+                }
+            }
         }
     }
-    const bool skipRetrieval = m_workspaceIntent.layoutOnly;
+    if (m_granted.contains(AgentPolicy::codeExecute)) {
+        m_jobCommand = jobCommand(userContent);
+    }
+    const bool skipRetrieval = m_workspaceIntent.layoutOnly || !m_jobCommand.isEmpty();
 
     {
         LiveEvents::Step userStep(QStringLiteral("ai"), QStringLiteral("user-context"));
@@ -1618,6 +1715,27 @@ void ChatRunJob::prepare()
     }
 
     m_providerTimer.start();
+
+    // "Open the last build log", "go to the first error": answered from the
+    // job records. A refusal other than "nothing ran" goes to the model.
+    if (!m_jobCommand.isEmpty()) {
+        QVariantMap call = m_jobCommand;
+        call.insert(QStringLiteral("callId"), QStringLiteral("native"));
+        const QVariantMap output = executeToolCall(call);
+        const QString reply = output.value(QStringLiteral("ok")).toBool()
+            ? output.value(QStringLiteral("result")).toMap().value(QStringLiteral("reply")).toString()
+            : output.value(QStringLiteral("error")).toMap().value(QStringLiteral("code")).toString() == QStringLiteral("not_found")
+                ? output.value(QStringLiteral("error")).toMap().value(QStringLiteral("message")).toString()
+                : QString();
+        if (!reply.isEmpty()) {
+            ++m_toolCallCount;
+            m_workspaceNative = true;
+            m_streamedText = reply;
+            emitEvent(QStringLiteral("model.delta"), {{QStringLiteral("delta"), reply}});
+            finish(reply);
+            return;
+        }
+    }
 
     // "Switch to Research", "put everything back": done natively, and the
     // reply comes from the result. Anything the workspace can't do this way

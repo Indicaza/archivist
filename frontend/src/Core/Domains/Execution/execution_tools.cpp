@@ -7,6 +7,7 @@
 #include "Core/Domains/AI/ai_tools_definition.h"
 #include "Core/Domains/AI/ai_tools_input.h"
 #include "Core/Domains/AI/ai_tools_read.h"
+#include "Core/Domains/Workspace/workspace_gateway.h"
 #include "Core/Domains/Worktrees/git_worktrees.h"
 #include "Core/core_error.h"
 
@@ -269,6 +270,92 @@ QVariantMap jobOutput(const QVariantMap &input, Context &context)
                                              input.value(QStringLiteral("lineCount")).toInt(), input.value(QStringLiteral("pattern")).toString(),
                                              input.value(QStringLiteral("context")).toInt(), budget);
     result.insert(QStringLiteral("status"), job.value(QStringLiteral("status")));
+    return result;
+}
+
+// ---- showing a job: "open the last build log", "go to the first error" ----
+
+QVariantMap parseJobShow(const QVariant &input)
+{
+    const QVariantMap map = strictObject(input, {QStringLiteral("target"), QStringLiteral("kind"), QStringLiteral("jobId")});
+    return {
+        {QStringLiteral("target"), enumField(map, QStringLiteral("target"), {QStringLiteral("log"), QStringLiteral("first_error")})},
+        {QStringLiteral("kind"), enumField(map, QStringLiteral("kind"), {QString(), QStringLiteral("build"), QStringLiteral("test")})},
+        {QStringLiteral("jobId"), stringField(map, QStringLiteral("jobId"), 0, 80, true, QString())},
+    };
+}
+
+// The job asked about: the given one, else this conversation's latest (of
+// the kind asked for, when there is one).
+QVariantMap chosenJob(Context &context, const QVariantMap &input)
+{
+    if (!input.value(QStringLiteral("jobId")).toString().isEmpty()) {
+        return ownJob(context, input.value(QStringLiteral("jobId")).toString());
+    }
+    const QString kind = input.value(QStringLiteral("kind")).toString();
+    const QVariantList jobs = CommandJobs::jobs(*context.database, context.chatId, context.taskId, 20);
+    for (const QVariant &value : jobs) {
+        if (kind.isEmpty() || value.toMap().value(QStringLiteral("kind")).toString() == kind) {
+            return value.toMap();
+        }
+    }
+    if (!jobs.isEmpty()) {
+        return jobs.first().toMap();
+    }
+    throw ToolError(QStringLiteral("not_found"), QStringLiteral("No command has run in this conversation yet."));
+}
+
+QVariantMap jobShow(const QVariantMap &input, Context &context)
+{
+    const QVariantMap job = chosenJob(context, input);
+    const QVariantMap summary = job.value(QStringLiteral("summary")).toMap();
+    const QString label = job.value(QStringLiteral("label")).toString();
+    QVariantMap result = compactJob(job, 20);
+    if (input.value(QStringLiteral("target")).toString() == QStringLiteral("log")) {
+        const QString status = job.value(QStringLiteral("status")).toString();
+        QString reply = QStringLiteral("The last %1 was `%2`: %3").arg(job.value(QStringLiteral("kind")).toString(), label, status);
+        if (!job.value(QStringLiteral("exitCode")).isNull()) {
+            reply += QStringLiteral(", exit %1").arg(job.value(QStringLiteral("exitCode")).toInt());
+        }
+        const QStringList tail = result.value(QStringLiteral("tail")).toStringList();
+        reply += tail.isEmpty() ? QStringLiteral(". It printed nothing.") : QStringLiteral(". Its last lines:\n\n```text\n%1\n```").arg(tail.join(QLatin1Char('\n')));
+        reply += QStringLiteral("\n\nFull log: %1 lines, `job:%2`.").arg(summary.value(QStringLiteral("lines")).toInt()).arg(job.value(QStringLiteral("id")).toString());
+        result.insert(QStringLiteral("reply"), reply);
+        return result;
+    }
+    // The first problem with a place: opened in the editor at its line.
+    QVariantMap first;
+    for (const QVariant &value : summary.value(QStringLiteral("problems")).toList()) {
+        if (!value.toMap().value(QStringLiteral("file")).toString().isEmpty() && value.toMap().value(QStringLiteral("line")).toInt() > 0) {
+            first = value.toMap();
+            break;
+        }
+    }
+    if (first.isEmpty()) {
+        throw ToolError(QStringLiteral("not_found"), QStringLiteral("`%1` reported no error with a file and line.").arg(label));
+    }
+    QString file = first.value(QStringLiteral("file")).toString();
+    if (QFileInfo(file).isRelative()) {
+        file = QDir(job.value(QStringLiteral("workingDirectory")).toString()).filePath(file);
+    }
+    file = QDir::cleanPath(file);
+    const int line = first.value(QStringLiteral("line")).toInt();
+    const QVariantMap opened = Workspace::Gateway::call({
+        {QStringLiteral("action"), QStringLiteral("location")},
+        {QStringLiteral("path"), file},
+        {QStringLiteral("line"), line},
+        {QStringLiteral("column"), first.value(QStringLiteral("column")).toInt()},
+        {QStringLiteral("runId"), context.runId},
+        {QStringLiteral("chatId"), context.chatId},
+        {QStringLiteral("explicit"), context.workspaceExplicit},
+    });
+    const QString shown = QStringLiteral("%1:%2").arg(QFileInfo(file).fileName()).arg(line);
+    result.insert(QStringLiteral("problem"), first);
+    result.insert(QStringLiteral("opened"), opened.value(QStringLiteral("ok")).toBool());
+    result.insert(QStringLiteral("reply"), opened.value(QStringLiteral("ok")).toBool()
+                                               ? QStringLiteral("Opened %1: %2").arg(shown, first.value(QStringLiteral("message")).toString())
+                                               : QStringLiteral("The first error is at %1: %2 (%3)").arg(shown, first.value(QStringLiteral("message")).toString(),
+                                                                                                  opened.value(QStringLiteral("error")).toString()));
     return result;
 }
 
@@ -557,6 +644,17 @@ QList<Definition> executionTools()
         parseJobId, jobCancel, [](const QVariantMap &input) { return pick(input, {QStringLiteral("jobId")}); }, jobSummary,
     });
     tools.append({
+        QStringLiteral("job_show"), QStringLiteral("Show Job"),
+        QStringLiteral("Show this conversation's last command (or jobId): target log gives its status and last lines; first_error "
+                       "opens its first error with a file and line in the editor. kind picks the last build or test."),
+        readOnlyPermission, executeMode,
+        objectSchema({{QStringLiteral("target"), enumSchema({QStringLiteral("log"), QStringLiteral("first_error")})},
+                      {QStringLiteral("kind"), enumSchema({QString(), QStringLiteral("build"), QStringLiteral("test")})},
+                      {QStringLiteral("jobId"), stringSchema(0, 80, QStringLiteral("\"\" for the latest."))}},
+                     {QStringLiteral("target"), QStringLiteral("kind"), QStringLiteral("jobId")}),
+        parseJobShow, jobShow, [](const QVariantMap &input) { return input; }, jobSummary,
+    });
+    tools.append({
         QStringLiteral("git_status"), QStringLiteral("Git Status"),
         QStringLiteral("The Library's Git branch, upstream, ahead/behind counts and changed files."),
         readOnlyPermission, gitMode, objectSchema({}, {}), parseNothing, gitStatus, noSummary,
@@ -603,6 +701,7 @@ QList<Definition> executionTools()
         {QStringLiteral("job_wait"), AITools::Traits{.family = QStringLiteral("execute"), .useWhen = QStringLiteral("A command is still running and you need its result."), .avoidWhen = QStringLiteral("The job already ended: its result is in hand."), .example = QStringLiteral("{\"jobId\":\"<id from run_command>\",\"waitSeconds\":120}"), .latency = QStringLiteral("slow"), .core = true}},
         {QStringLiteral("job_output"), AITools::Traits{.family = QStringLiteral("execute"), .useWhen = QStringLiteral("See more of a failed command's log than the summary showed."), .avoidWhen = QStringLiteral("The summary's errors and tail already answer it."), .example = QStringLiteral("{\"jobId\":\"<id>\",\"startLine\":0,\"lineCount\":0,\"pattern\":\"error\",\"context\":3}")}},
         {QStringLiteral("job_cancel"), AITools::Traits{.family = QStringLiteral("execute"), .useWhen = QStringLiteral("Stop a command that hangs or is no longer needed."), .example = QStringLiteral("{\"jobId\":\"<id>\"}"), .sideEffects = QStringLiteral("process")}},
+        {QStringLiteral("job_show"), AITools::Traits{.family = QStringLiteral("execute"), .useWhen = QStringLiteral("The person asks to see the last build or test log, or to go to the first error."), .avoidWhen = QStringLiteral("Reading a specific part of a log: job_output."), .example = QStringLiteral("{\"target\":\"first_error\",\"kind\":\"build\",\"jobId\":\"\"}"), .sideEffects = QStringLiteral("workspace"), .latency = QStringLiteral("fast")}},
         {QStringLiteral("git_status"), AITools::Traits{.family = QStringLiteral("git"), .useWhen = QStringLiteral("See the branch and which files changed."), .example = QStringLiteral("{}"), .latency = QStringLiteral("fast"), .core = true, .lead = true}},
         {QStringLiteral("git_diff"), AITools::Traits{.family = QStringLiteral("git"), .useWhen = QStringLiteral("Review what changed, before or after an edit or for a review."), .avoidWhen = QStringLiteral("Reading a whole current file: read_file_range."), .example = QStringLiteral("{\"base\":\"\",\"paths\":[],\"staged\":false,\"statOnly\":false}"), .latency = QStringLiteral("fast"), .core = true, .lead = true}},
         {QStringLiteral("git_log"), AITools::Traits{.family = QStringLiteral("git"), .useWhen = QStringLiteral("Find recent commits, or who changed a file and when."), .example = QStringLiteral("{\"ref\":\"\",\"path\":\"\",\"limit\":10}"), .latency = QStringLiteral("fast")}},

@@ -1339,6 +1339,12 @@ Module {
             name: "agentChanged"
         }
         Signal {
+            name: "locationRequested"
+            Parameter { name: "path"; type: "QString" }
+            Parameter { name: "line"; type: "int" }
+            Parameter { name: "column"; type: "int" }
+        }
+        Signal {
             name: "historyChanged"
         }
         Signal {

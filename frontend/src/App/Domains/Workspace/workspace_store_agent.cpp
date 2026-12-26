@@ -15,6 +15,7 @@
 #include "Core/Domains/Workspace/workspace_resources.h"
 
 #include <QDateTime>
+#include <QFileInfo>
 #include <algorithm>
 #include <QEvent>
 #include <QJsonDocument>
@@ -907,6 +908,21 @@ QVariantMap WorkspaceStore::runAgentRequest(const QVariantMap &request, bool for
     const bool asked = request.contains(QStringLiteral("asked")) ? request.value(QStringLiteral("asked")).toBool() : request.value(QStringLiteral("explicit")).toBool();
     if (holdBack.isEmpty() && preferenceEffects().onlyWhenAsked && !asked) {
         holdBack = QStringLiteral("the person asked not to rearrange unless they ask");
+    }
+
+    // "Go to the first error": a file at a line, opened like a click on a
+    // compiler message (DockWorkspace.openLocation).
+    if (action == QStringLiteral("location")) {
+        if (!holdBack.isEmpty()) {
+            return failure(QStringLiteral("NOT_ALLOWED"), QStringLiteral("Not opening files now: %1.").arg(holdBack));
+        }
+        const QString path = request.value(QStringLiteral("path")).toString();
+        if (path.isEmpty()) {
+            return failure(QStringLiteral("INVALID"), QStringLiteral("No file to open."));
+        }
+        emit locationRequested(path, std::max(1, request.value(QStringLiteral("line")).toInt()), std::max(1, request.value(QStringLiteral("column")).toInt()));
+        logAgent(QStringLiteral("Opened %1").arg(QFileInfo(path).fileName()), QStringLiteral("applied"), chatId);
+        return {{QStringLiteral("ok"), true}, {QStringLiteral("status"), QStringLiteral("applied")}};
     }
 
     if (action == QStringLiteral("restore")) {

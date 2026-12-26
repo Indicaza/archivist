@@ -1024,6 +1024,16 @@ Item {
 
     // The conversation asked for the Studio (a new team, a saved draft, or
     // a change of layout). Only the main window answers.
+    // An agent's "go to the first error": opened like a click on the message.
+    Connections {
+        target: Docking
+        enabled: root.surfaceId === Docking.primarySurfaceId
+
+        function onLocationRequested(path, line, column) {
+            root.openLocation(path, line, column)
+        }
+    }
+
     Connections {
         target: Studio
         enabled: root.surfaceId === Docking.primarySurfaceId

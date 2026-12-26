@@ -7,6 +7,7 @@
 #include "Core/Domains/UserIntelligence/user_hats.h"
 #include "Core/Domains/Agents/agent_policy.h"
 #include "Core/Domains/AI/ai_run_work.h"
+#include "Core/Support/json_values.h"
 #include "Core/Domains/AI/ai_tools_definition.h"
 #include "Core/Domains/AI/ai_runtime.h"
 #include "Core/Domains/AI/context_compilers.h"
@@ -856,6 +857,111 @@ private slots:
 
     // "Make chat dominant and show three images stacked on the right": one
     // model call that composes, and a short reply grounded in the result.
+    // Scenario A: everyday workspace and job requests are carried out
+    // natively, with no model request: a terminal beside the editor, the
+    // previous layout, the last build log and the first compilation error.
+    void nativeFastPathsNeedNoModel()
+    {
+        const QString python = !QStandardPaths::findExecutable(QStringLiteral("python3")).isEmpty() ? QStandardPaths::findExecutable(QStringLiteral("python3"))
+                                                                                                    : QStandardPaths::findExecutable(QStringLiteral("python"));
+        if (python.isEmpty()) {
+            QSKIP("python3 is needed");
+        }
+        FakeOpenAI openai;
+        qputenv("OPENAI_API_KEY", "test-key");
+        qputenv("OPENAI_BASE_URL", openai.baseUrl().toUtf8());
+        FakeWorkspace workspace;
+        workspace.install();
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            const QString agentId = ChatRepository::chatById(database, m_chatId)->value(QStringLiteral("agentId")).toString();
+            AgentRepository::updateAgent(database, agentId, {{QStringLiteral("policy"), QVariantMap{{QStringLiteral("permissions"), QVariantList{
+                AgentPolicy::libraryRead, AgentPolicy::workspaceArrange, AgentPolicy::codeExecute, AgentPolicy::modelsPaid}}}}});
+        }
+        AIRuntime runtime;
+        QVERIFY(runtime.start(m_databasePath));
+
+        // Nothing has run yet: said plainly, still without the model.
+        Turn turn = runTurn(runtime, QStringLiteral("Open the last build log"));
+        QCOMPARE(openai.requests.size(), 0);
+        QCOMPARE(turn.streamed, QStringLiteral("No command has run in this conversation yet."));
+
+        // A build that fails with a compiler-style error in notes.txt.
+        const QJsonObject build{{QStringLiteral("argv"), QJsonArray{python, QStringLiteral("-c"), QStringLiteral("import sys; print('notes.txt:1:5: error: the lights are not green'); sys.exit(2)")}},
+                                {QStringLiteral("cwd"), QString()}, {QStringLiteral("kind"), QStringLiteral("build")}, {QStringLiteral("timeoutSeconds"), 60},
+                                {QStringLiteral("waitSeconds"), 30}, {QStringLiteral("network"), false}};
+        openai.responses.append(toolTurn(QStringLiteral("resp_build"), QStringLiteral("run_command"), QString::fromUtf8(QJsonDocument(build).toJson(QJsonDocument::Compact))));
+        openai.responses.append(textTurn(QStringLiteral("resp_said"), QStringLiteral("The build failed.")));
+        turn = runTurn(runtime, QStringLiteral("Build the project."));
+        QVERIFY2(turn.events.contains(QStringLiteral("run.completed")), qPrintable(turn.events.join(QLatin1Char(','))));
+        QCOMPARE(openai.requests.size(), 2);
+
+        struct Step
+        {
+            QString message;
+            QString action;
+        };
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            const QString libraryId = ChatRepository::chatById(database, m_chatId)->value(QStringLiteral("libraryId")).toString();
+            const QString fileId = database.prepare(QStringLiteral("SELECT id FROM library_files WHERE library_id = ? AND relative_path = 'notes.txt'"))
+                                       .bind(1, libraryId).scalar().toString();
+            ChatRepository::createAttachment(database, m_chatId, libraryId, fileId);
+        }
+        for (const Step &step : {Step{QStringLiteral("Show this file"), QStringLiteral("show")},
+                                 Step{QStringLiteral("Open a terminal beside the editor"), QStringLiteral("show")},
+                                 Step{QStringLiteral("Restore my previous layout"), QStringLiteral("restore")},
+                                 Step{QStringLiteral("Open the last build log"), QString()},
+                                 Step{QStringLiteral("Go to the first compilation error"), QStringLiteral("location")}}) {
+            const qsizetype before = openai.requests.size();
+            const qsizetype actionsBefore = workspace.actions().size();
+            turn = runTurn(runtime, step.message);
+            qInfo().noquote() << QStringLiteral("[timing] \"%1\": %2 ms end to end, %3 model calls").arg(step.message).arg(turn.elapsedMs).arg(openai.requests.size() - before);
+            QVERIFY2(turn.events.contains(QStringLiteral("run.completed")), qPrintable(step.message + QStringLiteral(": ") + turn.events.join(QLatin1Char(','))));
+            QCOMPARE(int(openai.requests.size() - before), 0);
+            QVERIFY(turn.payloads.value(QStringLiteral("model.completed")).value(QStringLiteral("workspaceNative")).toBool());
+            QVERIFY2(!turn.streamed.isEmpty(), qPrintable(step.message));
+            if (!step.action.isEmpty()) {
+                QVERIFY2(workspace.actions().mid(actionsBefore).contains(step.action), qPrintable(step.message + QStringLiteral(": ") + workspace.actions().mid(actionsBefore).join(QLatin1Char(','))));
+            }
+        }
+        // The terminal went beside the editor; the layout went back one step.
+        QVariantMap shown;
+        QVariantMap restored;
+        QVariantMap location;
+        {
+            std::lock_guard<std::mutex> lock(workspace.mutex);
+            for (const QVariantMap &request : std::as_const(workspace.requests)) {
+                const QString action = request.value(QStringLiteral("action")).toString();
+                if (action == QStringLiteral("show")) {
+                    shown = request;
+                } else if (action == QStringLiteral("restore")) {
+                    restored = request;
+                } else if (action == QStringLiteral("location")) {
+                    location = request;
+                }
+            }
+        }
+        bool fileShown = false;
+        {
+            std::lock_guard<std::mutex> lock(workspace.mutex);
+            for (const QVariantMap &request : std::as_const(workspace.requests)) {
+                fileShown = fileShown || (request.value(QStringLiteral("action")).toString() == QStringLiteral("show")
+                                          && JsonValues::toJsonString(request).contains(QStringLiteral("notes.txt")));
+            }
+        }
+        QVERIFY(fileShown);
+        QVERIFY2(JsonValues::toJsonString(shown).contains(QStringLiteral("terminal")), qPrintable(JsonValues::toJsonString(shown)));
+        QVERIFY2(JsonValues::toJsonString(shown).contains(QStringLiteral("beside the editor")), qPrintable(JsonValues::toJsonString(shown)));
+        QCOMPARE(restored.value(QStringLiteral("scope")).toString(), QStringLiteral("last_change"));
+        // The first error opens where the compiler pointed.
+        QVERIFY2(location.value(QStringLiteral("path")).toString().endsWith(QStringLiteral("/notes.txt")), qPrintable(JsonValues::toJsonString(location)));
+        QCOMPARE(location.value(QStringLiteral("line")).toInt(), 1);
+        QVERIFY2(turn.streamed.startsWith(QStringLiteral("Opened notes.txt:1")), qPrintable(turn.streamed));
+    }
+
     void composeRepliesFromTheResult()
     {
         FakeOpenAI openai;

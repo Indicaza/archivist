@@ -234,7 +234,7 @@ Details and decisions are added below as each phase lands.
 - [x] 2. Contracts: traits, guidance, examples, model profiles, presenter.
 - [x] 3. Shared engine, resolver, discovery (`tools_find`), artifacts, compact results; fix D1–D8.
 - [x] 4. Engineering tools: `edit_file`, Git, commands and jobs with isolation, worktrees, verification evidence.
-- [ ] 5. Native app operations and fast paths.
+- [x] 5. Native app operations and fast paths (Scenario A: `nativeFastPathsNeedNoModel`).
 - [x] 6. Skills registry, built-in skills, agent assignment, context budgets (UI in phase 11).
 - [x] 7. Delegated agents and swarms on the shared engine; Scenario C and D.
 - [ ] 8. Lab tools benchmark, Observatory, local-model experiments.
