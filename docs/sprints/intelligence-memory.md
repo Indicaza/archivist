@@ -1149,3 +1149,11 @@ Linux at the fix: 70/70 programs, 1,250 tests passed, 0 failed, 0 skipped;
 `--check-privacy`: ops 26/26, six-month dev 26/29 and held-out 18/19
 (unchanged), 0 privacy failures. Perf: recall p95 8.7 ms at 10k and 6.5 ms
 at 100k, within budget.
+
+**Verification of 963e556** (later commits change this document only):
+
+| Platform | Build | Native tests | QML types | Smoke |
+| --- | --- | --- | --- | --- |
+| Linux (cloud, Qt 6.12.1) | passed | 70/70 programs, 1,250 tests, 0 skipped; check:fast and lab:acceptance passed | not rerun | not run (no QtWebEngine here) |
+| macOS 15.7.4 | passed | 71/71 programs; core-ai-runtime 68/68, no skips | passed | passed |
+| Windows 11 | passed | 71/71 programs; core-ai-runtime 68/68, no skips | passed | passed |
