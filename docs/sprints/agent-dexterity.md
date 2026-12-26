@@ -336,9 +336,21 @@ answer-correctness, required-facts).
 | | Skills auto | 0.714 | 0.571 | worse (efficiency) |
 | After R12, R14 (`lab-20261226T222616-298117`, dev) | Skills off | 0.714 | 0.714 | |
 | | Skills auto | 0.714 | 0.714 | worse (efficiency only: +164 context tokens, same quality) |
-| Held-out, once | see below | | | |
+| Held-out, once (`lab-20261226T225125-05e7ae`, 5 cases) | Skills off | 0.200 | 0.600 | |
+| | Skills auto | 0.400 | 0.600 | no clear difference |
 
-The improvement is the routing fix (R12): `tools-uncommitted-change` went
+Held-out (run once, now spent): `tools-untracked` was right in both
+variants (`git_status`); `tools-divide-zero` was answered correctly from the
+file but judged on wording. The two real misses, `tools-tests-pass` and
+`tools-diff-file`, were offered the right tools (`run_command`,
+`project_commands`; `git_diff`, `git_status`) and the model answered from the
+pre-retrieved file text instead ("the evidence doesn't include test
+results"). So routing is no longer the bottleneck; a small model trusting
+retrieved text over current state is. Not tuned against this set. Roadmap:
+for state questions (tests, diffs, status) skip pre-retrieval or say that
+file text isn't the current state, then judge on a fresh held-out set.
+
+The improvement on dev is the routing fix (R12): `tools-uncommitted-change` went
 from "I can't determine that" to `git_status` + `git_diff` and the right
 answer. Listing skills didn't change quality for a 4B model on these
 cases; it costs about 160 tokens a turn. Dev results are exploratory (the
