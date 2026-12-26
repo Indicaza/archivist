@@ -38,12 +38,14 @@ bool needsLibrary(const QString &family)
 
 // When a run is over its budget, families are deferred in this order
 // (first deferred first); core tools and tools the run activated never are.
+// Git reads go before commands: a message that asks to run something needs
+// run_command more than history.
 int deferralRank(const QString &family)
 {
     static const QStringList order{
         QStringLiteral("lab"), QStringLiteral("help"), QStringLiteral("agents"), QStringLiteral("tasks"),
         QStringLiteral("integration"), QStringLiteral("requests"), QStringLiteral("skills"), QStringLiteral("artifacts"),
-        QStringLiteral("verify"), QStringLiteral("execute"), QStringLiteral("git"), QStringLiteral("workspace"),
+        QStringLiteral("verify"), QStringLiteral("git"), QStringLiteral("execute"), QStringLiteral("workspace"),
         QStringLiteral("edit"), QStringLiteral("studio"),
     };
     const qsizetype index = order.indexOf(family);
@@ -203,8 +205,10 @@ Resolution resolve(const ResolveRequest &request)
         candidates.append(&tool);
     }
 
-    // Budget: count and bytes. Defer whole families, least central first,
-    // never a core tool or one the run activated.
+    // Budget: count and bytes. Defer the least central family first, one
+    // tool at a time, its non-lead tools (Traits::lead) before its lead
+    // ones, so a small profile keeps run_command without job_cancel.
+    // Never a core tool or one the run activated.
     const auto offeredCost = [&]() {
         qint64 bytes = 0;
         int count = 0;
@@ -234,12 +238,16 @@ Resolution resolve(const ResolveRequest &request)
         if (best < 0) {
             break; // only core and activated tools left: those stay
         }
-        for (Offer &offer : resolution.offers) {
-            if (offer.state == QStringLiteral("offered") && offer.reason == QStringLiteral("asked") && offer.family == family) {
-                offer.state = QStringLiteral("deferred");
-                offer.reason = QStringLiteral("budget");
+        qsizetype victim = -1;
+        for (qsizetype index = resolution.offers.size() - 1; index >= 0; --index) {
+            const Offer &offer = resolution.offers.at(index);
+            if (offer.state == QStringLiteral("offered") && offer.reason == QStringLiteral("asked") && offer.family == family
+                && (victim < 0 || (candidates.at(victim)->traits.lead && !candidates.at(index)->traits.lead))) {
+                victim = index;
             }
         }
+        resolution.offers[victim].state = QStringLiteral("deferred");
+        resolution.offers[victim].reason = QStringLiteral("budget");
     }
 
     // tools_find whenever something can be found or explained.

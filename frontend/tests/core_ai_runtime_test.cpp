@@ -6,6 +6,7 @@
 #include "Core/Domains/Memory/memory_model_formation.h"
 #include "Core/Domains/UserIntelligence/user_hats.h"
 #include "Core/Domains/Agents/agent_policy.h"
+#include "Core/Domains/AI/ai_run_work.h"
 #include "Core/Domains/AI/ai_runtime.h"
 #include "Core/Domains/AI/context_compilers.h"
 #include "Core/Domains/AI/ai_key_check.h"
@@ -560,6 +561,12 @@ private slots:
                 {QStringLiteral("name"), QStringLiteral("list_directory")},
                 {QStringLiteral("arguments"), QStringLiteral(R"({"path":"","limit":10})")},
             }}}),
+            event(QStringLiteral("response.output_item.done"), {{QStringLiteral("item"), QJsonObject{
+                {QStringLiteral("type"), QStringLiteral("function_call")},
+                {QStringLiteral("call_id"), QStringLiteral("call_2")},
+                {QStringLiteral("name"), QStringLiteral("read_file")},
+                {QStringLiteral("arguments"), QStringLiteral(R"({"fileId":"notes.txt"})")},
+            }}}),
             completed(QStringLiteral("resp_1")),
         }));
         openai.responses.append(FakeOpenAI::sse({
@@ -614,6 +621,13 @@ private slots:
         const QVariantList messages = ChatRepository::messages(database, m_chatId);
         QCOMPARE(messages.last().toMap().value(QStringLiteral("content")).toString(), QStringLiteral("The lights are green."));
         QCOMPARE(messages.last().toMap().value(QStringLiteral("status")).toString(), QStringLiteral("complete"));
+        // The reply's work line comes from the executor's records: one file
+        // read (the listing isn't a read), no commands.
+        const QVariantMap work = AIRunWork::attach(database, messages).last().toMap().value(QStringLiteral("work")).toMap();
+        QCOMPARE(work.value(QStringLiteral("toolCalls")).toInt(), 2);
+        QCOMPARE(work.value(QStringLiteral("files")).toInt(), 1);
+        QCOMPARE(work.value(QStringLiteral("commands")).toInt(), 0);
+        QVERIFY(!AIRunWork::attach(database, messages).first().toMap().contains(QStringLiteral("work")));
     }
 
     // A complete mocked turn, recorded: the trace nests by cause from the
@@ -3595,6 +3609,16 @@ private slots:
         }
         // Not a git repository: the git tools are withheld as unavailable.
         QVERIFY(!turn.tools().contains(QStringLiteral("git_status")));
+
+        // A small model's budget (10 tools) still keeps the command it was
+        // asked to run; the rest of the family stays one tools_find away.
+        // (Found with Qwen3-4B, which got Git reads and no run_command.)
+        qputenv("ARCHIVIST_TOOL_PROFILE", "compact");
+        turn = providerTurn(ask, {reply});
+        qunsetenv("ARCHIVIST_TOOL_PROFILE");
+        QVERIFY2(turn.tools().contains(QStringLiteral("run_command")), qPrintable(turn.tools().join(QLatin1Char(','))));
+        QVERIFY(turn.tools().contains(QStringLiteral("tools_find")));
+        QVERIFY2(turn.tools().size() <= 11, qPrintable(turn.tools().join(QLatin1Char(',')))); // 10, plus tools_find
 
         // A task's own worktree is never a chat's, whatever it is granted.
         setPermissions({AgentPolicy::libraryRead, AgentPolicy::codeExecute, AgentPolicy::codeWorktree, AgentPolicy::modelsPaid});

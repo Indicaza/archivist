@@ -3,6 +3,7 @@ import QtQuick.Controls
 import Archivist.Services
 import "../ChatViewportPolicy.js" as ChatViewportPolicy
 import "ChatLaunchRegistry.js" as ChatLaunchRegistry
+import "RunWork.js" as RunWork
 
 Item {
     id: root
@@ -86,6 +87,13 @@ Item {
         && root.status === "streaming"
         ? root.activeRunAttachments
         : []
+    readonly property var work: root.message && root.message.work
+        ? root.message.work
+        : ({})
+    readonly property string workLabel: root.assistantMessage
+        && !root.providerWaiting
+        ? RunWork.label(root.work)
+        : ""
     readonly property var editProposal: root.message
         && root.message.editProposal
         ? root.message.editProposal
@@ -723,10 +731,28 @@ Item {
                     }
                 }
             }
+            // What the reply did, from the executor's records.
+            Text {
+                id: workLine
+
+                y: messageColumn.below(surfaceFrame, surfaceFrame.y) - messageColumn.spacing + 2
+                visible: root.workLabel.length > 0
+                    && !root.diagnosticPlainContent
+                x: ChatViewportPolicy.messageTextInset(root.role)
+                width: Math.min(parent.width - x, root.theme.chatReadingMeasure)
+                height: visible ? implicitHeight + messageColumn.spacing - 2 : 0
+                text: root.workLabel
+                color: RunWork.troubled(root.work) ? root.theme.warning : root.theme.mutedText
+                opacity: 0.78
+                font.family: root.theme.chatFontFamily
+                font.pixelSize: root.theme.textMetadataSize
+                elide: Text.ElideRight
+            }
+
             Loader {
                 id: editProposalLoader
 
-                y: messageColumn.below(surfaceFrame, surfaceFrame.y)
+                y: workLine.visible ? workLine.y + workLine.height : messageColumn.below(surfaceFrame, surfaceFrame.y)
                 active: !root.diagnosticPlainContent
                     && !root.userMessage
                     && !root.systemMessage

@@ -210,7 +210,9 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Chats/chat_repository.cpp
     src/Core/Domains/Chats/chat_repository.h
     src/Core/Domains/AI/ai_run_repository.cpp
+    src/Core/Domains/AI/ai_run_work.cpp
     src/Core/Domains/AI/ai_run_repository.h
+    src/Core/Domains/AI/ai_run_work.h
     src/Core/Domains/AI/context_compilers.cpp
     src/Core/Domains/AI/context_compilers.h
     src/Core/Domains/AI/chat_evidence.cpp
@@ -782,6 +784,7 @@ qt_add_qml_module(archivist-qt
         qml/App/Workbench/Workspace/ChatMessage/CodeBlock.qml
         qml/App/Workbench/Workspace/ChatMessage/CodeFoldState.js
         qml/App/Workbench/Workspace/ChatMessage/ChatLaunchRegistry.js
+        qml/App/Workbench/Workspace/ChatMessage/RunWork.js
         qml/App/Workbench/Workspace/ChatMessage/TimeDivider.qml
         qml/App/Workbench/Workspace/ChatMessage/CometGlyph.qml
         qml/App/Workbench/Workspace/ChatMessage/RichMessageCache.js

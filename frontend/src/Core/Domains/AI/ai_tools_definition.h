@@ -97,6 +97,8 @@ struct Traits
     bool core = false;
     QString undo;
     QString provenance = QStringLiteral("built-in");
+    // Kept longest in its family when a small profile's budget is tight.
+    bool lead = false;
 };
 
 struct Definition

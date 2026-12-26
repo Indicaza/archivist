@@ -96,6 +96,32 @@ function approximately(actual, expected, tolerance = 0.001) {
 const policy = loadPolicy();
 const launchRegistry = loadQmlLibrary(launchRegistryPath);
 const codeFoldState = loadQmlLibrary(codeFoldStatePath);
+const runWork = loadQmlLibrary(
+  path.join(root, "frontend/qml/App/Workbench/Workspace/ChatMessage/RunWork.js"),
+);
+
+{
+  // The line under a reply that used tools, from AIRunWork's counts.
+  assert.equal(runWork.label({}), "", "A reply without tools shows no work line.");
+  assert.equal(
+    runWork.label({ toolCalls: 3, files: 12, searches: 1 }),
+    "Read 12 files · 1 search",
+  );
+  assert.equal(
+    runWork.label({ toolCalls: 2, commands: 2, testsPassed: 3, testsFailed: 1, commandsFailed: 1 }),
+    "Ran 2 commands, 3 tests passed, 1 failed",
+  );
+  assert.equal(
+    runWork.label({ toolCalls: 2, commands: 1, commandsFailed: 1, gitReads: 1, edits: 1 }),
+    "Ran 1 command, 1 failed · checked Git · proposed 1 edit",
+  );
+  assert.equal(
+    runWork.label({ toolCalls: 2, skills: ["review-diff"], failed: 1 }),
+    "Skill review-diff · 1 tool error",
+  );
+  assert.equal(runWork.troubled({ testsFailed: 1 }), true);
+  assert.equal(runWork.troubled({ files: 3 }), false);
+}
 
 {
   const now = Date.now();
