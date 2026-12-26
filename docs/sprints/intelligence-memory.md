@@ -1157,3 +1157,26 @@ at 100k, within budget.
 | Linux (cloud, Qt 6.12.1) | passed | 70/70 programs, 1,250 tests, 0 skipped; check:fast and lab:acceptance passed | not rerun | not run (no QtWebEngine here) |
 | macOS 15.7.4 | passed | 71/71 programs; core-ai-runtime 68/68, no skips | passed | passed |
 | Windows 11 | passed | 71/71 programs; core-ai-runtime 68/68, no skips | passed | passed |
+
+## Final metadata privacy fix (Zach's brief, 2026-12-26 06:38Z, audit of 6cde4db)
+
+**Finding: confirmed, auto-balanced v2 only.** Its `<retrieved-context>`
+source tags carried `chat="<conversation title>"`, unescaped. The recall
+rules check the message, never the title, so a title like "My heart
+medication schedule", one holding a password, or one naming a forgotten
+person reached the model alongside an ordinary message, on and off this
+computer; a title with quotes and tags forged an extra source. Auto-balanced
+v1 sends recalled messages as plain messages and Context Assembly's sources
+carry id, role and time only (escaped), so neither sent titles. The FTS
+snippet stays in local metadata and is never sent.
+
+**Correction (D22).** v2 drops the title: `chat="this conversation"` or
+`"another conversation"`, and every attribute value is escaped. Titles stay
+in the app and the local manifest. No migration.
+
+**Test.** `recalledEvidenceCarriesNoConversationTitles` (core-ai-runtime):
+four conversations (personal title, credential title, a title naming a
+forgotten card's person, a markup title), each with an ordinary message;
+v1, v2 and Context Assembly off and on this computer, and a "local" provider
+on another machine. Before the fix 21 checks failed, all in v2; after, all
+pass. Linux: 70/70 programs, 1,251 tests, 0 skipped.

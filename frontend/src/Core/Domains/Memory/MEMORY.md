@@ -363,6 +363,13 @@ left out:
 | auto-balanced v1, v2 (`searchScope: all-chats`) | yes, through the recall search | the search (1) and the guard (3) |
 | context-assembly v3 (`recallScope: all-chats`, memories) | yes, recall search and memory search | (1), (2) and (3) |
 
+Recalled evidence is the message alone, with its id, role and time: no
+conversation title, in any compiler. A title is free text the person wrote
+that these rules never check (it may name something personal, a credential
+or a forgotten fact), and the model doesn't need it; auto-balanced v2 labels
+the source "this conversation" or "another conversation" instead
+(`recalledEvidenceCarriesNoConversationTitles`).
+
 There is no fallback between compilers (an unregistered one fails the turn),
 and Lab runs, Agents of a swarm and delegated tasks go through the same
 `ChatRunJob`. A new compiler that retrieves anything automatically must read

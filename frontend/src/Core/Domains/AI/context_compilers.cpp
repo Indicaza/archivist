@@ -711,7 +711,21 @@ QString escapeRetrievedContext(QString content)
     return content;
 }
 
-QString evidenceBlock(const QVariantList &candidates)
+// An attribute value as it goes between double quotes.
+QString escapeAttribute(QString value)
+{
+    value.replace(QLatin1Char('&'), QStringLiteral("&amp;"));
+    value.replace(QLatin1Char('"'), QStringLiteral("&quot;"));
+    value.replace(QLatin1Char('<'), QStringLiteral("&lt;"));
+    value.replace(QLatin1Char('>'), QStringLiteral("&gt;"));
+    return value;
+}
+
+// Each excerpt is the message alone, with its id, role and time. No
+// conversation title: a title is free text the recall rules never checked
+// (it may name what the person keeps private or has forgotten), and the
+// model doesn't need it. Context Assembly's sources carry none either.
+QString evidenceBlock(const QVariantList &candidates, const QString &currentChatId)
 {
     QStringList lines{
         QStringLiteral("<retrieved-context>"),
@@ -741,10 +755,11 @@ QString evidenceBlock(const QVariantList &candidates)
 
         lines.append(QStringLiteral("<source index=\"%1\" message-id=\"%2\" original-role=\"%3\" chat=\"%4\" created-at=\"%5\">")
                          .arg(index + 1)
-                         .arg(candidate.value(QStringLiteral("id")).toString(),
-                              metadataText(QStringLiteral("role"), QStringLiteral("unknown")),
-                              metadataText(QStringLiteral("chatTitle"), QStringLiteral("Unknown Chat")),
-                              metadataText(QStringLiteral("createdAt"), QStringLiteral("unknown"))));
+                         .arg(escapeAttribute(candidate.value(QStringLiteral("id")).toString()),
+                              escapeAttribute(metadataText(QStringLiteral("role"), QStringLiteral("unknown"))),
+                              metadataText(QStringLiteral("chatId"), QString()) == currentChatId ? QStringLiteral("this conversation")
+                                                                                                  : QStringLiteral("another conversation"),
+                              escapeAttribute(metadataText(QStringLiteral("createdAt"), QStringLiteral("unknown")))));
         lines.append(escapeRetrievedContext(candidate.value(QStringLiteral("content")).toString()));
         lines.append(QStringLiteral("</source>"));
     }
@@ -863,7 +878,7 @@ Compiled autoBalancedV2(
     int evidenceTokens = 0;
 
     if (!accepted.isEmpty()) {
-        const QString evidence = evidenceBlock(accepted);
+        const QString evidence = evidenceBlock(accepted, chatId);
         evidenceTokens = estimateTokens(evidence);
         compiled.providerMessages.append({QStringLiteral("system"), evidence});
     }
