@@ -212,6 +212,10 @@ private:
         }
         disconnect(connection);
         turn.elapsedMs = timer.elapsed();
+        if (turn.events.contains(QStringLiteral("run.failed"))) {
+            // A failed turn says why, so a failure on another machine can be read from its log.
+            qWarning().noquote() << "run.failed:" << QJsonDocument(QJsonObject::fromVariantMap(turn.payloads.value(QStringLiteral("run.failed")))).toJson(QJsonDocument::Compact);
+        }
         return turn;
     }
 
