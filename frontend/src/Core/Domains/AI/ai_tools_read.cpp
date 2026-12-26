@@ -2,6 +2,7 @@
 #include "ai_tools_definition.h"
 #include "ai_tools_input.h"
 
+#include "Core/Database/sqlite_statement.h"
 #include "Core/Domains/Libraries/library_file_repository.h"
 #include "Core/Domains/Libraries/library_files.h"
 #include "Core/Support/js_compat.h"
@@ -98,12 +99,10 @@ QString normalizeRelativeDirectory(const QString &value)
 
 QString resolveLibraryFileId(CoreDatabase &database, const QString &libraryId, const QString &reference)
 {
-    const QVariantList files = LibraryFileRepository::files(database, libraryId);
-
-    for (const QVariant &file : files) {
-        if (file.toMap().value(QStringLiteral("id")).toString() == reference) {
-            return reference;
-        }
+    // Two indexed probes, never the whole catalog: a catalog id, then an
+    // exact Library-relative path (D1 in docs/sprints/agent-dexterity.md).
+    if (LibraryFileRepository::fileById(database, libraryId, reference)) {
+        return reference;
     }
 
     const QStringList parts = nonEmptyParts(JsCompat::trimmed(QString(reference).replace(QLatin1Char('\\'), QLatin1Char('/'))));
@@ -117,12 +116,8 @@ QString resolveLibraryFileId(CoreDatabase &database, const QString &libraryId, c
 
     const QString relativePath = parts.join(QLatin1Char('/'));
 
-    for (const QVariant &file : files) {
-        const QVariantMap map = file.toMap();
-
-        if (map.value(QStringLiteral("relativePath")).toString() == relativePath) {
-            return map.value(QStringLiteral("id")).toString();
-        }
+    if (const auto file = LibraryFileRepository::fileByRelativePath(database, libraryId, relativePath)) {
+        return file->value(QStringLiteral("id")).toString();
     }
 
     throw ToolError(
@@ -133,6 +128,56 @@ QString resolveLibraryFileId(CoreDatabase &database, const QString &libraryId, c
 
 // ---- read tools ----
 
+namespace
+{
+// One cataloged file as the read tools need it, streamed from SQLite in
+// catalog order (relative path, case-insensitive) without building a map
+// per row. `prefix` limits it to one directory's subtree.
+struct CatalogRow
+{
+    QString id;
+    QString relativePath;
+    QString name;
+    QString extension;
+    qint64 sizeBytes = 0;
+    QString status;
+
+    [[nodiscard]] QVariantMap toFile() const
+    {
+        return {
+            {QStringLiteral("id"), id},
+            {QStringLiteral("relativePath"), relativePath},
+            {QStringLiteral("name"), name},
+            {QStringLiteral("extension"), extension},
+            {QStringLiteral("sizeBytes"), sizeBytes},
+            {QStringLiteral("status"), status},
+        };
+    }
+};
+
+template<typename Visit>
+void forEachCatalogFile(CoreDatabase &database, const QString &libraryId, const QString &prefix, Visit &&visit)
+{
+    SqliteStatement statement = database.prepare(QStringLiteral(
+        "SELECT id, relative_path, name, extension, size_bytes, status FROM library_files "
+        "WHERE library_id = ?1 AND (?2 = '' OR substr(relative_path, 1, length(?2)) = ?2) "
+        "ORDER BY relative_path COLLATE NOCASE ASC"
+    ));
+    statement.bind(1, libraryId);
+    statement.bind(2, prefix);
+    CatalogRow row;
+    while (statement.step()) {
+        row.id = statement.value(0).toString();
+        row.relativePath = statement.value(1).toString();
+        row.name = statement.value(2).toString();
+        row.extension = statement.value(3).toString();
+        row.sizeBytes = statement.value(4).toLongLong();
+        row.status = statement.value(5).toString();
+        visit(row);
+    }
+}
+}
+
 QVariantMap listDirectory(const QVariantMap &input, Context &context)
 {
     throwIfCancelled(context);
@@ -142,18 +187,17 @@ QVariantMap listDirectory(const QVariantMap &input, Context &context)
     QList<QVariantMap> entries;
     QSet<QString> keys;
 
-    for (const QVariant &value : LibraryFileRepository::files(*context.database, libraryId)) {
-        const QVariantMap file = value.toMap();
-        const QString relativePath = file.value(QStringLiteral("relativePath")).toString();
+    forEachCatalogFile(*context.database, libraryId, prefix, [&](const CatalogRow &row) {
+        const QString &relativePath = row.relativePath;
 
         if (!relativePath.startsWith(prefix)) {
-            continue;
+            return;
         }
 
         const QString remainder = relativePath.mid(prefix.size());
 
         if (remainder.isEmpty()) {
-            continue;
+            return;
         }
 
         const qsizetype separator = remainder.indexOf(QLatin1Char('/'));
@@ -173,21 +217,21 @@ QVariantMap listDirectory(const QVariantMap &input, Context &context)
                 });
             }
 
-            continue;
+            return;
         }
 
-        const QString key = QStringLiteral("file:") + file.value(QStringLiteral("id")).toString();
+        const QString key = QStringLiteral("file:") + row.id;
 
         if (!keys.contains(key)) {
             keys.insert(key);
             entries.append({
                 {QStringLiteral("type"), QStringLiteral("file")},
-                {QStringLiteral("name"), file.value(QStringLiteral("name"))},
+                {QStringLiteral("name"), row.name},
                 {QStringLiteral("relativePath"), relativePath},
-                {QStringLiteral("file"), fileSummary(file)},
+                {QStringLiteral("file"), fileSummary(row.toFile())},
             });
         }
-    }
+    });
 
     QCollator collator;
     collator.setCaseSensitivity(Qt::CaseInsensitive);
@@ -227,19 +271,15 @@ QVariantMap searchFilenames(const QVariantMap &input, Context &context)
     QVariantList matches;
     int total = 0;
 
-    for (const QVariant &value : LibraryFileRepository::files(*context.database, libraryId)) {
-        const QVariantMap file = value.toMap();
-        const QString haystack = file.value(QStringLiteral("name")).toString() + QLatin1Char('\n')
-            + file.value(QStringLiteral("relativePath")).toString();
-
-        if (haystack.toLower().contains(normalizedQuery)) {
+    forEachCatalogFile(*context.database, libraryId, QString(), [&](const CatalogRow &row) {
+        if (row.name.toLower().contains(normalizedQuery) || row.relativePath.toLower().contains(normalizedQuery)) {
             if (total < limit) {
-                matches.append(fileSummary(file));
+                matches.append(fileSummary(row.toFile()));
             }
 
             ++total;
         }
-    }
+    });
 
     return {
         {QStringLiteral("query"), query},
