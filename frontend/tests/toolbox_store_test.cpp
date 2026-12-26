@@ -63,6 +63,9 @@ private slots:
                               i < 4 ? QVariant() : QVariant(QStringLiteral("{}")), i < 4 ? QVariant(QStringLiteral("execution_failed")) : QVariant(), 10 + i})
                     .run();
             }
+            // One command a delegated task ran: tasks count too.
+            database.exec(QStringLiteral("INSERT INTO agent_task_tool_calls (id, task_id, attempt, round, call_id, tool_id, permission, status, input_json, duration_ms) "
+                                         "VALUES ('task-call', 'task-1', 1, 1, 'c1', 'run_command', 'local-execution', 'completed', '{}', 40)"));
         }
         m_core = std::make_unique<CoreRuntime>();
         QVERIFY(m_core->start(path));
@@ -81,7 +84,7 @@ private slots:
         const QVariantMap command = byKey(store.tools(), QStringLiteral("id"), QStringLiteral("run_command"));
         QCOMPARE(command.value(QStringLiteral("permission")).toString(), QStringLiteral("code.execute"));
         QCOMPARE(command.value(QStringLiteral("permissionTitle")).toString(), QStringLiteral("Run commands"));
-        QCOMPARE(command.value(QStringLiteral("calls")).toInt(), 0);
+        QCOMPARE(command.value(QStringLiteral("calls")).toInt(), 1);
         const QVariantMap diff = byKey(store.tools(), QStringLiteral("id"), QStringLiteral("git_diff"));
         QCOMPARE(diff.value(QStringLiteral("calls")).toInt(), 6);
         QCOMPARE(diff.value(QStringLiteral("failed")).toInt(), 4);

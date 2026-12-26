@@ -72,12 +72,13 @@ void ToolboxStore::reload()
     try {
         CoreDatabase &database = core->reader();
 
-        // Use over the last 30 days, per tool.
+        // Use over the last 30 days, per tool: chats and delegated tasks.
         const QString since = QDateTime::currentDateTimeUtc().addDays(-30).toString(Qt::ISODateWithMs);
         QHash<QString, QVariantMap> use;
         QHash<QString, QList<qint64>> durations;
         for (const QVariantMap &row : database
-                                          .prepare(QStringLiteral("SELECT tool_id, status, duration_ms, requested_at FROM ai_tool_executions WHERE requested_at >= ?"))
+                                          .prepare(QStringLiteral("SELECT tool_id, status, duration_ms, requested_at FROM ai_tool_executions WHERE requested_at >= ?1 "
+                                                                  "UNION ALL SELECT tool_id, status, duration_ms, started_at FROM agent_task_tool_calls WHERE started_at >= ?1"))
                                           .bind(1, since)
                                           .all()) {
             const QString id = row.value(QStringLiteral("tool_id")).toString();

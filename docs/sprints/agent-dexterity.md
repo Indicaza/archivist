@@ -21,12 +21,11 @@ evidence, decisions, results and what is left. Keep it current.
 
 ## Status
 
-Phases 1–4, 6 and 7 done (Scenario C and D pass deterministically); the
-agent editor's Skills section is in (phase 11, partly). Migration 41
-(unshipped, still editable on this branch): `tool_jobs`,
-`agents.skills_config`, `agent_tasks.worktree_library_id`. Next: execution
-feedback UI (phase 11), fast paths (phase 5), Lab tools benchmark with local
-models (phase 8), Quartermaster/Toolsmith (9), MCP (10).
+Phases 1–11 done; phase 12 (final regression, Mac/PC verification, PR) in
+progress. Migration 41 (unshipped, still editable on this branch):
+`tool_jobs`, `agents.skills_config`, `agent_tasks.worktree_library_id`,
+`capability_findings`, `capability_requests`, the `ai_tool_executions`
+rebuild. Scenarios A–G each have a deterministic test (see "Scenarios").
 
 ### Decisions so far
 
@@ -73,6 +72,31 @@ models (phase 8), Quartermaster/Toolsmith (9), MCP (10).
 - **R10. Reviewers check the branch, not the story.** Review context carries
   job records and a Git report read at review time; a reviewer scoped to the
   same Library reads and runs checks in the worker's worktree, read-only.
+- **R11. Budgets trim tools, not families** (see the real-model section).
+- **R12. Git questions get Git reads, not commands.** "What changed since
+  the last commit" routed to `run_command` (Qwen3-4B then had no `git_diff`
+  and said it couldn't tell). The Git and command patterns are now apart;
+  Git reads are the lead tools of the git family.
+- **R13. Candidates are inactive until a person promotes them.** The
+  Toolsmith writes a candidate skill only for a request a person approved;
+  the Lab judges it against the current skill on the dataset; promotion is
+  a person's button (and a built-in replaced is exported, never
+  overwritten in the app bundle). Agents can't grant, install or activate
+  anything. See `frontend/src/Core/Domains/Improvement/IMPROVEMENT.md`.
+- **R14. Required tools are never trimmed.** When skills are listed the
+  prompt tells the model to call `skills_load`, so the resolver offers it
+  (state `offered`, reason `required`) whatever the budget. Qwen3-4B on the
+  compact profile was told to load skills it had no tool for.
+- **R15. MCP at the edge, read-only by default.** Connected servers are
+  listed by the person in a file no AI tool writes; only tools marked
+  read-only (or allowed by name) become `mcp_*` tools, behind
+  `integrations.use`; servers start with a scrubbed environment; results
+  are untrusted text. Archivist's own server is stdio-only and scoped to
+  one folder. Code Mode is deferred (no isolate runtime). See
+  `frontend/src/Core/Domains/Mcp/MCP.md`.
+- **R16. A command's call is not its outcome.** A task's earlier-work list
+  shows each command with its job's status, so a crash mid-test reads
+  `interrupted`, never `completed`.
 
 ## Current architecture (verified against source at a536dfd)
 
@@ -237,10 +261,10 @@ Details and decisions are added below as each phase lands.
 - [x] 5. Native app operations and fast paths (Scenario A: `nativeFastPathsNeedNoModel`).
 - [x] 6. Skills registry, built-in skills, agent assignment, context budgets (UI in phase 11).
 - [x] 7. Delegated agents and swarms on the shared engine; Scenario C and D.
-- [ ] 8. Lab tools benchmark, Observatory, local-model experiments.
-- [ ] 9. Quartermaster and Toolsmith.
-- [ ] 10. MCP adapter (client and narrow server).
-- [ ] 11. UI: capability management, agent editor skills, activity feedback; screenshots.
+- [x] 8. Lab tools benchmark, Observatory, local-model experiments.
+- [x] 9. Quartermaster and Toolsmith.
+- [x] 10. MCP adapter (client and narrow server).
+- [x] 11. UI: capability management, agent editor skills, activity feedback; screenshots.
 - [ ] 12. Scenarios A–G, final regression, architecture audit, PR.
 
 ## Acceptance criteria
@@ -290,9 +314,45 @@ One run of the same request without "pytest" answered from retrieved text
 without running anything: small models still need the explicit ask.
 Remaining gap: with `-q -q` pytest prints no summary line, so no counts.
 
-- **R11. Budgets trim tools, not families.** Over budget, the least
+- **R11 (detail). Budgets trim tools, not families.** Over budget, the least
   central asked family loses its non-lead tools first (`Traits::lead`:
   run_command, project_commands, git_status, git_diff).
+
+### Lab tools benchmark (Qwen3-4B Q4, llama.cpp `-np 1`, 4 CPU cores)
+
+Experiment `lab/experiments/tools-skills-local.yaml`, dataset
+`archivist-tools` v1 (7 dev cases, 5 held-out, Git fixture Libraries),
+variants "Skills off" and "Skills listed automatically", 1 repetition.
+Real model, real tool loop, deterministic judges (tool-selection,
+answer-correctness, required-facts).
+
+| Run | Variant | Correctness | Tool selection | Verdict |
+| --- | --- | --- | --- | --- |
+| Before fixes (`lab-20261226T214703-f345ff`, dev) | Skills off | 0.571 | 0.571 | |
+| | Skills auto | 0.714 | 0.571 | worse (efficiency) |
+| After R12, R14 (`lab-20261226T222616-298117`, dev) | Skills off | 0.714 | 0.714 | |
+| | Skills auto | 0.714 | 0.714 | worse (efficiency only: +164 context tokens, same quality) |
+| Held-out, once | see below | | | |
+
+The improvement is the routing fix (R12): `tools-uncommitted-change` went
+from "I can't determine that" to `git_status` + `git_diff` and the right
+answer. Listing skills didn't change quality for a 4B model on these
+cases; it costs about 160 tokens a turn. Dev results are exploratory (the
+dev cases were read while diagnosing). Zero tool failures, invalid calls,
+budget violations or leaks in either run. Latency is CPU-bound (about
+100 s a trial) and not comparable to a GPU or a cloud model.
+
+## Scenarios
+
+| | What | Evidence |
+| --- | --- | --- |
+| A | Native operations without a model | `core-ai-runtime-test` nativeFastPathsNeedNoModel; screenshot `fast-path-last-test-log.png` |
+| B | Chat runs the tests and explains the failure | real Qwen3-4B in the app (above); `core-ai-runtime-test` command tests |
+| C | A delegated task fixes a bug on its own branch | `core-task-runner-test` aTaskFixesABugOnItsOwnBranch |
+| D | A reviewer checks the worker's branch | `core-agent-harness-test` (eed424f) |
+| E | Skills with and without activation | Lab benchmark above; `core-skills-test`; `core-ai-runtime-test` skillsArePickedFromTheAgentSettingAndTheMessage |
+| F | Capability improvement end to end | `core-improvement-test` (finding → request → candidate → Lab verdict → promotion by a person); Tools and Skills view screenshots |
+| G | Interruption and recovery | `core-task-runner-test` aCrashWhileACommandRunsLeavesNoClaimedResult, aRestartRecoversWhatWasRunning, quittingTheAppCheckpointsRunningWork; `core-execution-test` jobsFromAnEarlierProcessBecomeInterrupted |
 
 ## Rejected approaches
 
@@ -306,4 +366,12 @@ Remaining gap: with `-q -q` pytest prints no summary line, so no counts.
 
 ## Outstanding limitations
 
-(filled in)
+- MCP: stdio servers only (no Streamable HTTP client yet); no resources or
+  prompts; tool lists refresh by hand and take effect at the next start;
+  `input_required` results fail the call. Code Mode not built.
+- No repeated-call guard beyond the round limit: a small model can still
+  call the same read twice.
+- Skills listed automatically showed no quality gain with Qwen3-4B; only one
+  repetition per case, so small effects are invisible.
+- Windows has no command sandbox (allowlist only, reported as
+  `isolation: none`).
