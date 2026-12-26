@@ -3,6 +3,7 @@
 // A local stand-in for the OpenAI Responses API, shared by the AI runtime
 // and ChatStore tests. Listens on a free loopback port.
 #include <QByteArray>
+#include <QElapsedTimer>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -30,6 +31,11 @@ public:
     // When set, each SSE event of a 200 reply is written this long apart.
     int gapMs = 0;
     QList<QJsonObject> requests;
+    // When each request in `requests` arrived, in ms on `clock` (started
+    // with the server). With instant replies, the gap between two requests
+    // of one turn is Archivist's own time for that round.
+    QList<qint64> requestAtMs;
+    QElapsedTimer clock;
     QStringList paths;
     QList<QByteArray> authorizations;
     QByteArray modelsReply = R"({"object":"list","data":[{"id":"gpt-5-mini","created":1,"owned_by":"openai"}]})";
@@ -50,6 +56,7 @@ public:
             }
         });
         server.listen(QHostAddress::LocalHost);
+        clock.start();
     }
 
     ~FakeOpenAI() override
@@ -162,6 +169,7 @@ private:
             return;
         } else {
             requests.append(QJsonDocument::fromJson(body).object());
+            requestAtMs.append(clock.elapsed());
             const int status = statuses.isEmpty() ? 200 : statuses.takeFirst();
             if (status != 200) {
                 const QByteArray error = R"({"error":{"message":"busy"}})";

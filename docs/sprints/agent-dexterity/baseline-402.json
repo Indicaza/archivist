@@ -1,0 +1,290 @@
+{
+    "catalog": {
+        "definitionBytes": 32310,
+        "perTool": [
+            {
+                "bytes": 3699,
+                "tool": "agents_draft"
+            },
+            {
+                "bytes": 1111,
+                "tool": "agents_edit"
+            },
+            {
+                "bytes": 497,
+                "tool": "create_directory"
+            },
+            {
+                "bytes": 526,
+                "tool": "create_file"
+            },
+            {
+                "bytes": 753,
+                "tool": "help_capabilities"
+            },
+            {
+                "bytes": 1710,
+                "tool": "help_compose"
+            },
+            {
+                "bytes": 1546,
+                "tool": "help_lessons"
+            },
+            {
+                "bytes": 435,
+                "tool": "help_session"
+            },
+            {
+                "bytes": 329,
+                "tool": "list_directory"
+            },
+            {
+                "bytes": 731,
+                "tool": "move_file"
+            },
+            {
+                "bytes": 630,
+                "tool": "patch_file"
+            },
+            {
+                "bytes": 422,
+                "tool": "read_file"
+            },
+            {
+                "bytes": 600,
+                "tool": "read_file_range"
+            },
+            {
+                "bytes": 742,
+                "tool": "read_file_ranges"
+            },
+            {
+                "bytes": 697,
+                "tool": "rename_file"
+            },
+            {
+                "bytes": 350,
+                "tool": "search_filenames"
+            },
+            {
+                "bytes": 351,
+                "tool": "search_library"
+            },
+            {
+                "bytes": 1718,
+                "tool": "tasks_assign"
+            },
+            {
+                "bytes": 409,
+                "tool": "tasks_get"
+            },
+            {
+                "bytes": 486,
+                "tool": "tasks_list"
+            },
+            {
+                "bytes": 843,
+                "tool": "tasks_steer"
+            },
+            {
+                "bytes": 1867,
+                "tool": "workspace_arrange"
+            },
+            {
+                "bytes": 4918,
+                "tool": "workspace_compose"
+            },
+            {
+                "bytes": 1091,
+                "tool": "workspace_layout"
+            },
+            {
+                "bytes": 1284,
+                "tool": "workspace_preference"
+            },
+            {
+                "bytes": 815,
+                "tool": "workspace_restore"
+            },
+            {
+                "bytes": 1768,
+                "tool": "workspace_show"
+            },
+            {
+                "bytes": 1537,
+                "tool": "workspace_template"
+            },
+            {
+                "bytes": 445,
+                "tool": "workspace_view"
+            }
+        ],
+        "registered": 29,
+        "tools": 29
+    },
+    "executor": {
+        "list_directory": {
+            "coldMs": 10.476,
+            "outputBytes": 3282,
+            "p50Ms": 8.208,
+            "p95Ms": 12.634,
+            "samples": 40
+        },
+        "read_file": {
+            "coldMs": 12.202,
+            "outputBytes": 8482,
+            "p50Ms": 7.63,
+            "p95Ms": 11.871,
+            "samples": 40
+        },
+        "read_file_range": {
+            "coldMs": 7.652,
+            "outputBytes": 2466,
+            "p50Ms": 7.5,
+            "p95Ms": 9.295,
+            "samples": 40
+        },
+        "read_file_ranges": {
+            "coldMs": 21.906,
+            "outputBytes": 2203,
+            "p50Ms": 21.681,
+            "p95Ms": 23.031,
+            "samples": 40
+        },
+        "search_filenames": {
+            "coldMs": 11.861,
+            "outputBytes": 231,
+            "p50Ms": 11.455,
+            "p95Ms": 12.157,
+            "samples": 40
+        },
+        "search_library": {
+            "coldMs": 2.212,
+            "outputBytes": 438,
+            "p50Ms": 1.604,
+            "p95Ms": 1.821,
+            "samples": 40
+        }
+    },
+    "library": {
+        "files": 402,
+        "scanMs": 620
+    },
+    "turns": [
+        {
+            "completed": true,
+            "firstRequestAtMs": 34,
+            "firstRequestBytes": 8183,
+            "instructionBytes": 2164,
+            "message": "Where is the network retry limit configured?",
+            "parallelToolCalls": false,
+            "requests": 1,
+            "roundGapsMs": [
+            ],
+            "toolCount": 4,
+            "toolDefinitionBytes": 4577,
+            "toolDefinitionTokensEstimate": 1144,
+            "tools": [
+                "help_capabilities",
+                "help_compose",
+                "help_lessons",
+                "help_session"
+            ],
+            "totalMs": 50
+        },
+        {
+            "completed": false,
+            "firstRequestAtMs": 46,
+            "firstRequestBytes": 5415,
+            "instructionBytes": 2164,
+            "message": "Which folders under src have the most files?",
+            "requests": 1,
+            "roundGapsMs": [
+            ],
+            "toolCount": 0,
+            "toolDefinitionBytes": 2,
+            "toolDefinitionTokensEstimate": 0,
+            "tools": [
+            ],
+            "totalMs": 101
+        },
+        {
+            "completed": false,
+            "firstRequestAtMs": 22,
+            "firstRequestBytes": 3571,
+            "instructionBytes": 2164,
+            "message": "Read config/network.yaml and the files that use it, then summarise.",
+            "requests": 1,
+            "roundGapsMs": [
+            ],
+            "toolCount": 0,
+            "toolDefinitionBytes": 2,
+            "toolDefinitionTokensEstimate": 0,
+            "tools": [
+            ],
+            "totalMs": 50
+        },
+        {
+            "completed": false,
+            "firstRequestAtMs": 23,
+            "firstRequestBytes": 3555,
+            "instructionBytes": 2164,
+            "message": "Change the retry limit in config/network.yaml to 5.",
+            "requests": 1,
+            "roundGapsMs": [
+            ],
+            "toolCount": 0,
+            "toolDefinitionBytes": 2,
+            "toolDefinitionTokensEstimate": 0,
+            "tools": [
+            ],
+            "totalMs": 50
+        },
+        {
+            "completed": true,
+            "firstRequestAtMs": 22,
+            "firstRequestBytes": 5330,
+            "instructionBytes": 2096,
+            "message": "Open a terminal beside the editor.",
+            "parallelToolCalls": false,
+            "requests": 1,
+            "roundGapsMs": [
+            ],
+            "toolCount": 6,
+            "toolDefinitionBytes": 2993,
+            "toolDefinitionTokensEstimate": 748,
+            "tools": [
+                "list_directory",
+                "read_file",
+                "read_file_range",
+                "read_file_ranges",
+                "search_filenames",
+                "search_library"
+            ],
+            "totalMs": 50
+        },
+        {
+            "completed": true,
+            "firstRequestAtMs": 23,
+            "firstRequestBytes": 5323,
+            "instructionBytes": 2096,
+            "message": "Thanks, that's all for now.",
+            "parallelToolCalls": false,
+            "requests": 1,
+            "roundGapsMs": [
+            ],
+            "toolCount": 6,
+            "toolDefinitionBytes": 2993,
+            "toolDefinitionTokensEstimate": 748,
+            "tools": [
+                "list_directory",
+                "read_file",
+                "read_file_range",
+                "read_file_ranges",
+                "search_filenames",
+                "search_library"
+            ],
+            "totalMs": 50
+        }
+    ]
+}

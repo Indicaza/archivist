@@ -1348,6 +1348,12 @@ if(ARCHIVIST_BUILD_TESTS)
     set_target_properties(core-ai-runtime-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-ai-runtime-test COMMAND core-ai-runtime-test)
 
+    # Tool latency, tool presentation and per-round overhead (agent-dexterity sprint).
+    qt_add_executable(core-tool-bench-test tests/core_tool_bench_test.cpp)
+    target_link_libraries(core-tool-bench-test PRIVATE archivist-core Qt6::Network Qt6::Test)
+    set_target_properties(core-tool-bench-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-tool-bench-test COMMAND core-tool-bench-test)
+
     # Scans, saves, moves, renames and AI edits each update derived state once (M1 10d).
     qt_add_executable(library-updates-test
         tests/library_updates_test.cpp

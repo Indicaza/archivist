@@ -1,0 +1,217 @@
+# Agent Dexterity sprint
+
+Zach's brief "The Dexterity Sprint: Agent-Computer Interface, Tools, Skills,
+Execution & Continuous Improvement" (2026-12-26). Branch
+`claude/agent-dexterity` from main `a536dfd` (PR 216 merged). One
+integration PR at the end. This file is the living record: architecture,
+evidence, decisions, results and what is left. Keep it current.
+
+## Resume here
+
+1. `git fetch origin && git checkout claude/agent-dexterity`.
+2. Read "Status" and "Phases" below; the first unchecked phase is next.
+3. Cloud build recipe (Linux container, no Zach machine needed):
+   micromamba env `/opt/mm/env` with `qt6-main cxx-compiler sqlite ccache cmake ninja`
+   from conda-forge, stub `Qt6Pdf`/`Qt6WebEngineQuick` CMake configs (INTERFACE
+   IMPORTED targets) in `/opt/mm/env/lib/cmake`, then
+   `cmake -S frontend -B ~/build/fe -G Ninja -DARCHIVIST_BUILD_TESTS=ON -DCMAKE_PREFIX_PATH=/opt/mm/env -DCMAKE_CXX_COMPILER_LAUNCHER=ccache`
+   and `PATH=/opt/mm/env/bin:$PATH LC_ALL=C.UTF-8 ninja -C ~/build/fe <targets>`.
+4. Local models: llama.cpp `llama-server` built from GitHub; GGUF weights from
+   Docker Hub OCI (`ai/qwen3`), see `scripts/` notes in "Local models".
+
+## Status
+
+Phase 1 (audit and baseline) done; phase 2 (contracts and engine) in progress.
+
+## Current architecture (verified against source at a536dfd)
+
+```text
+chat reply  ChatRunJob (ai_runtime.cpp, 4,210 lines)
+            planTools(): English regexes decide which tool families exist this turn
+            → AITools::providerTools(Availability)  (ai_tools_catalog.cpp)
+            → AITools::permittedTools(agent permissions)
+            → provider request (OpenAI Responses or Chat Completions), parallel_tool_calls=false
+            → for each call: AITools::execute (ai_tools.cpp) → ai_tool_executions + tool.* run events
+delegated   TaskRunner (task_runner.cpp) polls every 1 s, rounds capped at 6
+task        → TaskExecutor::toolsFor: the six Library reads + agents_delegate only
+            → TaskExecutor::execute: its own parse/permission/run/record path → agent_task_tool_calls
+```
+
+- **Tool registry**: `AITools::Definition` {id, name, description, permission
+  (risk label), executionMode, schema, parse, run, summarizeInput,
+  summarizeOutput}. 29 tools in 8 families; families from other domains
+  register through `registerToolFamily`. Contract snapshot test pins every
+  definition. Permissions are the Agent permissions (PR 211), one per
+  execution mode.
+- **App capabilities** (`Capabilities/capabilities.json`): a separate
+  registry of human-facing actions for lessons and `help_capabilities`; live
+  state is reported by QML twice a second.
+- **Workspace**: `workspace_*` tools reach the UI thread through
+  `Workspace::Gateway`; a background conversation's changes are staged as
+  suggestions. `workspaceCommand()` already answers some layout requests with
+  no model call.
+- **Edits**: proposal tools never write; a person approves; transactions are
+  atomic with SHA-256 preconditions and verified undo. `patch_file` takes the
+  complete new file content.
+- **Execution of programs**: none. No AI tool can run a command, a build, a
+  test or Git. Git and worktrees exist only for the human UI
+  (`Worktrees/git_worktrees`); terminals are PTYs for people.
+- **Skills**: none.
+- **Model profiles**: none; one presentation for every provider and model.
+- **Evaluation**: the Intelligence Lab runs real chat turns through a
+  limit-enforcing gateway with scripted or local models; tool metrics are
+  limited to `tool-success`.
+
+## Verified deficiencies (with evidence)
+
+| # | Deficiency | Evidence |
+| - | - | - |
+| D1 | Library reads cost O(Library size) per call. `resolveLibraryFileId` and `list_directory`/`search_filenames` load the whole catalog into QVariantMaps every call. | Bench: 402 files → read p50 7.5 ms; 4,002 files → read_file_range p50 84 ms, read_file_ranges 157 ms, list_directory 91 ms. callgrind: `LibraryFileRepository::files` 38% of all instructions, QMap inserts 22%. `search_library` (FTS) stays 1.4 ms. |
+| D2 | Tool availability is decided by English regexes. When retrieval finds anything, the model gets **no tools at all** unless the message matches "verify/use the tools/test the tools". | Bench turn "Which folders under src have the most files?": 0 tools offered, the scripted model's tool call is dropped and the run fails "returned an empty response". |
+| D3 | Edit requests are missed when phrased with unlisted verbs. "Change the retry limit in config/network.yaml to 5." offers no proposal tools ("change" is not in `explicitLibraryMutationPattern`). | Bench turn 4: 0 tools, run fails. |
+| D4 | Misrouting: "Where is the network retry limit configured?" offers the four `help_*` tools (1,144 tokens of definitions) because "where is" matches the help pattern, while the Library tools are withheld. | Bench turn 1. |
+| D5 | One tool round when initial retrieval found sources (`m_maximumToolRounds = 1`), six otherwise, unrelated to the task. | ai_runtime.cpp planTools. |
+| D6 | `parallel_tool_calls` is always false, so independent reads cost one model round each. | Every request body. |
+| D7 | Large definitions: the whole catalog is 32,310 bytes (~8k tokens); `workspace_compose` alone 4.9 KB, `agents_draft` 3.7 KB. Descriptions are one-liners without when-to-use / when-not guidance. | Bench catalog. |
+| D8 | Two execution engines. `TaskExecutor::execute` duplicates parse/permission/run/error translation of `AITools::execute` with different error shapes and records, and offers delegated tasks only six read tools. | task_executor.cpp vs ai_tools.cpp. |
+| D9 | No way to act: no command, build, test, Git, worktree or verification tool for any agent. | Catalog. |
+| D10 | Whole-file `patch_file` makes a model re-emit every unchanged line (expensive, error-prone for small models; a typo anywhere corrupts the file). | ai_tools_mutation.cpp. |
+| D11 | Results are full JSON; no artifact references, no compaction beyond a context-assembly character cap. | ai_runtime.cpp roundFinished. |
+| D12 | Polling: TaskRunner ticks every 1 s; Capability live state is reported every 500 ms. | task_runner.h, Capabilities README. |
+| D13 | No record of why a tool was offered or withheld; Observatory shows only tool ids. | `tools` traces carry names only. |
+
+Not a cause (measured): executor bookkeeping (insert + two updates + events)
+is under 1.5 ms (`search_library` end to end 1.4 ms); Archivist's own time per
+round against an instant provider is 20–50 ms, dominated by context
+preparation, not tools. Real latency is model inference and round count.
+
+## Baseline measurements (a536dfd, Linux container, 4 cores, Debug build)
+
+`core-tool-bench-test` (`frontend/tests/core_tool_bench_test.cpp`); raw JSON
+in `docs/sprints/agent-dexterity/baseline-402.json` and `baseline-4002.json`.
+
+| Tool | 402 files cold / p50 / p95 ms | 4,002 files cold / p50 / p95 ms | Output bytes |
+| - | - | - | - |
+| list_directory | 10.5 / 8.2 / 12.6 | 132 / 91 / 117 | 3,282 |
+| search_filenames | 11.9 / 11.5 / 12.2 | 83 / 83 / 103 | 231 |
+| search_library | 2.2 / 1.6 / 1.8 | 3.2 / 1.4 / 2.7 | 438 |
+| read_file | 12.2 / 7.6 / 11.9 | 93 / 78 / 105 | 8,482 |
+| read_file_range | 7.7 / 7.5 / 9.3 | 126 / 84 / 119 | 2,466 |
+| read_file_ranges (2) | 21.9 / 21.7 / 23.0 | 151 / 157 / 189 | 2,203 |
+
+| Turn (402 files, default Agent) | Tools offered | Definition bytes | Outcome |
+| - | - | - | - |
+| Where is the network retry limit configured? | help_* ×4 | 4,577 | answered from retrieval |
+| Which folders under src have the most files? | none | 0 | failed (tool call dropped) |
+| Read config/network.yaml and the files that use it, then summarise. | none | 0 | failed |
+| Change the retry limit in config/network.yaml to 5. | none | 0 | failed |
+| Open a terminal beside the editor. (no gateway in the test) | 6 Library reads | 2,993 | answered |
+| Thanks, that's all for now. | 6 Library reads | 2,993 | answered |
+
+Real-model baseline: see "Experiment results" (local Qwen3 through the Lab).
+
+## Research notes (primary sources, read 2026-12-26)
+
+- **SWE-agent ACI**: a small set of purpose-built commands with concise
+  feedback beats raw shell; edits are linted and rejected when they break
+  syntax; viewers show windows of ~100 lines; searches summarise instead of
+  dumping. Adopted: windowed reads with line numbers, search with capped,
+  counted results, edit tool that validates and explains failures.
+- **mini-SWE-agent**: bash-only works for strong models because the model
+  carries the procedure. We need small local models to work, so typed tools
+  plus skills, not one shell tool. Rejected as the default; a bounded
+  `run_command` exists for genuine commands.
+- **Anthropic, Writing tools for agents**: consolidate related operations,
+  namespace, return high-signal fields, paginate/truncate with guidance,
+  actionable errors, evaluate with realistic multi-step tasks and held-out
+  sets. Adopted throughout (errors carry `hint` and valid examples).
+- **Anthropic, Advanced tool use**: tool search with deferred loading, tool
+  use examples, programmatic tool calling. Adopted: deferred families with
+  a `tools_find` discovery tool that activates what it finds; one example per
+  tool for small-model profiles; `tools_batch` as the structured composition
+  primitive (Code Mode's safe subset).
+- **Anthropic, Context engineering / evals**: context is a budget; outcome-
+  based grading of final state, not of the tool path; pass@k for
+  nondeterminism. Adopted in the Lab tools benchmark.
+- **Agent Skills (agentskills.io)**: SKILL.md with `name` (≤64, a-z0-9-),
+  `description` (≤1024), optional `license`, `compatibility`, `metadata`,
+  `allowed-tools`; progressive disclosure (metadata ~100 tokens, body < 5k
+  tokens, resources on demand). Adopted as the package format; Archivist
+  extensions live under `metadata` (`archivist.*` keys).
+- **SkillsBench**: curated skills help most on procedural tasks and can hurt
+  when generic; self-generated skills don't help. Adopted: every built-in
+  skill is evaluated with and without activation; skills that don't help are
+  cut.
+- **MCP**: JSON-RPC 2.0 over stdio; `initialize`, `tools/list`, `tools/call`.
+  Adopted as an adapter boundary only.
+- **Cloudflare Code Mode**: models write code against a typed API in a
+  sandbox. Deferred: no isolated script runtime yet; `tools_batch` gives
+  composition with the same permission checks.
+- **Aider edit formats**: search/replace blocks are the most reliable format
+  across models; whole-file for small files and weak models. Adopted:
+  `edit_file` takes exact search/replace pairs; `patch_file` stays.
+- **OpenAI shell/skills/compaction**: skills as mounted folders, shell with
+  compact output, compaction of long transcripts. Adopted: command output to
+  artifacts with an error summary, artifact reads on demand.
+
+## Proposed architecture
+
+One capability system in the AI domain, used by every consumer:
+
+```text
+Definition (canonical)  id, family, version, description, guidance (use / don't),
+                        schema, parse, run, traits (side effects, concurrency,
+                        latency, idempotent, undo), example, provenance
+Registry                ai_tools_catalog.cpp: built-in + registered families + MCP
+Resolver                AITools::resolve(request) → offered / deferred / withheld,
+                        each with a reason; deterministic, no model call
+Presenter               AITools::present(tools, ModelProfile) → provider JSON
+Engine                  AITools::invoke(): parse → policy → run → result shaping →
+                        one Recorder (chat: ai_tool_executions; task:
+                        agent_task_tool_calls) → artifacts for large output
+Jobs                    long-running commands on their own thread; completion
+                        events wake the waiting turn; restart marks them interrupted
+Skills                  Core/Domains/Skills: SKILL.md packages, trust, versions,
+                        progressive disclosure through skills_load / skills_read
+```
+
+Details and decisions are added below as each phase lands.
+
+## Phases
+
+- [x] 1. Audit and baseline (this document, `core-tool-bench-test`).
+- [ ] 2. Contracts: traits, guidance, examples, model profiles, presenter.
+- [ ] 3. Shared engine, resolver, discovery (`tools_find`), artifacts, compact results; fix D1–D8.
+- [ ] 4. Engineering tools: `edit_file`, Git, commands and jobs with isolation, worktrees, verification evidence.
+- [ ] 5. Native app operations and fast paths.
+- [ ] 6. Skills registry, built-in skills, agent assignment, context budgets.
+- [ ] 7. Delegated agents and swarms on the shared engine; Scenario C and D.
+- [ ] 8. Lab tools benchmark, Observatory, local-model experiments.
+- [ ] 9. Quartermaster and Toolsmith.
+- [ ] 10. MCP adapter (client and narrow server).
+- [ ] 11. UI: capability management, agent editor skills, activity feedback; screenshots.
+- [ ] 12. Scenarios A–G, final regression, architecture audit, PR.
+
+## Acceptance criteria
+
+- No tool call is dropped because routing guessed wrong; an authorized tool is
+  always offered or discoverable in one call.
+- Native reads within 50 ms p95 at 4,000 files (baseline 84–189 ms).
+- Chat and delegated tasks run tools through one engine and one policy.
+- Agents can build, test and inspect Git in an isolated worktree with
+  executor-produced evidence; nothing merges or pushes.
+- Skills load progressively and are evaluated with and without activation.
+- Lab measures selection, validity, outcome, rounds, latency and tokens on a
+  fixed dataset with held-out cases, with real local-model results.
+
+## Experiment results
+
+(filled in as experiments run)
+
+## Rejected approaches
+
+(filled in as decisions are made)
+
+## Outstanding limitations
+
+(filled in)

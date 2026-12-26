@@ -1,0 +1,50 @@
+{
+    "executor": {
+        "list_directory": {
+            "coldMs": 132.108,
+            "outputBytes": 8336,
+            "p50Ms": 91.268,
+            "p95Ms": 116.667,
+            "samples": 40
+        },
+        "read_file": {
+            "coldMs": 93.229,
+            "outputBytes": 8482,
+            "p50Ms": 78.495,
+            "p95Ms": 104.884,
+            "samples": 40
+        },
+        "read_file_range": {
+            "coldMs": 126.066,
+            "outputBytes": 2466,
+            "p50Ms": 83.635,
+            "p95Ms": 118.9,
+            "samples": 40
+        },
+        "read_file_ranges": {
+            "coldMs": 151.297,
+            "outputBytes": 2203,
+            "p50Ms": 157.358,
+            "p95Ms": 188.577,
+            "samples": 40
+        },
+        "search_filenames": {
+            "coldMs": 82.983,
+            "outputBytes": 231,
+            "p50Ms": 83.188,
+            "p95Ms": 103.209,
+            "samples": 40
+        },
+        "search_library": {
+            "coldMs": 3.175,
+            "outputBytes": 438,
+            "p50Ms": 1.421,
+            "p95Ms": 2.7,
+            "samples": 40
+        }
+    },
+    "library": {
+        "files": 4002,
+        "scanMs": 6667
+    }
+}
