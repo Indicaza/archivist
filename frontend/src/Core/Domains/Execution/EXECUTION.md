@@ -31,7 +31,8 @@ Execution depends on AI and Worktrees; AI never includes it.
   like a key, token, secret, password, cookie or session is dropped. HOME,
   TMPDIR and ARCHIVIST_PROFILE_DIR point into the job's scratch folder, so a
   command can't read the person's dotfiles and Archivist's own tests never
-  touch the real profile.
+  touch the real profile. PYTHONDONTWRITEBYTECODE and pytest's
+  `-p no:cacheprovider` keep a test run from leaving files in the folder.
 - **Isolation where available.** Linux: bubblewrap, filesystem read-only
   except the Library and the scratch folder, no network unless the call
   sets `network`, its own PID namespace. macOS: Seatbelt (`sandbox-exec`),

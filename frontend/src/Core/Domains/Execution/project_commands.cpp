@@ -70,10 +70,13 @@ QVariantList detect(const QString &root)
         result.append(command(QStringLiteral("go:build"), {QStringLiteral("go"), QStringLiteral("build"), QStringLiteral("./...")}, QStringLiteral("build"), QStringLiteral("go.mod")));
         result.append(command(QStringLiteral("go:test"), {QStringLiteral("go"), QStringLiteral("test"), QStringLiteral("./...")}, QStringLiteral("test"), QStringLiteral("go.mod")));
     }
-    if (QFileInfo::exists(dir.filePath(QStringLiteral("pyproject.toml"))) || QFileInfo::exists(dir.filePath(QStringLiteral("pytest.ini")))
-        || QFileInfo::exists(dir.filePath(QStringLiteral("setup.cfg")))) {
-        result.append(command(QStringLiteral("pytest"), {QStringLiteral("python3"), QStringLiteral("-m"), QStringLiteral("pytest"), QStringLiteral("-q")},
-                              QStringLiteral("test"), QStringLiteral("pyproject.toml")));
+    // The source names the file that was actually found.
+    for (const QString &marker : {QStringLiteral("pytest.ini"), QStringLiteral("pyproject.toml"), QStringLiteral("setup.cfg")}) {
+        if (QFileInfo::exists(dir.filePath(marker))) {
+            result.append(command(QStringLiteral("pytest"), {QStringLiteral("python3"), QStringLiteral("-m"), QStringLiteral("pytest"), QStringLiteral("-q")},
+                                  QStringLiteral("test"), marker));
+            break;
+        }
     }
     return result;
 }

@@ -128,6 +128,10 @@ QProcessEnvironment environment(const QProcessEnvironment &base, const QString &
     result.insert(QStringLiteral("NO_COLOR"), QStringLiteral("1"));
     result.insert(QStringLiteral("GIT_TERMINAL_PROMPT"), QStringLiteral("0"));
     result.insert(QStringLiteral("TERM"), QStringLiteral("dumb"));
+    // Running the tests shouldn't leave files in the person's folder
+    // (__pycache__ showed up as Git changes after a pytest run).
+    result.insert(QStringLiteral("PYTHONDONTWRITEBYTECODE"), QStringLiteral("1"));
+    result.insert(QStringLiteral("PYTEST_ADDOPTS"), QStringLiteral("-p no:cacheprovider"));
     return result;
 }
 

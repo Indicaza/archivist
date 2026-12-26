@@ -182,6 +182,8 @@ private slots:
         QVERIFY(environment.value(QStringLiteral("HOME")).startsWith(scratch));
         QVERIFY(environment.value(QStringLiteral("ARCHIVIST_PROFILE_DIR")).startsWith(scratch));
         QCOMPARE(environment.value(QStringLiteral("CI")), QStringLiteral("1"));
+        // Tests leave no bytecode or caches in the person's folder.
+        QCOMPARE(environment.value(QStringLiteral("PYTHONDONTWRITEBYTECODE")), QStringLiteral("1"));
     }
 
     // A failing command: its status, exit code, first error and the log's
