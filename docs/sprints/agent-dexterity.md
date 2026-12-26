@@ -269,6 +269,31 @@ Details and decisions are added below as each phase lands.
 | list_directory p50 | 91 ms | 15.7 ms |
 | search_filenames p50 | 83 ms | 5.2 ms |
 
+### Real local model in the real app (Qwen3-4B Q4, llama.cpp, 4 CPU cores)
+
+A chat with code.execute on a pytest fixture ("Run pytest on this project
+and tell me which test fails and why"), seeded headless, then shown in the
+app (`screenshots/chat-work-line-qwen3.png` in the project files). Three
+runs found three bugs that the deterministic tests had missed, because they
+only checked which tools were offered:
+
+1. The compact profile (10 tools) deferred the whole execute family before
+   Git, so the model got `git_*` and no `run_command`. Fixed (R11 below).
+2. The runtime read the run folder from `workspace.workspaceRoot`; the run
+   record calls it `workspace.root`, so no chat command ever had a folder.
+3. `ai_tool_executions` refused the `local-execution` level; migration 41
+   rebuilds it.
+
+After the fixes the model called `project_commands`, then `run_command`
+(bwrap, 286 ms, exit 1), and named `test_subtract` with the right cause.
+One run of the same request without "pytest" answered from retrieved text
+without running anything: small models still need the explicit ask.
+Remaining gap: with `-q -q` pytest prints no summary line, so no counts.
+
+- **R11. Budgets trim tools, not families.** Over budget, the least
+  central asked family loses its non-lead tools first (`Traits::lead`:
+  run_command, project_commands, git_status, git_diff).
+
 ## Rejected approaches
 
 - Listing every skill on every turn (the usual progressive-disclosure
