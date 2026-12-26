@@ -32,13 +32,12 @@ Archivist's existing `local` provider. No paid API was used in this sprint.
 
 ## Status
 
-Phase: second pass (Zach's brief of 2026-12-25 16:46Z), integrating on the
-same branch and PR 216. Parts I–IV are built, tested and measured except the
-items under "Second pass: outstanding". Last cloud check: 632687f
-(check:fast passed; core-memory 33, core-lab 50, core-knowledge 18,
-core-retrieval 19, core-context-assembly 22, all passing). Mac
-verification of 632687f and a migration test on a copy of Zach's database
-were started from this thread.
+Phase: corrective pass (Zach's brief of 2026-12-25 20:56Z, audit of
+2a992fb), on the same branch and PR 216. Every audit section has been
+investigated; findings, fixes, regression tests (each shown failing on the
+old code first) and experiments are under "Corrective pass" below, the
+remaining work under "Remaining roadmap". Verification of the final commit
+is recorded in the PR description.
 
 ## Milestones
 
@@ -908,6 +907,7 @@ tuned on.
 | Advanced autonomous knowledge organisation | Librarian proposals accepted by a person at a measured rate in a hand-test; nothing changes without approval |
 | Broad automatic compiler optimisation | Proposals come only from development runs (already enforced); a winner needs a confirmatory run on unseen cases |
 | Universal activation of persistent memory (new Agents use memories by default) | The day-120 real-model experiment shows no rise in false abstention or tool failures with memories on, over 3+ repetitions with two models; a decision by Zach |
+| File tools offered only after a search returns file ids, when the reference material holds no Library excerpts | The day-120 experiment over 3 repetitions: tool failures with memories no higher than without, correctness not lower |
 | Large-scale multi-model benchmarking | The d120 and confirm experiments on at least three models, including one paid model under an approved budget |
 
 ### The day-120 tool failures (audit section 16)
