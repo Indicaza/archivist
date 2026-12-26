@@ -135,6 +135,17 @@ Column {
         return count === 0 ? "Nothing beyond replying" : count === 1 ? "1 permission" : count + " permissions"
     }
 
+    readonly property string skillsSummary: {
+        var skills = definition.skills || ({})
+        var count = (skills.assigned || []).length
+        var mode = String(skills.mode || "auto")
+        if (mode === "off") {
+            return "Off"
+        }
+        var chosen = count === 1 ? "1 chosen" : count + " chosen"
+        return mode === "assigned" ? (count === 0 ? "None chosen" : chosen) : (count === 0 ? "When they fit" : "When they fit, " + chosen)
+    }
+
     readonly property string memorySummary: {
         var context = definition.context || ({})
         var compiler = context.compiler || ({})
@@ -393,6 +404,22 @@ Column {
                 model: root.model
                 readOnly: root.readOnly
                 showDelegation: root.showDelegation
+            }
+        }
+
+        AgentDisclosure {
+            theme: root.theme
+            width: parent.width
+            large: root.document
+            visible: root.showPermissions
+            title: "Skills"
+            summary: root.skillsSummary
+
+            AgentSkillsSection {
+                theme: root.theme
+                width: parent.width - root.theme.px(4)
+                model: root.model
+                readOnly: root.readOnly
             }
         }
 

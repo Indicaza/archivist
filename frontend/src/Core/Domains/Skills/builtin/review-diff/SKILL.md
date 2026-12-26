@@ -1,6 +1,6 @@
 ---
 name: review-diff
-description: Review a local diff or a worker's changes for correctness and risk, from the actual patch and test evidence, not from the author's summary. Use when asked to review changes, a branch or an agent's result.
+description: Review a diff or a worker's changes for correctness and risk. Works from the actual patch and test evidence, not the author's summary. Use when asked to review changes, a branch or an agent's result.
 metadata:
   archivist-family: git
 ---

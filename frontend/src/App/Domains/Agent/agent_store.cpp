@@ -6,6 +6,7 @@
 #include "Core/Domains/Agents/agent_versions.h"
 #include "Core/Domains/Orchestration/agent_tasks.h"
 #include "Core/Domains/Orchestration/task_lifecycle.h"
+#include "Core/Domains/Skills/skill_registry.h"
 #include "Core/Support/app_profile.h"
 #include "Core/core_runtime.h"
 
@@ -99,6 +100,39 @@ QString AgentStore::versionsAgentId() const
 QVariantList AgentStore::permissionCatalog() const
 {
     return AgentPolicy::permissionCatalog();
+}
+
+QVariantList AgentStore::skillCatalog() const
+{
+    QVariantList result;
+    for (const SkillPackage::Package &package : SkillRegistry::discover({})) {
+        result.append(QVariantMap{
+            {QStringLiteral("name"), package.name},
+            {QStringLiteral("description"), package.description},
+            {QStringLiteral("source"), package.source},
+            {QStringLiteral("trusted"), package.trusted()},
+            {QStringLiteral("version"), package.version()},
+            {QStringLiteral("hash"), package.hash},
+            {QStringLiteral("valid"), package.valid()},
+            {QStringLiteral("problems"), package.problems},
+        });
+    }
+    return result;
+}
+
+QVariantMap AgentStore::importSkill(const QString &folderUrl)
+{
+    const QUrl url(folderUrl);
+    QString path = url.isLocalFile() ? url.toLocalFile() : folderUrl;
+    if (QFileInfo(path).isFile()) {
+        path = QFileInfo(path).absolutePath();
+    }
+    QString error;
+    const SkillPackage::Package package = SkillRegistry::import(path, false, &error);
+    if (!error.isEmpty()) {
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), error}};
+    }
+    return {{QStringLiteral("ok"), true}, {QStringLiteral("name"), package.name}};
 }
 
 void AgentStore::loadVersions(const QString &agentId)

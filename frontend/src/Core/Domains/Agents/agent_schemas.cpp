@@ -293,7 +293,9 @@ std::optional<QVariantMap> skills(const QVariant &value)
     if (!value.isValid() || value.isNull()) {
         return defaultSkills();
     }
-    if (value.typeId() != QMetaType::QVariantMap) {
+    // From QML the setting can arrive as a JavaScript object (QJSValue),
+    // which converts to a map; text never does.
+    if (value.typeId() == QMetaType::QString || !value.canConvert<QVariantMap>()) {
         return std::nullopt;
     }
     static const QRegularExpression name(QStringLiteral("^[a-z0-9]+(?:-[a-z0-9]+)*$"));
@@ -309,7 +311,7 @@ std::optional<QVariantMap> skills(const QVariant &value)
     }
     if (input.contains(QStringLiteral("assigned"))) {
         const QVariant assigned = input.value(QStringLiteral("assigned"));
-        if (assigned.typeId() != QMetaType::QVariantList && assigned.typeId() != QMetaType::QStringList) {
+        if (assigned.typeId() == QMetaType::QString || !assigned.canConvert<QVariantList>()) {
             return std::nullopt;
         }
         QVariantList names;
@@ -325,7 +327,7 @@ std::optional<QVariantMap> skills(const QVariant &value)
         output.insert(QStringLiteral("assigned"), names);
     }
     if (input.contains(QStringLiteral("pinned"))) {
-        if (input.value(QStringLiteral("pinned")).typeId() != QMetaType::QVariantMap) {
+        if (input.value(QStringLiteral("pinned")).typeId() == QMetaType::QString || !input.value(QStringLiteral("pinned")).canConvert<QVariantMap>()) {
             return std::nullopt;
         }
         QVariantMap pinned;

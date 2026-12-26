@@ -826,6 +826,7 @@ qt_add_qml_module(archivist-qt
         qml/App/Agents/AgentTraitSlider.qml
         qml/App/Agents/AgentPermissionsSection.qml
         qml/App/Agents/AgentMemorySection.qml
+        qml/App/Agents/AgentSkillsSection.qml
         qml/App/Agents/AgentAdvancedSection.qml
         qml/App/Agents/AgentTryPanel.qml
         qml/App/Agents/AgentPortrait.qml
@@ -1211,7 +1212,7 @@ if(ARCHIVIST_BUILD_TESTS)
         src/App/Domains/Agent/agent_draft_store.h
     )
     target_include_directories(agent-draft-store-test PRIVATE src)
-    target_link_libraries(agent-draft-store-test PRIVATE archivist-core Qt6::Network Qt6::Test)
+    target_link_libraries(agent-draft-store-test PRIVATE archivist-core Qt6::Network Qt6::Qml Qt6::Test)
     set_target_properties(agent-draft-store-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME agent-draft-store-test COMMAND agent-draft-store-test)
     set_tests_properties(agent-draft-store-test PROPERTIES TIMEOUT 180)

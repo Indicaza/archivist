@@ -420,8 +420,10 @@ QStringList changedPaths(const QVariantMap &before, const QVariantMap &after)
             }
         }
     }
-    if (json(before.value(QStringLiteral("context"))) != json(after.value(QStringLiteral("context")))) {
-        paths.append(QStringLiteral("context"));
+    for (const QString &key : {QStringLiteral("context"), QStringLiteral("skills")}) {
+        if (json(before.value(key)) != json(after.value(key))) {
+            paths.append(key);
+        }
     }
     return paths;
 }

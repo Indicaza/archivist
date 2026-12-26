@@ -1,6 +1,6 @@
 ---
 name: investigate-bug
-description: Find the cause of a reported defect across several files and return a grounded diagnosis with evidence, before any fix. Use when someone reports wrong behaviour, an error message or a regression.
+description: Find the cause of a reported defect, with evidence, before any fix. Traces it across files to a grounded diagnosis. Use when someone reports wrong behaviour, an error message or a regression.
 metadata:
   archivist-family: read
 ---

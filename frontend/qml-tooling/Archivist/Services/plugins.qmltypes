@@ -508,6 +508,15 @@ Module {
             type: "QVariantList"
         }
         Method {
+            name: "skillCatalog"
+            type: "QVariantList"
+        }
+        Method {
+            name: "importSkill"
+            type: "QVariantMap"
+            Parameter { name: "folderUrl"; type: "QString" }
+        }
+        Method {
             name: "loadVersions"
             Parameter { name: "agentId"; type: "QString" }
         }
