@@ -34,6 +34,14 @@ class ToolboxStore final : public QObject
     Q_PROPERTY(QVariantList requests READ requests NOTIFY changed)
     // {tools, skills, findings (open), requests (waiting on a person)}
     Q_PROPERTY(QVariantMap counts READ counts NOTIFY changed)
+    // MCP servers the person connected (Mcp/MCP.md), from their file:
+    //   [{id, command, enabled, tools, offered: [name], withheld: [name],
+    //     refreshedAt, protocolVersion, lastError}]
+    Q_PROPERTY(QVariantList servers READ servers NOTIFY changed)
+    // That file, as a file: URL, for the person to open and edit.
+    Q_PROPERTY(QString serversFileUrl READ serversFileUrl CONSTANT)
+    // Problems in that file (servers skipped and why).
+    Q_PROPERTY(QStringList serverProblems READ serverProblems NOTIFY changed)
     // What the last review said it couldn't judge: [string]
     Q_PROPERTY(QStringList insufficient READ insufficient NOTIFY changed)
     Q_PROPERTY(QString reviewedAt READ reviewedAt NOTIFY changed)
@@ -49,6 +57,9 @@ public:
     [[nodiscard]] QVariantList requests() const { return m_requests; }
     [[nodiscard]] QVariantMap counts() const { return m_counts; }
     [[nodiscard]] QStringList insufficient() const { return m_insufficient; }
+    [[nodiscard]] QVariantList servers() const { return m_servers; }
+    [[nodiscard]] QString serversFileUrl() const;
+    [[nodiscard]] QStringList serverProblems() const { return m_serverProblems; }
     [[nodiscard]] QString reviewedAt() const { return m_reviewedAt; }
     [[nodiscard]] bool busy() const { return m_busy; }
     [[nodiscard]] QString errorMessage() const { return m_errorMessage; }
@@ -64,6 +75,9 @@ public:
     // Makes an evaluated candidate the person's skill. An improved built-in
     // skill needs exportFolder (a file: URL or path) to write it to.
     Q_INVOKABLE void promote(const QString &requestId, const QString &exportFolder = {});
+    // Starts the server, lists its tools and caches them in the file, off
+    // the UI thread. New tools are offered from the next start of Archivist.
+    Q_INVOKABLE void refreshServer(const QString &serverId);
     Q_INVOKABLE void clearError();
 
 signals:
@@ -82,6 +96,8 @@ private:
     QVariantList m_requests;
     QVariantMap m_counts;
     QStringList m_insufficient;
+    QVariantList m_servers;
+    QStringList m_serverProblems;
     QString m_reviewedAt;
     bool m_busy = false;
     QString m_errorMessage;

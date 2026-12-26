@@ -56,7 +56,7 @@ bool hasLibrary(const QVariantMap &task)
 const QStringList &taskModes()
 {
     static const QStringList modes{AITools::directMode, AITools::executeMode, AITools::gitMode,     AITools::worktreeMode,
-                                   AITools::proposalMode, AITools::requestsMode, AITools::toolsmithMode};
+                                   AITools::proposalMode, AITools::requestsMode, AITools::toolsmithMode, AITools::integrationMode};
     return modes;
 }
 

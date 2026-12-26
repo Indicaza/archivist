@@ -42,6 +42,8 @@ inline const QString codeWorktree = QStringLiteral("code.worktree");
 // requests a person approved (Improvement/IMPROVEMENT.md). A candidate is
 // never used until the person promotes it. Off by default.
 inline const QString capabilitiesDevelop = QStringLiteral("capabilities.develop");
+// Tools of MCP servers the person connected (Mcp/MCP.md). Off by default.
+inline const QString integrationsUse = QStringLiteral("integrations.use");
 // Requests to a provider that bills (anything but provider "local").
 inline const QString modelsPaid = QStringLiteral("models.paid");
 

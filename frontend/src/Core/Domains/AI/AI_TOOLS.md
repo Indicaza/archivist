@@ -164,6 +164,7 @@ risky it is in `ai_tool_executions`; it grants nothing.
 | `skills_load`, `skills_read` | none: only skills this run listed (a Library's skills are listed only with `library.read`); see [SKILLS.md](../Skills/SKILLS.md) |
 | `capability_request` | none: it files a request for a person to review and changes nothing else; see [IMPROVEMENT.md](../Improvement/IMPROVEMENT.md) |
 | `quartermaster_review`, `toolsmith_skill_candidate` | `capabilities.develop` (Improve skills), off by default: review capability health, and write a candidate skill for an approved request, which stays inactive until a person promotes it |
+| `mcp_<server>_<tool>` | `integrations.use` (Use connected tools), off by default: tools of MCP servers the person listed and refreshed; only read-only ones unless the person allowed one by name; see [MCP.md](../Mcp/MCP.md) |
 | `help_*`, `agents_draft` | none: they read Archivist itself or save nothing (`agents_draft` proposes a new Agent the person creates) |
 | a chat reply on a paid provider | `models.paid` (Use paid models) |
 

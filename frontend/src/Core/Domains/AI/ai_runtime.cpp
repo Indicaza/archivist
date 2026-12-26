@@ -2938,7 +2938,9 @@ void ChatRunJob::refreshTools()
             {QStringLiteral("description"), tool.value(QStringLiteral("description")).toString()},
             {QStringLiteral("parameters"), QJsonObject::fromVariantMap(tool.value(QStringLiteral("parameters")).toMap())},
         };
-        if (m_profile.strictSchemas) {
+        // An MCP server's own schema (ids mcp_*, Mcp/MCP.md) isn't written
+        // for strict mode (optional keys, open objects), so it goes as is.
+        if (m_profile.strictSchemas && !tool.value(QStringLiteral("name")).toString().startsWith(QLatin1String("mcp_"))) {
             definition.insert(QStringLiteral("strict"), true);
         }
         m_tools.append(definition);

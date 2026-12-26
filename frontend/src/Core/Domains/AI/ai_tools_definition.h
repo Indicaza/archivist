@@ -65,6 +65,12 @@ inline const QString gitMode = QStringLiteral("git");
 inline const QString requestsMode = QStringLiteral("requests");
 // The Quartermaster's review and Toolsmith candidates: capabilities.develop.
 inline const QString toolsmithMode = QStringLiteral("toolsmith");
+// Tools of an MCP server the person connected (Mcp/MCP.md):
+// integrations.use. Only tools the server marks read-only, or that the
+// person allowed by name, are registered at all.
+inline const QString integrationMode = QStringLiteral("integration");
+// What an MCP tool reaches is outside Archivist (recorded risk level).
+inline const QString externalPermission = QStringLiteral("external-provider-action");
 // Runs a program on this computer (recorded risk level, like the others).
 inline const QString localExecutionPermission = QStringLiteral("local-execution");
 
@@ -142,6 +148,9 @@ void applyTraits(QList<Definition> &tools, const QHash<QString, Traits> &traits)
 // is rebuilt on registration. Registering the same factory twice is a no-op.
 using ToolFamily = QList<Definition> (*)();
 void registerToolFamily(ToolFamily family);
+// Builds the catalog again, for a family whose tools depend on data that
+// changed (MCP servers). Same rule: only while no AI runtime is running.
+void rebuildToolFamilies();
 
 // Every tool, sorted by id (ai_tools_catalog.cpp).
 [[nodiscard]] const QList<Definition> &definitions();

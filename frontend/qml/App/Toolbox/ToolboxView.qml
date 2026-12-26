@@ -60,6 +60,9 @@ Item {
         }
     }
 
+    // Each page starts at its top, header included (the Tools page's
+    // header grows from nothing, which would leave it scrolled above).
+    onPageChanged: Qt.callLater(list.positionViewAtBeginning)
     Component.onCompleted: Toolbox.reload()
     onVisibleChanged: if (visible) Toolbox.reload()
 
@@ -275,6 +278,119 @@ Item {
             }
 
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+            // On the Tools page: the MCP servers the person connected.
+            header: Item {
+                width: pageArea.columnWidth
+                height: root.page === "tools" ? serversColumn.implicitHeight + root.theme.px(12) : 0
+                visible: root.page === "tools"
+
+            Column {
+                id: serversColumn
+
+                width: parent.width
+                spacing: root.theme.px(4)
+
+                Row {
+                    width: parent.width
+                    spacing: root.theme.px(8)
+
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "CONNECTED SERVERS"
+                        color: root.theme.mutedText
+                        font.family: root.theme.bodyFontFamily
+                        font.pixelSize: root.theme.typeMicro
+                        font.weight: root.theme.textWeightEmphasis
+                        font.letterSpacing: root.theme.px(0.6)
+                    }
+                    StudioButton {
+                        anchors.verticalCenter: parent.verticalCenter
+                        theme: root.theme
+                        iconName: "edit"
+                        label: "Edit servers…"
+                        tip: "Opens mcp-servers.json, where you connect MCP servers and allow tools by name"
+                        onClicked: Qt.openUrlExternally(Toolbox.serversFileUrl)
+                    }
+                }
+
+                Text {
+                    width: parent.width
+                    visible: (Toolbox.servers || []).length === 0
+                    wrapMode: Text.WordWrap
+                    text: "No MCP servers connected. Their read-only tools appear here once you add one and refresh it; an Agent needs “Use connected tools” to call them."
+                    color: root.theme.mutedText
+                    font.family: root.theme.bodyFontFamily
+                    font.pixelSize: root.theme.typeMicro
+                }
+                Text {
+                    width: parent.width
+                    visible: Toolbox.serverProblems.length > 0
+                    wrapMode: Text.WordWrap
+                    text: Toolbox.serverProblems.join(" ")
+                    color: root.theme.warning
+                    font.family: root.theme.bodyFontFamily
+                    font.pixelSize: root.theme.typeMicro
+                }
+
+                Repeater {
+                    model: Toolbox.servers || []
+
+                    delegate: Item {
+                        id: serverRow
+
+                        required property var modelData
+
+                        width: pageArea.columnWidth
+                        height: serverText.implicitHeight + root.theme.px(10)
+
+                        Column {
+                            id: serverText
+
+                            y: root.theme.px(5)
+                            width: parent.width - refresh.width - root.theme.px(10)
+                            spacing: root.theme.px(1)
+
+                            Text {
+                                width: parent.width
+                                elide: Text.ElideRight
+                                text: serverRow.modelData.id + (serverRow.modelData.enabled ? "" : "  (off)")
+                                color: root.theme.appText
+                                font.family: root.theme.monospaceFontFamily
+                                font.pixelSize: root.theme.typeLabel
+                            }
+                            Text {
+                                width: parent.width
+                                wrapMode: Text.WordWrap
+                                text: String(serverRow.modelData.lastError || "").length > 0 ? "Last refresh failed: " + serverRow.modelData.lastError
+                                    : String(serverRow.modelData.refreshedAt || "").length === 0 ? "Not refreshed yet."
+                                    : [serverRow.modelData.offered.length + " read-only tools offered",
+                                        serverRow.modelData.withheld.length > 0 ? serverRow.modelData.withheld.length + " withheld until you allow them by name ("
+                                            + serverRow.modelData.withheld.join(", ") + ")" : "",
+                                        "protocol " + serverRow.modelData.protocolVersion].filter(function(part) { return part.length > 0 }).join(" · ")
+                                color: String(serverRow.modelData.lastError || "").length > 0 ? root.theme.warning : root.theme.mutedText
+                                font.family: root.theme.bodyFontFamily
+                                font.pixelSize: root.theme.typeMicro
+                            }
+                        }
+                        StudioButton {
+                            id: refresh
+
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.topMargin: root.theme.px(4)
+                            theme: root.theme
+                            iconName: "refresh"
+                            label: "Refresh"
+                            tip: "Asks the server for its tools. New tools are offered after Archivist restarts"
+                            busy: Toolbox.busy
+                            enabled: !Toolbox.busy
+                            onClicked: Toolbox.refreshServer(String(serverRow.modelData.id))
+                        }
+                    }
+                }
+            }
+            }
 
             delegate: Loader {
                 id: entry

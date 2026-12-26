@@ -74,6 +74,7 @@
 #include "Core/Domains/Execution/execution_tools.h"
 #include "Core/Domains/Skills/skill_tools.h"
 #include "Core/Domains/Improvement/improvement_tools.h"
+#include "Core/Domains/Mcp/mcp_tools.h"
 #include "Core/Domains/Studio/studio_tools.h"
 #include "Core/Domains/Orchestration/task_service.h"
 #include "Core/Domains/Orchestration/task_tools.h"
@@ -271,6 +272,9 @@ int main(int argc, char *argv[])
     ExecutionTools::registerExecutionTools();
     SkillTools::registerSkillTools();
     ImprovementTools::registerImprovementTools();
+    // Tools of MCP servers the person connected (mcp-servers.json), from the
+    // tool lists cached at their last refresh: no server starts here.
+    McpTools::registerMcpTools();
     LabTools::registerLabTools([](const QString &labRoot, const QString &runId, QString *error) {
         return LabStore::launchRunner(labRoot, runId, {}, error);
     });

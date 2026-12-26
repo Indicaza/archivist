@@ -122,6 +122,11 @@ void registerToolFamily(ToolFamily family)
     catalog() = build();
 }
 
+void rebuildToolFamilies()
+{
+    catalog() = build();
+}
+
 const QList<Definition> &definitions()
 {
     return catalog();
@@ -295,6 +300,10 @@ std::optional<QString> requiredPermission(const Definition &tool)
     }
     if (tool.executionMode == toolsmithMode && (reads || changes)) {
         return AgentPolicy::capabilitiesDevelop;
+    }
+    // A connected MCP server's tools, whatever they say they do.
+    if (tool.executionMode == integrationMode) {
+        return AgentPolicy::integrationsUse;
     }
     // Archivist's own lessons, and a draft the person reviews before
     // anything is saved.

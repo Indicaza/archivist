@@ -7,6 +7,7 @@
 #include "Core/Database/core_database.h"
 #include "Core/Domains/Execution/execution_tools.h"
 #include "Core/Domains/Improvement/improvement_tools.h"
+#include "Core/Domains/Mcp/mcp_tools.h"
 #include "Core/Domains/Skills/skill_tools.h"
 #include "Core/core_runtime.h"
 
@@ -141,6 +142,43 @@ private slots:
             QTRY_VERIFY(!store.busy());
             QCOMPARE(byKey(store.findings(), QStringLiteral("id"), other).value(QStringLiteral("status")).toString(), QStringLiteral("dismissed"));
         }
+    }
+
+    // A connected server is listed from the person's file; Refresh asks it
+    // for its tools off the UI thread and shows what is offered.
+    void listsAndRefreshesConnectedServers()
+    {
+        const QString config = m_root.filePath(QStringLiteral("mcp-servers.json"));
+        const QString folder = m_root.filePath(QStringLiteral("shared"));
+        QDir().mkpath(folder);
+        qputenv("ARCHIVIST_MCP_CONFIG", QFile::encodeName(config));
+        McpTools::ServerConfig server;
+        server.server.id = QStringLiteral("notes");
+        server.server.command = {QStringLiteral(ARCHIVIST_MCP_BINARY), QStringLiteral("--folder"), folder};
+        QVERIFY(McpTools::save(config, {server}));
+
+        ToolboxStore store;
+        store.reload();
+        QCOMPARE(store.servers().size(), 1);
+        QCOMPARE(store.servers().first().toMap().value(QStringLiteral("refreshedAt")).toString(), QString());
+        QVERIFY(store.serversFileUrl().endsWith(QStringLiteral("mcp-servers.json")));
+
+        store.refreshServer(QStringLiteral("notes"));
+        QVERIFY(store.busy());
+        QTRY_VERIFY_WITH_TIMEOUT(!store.busy(), 20000);
+        QVERIFY2(store.errorMessage().isEmpty(), qPrintable(store.errorMessage()));
+        const QVariantMap refreshed = store.servers().first().toMap();
+        QCOMPARE(refreshed.value(QStringLiteral("offered")).toStringList().size(), 3);
+        QVERIFY(!refreshed.value(QStringLiteral("refreshedAt")).toString().isEmpty());
+
+        // A server that can't start: the error is shown and kept in the file.
+        server.server.command = {m_root.filePath(QStringLiteral("no-such-program"))};
+        QVERIFY(McpTools::save(config, {server}));
+        store.refreshServer(QStringLiteral("notes"));
+        QTRY_VERIFY_WITH_TIMEOUT(!store.busy(), 20000);
+        QVERIFY(!store.errorMessage().isEmpty());
+        QVERIFY(!store.servers().first().toMap().value(QStringLiteral("lastError")).toString().isEmpty());
+        qunsetenv("ARCHIVIST_MCP_CONFIG");
     }
 };
 

@@ -4128,6 +4128,9 @@ Module {
         Property { name: "findings"; type: "QVariantList"; isReadonly: true; notify: "changed" }
         Property { name: "requests"; type: "QVariantList"; isReadonly: true; notify: "changed" }
         Property { name: "counts"; type: "QVariantMap"; isReadonly: true; notify: "changed" }
+        Property { name: "servers"; type: "QVariantList"; isReadonly: true; notify: "changed" }
+        Property { name: "serversFileUrl"; type: "QString"; isReadonly: true }
+        Property { name: "serverProblems"; type: "QStringList"; isReadonly: true; notify: "changed" }
         Property { name: "insufficient"; type: "QStringList"; isReadonly: true; notify: "changed" }
         Property { name: "reviewedAt"; type: "QString"; isReadonly: true; notify: "changed" }
         Property { name: "busy"; type: "bool"; isReadonly: true; notify: "busyChanged" }
@@ -4169,6 +4172,10 @@ Module {
             name: "promote"
             isCloned: true
             Parameter { name: "requestId"; type: "QString" }
+        }
+        Method {
+            name: "refreshServer"
+            Parameter { name: "serverId"; type: "QString" }
         }
         Method {
             name: "clearError"

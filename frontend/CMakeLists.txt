@@ -131,6 +131,14 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Improvement/improvement_store.h
     src/Core/Domains/Improvement/improvement_tools.cpp
     src/Core/Domains/Improvement/improvement_tools.h
+    src/Core/Domains/Mcp/mcp_client.cpp
+    src/Core/Domains/Mcp/mcp_client.h
+    src/Core/Domains/Mcp/mcp_protocol.cpp
+    src/Core/Domains/Mcp/mcp_protocol.h
+    src/Core/Domains/Mcp/mcp_server.cpp
+    src/Core/Domains/Mcp/mcp_server.h
+    src/Core/Domains/Mcp/mcp_tools.cpp
+    src/Core/Domains/Mcp/mcp_tools.h
     src/Core/Domains/Improvement/quartermaster.cpp
     src/Core/Domains/Improvement/quartermaster.h
     src/Core/Domains/Improvement/toolsmith.cpp
@@ -962,6 +970,21 @@ qt_add_executable(archivist-lab tools/archivist-lab/main.cpp)
 target_link_libraries(archivist-lab PRIVATE archivist-core)
 set_target_properties(archivist-lab PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)
 add_dependencies(archivist-qt archivist-lab)
+
+# Archivist's narrow MCP server (src/Core/Domains/Mcp/MCP.md): one folder,
+# read-only, over stdio. Built from its own sources and Qt Core only, so it
+# can't reach the database, credentials or the rest of the core.
+qt_add_executable(archivist-mcp
+    tools/archivist-mcp/main.cpp
+    src/Core/Domains/Mcp/mcp_protocol.cpp
+    src/Core/Domains/Mcp/mcp_protocol.h
+    src/Core/Domains/Mcp/mcp_server.cpp
+    src/Core/Domains/Mcp/mcp_server.h
+)
+target_include_directories(archivist-mcp PRIVATE src)
+target_link_libraries(archivist-mcp PRIVATE Qt6::Core)
+set_target_properties(archivist-mcp PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)
+add_dependencies(archivist-qt archivist-mcp)
 target_compile_definitions(archivist-qt PRIVATE ARCHIVIST_LAB_BINARY="$<TARGET_FILE:archivist-lab>")
 
 # Web folders the app serves: the IDE bundle (built by npm run build:ide)
@@ -1299,6 +1322,13 @@ if(ARCHIVIST_BUILD_TESTS)
     set_target_properties(core-improvement-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-improvement-test COMMAND core-improvement-test)
 
+    qt_add_executable(core-mcp-test tests/core_mcp_test.cpp)
+    target_link_libraries(core-mcp-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-mcp-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_dependencies(core-mcp-test archivist-mcp)
+    target_compile_definitions(core-mcp-test PRIVATE ARCHIVIST_MCP_BINARY="$<TARGET_FILE:archivist-mcp>")
+    add_test(NAME core-mcp-test COMMAND core-mcp-test)
+
     qt_add_executable(core-skills-test tests/core_skills_test.cpp)
     target_link_libraries(core-skills-test PRIVATE archivist-core Qt6::Test)
     set_target_properties(core-skills-test PROPERTIES MACOSX_BUNDLE FALSE)
@@ -1472,6 +1502,8 @@ if(ARCHIVIST_BUILD_TESTS)
     target_include_directories(toolbox-store-test PRIVATE src)
     target_link_libraries(toolbox-store-test PRIVATE archivist-core Qt6::Test)
     set_target_properties(toolbox-store-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_dependencies(toolbox-store-test archivist-mcp)
+    target_compile_definitions(toolbox-store-test PRIVATE ARCHIVIST_MCP_BINARY="$<TARGET_FILE:archivist-mcp>")
     add_test(NAME toolbox-store-test COMMAND toolbox-store-test)
 
     qt_add_executable(chat-store-runs-test

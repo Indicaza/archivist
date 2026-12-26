@@ -6,14 +6,18 @@
 #include "Core/Domains/Improvement/improvement_store.h"
 #include "Core/Domains/Improvement/quartermaster.h"
 #include "Core/Domains/Improvement/toolsmith.h"
+#include "Core/Domains/Mcp/mcp_tools.h"
 #include "Core/Domains/Skills/skill_registry.h"
 #include "Core/core_error.h"
 #include "Core/core_runtime.h"
 
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QHash>
 #include <QSet>
+#include <QPointer>
 #include <QUrl>
+#include <thread>
 #include <algorithm>
 
 namespace
@@ -178,6 +182,30 @@ void ToolboxStore::reload()
             const QString status = value.toMap().value(QStringLiteral("status")).toString();
             waiting += status == QStringLiteral("open") || status == QStringLiteral("evaluated") ? 1 : 0;
         }
+        // Connected MCP servers, from the person's file.
+        QStringList problems;
+        QVariantList servers;
+        for (const McpTools::ServerConfig &config : McpTools::load(McpTools::configPath(), &problems)) {
+            QStringList offered;
+            QStringList withheld;
+            for (const QJsonValue &tool : config.tools) {
+                (McpTools::offered(tool.toObject(), config.allowTools) ? offered : withheld).append(tool.toObject().value(QStringLiteral("name")).toString());
+            }
+            servers.append(QVariantMap{
+                {QStringLiteral("id"), config.server.id},
+                {QStringLiteral("command"), config.server.command.join(QLatin1Char(' '))},
+                {QStringLiteral("enabled"), config.enabled},
+                {QStringLiteral("tools"), config.tools.size()},
+                {QStringLiteral("offered"), offered},
+                {QStringLiteral("withheld"), withheld},
+                {QStringLiteral("refreshedAt"), config.refreshedAt},
+                {QStringLiteral("protocolVersion"), config.protocolVersion},
+                {QStringLiteral("lastError"), config.lastError},
+            });
+        }
+        m_servers = servers;
+        m_serverProblems = problems;
+
         m_counts = {{QStringLiteral("tools"), m_tools.size()},
                     {QStringLiteral("skills"), m_skills.size()},
                     {QStringLiteral("findings"), openFindings},
@@ -242,6 +270,41 @@ void ToolboxStore::promote(const QString &requestId, const QString &exportFolder
     const QUrl url(exportFolder);
     const QString folder = url.isLocalFile() ? url.toLocalFile() : exportFolder;
     mutate([requestId, folder](CoreDatabase &database) { return QVariant(Toolsmith::promote(database, requestId, folder)); }, "capability-request-promote");
+}
+
+QString ToolboxStore::serversFileUrl() const
+{
+    return QUrl::fromLocalFile(McpTools::configPath()).toString();
+}
+
+void ToolboxStore::refreshServer(const QString &serverId)
+{
+    if (m_busy) {
+        return;
+    }
+    clearError();
+    m_busy = true;
+    emit busyChanged();
+    // A server can take its whole timeout to answer: never on the UI thread.
+    QPointer<ToolboxStore> self(this);
+    const QString path = McpTools::configPath();
+    std::thread([self, path, serverId] {
+        QString error;
+        try {
+            (void)McpTools::refresh(path, serverId);
+        } catch (const std::exception &failure) {
+            error = QString::fromUtf8(failure.what());
+        }
+        QMetaObject::invokeMethod(qApp, [self, error] {
+            if (!self) {
+                return;
+            }
+            self->m_busy = false;
+            emit self->busyChanged();
+            self->setError(error);
+            self->reload();
+        }, Qt::QueuedConnection);
+    }).detach();
 }
 
 void ToolboxStore::mutate(Job job, const char *operation, std::function<void(const QVariant &)> done)
