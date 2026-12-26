@@ -47,6 +47,8 @@ inline const QString studioMode = QStringLiteral("studio");
 // Finding tools this run can use (tools_find): needs no permission, reads
 // only the registry and the run's own resolution.
 inline const QString discoverMode = QStringLiteral("discover");
+// Opening the skills this run was offered (Skills/skill_tools.cpp).
+inline const QString skillsMode = QStringLiteral("skills");
 // Designing, running and reading Intelligence Lab experiments
 // (Lab/lab_tools): offered only when the run's Agent holds lab.experiment.
 inline const QString labMode = QStringLiteral("lab");

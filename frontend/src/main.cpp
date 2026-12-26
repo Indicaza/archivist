@@ -71,6 +71,7 @@
 #include "Core/Domains/Orchestration/agent_draft_tool.h"
 #include "Core/Domains/Execution/command_jobs.h"
 #include "Core/Domains/Execution/execution_tools.h"
+#include "Core/Domains/Skills/skill_tools.h"
 #include "Core/Domains/Studio/studio_tools.h"
 #include "Core/Domains/Orchestration/task_service.h"
 #include "Core/Domains/Orchestration/task_tools.h"
@@ -264,6 +265,7 @@ int main(int argc, char *argv[])
     AgentDraftTool::registerAgentDraftTool();
     StudioTools::registerStudioTools();
     ExecutionTools::registerExecutionTools();
+    SkillTools::registerSkillTools();
     LabTools::registerLabTools([](const QString &labRoot, const QString &runId, QString *error) {
         return LabStore::launchRunner(labRoot, runId, {}, error);
     });

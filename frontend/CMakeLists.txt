@@ -342,6 +342,12 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Execution/command_sandbox.h
     src/Core/Domains/Execution/execution_tools.cpp
     src/Core/Domains/Execution/execution_tools.h
+    src/Core/Domains/Skills/skill_package.cpp
+    src/Core/Domains/Skills/skill_package.h
+    src/Core/Domains/Skills/skill_registry.cpp
+    src/Core/Domains/Skills/skill_registry.h
+    src/Core/Domains/Skills/skill_tools.cpp
+    src/Core/Domains/Skills/skill_tools.h
     src/Core/Domains/Execution/project_commands.cpp
     src/Core/Domains/Execution/project_commands.h
     src/Core/Domains/Worktrees/git_worktrees.h
@@ -435,6 +441,17 @@ qt_add_resources(archivist-core "archivist-core-tutorials"
     PREFIX "/archivist/tutorials"
     BASE "src/Core/Domains/Tutorials"
     FILES src/Core/Domains/Tutorials/lessons.json
+)
+
+# The built-in Agent Skills (see src/Core/Domains/Skills/SKILLS.md).
+file(GLOB ARCHIVIST_BUILT_IN_SKILLS CONFIGURE_DEPENDS
+    RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
+    "src/Core/Domains/Skills/builtin/*/*"
+)
+qt_add_resources(archivist-core "archivist-core-skills"
+    PREFIX "/archivist/skills"
+    BASE "src/Core/Domains/Skills/builtin"
+    FILES ${ARCHIVIST_BUILT_IN_SKILLS}
 )
 
 # Archivist's own colors as a VS Code color theme, for export.
@@ -1256,6 +1273,11 @@ if(ARCHIVIST_BUILD_TESTS)
     target_link_libraries(core-execution-test PRIVATE archivist-core Qt6::Test)
     set_target_properties(core-execution-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-execution-test COMMAND core-execution-test)
+
+    qt_add_executable(core-skills-test tests/core_skills_test.cpp)
+    target_link_libraries(core-skills-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-skills-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-skills-test COMMAND core-skills-test)
 
     qt_add_executable(core-libraries-test tests/core_libraries_test.cpp)
     target_link_libraries(core-libraries-test PRIVATE archivist-core Qt6::Test)

@@ -102,6 +102,9 @@ struct Context
     // for this run's work (autonomous mode; see AI_TOOLS.md "Execution modes").
     QString libraryRoot;
     bool isolatedWorktree = false;
+    // Skills this run may open with skills_load / skills_read: name -> the
+    // hash it was offered at (SkillsOffer::allowed).
+    QVariantMap skills;
 };
 
 // How the engine records one call. The chat records ai_tool_executions and
@@ -133,6 +136,34 @@ struct StudioHooks
 };
 void setStudioHooks(StudioHooks hooks);
 [[nodiscard]] StudioHooks studioHooks();
+
+// Skills (Skills/SKILLS.md), installed by that domain when it registers its
+// tools, so AI never includes it. The runtime asks once per turn which
+// skills the Agent sees; the answer is text for the instructions, the
+// names and versions the run may load, and what to record.
+struct SkillsRequest
+{
+    QVariantMap config;    // the Agent's skills setting
+    QString message;       // this turn's message, for matching and "/name"
+    QString libraryRoot;   // the Library's folder, for its .agents/skills
+    bool libraryReadable = false;
+    int maxListed = 8;
+    int descriptionChars = 300;
+    int maxLoadedChars = 12000;
+};
+struct SkillsOffer
+{
+    QString catalogText;  // the <skills> block, or ""
+    QString loadedText;   // instructions of skills asked for by name, or ""
+    QVariantMap allowed;  // name -> hash: what skills_load may open this run
+    QVariantMap record;   // for the skills.resolved event
+};
+struct SkillHooks
+{
+    std::function<SkillsOffer(const SkillsRequest &request)> select;
+};
+void setSkillHooks(SkillHooks hooks);
+[[nodiscard]] SkillHooks skillHooks();
 
 // The same for an Agent draft open in the editor beside a conversation
 // (Orchestration's agents_edit installs it).

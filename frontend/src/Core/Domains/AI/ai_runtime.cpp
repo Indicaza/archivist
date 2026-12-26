@@ -1133,6 +1133,7 @@ private:
     AITools::ResolveRequest m_resolveRequest;
     AITools::Resolution m_resolution;
     QSet<QString> m_activatedTools;
+    AITools::SkillsOffer m_skillsOffer;
     // Context Assembly v3: the turn's ledger keeps counting tool output.
     bool m_assemblyActive = false;
     Context::BudgetLedger m_assemblyLedger{0, 0};
@@ -2648,6 +2649,26 @@ ChatRunJob::ToolPlan ChatRunJob::planTools(int initialRetrievalSourceCount, cons
     } else if (!m_agentDraftSnapshot.isEmpty() || agentDraftPattern().match(userContent).hasMatch()) {
         request.askedFamilies.insert(QStringLiteral("agents"));
     }
+    // Skills: chosen deterministically from the Agent's setting and the
+    // message (no model call); their tools come only when one is listed.
+    m_skillsOffer = {};
+    if (const AITools::SkillHooks skills = AITools::skillHooks(); skills.select) {
+        AITools::SkillsRequest skillsRequest;
+        skillsRequest.config = m_agent.value(QStringLiteral("skills")).toMap();
+        skillsRequest.message = userContent;
+        skillsRequest.libraryRoot = m_run.value(QStringLiteral("workspace")).toMap().value(QStringLiteral("workspaceRoot")).toString();
+        skillsRequest.libraryReadable = !m_libraryId.isEmpty() && m_granted.contains(AgentPolicy::libraryRead);
+        const bool compact = m_profile.id == QStringLiteral("compact");
+        skillsRequest.maxListed = compact ? 4 : m_profile.id == QStringLiteral("frontier") ? 16 : 8;
+        skillsRequest.descriptionChars = compact ? 160 : 300;
+        skillsRequest.maxLoadedChars = compact ? 6000 : 12000;
+        m_skillsOffer = skills.select(skillsRequest);
+    }
+    if (m_skillsOffer.allowed.isEmpty()) {
+        request.unavailableFamilies.insert(QStringLiteral("skills"), QStringLiteral("No skills are listed for this Agent and message."));
+    } else {
+        request.askedFamilies.insert(QStringLiteral("skills"));
+    }
     request.activated = m_activatedTools;
     m_resolveRequest = request;
     refreshTools();
@@ -2658,7 +2679,7 @@ ChatRunJob::ToolPlan ChatRunJob::planTools(int initialRetrievalSourceCount, cons
     // checks, then the answer (M1 7b, G8). Asking for changes,
     // engineering work, the workspace or a tool test keeps the full budget.
     if (initialRetrievalAvailable && !toolTestingRequested && !mutationAsked && !m_workspaceRequested
-        && !request.askedFamilies.contains(QStringLiteral("execute"))) {
+        && !request.askedFamilies.contains(QStringLiteral("execute")) && !request.askedFamilies.contains(QStringLiteral("skills"))) {
         m_maximumToolRounds = std::min(m_maximumToolRounds, groundedToolRounds);
     }
 
@@ -2701,6 +2722,13 @@ ChatRunJob::ToolPlan ChatRunJob::planTools(int initialRetrievalSourceCount, cons
         m_userContext.instructions.isEmpty() ? agentText : agentText + QStringLiteral("\n\n") + m_userContext.instructions,
         flags
     );
+    // Skills after the runtime's own rules: a procedure for the work, never
+    // a change to what is allowed.
+    for (const QString &text : {m_skillsOffer.catalogText, m_skillsOffer.loadedText}) {
+        if (!text.isEmpty()) {
+            m_instructions += QStringLiteral("\n\n") + text;
+        }
+    }
 
     ToolPlan plan;
     plan.retrievalSourceCount = initialRetrievalSourceCount;
@@ -2712,6 +2740,9 @@ ChatRunJob::ToolPlan ChatRunJob::planTools(int initialRetrievalSourceCount, cons
     plan.fullFileReadSuppressed = false;
     for (const QString &id : m_resolution.ids(QStringLiteral("offered"))) {
         plan.toolIds.append(id);
+    }
+    if (!m_skillsOffer.allowed.isEmpty()) {
+        emitEvent(QStringLiteral("skills.resolved"), m_skillsOffer.record);
     }
     emitEvent(QStringLiteral("tools.resolved"), {
         {QStringLiteral("profile"), m_profile.id},
@@ -3111,6 +3142,7 @@ QVariantMap ChatRunJob::executeToolCall(const QVariantMap &call)
     context.consumer = QStringLiteral("chat");
     context.resultBudgetChars = m_profile.resultBudgetChars;
     context.libraryRoot = m_run.value(QStringLiteral("workspace")).toMap().value(QStringLiteral("workspaceRoot")).toString();
+    context.skills = m_skillsOffer.allowed;
     context.discover = [this](const QVariantMap &request) {
         const QVariantMap found = AITools::discover(m_resolution, request.value(QStringLiteral("query")).toString(),
                                                     request.value(QStringLiteral("family")).toString(), 6);

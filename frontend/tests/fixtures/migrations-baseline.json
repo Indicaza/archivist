@@ -325,8 +325,8 @@
     {
       "version": 41,
       "file": "0041.sql",
-      "bytes": 1635,
-      "sha256": "86847974236ff328a1ca7f5b83a09e7121f17d57094b029768cabcee1272d837",
+      "bytes": 1926,
+      "sha256": "10dec3296741446a3664da6ad7539a77ce271ac8ac76fa0c77349f06aebad319",
       "foreignKeysDisabled": false,
       "checkForeignKeys": false
     }

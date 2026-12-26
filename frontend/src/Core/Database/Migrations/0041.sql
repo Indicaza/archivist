@@ -34,3 +34,8 @@ CREATE INDEX IF NOT EXISTS tool_jobs_run_index ON tool_jobs(run_id, created_at);
 CREATE INDEX IF NOT EXISTS tool_jobs_task_index ON tool_jobs(task_id, created_at);
 CREATE INDEX IF NOT EXISTS tool_jobs_chat_index ON tool_jobs(chat_id, created_at);
 CREATE INDEX IF NOT EXISTS tool_jobs_status_index ON tool_jobs(status);
+
+-- The skills an Agent uses (Skills/SKILLS.md): {mode: auto|assigned|off,
+-- assigned: [names], pinned: {name: sha256}}. Part of its definition, so a
+-- version pins them too. '{}' reads as auto with nothing assigned.
+ALTER TABLE agents ADD COLUMN skills_config TEXT NOT NULL DEFAULT '{}';

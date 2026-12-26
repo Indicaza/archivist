@@ -74,6 +74,25 @@ StudioHooks studioHooks()
     return installedStudioHooks();
 }
 
+namespace
+{
+SkillHooks &installedSkillHooks()
+{
+    static SkillHooks hooks;
+    return hooks;
+}
+}
+
+void setSkillHooks(SkillHooks hooks)
+{
+    installedSkillHooks() = std::move(hooks);
+}
+
+SkillHooks skillHooks()
+{
+    return installedSkillHooks();
+}
+
 void setAgentDraftHooks(AgentDraftHooks hooks)
 {
     installedAgentDraftHooks() = std::move(hooks);
@@ -256,6 +275,11 @@ std::optional<QString> requiredPermission(const Definition &tool)
     }
     if (tool.executionMode == gitMode && reads) {
         return AgentPolicy::libraryRead;
+    }
+    // Skills are instructions the run was already offered; a Library's own
+    // skills are offered only to an Agent that may read the Library.
+    if (tool.executionMode == skillsMode && reads) {
+        return QString();
     }
     // Finding tools: reads the registry and this run's resolution only.
     if (tool.executionMode == discoverMode && reads) {

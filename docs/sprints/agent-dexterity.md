@@ -21,9 +21,11 @@ evidence, decisions, results and what is left. Keep it current.
 
 ## Status
 
-Phases 1–2 done; phase 3 partly (resolver, `tools_find`, shared `invoke`
-with recorders). Next: artifacts and compact results, repeated-call guard,
-then phase 4.
+Phases 1–2 and 6 done; 3 and 4 mostly (resolver, `tools_find`, shared
+`invoke`; Execution domain with sandboxed jobs, Git reads, `edit_file`).
+Migration 41 (unshipped, still editable on this branch): `tool_jobs`,
+`agents.skills_config`. Next: UI for skills and execution (phase 11), then
+delegated tasks on the shared engine (phase 7), fast paths (phase 5).
 
 ### Decisions so far
 
@@ -45,6 +47,19 @@ then phase 4.
   its tool's parser; invalid-input errors return the example.
 - **R5. Legacy `providerTools(Availability)` never offers `tools_find`** (no
   resolution behind it); TaskExecutor still uses it until phase 7.
+- **R6. Commands are argv-only jobs in a sandbox, behind `code.execute`.**
+  No shell strings, no `git`/`gh`/`sudo`/`ssh` through `run_command`; bwrap
+  (Linux) or sandbox-exec (macOS) with the work root writable, network off by
+  default and an allowlisted environment (secret-like names dropped). Where
+  neither exists only a short allowlist of build/test programs runs, and the
+  result says `isolation: none`. A worktree is never described as a sandbox.
+- **R7. Skills are data, chosen deterministically.** Agent Skills packages
+  from built-in, user, imported and Library sources; untrusted text
+  (imported, Library) is listed only when assigned or invoked, and framed.
+  Auto mode lists a skill only from a 3-point match (name words count
+  twice), so greetings and one-word overlaps list nothing and ordinary chats
+  are unchanged. Runs pin the hash they listed; a pinned skill that changed
+  is withheld. See `frontend/src/Core/Domains/Skills/SKILLS.md`.
 
 ## Current architecture (verified against source at a536dfd)
 
@@ -207,7 +222,7 @@ Details and decisions are added below as each phase lands.
 - [ ] 3. Shared engine, resolver, discovery (`tools_find`), artifacts, compact results; fix D1–D8.
 - [ ] 4. Engineering tools: `edit_file`, Git, commands and jobs with isolation, worktrees, verification evidence.
 - [ ] 5. Native app operations and fast paths.
-- [ ] 6. Skills registry, built-in skills, agent assignment, context budgets.
+- [x] 6. Skills registry, built-in skills, agent assignment, context budgets (UI in phase 11).
 - [ ] 7. Delegated agents and swarms on the shared engine; Scenario C and D.
 - [ ] 8. Lab tools benchmark, Observatory, local-model experiments.
 - [ ] 9. Quartermaster and Toolsmith.
@@ -243,7 +258,13 @@ Details and decisions are added below as each phase lands.
 
 ## Rejected approaches
 
-(filled in as decisions are made)
+- Listing every skill on every turn (the usual progressive-disclosure
+  default): about 1.5 KB of catalog on every chat turn and the skills tools
+  offered to "hi"; with a 4B local model that is noise. Replaced by the
+  match threshold (R7).
+- A single-point word match for auto skills: "Verify it in the library"
+  listed `verify-solution` and "Test the library tools" listed
+  `write-regression-test` (caught by `toolPlanFollowsTheRequest`).
 
 ## Outstanding limitations
 

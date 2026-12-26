@@ -95,6 +95,9 @@ whenever anything is deferred; it searches names, descriptions and guidance,
 activates up to five matches for the next round, and is recorded like any
 other call. The run emits `tools.resolved` (profile, the three lists, the
 definition bytes) and `tools.activated`, so every omission is observable.
+Skills ([SKILLS.md](../Skills/SKILLS.md)) are chosen the same way, without a
+model call; the `skills` family is offered only when a skill is listed, and
+a listed skill lifts the one-round cap on grounded questions.
 
 `AITools::present` turns the offered ids into provider definitions for the
 profile: compact models get each tool's "Use when / Not for" guidance and an
@@ -157,6 +160,7 @@ risky it is in `ai_tool_executions`; it grants nothing.
 | `run_command`, `job_*`, `project_commands` | `code.execute` (Run commands), off by default; see [EXECUTION.md](../Execution/EXECUTION.md) |
 | `git_*` (reads) | `library.read`, only when the Library is in a Git repository |
 | `tools_find` | none: it reads the registry and this run's resolution |
+| `skills_load`, `skills_read` | none: only skills this run listed (a Library's skills are listed only with `library.read`); see [SKILLS.md](../Skills/SKILLS.md) |
 | `help_*`, `agents_draft` | none: they read Archivist itself or save nothing (`agents_draft` proposes a new Agent the person creates) |
 | a chat reply on a paid provider | `models.paid` (Use paid models) |
 

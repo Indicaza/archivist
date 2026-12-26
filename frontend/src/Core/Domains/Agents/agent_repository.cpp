@@ -24,7 +24,7 @@ const QString agentColumns = QStringLiteral(
     "id, name, description, identity_config, profession_config, doctrine, output_contract, "
     "system_instructions, generation_config, context_compiler_id, context_compiler_version, "
     "context_compiler_config, policy_config, is_built_in, archived_at, created_at, updated_at, "
-    "definition_format, role, personality, personality_extensions, instructions, legacy_review"
+    "definition_format, role, personality, personality_extensions, instructions, legacy_review, skills_config"
 );
 
 const QString nowSql = QStringLiteral("strftime('%Y-%m-%dT%H:%M:%fZ', 'now')");
@@ -139,6 +139,7 @@ QVariantMap mapAgent(const QVariantMap &row)
              {QStringLiteral("config"), config},
          }},
         {QStringLiteral("policy"), AgentPolicy::fromStored(row.value(QStringLiteral("policy_config")))},
+        {QStringLiteral("skills"), AgentSchemas::skills(parseJson(row.value(QStringLiteral("skills_config")))).value_or(AgentSchemas::defaultSkills())},
         {QStringLiteral("isBuiltIn"), builtIn},
         {QStringLiteral("archivedAt"), nullable(row.value(QStringLiteral("archived_at")))},
         {QStringLiteral("createdAt"), row.value(QStringLiteral("created_at"))},
@@ -341,6 +342,19 @@ QString extensionsJson(const QVariantMap &personality)
 
 // The insert half of createAgent, shared with duplicateAgent. A new Agent
 // starts neutral: no role, personality or instructions unless given.
+// Skills are their own column; written before the version is pinned so the
+// version includes them.
+void writeSkills(CoreDatabase &database, const QString &agentId, const QVariantMap &input)
+{
+    if (!input.contains(QStringLiteral("skills"))) {
+        return;
+    }
+    database.prepare(QStringLiteral("UPDATE agents SET skills_config = ? WHERE id = ?"))
+        .bind(1, toJson(AgentSchemas::skills(input.value(QStringLiteral("skills"))).value_or(AgentSchemas::defaultSkills())))
+        .bind(2, agentId)
+        .run();
+}
+
 QVariantMap insertAgent(CoreDatabase &database, const QVariantMap &input, const QString &id = {})
 {
     const QString agentId = id.isEmpty() ? newId() : id;
@@ -369,6 +383,7 @@ QVariantMap insertAgent(CoreDatabase &database, const QVariantMap &input, const 
         .bind(10, extensionsJson(personality))
         .bind(11, input.value(QStringLiteral("instructions")).toString())
         .run();
+    writeSkills(database, agentId, input);
 
     AgentVersions::pin(database, agentId);
     const auto agent = AgentRepository::agentById(database, agentId);
@@ -496,6 +511,7 @@ QVariantMap updateAgent(
         .bind(10, policyJson(current.value(QStringLiteral("policy")).toMap(), normalized))
         .bind(11, agentId)
         .run();
+    writeSkills(database, agentId, normalized);
 
     AgentVersions::pin(database, agentId);
     const auto agent = agentById(database, agentId);
@@ -572,6 +588,7 @@ QVariantMap insertSnapshot(CoreDatabase &database, const QString &agentId, const
             .bind(10, policyJson(AgentPolicy::defaults(), normalized))
             .bind(11, agentId)
             .run();
+        writeSkills(database, agentId, normalized.contains(QStringLiteral("skills")) ? normalized : QVariantMap{{QStringLiteral("skills"), AgentSchemas::defaultSkills()}});
         AgentVersions::pin(database, agentId);
         return *agentById(database, agentId);
     }

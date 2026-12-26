@@ -3,6 +3,7 @@
 #include "agent_policy.h"
 #include "personality_extensions.h"
 
+#include <QRegularExpression>
 #include <QHash>
 
 #include <QStringList>
@@ -282,6 +283,64 @@ std::optional<QVariantMap> generation(const QVariant &value, bool partial)
     return object(value, generationFields(), partial);
 }
 
+QVariantMap defaultSkills()
+{
+    return {{QStringLiteral("mode"), QStringLiteral("auto")}, {QStringLiteral("assigned"), QVariantList{}}, {QStringLiteral("pinned"), QVariantMap{}}};
+}
+
+std::optional<QVariantMap> skills(const QVariant &value)
+{
+    if (!value.isValid() || value.isNull()) {
+        return defaultSkills();
+    }
+    if (value.typeId() != QMetaType::QVariantMap) {
+        return std::nullopt;
+    }
+    static const QRegularExpression name(QStringLiteral("^[a-z0-9]+(?:-[a-z0-9]+)*$"));
+    static const QRegularExpression hex(QStringLiteral("^[0-9a-f]{64}$"));
+    const QVariantMap input = value.toMap();
+    QVariantMap output = defaultSkills();
+    if (input.contains(QStringLiteral("mode"))) {
+        const QString mode = input.value(QStringLiteral("mode")).toString();
+        if (mode != QStringLiteral("auto") && mode != QStringLiteral("assigned") && mode != QStringLiteral("off")) {
+            return std::nullopt;
+        }
+        output.insert(QStringLiteral("mode"), mode);
+    }
+    if (input.contains(QStringLiteral("assigned"))) {
+        const QVariant assigned = input.value(QStringLiteral("assigned"));
+        if (assigned.typeId() != QMetaType::QVariantList && assigned.typeId() != QMetaType::QStringList) {
+            return std::nullopt;
+        }
+        QVariantList names;
+        for (const QVariant &item : assigned.toList()) {
+            const QString text = item.toString().trimmed();
+            if (text.size() > 64 || !name.match(text).hasMatch() || names.size() >= 32) {
+                return std::nullopt;
+            }
+            if (!names.contains(text)) {
+                names.append(text);
+            }
+        }
+        output.insert(QStringLiteral("assigned"), names);
+    }
+    if (input.contains(QStringLiteral("pinned"))) {
+        if (input.value(QStringLiteral("pinned")).typeId() != QMetaType::QVariantMap) {
+            return std::nullopt;
+        }
+        QVariantMap pinned;
+        const QVariantMap given = input.value(QStringLiteral("pinned")).toMap();
+        for (auto it = given.begin(); it != given.end(); ++it) {
+            if (!name.match(it.key()).hasMatch() || !hex.match(it.value().toString()).hasMatch()) {
+                return std::nullopt;
+            }
+            pinned.insert(it.key(), it.value().toString());
+        }
+        output.insert(QStringLiteral("pinned"), pinned);
+    }
+    return output;
+}
+
 std::optional<QVariantMap> context(const QVariant &value)
 {
     if (!isMap(value)) {
@@ -377,6 +436,11 @@ std::optional<QVariantMap> agentInput(const QVariantMap &input, QString *error)
              const auto result = AgentPolicy::normalize(value, true);
              return result ? std::optional<QVariant>(QVariant(*result)) : std::nullopt;
          }},
+        {QStringLiteral("skills"),
+         [](const QVariant &value) -> std::optional<QVariant> {
+             const auto result = AgentSchemas::skills(value);
+             return result ? std::optional<QVariant>(QVariant(*result)) : std::nullopt;
+         }},
     };
     static const QHash<QString, QString> fieldNames{
         {QStringLiteral("name"), QStringLiteral("The name must be 1 to 120 characters.")},
@@ -385,6 +449,7 @@ std::optional<QVariantMap> agentInput(const QVariantMap &input, QString *error)
         {QStringLiteral("generation"), QStringLiteral("The model settings aren't valid.")},
         {QStringLiteral("context"), QStringLiteral("The context settings aren't valid.")},
         {QStringLiteral("policy"), QStringLiteral("The permissions and limits aren't valid.")},
+        {QStringLiteral("skills"), QStringLiteral("The skills setting isn't valid: mode auto, assigned or off, and skill names of lowercase letters, digits and hyphens.")},
     };
 
     QVariantMap output;

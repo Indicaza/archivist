@@ -12,6 +12,7 @@
 #include "Core/Domains/AI/ai_settings.h"
 #include "Core/Domains/AI/ai_tools.h"
 #include "Core/Domains/Execution/execution_tools.h"
+#include "Core/Domains/Skills/skill_tools.h"
 #include "Core/Support/secret_store.h"
 #include "Core/Domains/Agents/agent_defaults.h"
 #include "Core/Domains/Agents/agent_repository.h"
@@ -351,6 +352,7 @@ private slots:
         TaskTools::registerTaskTools();
         AgentDraftTool::registerAgentDraftTool();
         ExecutionTools::registerExecutionTools();
+        SkillTools::registerSkillTools();
     }
 
     void init()
@@ -3599,6 +3601,49 @@ private slots:
             findable = findable || offer.toMap().value(QStringLiteral("tool")).toString() == QStringLiteral("run_command");
         }
         QVERIFY(findable);
+    }
+
+    // Skills are chosen without a model call: a greeting or an unrelated
+    // question gets none, a matching request lists the skill and its
+    // loading tool, "/name" brings its instructions, and "off" turns them
+    // all off.
+    void skillsArePickedFromTheAgentSettingAndTheMessage()
+    {
+        const auto setSkills = [this](const QVariantMap &skills) {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            const QString agentId = ChatRepository::chatById(database, m_chatId)->value(QStringLiteral("agentId")).toString();
+            AgentRepository::updateAgent(database, agentId, {{QStringLiteral("skills"), skills}});
+        };
+        const QByteArray reply = textTurn(QStringLiteral("resp_1"), QStringLiteral("Done."));
+
+        ProviderTurn turn = providerTurn(QStringLiteral("What colour are the harbour lights?"), {reply});
+        QVERIFY(!turn.tools().contains(QStringLiteral("skills_load")));
+        QVERIFY(!turn.requests.value(0).value(QStringLiteral("instructions")).toString().contains(QStringLiteral("<skills>")));
+        QVERIFY(turn.payload(QStringLiteral("skills.resolved")).isEmpty());
+
+        const QString ask = QStringLiteral("The build fails with a linker error, diagnose the build failure.");
+        turn = providerTurn(ask, {
+            toolCall(QStringLiteral("skills_load"), QStringLiteral(R"({"name":"diagnose-build-failure"})")),
+            textTurn(QStringLiteral("resp_2"), QStringLiteral("Following the skill.")),
+        });
+        const QString instructions = turn.requests.value(0).value(QStringLiteral("instructions")).toString();
+        QVERIFY2(instructions.contains(QStringLiteral("- diagnose-build-failure:")), qPrintable(instructions.right(1500)));
+        QVERIFY(turn.tools().contains(QStringLiteral("skills_load")));
+        QCOMPARE(turn.toolExecutions, 1);
+        QCOMPARE(turn.reply, QStringLiteral("Following the skill."));
+        const QByteArray second = QJsonDocument(turn.requests.value(1)).toJson(QJsonDocument::Compact);
+        QVERIFY2(second.contains("Read the job's"), second.right(800).constData());
+        QVERIFY(!turn.payload(QStringLiteral("skills.resolved")).value(QStringLiteral("skills")).toList().isEmpty());
+
+        turn = providerTurn(QStringLiteral("/review-diff on my last change"), {reply});
+        QVERIFY(turn.requests.value(0).value(QStringLiteral("instructions")).toString().contains(QStringLiteral("<skill name=\"review-diff\"")));
+
+        setSkills({{QStringLiteral("mode"), QStringLiteral("off")}});
+        turn = providerTurn(ask, {reply});
+        QVERIFY(!turn.tools().contains(QStringLiteral("skills_load")));
+        QVERIFY(!turn.requests.value(0).value(QStringLiteral("instructions")).toString().contains(QStringLiteral("<skills>")));
+        setSkills({});
     }
 
     // M1 7b (G8): after retrieval the tool limit is one round. Calls made at
