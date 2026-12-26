@@ -347,6 +347,13 @@ QList<Definition> libraryMutationTools()
         },
     });
 
+    AITools::applyTraits(tools, {
+        {QStringLiteral("create_file"), AITools::Traits{.family = QStringLiteral("edit"), .useWhen = QStringLiteral("Add a new text file."), .avoidWhen = QStringLiteral("The file already exists: change it with patch_file."), .example = QStringLiteral("{\"path\":\"docs/notes.md\",\"content\":\"# Notes\\n\"}"), .sideEffects = QStringLiteral("proposal"), .idempotent = false, .undo = QStringLiteral("Undo on the applied proposal")}},
+        {QStringLiteral("patch_file"), AITools::Traits{.family = QStringLiteral("edit"), .useWhen = QStringLiteral("Rewrite a small file from top to bottom."), .avoidWhen = QStringLiteral("Creating a new file: create_file."), .example = QStringLiteral("{\"path\":\"notes.txt\",\"content\":\"the complete new text\\n\"}"), .sideEffects = QStringLiteral("proposal"), .idempotent = false, .undo = QStringLiteral("Undo on the applied proposal")}},
+        {QStringLiteral("create_directory"), AITools::Traits{.family = QStringLiteral("edit"), .useWhen = QStringLiteral("Add a new folder whose parent exists."), .avoidWhen = QStringLiteral("Creating a file creates nothing else: make the folder first."), .example = QStringLiteral("{\"path\":\"docs/guides\"}"), .sideEffects = QStringLiteral("proposal"), .idempotent = false, .undo = QStringLiteral("Undo on the applied proposal")}},
+        {QStringLiteral("rename_file"), AITools::Traits{.family = QStringLiteral("edit"), .useWhen = QStringLiteral("Give a file a new name in the same folder."), .avoidWhen = QStringLiteral("Moving to another folder: move_file."), .example = QStringLiteral("{\"sourcePath\":\"notes.txt\",\"destinationPath\":\"notes-old.txt\"}"), .sideEffects = QStringLiteral("proposal"), .idempotent = false, .undo = QStringLiteral("Undo on the applied proposal")}},
+        {QStringLiteral("move_file"), AITools::Traits{.family = QStringLiteral("edit"), .useWhen = QStringLiteral("Move a file to another existing folder, keeping its name."), .avoidWhen = QStringLiteral("Renaming in place: rename_file."), .example = QStringLiteral("{\"sourcePath\":\"notes.txt\",\"destinationPath\":\"archive/notes.txt\"}"), .sideEffects = QStringLiteral("proposal"), .idempotent = false, .undo = QStringLiteral("Undo on the applied proposal")}},
+    });
     return tools;
 }
 } // namespace AITools

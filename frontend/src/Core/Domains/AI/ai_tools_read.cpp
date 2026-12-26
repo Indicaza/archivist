@@ -699,6 +699,14 @@ QList<Definition> libraryReadTools()
         },
     });
 
+    AITools::applyTraits(tools, {
+        {QStringLiteral("list_directory"), AITools::Traits{.family = QStringLiteral("read"), .useWhen = QStringLiteral("You need the files and folders directly inside one Library folder."), .avoidWhen = QStringLiteral("Looking for text inside files: use search_library."), .example = QStringLiteral("{\"path\":\"src\",\"limit\":50}"), .core = true}},
+        {QStringLiteral("search_filenames"), AITools::Traits{.family = QStringLiteral("search"), .useWhen = QStringLiteral("You know part of a file name or path."), .avoidWhen = QStringLiteral("You need lines that mention something: use search_library."), .example = QStringLiteral("{\"query\":\"network\",\"limit\":10}"), .core = true}},
+        {QStringLiteral("search_library"), AITools::Traits{.family = QStringLiteral("search"), .useWhen = QStringLiteral("Find where something is mentioned or defined in the Library text."), .avoidWhen = QStringLiteral("You already know the file and lines: read them with read_file_range."), .example = QStringLiteral("{\"query\":\"retry limit\",\"limit\":8}"), .core = true}},
+        {QStringLiteral("read_file"), AITools::Traits{.family = QStringLiteral("read"), .useWhen = QStringLiteral("You need all of a small file."), .avoidWhen = QStringLiteral("A large file: read only the lines you need with read_file_range."), .example = QStringLiteral("{\"fileId\":\"README.md\"}"), .core = true}},
+        {QStringLiteral("read_file_range"), AITools::Traits{.family = QStringLiteral("read"), .useWhen = QStringLiteral("You know the file and roughly which lines you need."), .avoidWhen = QStringLiteral("Several excerpts: read them together with read_file_ranges."), .example = QStringLiteral("{\"fileId\":\"src/main.cpp\",\"startLine\":1,\"endLine\":80}"), .core = true}},
+        {QStringLiteral("read_file_ranges"), AITools::Traits{.family = QStringLiteral("read"), .useWhen = QStringLiteral("You need several excerpts, from one or more files, in one step."), .avoidWhen = QStringLiteral("Only one excerpt: read_file_range."), .example = QStringLiteral("{\"ranges\":[{\"fileId\":\"a.cpp\",\"startLine\":1,\"endLine\":40},{\"fileId\":\"b.h\",\"startLine\":1,\"endLine\":30}]}"), .core = true}},
+    });
     return tools;
 }
 } // namespace AITools

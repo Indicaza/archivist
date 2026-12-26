@@ -358,12 +358,23 @@ private slots:
         everything.workspace = true;
         everything.help = true;
         const QVariantList offered = names(AITools::providerTools(everything));
-        QCOMPARE(offered, toVariantList(AITools::toolIds()));
+        // tools_find is offered only through a resolution, never by Availability.
+        QStringList listed = AITools::toolIds();
+        listed.removeAll(QStringLiteral("tools_find"));
+        QCOMPARE(offered, toVariantList(listed));
 
         QStringList sorted = AITools::toolIds();
         std::sort(sorted.begin(), sorted.end());
         QCOMPARE(AITools::toolIds(), sorted);
-        QCOMPARE(AITools::toolIds().size(), 23);
+        QCOMPARE(AITools::toolIds().size(), 24);
+    }
+
+    // Every registered tool has a family, an example its own parser accepts
+    // and guidance that names only real tools.
+    void theCatalogIsSound()
+    {
+        const QStringList problems = AITools::validateCatalog();
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join(QLatin1Char('\n'))));
     }
 };
 

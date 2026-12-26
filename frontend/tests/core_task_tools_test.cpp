@@ -137,6 +137,8 @@ private slots:
         TaskTools::registerTaskTools();
         TaskTools::registerTaskTools();
         AgentDraftTool::registerAgentDraftTool();
+        const QStringList problems = AITools::validateCatalog();
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join(QLatin1Char('\n'))));
     }
 
     void init()

@@ -683,6 +683,7 @@
                 "error": {
                     "code": "invalid_input",
                     "details": {
+                        "example": "{\"path\":\"docs/guides\"}",
                         "issues": [
                             {
                                 "code": "custom",
@@ -719,6 +720,7 @@
                 "error": {
                     "code": "invalid_input",
                     "details": {
+                        "example": "{\"path\":\"docs/guides\"}",
                         "issues": [
                             {
                                 "code": "custom",
@@ -758,6 +760,7 @@
                 "error": {
                     "code": "invalid_input",
                     "details": {
+                        "example": "{\"path\":\"docs/notes.md\",\"content\":\"# Notes\\n\"}",
                         "issues": [
                             {
                                 "code": "custom",
@@ -794,6 +797,7 @@
                 "error": {
                     "code": "invalid_input",
                     "details": {
+                        "example": "{\"path\":\"docs/notes.md\",\"content\":\"# Notes\\n\"}",
                         "issues": [
                             {
                                 "code": "custom",
@@ -1133,6 +1137,7 @@
                 "error": {
                     "code": "invalid_input",
                     "details": {
+                        "example": "{\"path\":\"src\",\"limit\":50}",
                         "issues": [
                             {
                                 "code": "custom",
@@ -1169,6 +1174,7 @@
                 "error": {
                     "code": "invalid_input",
                     "details": {
+                        "example": "{\"path\":\"src\",\"limit\":50}",
                         "issues": [
                             {
                                 "code": "custom",
@@ -1208,6 +1214,7 @@
                 "error": {
                     "code": "invalid_input",
                     "details": {
+                        "example": "{\"sourcePath\":\"notes.txt\",\"destinationPath\":\"archive/notes.txt\"}",
                         "issues": [
                             {
                                 "code": "custom",
@@ -1244,6 +1251,7 @@
                 "error": {
                     "code": "invalid_input",
                     "details": {
+                        "example": "{\"sourcePath\":\"notes.txt\",\"destinationPath\":\"archive/notes.txt\"}",
                         "issues": [
                             {
                                 "code": "custom",
@@ -1283,6 +1291,7 @@
                 "error": {
                     "code": "invalid_input",
                     "details": {
+                        "example": "{\"path\":\"notes.txt\",\"content\":\"the complete new text\\n\"}",
                         "issues": [
                             {
                                 "code": "custom",
@@ -1319,6 +1328,7 @@
                 "error": {
                     "code": "invalid_input",
                     "details": {
+                        "example": "{\"path\":\"notes.txt\",\"content\":\"the complete new text\\n\"}",
                         "issues": [
                             {
                                 "code": "custom",
@@ -1358,6 +1368,7 @@
                 "error": {
                     "code": "invalid_input",
                     "details": {
+                        "example": "{\"fileId\":\"README.md\"}",
                         "issues": [
                             {
                                 "code": "custom",
@@ -1394,6 +1405,7 @@
                 "error": {
                     "code": "invalid_input",
                     "details": {
+                        "example": "{\"fileId\":\"README.md\"}",
                         "issues": [
                             {
                                 "code": "custom",
@@ -1433,6 +1445,7 @@
                 "error": {
                     "code": "invalid_input",
                     "details": {
+                        "example": "{\"fileId\":\"src/main.cpp\",\"startLine\":1,\"endLine\":80}",
                         "issues": [
                             {
                                 "code": "custom",
@@ -1469,6 +1482,7 @@
                 "error": {
                     "code": "invalid_input",
                     "details": {
+                        "example": "{\"fileId\":\"src/main.cpp\",\"startLine\":1,\"endLine\":80}",
                         "issues": [
                             {
                                 "code": "custom",
@@ -1508,6 +1522,7 @@
                 "error": {
                     "code": "invalid_input",
                     "details": {
+                        "example": "{\"ranges\":[{\"fileId\":\"a.cpp\",\"startLine\":1,\"endLine\":40},{\"fileId\":\"b.h\",\"startLine\":1,\"endLine\":30}]}",
                         "issues": [
                             {
                                 "code": "custom",
@@ -1544,6 +1559,7 @@
                 "error": {
                     "code": "invalid_input",
                     "details": {
+                        "example": "{\"ranges\":[{\"fileId\":\"a.cpp\",\"startLine\":1,\"endLine\":40},{\"fileId\":\"b.h\",\"startLine\":1,\"endLine\":30}]}",
                         "issues": [
                             {
                                 "code": "custom",
@@ -1583,6 +1599,7 @@
                 "error": {
                     "code": "invalid_input",
                     "details": {
+                        "example": "{\"sourcePath\":\"notes.txt\",\"destinationPath\":\"notes-old.txt\"}",
                         "issues": [
                             {
                                 "code": "custom",
@@ -1619,6 +1636,7 @@
                 "error": {
                     "code": "invalid_input",
                     "details": {
+                        "example": "{\"sourcePath\":\"notes.txt\",\"destinationPath\":\"notes-old.txt\"}",
                         "issues": [
                             {
                                 "code": "custom",
@@ -1658,6 +1676,7 @@
                 "error": {
                     "code": "invalid_input",
                     "details": {
+                        "example": "{\"query\":\"network\",\"limit\":10}",
                         "issues": [
                             {
                                 "code": "custom",
@@ -1694,6 +1713,7 @@
                 "error": {
                     "code": "invalid_input",
                     "details": {
+                        "example": "{\"query\":\"network\",\"limit\":10}",
                         "issues": [
                             {
                                 "code": "custom",
@@ -1733,6 +1753,7 @@
                 "error": {
                     "code": "invalid_input",
                     "details": {
+                        "example": "{\"query\":\"retry limit\",\"limit\":8}",
                         "issues": [
                             {
                                 "code": "custom",
@@ -1769,6 +1790,7 @@
                 "error": {
                     "code": "invalid_input",
                     "details": {
+                        "example": "{\"query\":\"retry limit\",\"limit\":8}",
                         "issues": [
                             {
                                 "code": "custom",
@@ -1797,6 +1819,83 @@
                             "errorCode": "invalid_input",
                             "message": "AI tool \"search_library\" received invalid input.",
                             "toolId": "search_library"
+                        },
+                        "type": "tool.failed"
+                    }
+                ]
+            }
+        },
+        "tools_find": {
+            "notAnObject": {
+                "error": {
+                    "code": "invalid_input",
+                    "details": {
+                        "example": "{\"query\":\"run the tests\",\"family\":\"\"}",
+                        "issues": [
+                            {
+                                "code": "custom",
+                                "message": "Expected object.",
+                                "path": [
+                                ]
+                            }
+                        ]
+                    },
+                    "message": "AI tool \"tools_find\" received invalid input.",
+                    "thrown": true
+                },
+                "events": [
+                    {
+                        "payload": {
+                            "executionMode": "discover",
+                            "permission": "read-only",
+                            "toolId": "tools_find",
+                            "toolName": "Find Tools"
+                        },
+                        "type": "tool.requested"
+                    },
+                    {
+                        "payload": {
+                            "errorCode": "invalid_input",
+                            "message": "AI tool \"tools_find\" received invalid input.",
+                            "toolId": "tools_find"
+                        },
+                        "type": "tool.failed"
+                    }
+                ]
+            },
+            "unknownKey": {
+                "error": {
+                    "code": "invalid_input",
+                    "details": {
+                        "example": "{\"query\":\"run the tests\",\"family\":\"\"}",
+                        "issues": [
+                            {
+                                "code": "custom",
+                                "message": "Unrecognized key.",
+                                "path": [
+                                    "__unexpected"
+                                ]
+                            }
+                        ]
+                    },
+                    "message": "AI tool \"tools_find\" received invalid input.",
+                    "thrown": true
+                },
+                "events": [
+                    {
+                        "payload": {
+                            "executionMode": "discover",
+                            "permission": "read-only",
+                            "toolId": "tools_find",
+                            "toolName": "Find Tools"
+                        },
+                        "type": "tool.requested"
+                    },
+                    {
+                        "payload": {
+                            "errorCode": "invalid_input",
+                            "message": "AI tool \"tools_find\" received invalid input.",
+                            "toolId": "tools_find"
                         },
                         "type": "tool.failed"
                     }
@@ -1958,6 +2057,7 @@
                 "error": {
                     "code": "invalid_input",
                     "details": {
+                        "example": "{\"action\":\"list\",\"name\":\"\",\"new_name\":\"\",\"replace\":false}",
                         "issues": [
                             {
                                 "code": "custom",
@@ -1994,6 +2094,7 @@
                 "error": {
                     "code": "invalid_input",
                     "details": {
+                        "example": "{\"action\":\"list\",\"name\":\"\",\"new_name\":\"\",\"replace\":false}",
                         "issues": [
                             {
                                 "code": "custom",
@@ -2108,6 +2209,7 @@
                 "error": {
                     "code": "invalid_input",
                     "details": {
+                        "example": "{\"scope\":\"before_task\",\"layout\":\"\"}",
                         "issues": [
                             {
                                 "code": "custom",
@@ -2144,6 +2246,7 @@
                 "error": {
                     "code": "invalid_input",
                     "details": {
+                        "example": "{\"scope\":\"before_task\",\"layout\":\"\"}",
                         "issues": [
                             {
                                 "code": "custom",
@@ -2333,6 +2436,7 @@
                 "error": {
                     "code": "invalid_input",
                     "details": {
+                        "example": "{}",
                         "issues": [
                             {
                                 "code": "custom",
@@ -2369,6 +2473,7 @@
                 "error": {
                     "code": "invalid_input",
                     "details": {
+                        "example": "{}",
                         "issues": [
                             {
                                 "code": "custom",
@@ -2477,6 +2582,11 @@
         },
         "search_library": {
             "agentPermission": "library.read",
+            "mutationProposal": false,
+            "workspace": false
+        },
+        "tools_find": {
+            "agentPermission": "",
             "mutationProposal": false,
             "workspace": false
         },
@@ -3343,7 +3453,7 @@
                 "status": "completed"
             }
         },
-        "storedExecutionCount": 65,
+        "storedExecutionCount": 67,
         "workspace_arrange": {
             "events": [
                 {
@@ -4771,6 +4881,7 @@
         "rename_file",
         "search_filenames",
         "search_library",
+        "tools_find",
         "workspace_arrange",
         "workspace_compose",
         "workspace_layout",

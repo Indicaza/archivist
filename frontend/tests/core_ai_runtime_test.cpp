@@ -864,6 +864,8 @@ private slots:
     void onlyTheStudiosConversationEditsTheDraft()
     {
         StudioTools::registerStudioTools();
+        const QStringList problems = AITools::validateCatalog();
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join(QLatin1Char('\n'))));
         QString conversation = m_chatId;
         QVariantList asked;
         Studio::Gateway::install([&](const QVariantMap &request) -> QVariantMap {
@@ -1087,7 +1089,19 @@ private slots:
         turn = runTurn(runtime, QStringLiteral("What colour are the harbour lights?"));
         QVERIFY(turn.events.contains(QStringLiteral("run.completed")));
         QCOMPARE(turn.payloads.value(QStringLiteral("model.started")).value(QStringLiteral("workspaceIntent")).toString(), QStringLiteral("none"));
-        QVERIFY(toolNames(openai.requests.last()).contains(QStringLiteral("workspace_compose")));
+        // The workspace tools stay within reach through tools_find instead of
+        // riding along with a question that isn't about the workspace.
+        QVERIFY(!toolNames(openai.requests.last()).contains(QStringLiteral("workspace_compose")));
+        QVERIFY(toolNames(openai.requests.last()).contains(QStringLiteral("tools_find")));
+        {
+            const QVariantList deferred = turn.payloads.value(QStringLiteral("tools.resolved")).value(QStringLiteral("resolution")).toMap()
+                                              .value(QStringLiteral("deferred")).toList();
+            bool found = false;
+            for (const QVariant &offer : deferred) {
+                found = found || offer.toMap().value(QStringLiteral("tool")).toString() == QStringLiteral("workspace_compose");
+            }
+            QVERIFY(found);
+        }
         // No workspace summary for a turn that isn't about it.
         QVERIFY(!openai.requests.last().value(QStringLiteral("instructions")).toString().contains(QStringLiteral("<workspace>")));
         QCOMPARE(turn.streamed, QStringLiteral("They are green."));
@@ -3408,57 +3422,63 @@ private:
     }
 
 private slots:
-    // M1 7b (G8): which Library tools a turn is offered depends on what the
-    // message asks and on what retrieval already found, and the Run reports
-    // the plan it used.
+    // Which Library tools a turn is offered: the read tools are the core of
+    // every turn with a Library (retrieval can find the wrong thing, and the
+    // old "no tools once retrieval found something" rule left the model
+    // stuck), the edit tools come when the message asks for a change, and
+    // tools_find reaches everything else. The Run reports the plan it used.
     void toolPlanFollowsTheRequest()
     {
         const QStringList reads{
             QStringLiteral("list_directory"), QStringLiteral("read_file"), QStringLiteral("read_file_range"),
             QStringLiteral("read_file_ranges"), QStringLiteral("search_filenames"), QStringLiteral("search_library"),
+            QStringLiteral("tools_find"),
         };
         const QStringList proposals{
             QStringLiteral("create_directory"), QStringLiteral("create_file"), QStringLiteral("move_file"),
             QStringLiteral("patch_file"), QStringLiteral("rename_file"),
         };
+        QStringList both = reads + proposals;
+        both.sort();
         const QByteArray reply = textTurn(QStringLiteral("resp_1"), QStringLiteral("Green."));
         const auto plan = [](const ProviderTurn &turn, const char *key) { return turn.payload(QStringLiteral("model.started")).value(QLatin1String(key)); };
 
-        // Retrieval found the answer: no tools at all.
+        // Retrieval found the answer: the reads stay in reach, the rest is findable.
         ProviderTurn turn = providerTurn(QStringLiteral("What colour are the harbour lights?"), {reply});
-        QCOMPARE(turn.tools(), QStringList());
+        QCOMPARE(turn.tools(), reads);
         QCOMPARE(plan(turn, "initialRetrievalAvailable").toBool(), true);
-        QCOMPARE(plan(turn, "discoveryToolsSuppressed").toBool(), true);
-        QCOMPARE(plan(turn, "fullFileReadSuppressed").toBool(), true);
+        QVERIFY(!turn.payload(QStringLiteral("tools.resolved")).value(QStringLiteral("profile")).toString().isEmpty());
 
-        // Asked to verify: only bounded, batched range reads.
+        // Asked to verify: the same tools, and the instructions say to check.
         turn = providerTurn(QStringLiteral("What colour are the harbour lights? Verify it in the library."), {reply});
-        QCOMPARE(turn.tools(), QStringList{QStringLiteral("read_file_ranges")});
+        QCOMPARE(turn.tools(), reads);
         QCOMPARE(plan(turn, "verificationToolsAvailable").toBool(), true);
 
-        // Retrieval found nothing: the full read set.
+        // Retrieval found nothing.
         turn = providerTurn(QStringLiteral("What is the zebra plan?"), {reply});
         QCOMPARE(turn.tools(), reads);
         QCOMPARE(plan(turn, "initialRetrievalAvailable").toBool(), false);
 
-        // Asked to test the tools: the full read set even though retrieval found something.
+        // Asked to test the tools.
         turn = providerTurn(QStringLiteral("Test the library tools on the harbour notes."), {reply});
         QCOMPARE(turn.tools(), reads);
         QCOMPARE(plan(turn, "toolTestingRequested").toBool(), true);
 
         // Asked to test the tools by changing files: reads and proposals.
         turn = providerTurn(QStringLiteral("Test the tools: create two notes files about the harbour."), {reply});
-        QStringList both = reads + proposals;
-        both.sort();
         QCOMPARE(turn.tools(), both);
 
-        // Asked to change files: the proposal tools.
+        // Asked to change files: reads and proposals.
         turn = providerTurn(QStringLiteral("Create a file called plan.md with the harbour notes."), {reply});
-        QCOMPARE(turn.tools(), proposals);
+        QCOMPARE(turn.tools(), both);
         QCOMPARE(plan(turn, "mutationProposalRequested").toBool(), true);
         QStringList reported = plan(turn, "availableToolIds").toStringList();
         reported.sort();
-        QCOMPARE(reported, proposals);
+        QCOMPARE(reported, both);
+
+        // An everyday change ("change X to 5") is a change too.
+        turn = providerTurn(QStringLiteral("Change the harbour light count in notes.txt to 5."), {reply});
+        QCOMPARE(turn.tools(), both);
     }
 
     // The agent editor's permissions decide what a chat reply may do: a tool
@@ -3497,7 +3517,10 @@ private slots:
         // model knows which permission is missing.
         setPermissions({QStringLiteral("library.read"), QStringLiteral("models.paid")});
         ProviderTurn turn = providerTurn(ask, {reply});
-        QCOMPARE(turn.tools(), QStringList());
+        for (const QString &name : proposals) {
+            QVERIFY2(!turn.tools().contains(name), qPrintable(name));
+        }
+        QVERIFY(turn.tools().contains(QStringLiteral("read_file")));
         QVERIFY2(instructions(turn).contains(QStringLiteral("\"Propose edits\" (library.propose_edits)")), qPrintable(instructions(turn)));
         QCOMPARE(turn.payload(QStringLiteral("model.started")).value(QStringLiteral("mutationProposalRequested")).toBool(), false);
         // Nor any workspace tool, without "Arrange the workspace".
@@ -3508,7 +3531,9 @@ private slots:
         // Turned on, the same message gets them.
         setPermissions({QStringLiteral("library.read"), QStringLiteral("library.propose_edits"), QStringLiteral("models.paid")});
         turn = providerTurn(ask, {reply});
-        QCOMPARE(turn.tools(), proposals);
+        for (const QString &name : proposals) {
+            QVERIFY2(turn.tools().contains(name), qPrintable(name));
+        }
         QVERIFY(!instructions(turn).contains(QStringLiteral("library.propose_edits")));
 
         // Without "Use paid models" nothing is sent to OpenAI.
@@ -3602,7 +3627,27 @@ private slots:
         QCOMPARE(turn.payload(QStringLiteral("retrieval.completed")).value(QStringLiteral("retrievedSourceCount")).toInt(), 0);
         const QString sent = QString::fromUtf8(QJsonDocument(turn.requests.value(0)).toJson(QJsonDocument::Compact));
         QVERIFY2(!sent.contains(QStringLiteral("lights are green")), qPrintable(sent.left(2000)));
-        QCOMPARE(turn.tools(), QStringList());
+        // No tool that reads the Library is offered, and none can be found.
+        const QStringList libraryTools{
+            QStringLiteral("list_directory"), QStringLiteral("read_file"), QStringLiteral("read_file_range"),
+            QStringLiteral("read_file_ranges"), QStringLiteral("search_filenames"), QStringLiteral("search_library"),
+        };
+        for (const QString &name : turn.tools()) {
+            QVERIFY2(!libraryTools.contains(name), qPrintable(name));
+        }
+        const QVariantMap resolution = turn.payload(QStringLiteral("tools.resolved")).value(QStringLiteral("resolution")).toMap();
+        for (const QVariant &value : resolution.value(QStringLiteral("deferred")).toList()) {
+            QVERIFY2(!libraryTools.contains(value.toMap().value(QStringLiteral("tool")).toString()), "a Library read can't be findable");
+        }
+        int withheld = 0;
+        for (const QVariant &value : resolution.value(QStringLiteral("withheld")).toList()) {
+            const QVariantMap offer = value.toMap();
+            if (libraryTools.contains(offer.value(QStringLiteral("tool")).toString())) {
+                QCOMPARE(offer.value(QStringLiteral("reason")).toString(), QStringLiteral("permission"));
+                ++withheld;
+            }
+        }
+        QCOMPARE(withheld, libraryTools.size());
     }
 
     // M1 7b (G11): on a file-change turn the reply says what really happened,

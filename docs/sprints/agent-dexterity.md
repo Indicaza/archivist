@@ -21,7 +21,30 @@ evidence, decisions, results and what is left. Keep it current.
 
 ## Status
 
-Phase 1 (audit and baseline) done; phase 2 (contracts and engine) in progress.
+Phases 1–2 done; phase 3 partly (resolver, `tools_find`, shared `invoke`
+with recorders). Next: artifacts and compact results, repeated-call guard,
+then phase 4.
+
+### Decisions so far
+
+- **R1. Read tools are core.** Any run with a Library the Agent may read is
+  offered the six reads (about 3.6 KB). The old rule ("retrieval found
+  something, offer nothing") failed 3 of 6 bench turns. A grounded question
+  still gets one tool round (G8 kept), so cost stays bounded.
+- **R2. Deferred, not hidden.** Everything the Agent may use but the message
+  didn't point at is `deferred` and reachable with `tools_find` in one call;
+  `withheld` (permission, unavailable, consumer) is never findable. Workspace
+  tools are no longer sent on every turn: `workspace_compose` is deferred on
+  a turn that isn't about the workspace.
+- **R3. Profiles, not per-model hacks.** `frontier`, `standard`, `compact`
+  set tool count, definition bytes, result size, rounds, parallel calls,
+  strict schemas, and whether guidance and examples go in descriptions.
+  `ARCHIVIST_TOOL_PROFILE` or the agent's `toolProfile` generation setting
+  overrides.
+- **R4. Examples are checked.** `validateCatalog()` runs each example through
+  its tool's parser; invalid-input errors return the example.
+- **R5. Legacy `providerTools(Availability)` never offers `tools_find`** (no
+  resolution behind it); TaskExecutor still uses it until phase 7.
 
 ## Current architecture (verified against source at a536dfd)
 
@@ -180,7 +203,7 @@ Details and decisions are added below as each phase lands.
 ## Phases
 
 - [x] 1. Audit and baseline (this document, `core-tool-bench-test`).
-- [ ] 2. Contracts: traits, guidance, examples, model profiles, presenter.
+- [x] 2. Contracts: traits, guidance, examples, model profiles, presenter.
 - [ ] 3. Shared engine, resolver, discovery (`tools_find`), artifacts, compact results; fix D1–D8.
 - [ ] 4. Engineering tools: `edit_file`, Git, commands and jobs with isolation, worktrees, verification evidence.
 - [ ] 5. Native app operations and fast paths.
@@ -206,7 +229,17 @@ Details and decisions are added below as each phase lands.
 
 ## Experiment results
 
-(filled in as experiments run)
+### Resolver checkpoint (bench, 4,000 files, FakeOpenAI)
+
+| | Baseline a536dfd | After resolver |
+| --- | --- | --- |
+| Turns completed (of 6) | 3 | 6 |
+| Tools on a plain question | 0 | 7 (6 reads + `tools_find`), 3.6 KB |
+| Tools on "Change … to 5" | 0 edit tools | 12 (reads + 5 proposals + find) |
+| Full catalog sent when everything allowed | 32.3 KB | bounded by profile (24 KB standard, 9 KB compact) |
+| read_file_range p50 | 84 ms | 1.5 ms |
+| list_directory p50 | 91 ms | 15.7 ms |
+| search_filenames p50 | 83 ms | 5.2 ms |
 
 ## Rejected approaches
 

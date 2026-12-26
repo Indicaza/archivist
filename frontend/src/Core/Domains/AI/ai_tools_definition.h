@@ -2,6 +2,7 @@
 
 #include "ai_tools.h"
 
+#include <QHash>
 #include <QList>
 
 // Internal contract shared by the AI tool modules. Not for use outside
@@ -43,9 +44,47 @@ inline const QString agentsMode = QStringLiteral("agents");
 // (Studio/studio_tools): offered while a draft is open, or when a message
 // asks for a team of agents.
 inline const QString studioMode = QStringLiteral("studio");
+// Finding tools this run can use (tools_find): needs no permission, reads
+// only the registry and the run's own resolution.
+inline const QString discoverMode = QStringLiteral("discover");
 // Designing, running and reading Intelligence Lab experiments
 // (Lab/lab_tools): offered only when the run's Agent holds lab.experiment.
 inline const QString labMode = QStringLiteral("lab");
+
+// What the registry knows about a tool beyond its schema, for discovery,
+// presentation, policy and the Quartermaster. Every field earns its place:
+//
+//   family       the capability family the resolver offers or defers as a
+//                unit: read, search, edit, workspace, git, execute, verify,
+//                discover, artifacts, skills, tasks, help, agents, studio,
+//                lab, requests, integration
+//   version      bumped when the contract changes meaning
+//   useWhen      one sentence a small model can act on
+//   avoidWhen    the nearest wrong use, named
+//   example      one valid arguments object, as compact JSON
+//   sideEffects  none | proposal | workspace | records | writes | process | external
+//   concurrency  parallel (independent reads) | serial (one at a time per run)
+//                | exclusive (one at a time per resource, e.g. a worktree)
+//   latency      instant (< 50 ms) | fast (< 1 s) | slow | background (a job)
+//   idempotent   running it twice with the same input changes nothing more
+//   core         offered whenever its family applies, without discovery
+//   undo         how a person reverses it ("" when nothing to reverse)
+//   provenance   built-in | <domain> (registered) | mcp:<server>
+struct Traits
+{
+    QString family;
+    int version = 1;
+    QString useWhen;
+    QString avoidWhen;
+    QString example;
+    QString sideEffects = QStringLiteral("none");
+    QString concurrency = QStringLiteral("parallel");
+    QString latency = QStringLiteral("instant");
+    bool idempotent = true;
+    bool core = false;
+    QString undo;
+    QString provenance = QStringLiteral("built-in");
+};
 
 struct Definition
 {
@@ -63,13 +102,19 @@ struct Definition
     QVariantMap (*run)(const QVariantMap &input, Context &context) = nullptr;
     QVariantMap (*summarizeInput)(const QVariantMap &input) = nullptr;
     QVariantMap (*summarizeOutput)(const QVariantMap &output) = nullptr;
+    Traits traits;
 };
+
+// Sets traits on the definitions in `tools` by id (a family fills its own
+// after building the list). Unknown ids are ignored.
+void applyTraits(QList<Definition> &tools, const QHash<QString, Traits> &traits);
 
 // Tool families, each defined beside its handlers.
 [[nodiscard]] QList<Definition> libraryReadTools();
 [[nodiscard]] QList<Definition> libraryMutationTools();
 [[nodiscard]] QList<Definition> workspaceTools();
 [[nodiscard]] QList<Definition> helpTools();
+[[nodiscard]] QList<Definition> discoveryTools();
 
 // A family from another domain, so AI needs no include on it (the domain
 // includes AI instead). Register before the AI runtime starts: the catalog

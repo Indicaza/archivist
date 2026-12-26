@@ -2,6 +2,7 @@
 
 #include "Core/Database/core_database.h"
 
+#include <QHash>
 #include <QSet>
 #include <QString>
 #include <QVariant>
@@ -78,6 +79,43 @@ struct Context
     // in the agent editor). execute() refuses a tool whose permission isn't
     // here. Empty: only tools that need no permission run.
     QStringList grantedPermissions;
+    // Who is calling: chat (a conversation a person is in), task (a
+    // delegated task), external (an MCP client or the CLI). Recorded, and
+    // the consumer's own limits apply through allowedModes.
+    QString consumer = QStringLiteral("chat");
+    // Execution modes this consumer may run; empty: every mode. A task, for
+    // instance, never runs workspace or Studio tools.
+    QStringList allowedModes;
+    // The tool being run (set by the engine), for handlers shared by many
+    // tools (MCP tools, tools_find).
+    QString toolId;
+    // The model profile's result budget: a larger output is shaped into a
+    // summary with an artifact reference before the model sees it.
+    int resultBudgetChars = 16000;
+    // Discovery for tools_find: searches what this run could be offered and
+    // activates matches for the next round. Set by the consumer that owns
+    // the run's resolution; empty: tools_find reports it can't search.
+    std::function<QVariantMap(const QVariantMap &request)> discover;
+    // A delegated task's id, when consumer is task.
+    QString taskId;
+    // The Library's root folder and whether it is a worktree Archivist made
+    // for this run's work (autonomous mode; see AI_TOOLS.md "Execution modes").
+    QString libraryRoot;
+    bool isolatedWorktree = false;
+};
+
+// How the engine records one call. The chat records ai_tool_executions and
+// run events; a task records agent_task_tool_calls and task events. The
+// parse, policy, run, error and cancellation rules are the engine's, the
+// same for every consumer.
+struct Recorder
+{
+    virtual ~Recorder() = default;
+    // Before parsing; returns the execution's id.
+    virtual QString requested(const QString &toolId, const QString &permission, const QString &mode, const QVariant &rawInput) = 0;
+    virtual void started(const QVariantMap &inputSummary) = 0;
+    virtual void completed(const QVariantMap &output, const QVariantMap &outputSummary, double durationMs) = 0;
+    virtual void failed(const class ToolError &error, double durationMs) = 0;
 };
 
 // What the runtime asks a domain whose tools are offered by the state of
@@ -159,6 +197,82 @@ struct Availability
 // AIToolExecutor.execute. Returns the stored execution {id, runId, toolId,
 // permission, status, input, output, ...}. Throws ToolError.
 QVariantMap execute(Context context, const QString &toolId, const QVariant &input);
+
+// The engine itself: parse, authorize, run, translate failures and
+// cancellation, record through `recorder`. Returns the output; throws
+// ToolError (the recorder has already recorded it).
+QVariantMap invoke(Context &context, const QString &toolId, const QVariant &input, Recorder &recorder);
+
+// Why `context` may not run `toolId` (permission, consumer, conversation),
+// as the ToolError execute() would throw; std::nullopt when it may.
+[[nodiscard]] std::optional<ToolError> authorize(const QString &toolId, const Context &context);
+
+// ---- Capability resolution (ai_tools_resolve.cpp) ----
+//
+// Which tools a run is offered now, which it can find with tools_find, and
+// which it can't use and why. Deterministic and cheap: no model call, no
+// database. Every decision carries a reason for the Observatory.
+struct Offer
+{
+    QString toolId;
+    QString family;
+    QString state;      // offered | deferred | withheld
+    QString reason;     // core | asked | activated | budget | not_asked | permission | unavailable | consumer
+    QString detail;     // the permission needed, or why it is unavailable
+};
+
+struct ResolveRequest
+{
+    QString consumer = QStringLiteral("chat");
+    QStringList granted;
+    QStringList allowedModes;
+    bool hasLibrary = false;
+    bool gitRepository = false;
+    // Families that don't apply here, with why ("studio": "only in the Studio").
+    QHash<QString, QString> unavailableFamilies;
+    // Single tools that don't apply, with why.
+    QHash<QString, QString> unavailableTools;
+    // Families the message points at (cheap hints, never authority): offered
+    // now instead of waiting for tools_find.
+    QSet<QString> askedFamilies;
+    // Tools tools_find activated earlier in this run.
+    QSet<QString> activated;
+    int maxTools = 24;
+    int toolBudgetBytes = 24000;
+};
+
+struct Resolution
+{
+    QList<Offer> offers;
+
+    [[nodiscard]] QStringList ids(const QString &state) const;
+    [[nodiscard]] QStringList missingPermissions() const;
+    [[nodiscard]] QVariantMap toMap() const;
+};
+
+[[nodiscard]] Resolution resolve(const ResolveRequest &request);
+
+// Provider-facing definitions for `toolIds` in catalog order:
+// [{name, description, parameters}]. With guidance and examples, the
+// description gains "Use when", "Not for" and one example (small models).
+[[nodiscard]] QVariantList present(const QStringList &toolIds, bool guidance, bool examples);
+
+// tools_find's search over a resolution: matches by id, name, family and
+// guidance words. -> {matches [{tool, family, state, summary, needs}], activated}
+[[nodiscard]] QVariantMap discover(const Resolution &resolution, const QString &query, const QString &family, int limit);
+
+// The registry, every tool with its traits, for the capability views, the
+// Quartermaster and external clients: [{id, name, description, family,
+// version, permission, executionMode, requiredPermission, sideEffects,
+// concurrency, latency, idempotent, core, undo, provenance, useWhen,
+// avoidWhen, example, schema}]
+[[nodiscard]] QVariantList catalogEntries();
+
+// Problems with the registered catalog, one line each: a tool without a
+// family, a duplicate id, an example its own parser rejects, guidance that
+// names a tool that doesn't exist. Empty when the catalog is sound; every
+// test that registers a family calls it.
+[[nodiscard]] QStringList validateCatalog();
 
 [[nodiscard]] QVariantList executionsByRun(CoreDatabase &database, const QString &runId);
 }

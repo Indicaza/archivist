@@ -312,6 +312,12 @@ QList<AITools::Definition> studioTools()
         outputSummary,
     });
 
+    AITools::applyTraits(tools, {
+        {QStringLiteral("studio_read"), AITools::Traits{.family = QStringLiteral("studio"), .useWhen = QStringLiteral("Read the open Studio draft."), .provenance = QStringLiteral("studio")}},
+        {QStringLiteral("studio_session"), AITools::Traits{.family = QStringLiteral("studio"), .useWhen = QStringLiteral("Open, create or close a Studio draft."), .sideEffects = QStringLiteral("records"), .idempotent = false, .provenance = QStringLiteral("studio")}},
+        {QStringLiteral("studio_edit"), AITools::Traits{.family = QStringLiteral("studio"), .useWhen = QStringLiteral("Change the open Studio draft."), .sideEffects = QStringLiteral("records"), .idempotent = false, .undo = QStringLiteral("Undo in the Studio"), .provenance = QStringLiteral("studio")}},
+        {QStringLiteral("studio_test"), AITools::Traits{.family = QStringLiteral("studio"), .useWhen = QStringLiteral("Run the draft swarm's tests with scripted models."), .sideEffects = QStringLiteral("records"), .latency = QStringLiteral("slow"), .idempotent = false, .provenance = QStringLiteral("studio")}},
+    });
     return tools;
 }
 } // namespace

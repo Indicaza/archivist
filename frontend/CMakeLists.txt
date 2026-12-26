@@ -218,6 +218,9 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/AI/ai_tools.cpp
     src/Core/Domains/AI/ai_tools.h
     src/Core/Domains/AI/ai_tools_catalog.cpp
+    src/Core/Domains/AI/ai_tools_resolve.cpp
+    src/Core/Domains/AI/ai_model_profiles.cpp
+    src/Core/Domains/AI/ai_model_profiles.h
     src/Core/Domains/AI/ai_tools_definition.h
     src/Core/Domains/AI/ai_tools_input.cpp
     src/Core/Domains/AI/ai_tools_input.h

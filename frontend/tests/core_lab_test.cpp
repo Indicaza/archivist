@@ -1936,6 +1936,10 @@ limits:
         // One run at a time per conversation: a second start while the first
         // is still queued is refused, not stacked up.
         LabTools::registerLabTools([](const QString &, const QString &, QString *) { return true; }, root);
+        {
+            const QStringList problems = AITools::validateCatalog();
+            QVERIFY2(problems.isEmpty(), qPrintable(problems.join(QLatin1Char('\n'))));
+        }
         context.chatId = QStringLiteral("chat-c");
         const QString queuedRun = call(QStringLiteral("lab_start"), withDefinition(definition())).value(QStringLiteral("runId")).toString();
         QVERIFY(!queuedRun.isEmpty());

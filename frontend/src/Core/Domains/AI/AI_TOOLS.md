@@ -8,8 +8,10 @@ proposals and `workspace_*` arrangement tools. The rest of the app uses only
 
 | File | Layer | Owns |
 | --- | --- | --- |
-| `ai_tools.h` | Contract (public) | `ToolError`, `Context`, `Availability`, `providerTools`, `execute`, `executionsByRun` |
-| `ai_tools_definition.h` | Contract (internal) | `Definition`, permission and execution-mode names, family entry points |
+| `ai_tools.h` | Contract (public) | `ToolError`, `Context`, `Recorder`, `invoke`, `authorize`, `execute`, `executionsByRun`; capability resolution (`ResolveRequest`, `Resolution`, `resolve`, `present`, `discover`, `catalogEntries`, `validateCatalog`); the older `Availability`/`providerTools` |
+| `ai_tools_definition.h` | Contract (internal) | `Definition` and its `Traits` (family, version, when to use and not, example, side effects, concurrency, latency, idempotency, core, undo, provenance), permission and execution-mode names, family entry points |
+| `ai_tools_resolve.cpp` | Capability resolution | which tools a run is offered, deferred (findable) or withheld, and why; `tools_find`; presenting definitions for a model profile |
+| `ai_model_profiles.{h,cpp}` | Model profiles | frontier, standard and compact: tool count and byte budgets, result budget, rounds, parallel calls, strict schemas, guidance and examples |
 | `ai_tools_input.{h,cpp}` | Validation | strict-object parsing, field checks, `InvalidInput`, JSON schema builders |
 | `ai_tools_catalog.cpp` | Catalog | combines the families, sorts by id, provider discovery rules |
 | `ai_tools_read.{h,cpp}` | Library adapter (read) | six read-only tools: definitions and handlers |
@@ -20,7 +22,7 @@ proposals and `workspace_*` arrangement tools. The rest of the app uses only
 | `../Orchestration/agent_draft_tool.{h,cpp}` | Agent drafts (registered) | `agents_draft`: proposes a format 2 Agent definition, saves nothing; its link opens the editor. `agents_edit`: changes the draft open in the editor beside this chat, by draft id and revision (see [AGENTS.md](../Agents/AGENTS.md#editing-one-draft-one-set-of-commands)) |
 | `../Studio/studio_tools.{h,cpp}` | Studio (registered) | `studio_read`, `studio_session`, `studio_edit`, `studio_test`: the conversation's way into the open Studio draft, offered when a draft is open or a team is asked for; they call the store through `Studio::Gateway` and can't allow spending or read an agent's private conversation (see [STUDIO.md](../Studio/STUDIO.md)) |
 | `../Orchestration/task_executor.{h,cpp}` | Task execution | the same read-only Library `Definition`s, run for delegated tasks under the task's grants (`library.read`, its Library as the only scope), recorded in `agent_task_tool_calls`; plus `agents_delegate` inside a harness (see [AGENT_FOUNDATION.md](../Orchestration/AGENT_FOUNDATION.md)) |
-| `ai_tools.cpp` | Execution | parse → the Agent's permission (see [Permissions](#permissions)) → run → cancellation → `ai_tool_executions` row and `tool.*` events |
+| `ai_tools.cpp` | Execution | `invoke`: parse → `authorize` (the Agent's permission, see [Permissions](#permissions), the consumer's allowed modes) → run → cancellation, reported to a `Recorder`; `execute` is `invoke` with the chat recorder (`ai_tool_executions` row and `tool.*` events) |
 
 Dependency direction (no cycles):
 
@@ -68,6 +70,41 @@ there is no delete-file or arbitrary-shell operation, on purpose
 
 After an applied edit or an undo, `ChatStore` reports it and the Library's catalog, text index, directories and Git status refresh.
 
+## Capability resolution
+
+A chat run doesn't pick tools with one regex per family any more. It builds
+an `AITools::ResolveRequest` (the consumer, the Agent's grants, whether the
+chat has a Library or a Git repository, families the message points at, tools
+`tools_find` activated, and the model profile's tool count and byte budget)
+and `AITools::resolve` sorts every registered tool into one of three states,
+each with a reason:
+
+| State | Reasons | Meaning |
+| --- | --- | --- |
+| `offered` | `core`, `asked`, `activated` | sent with the request |
+| `deferred` | `not_asked`, `budget` | not sent, but `tools_find` can activate it |
+| `withheld` | `permission`, `unavailable`, `consumer` | out of reach this run; `tools_find` never returns it |
+
+Core tools (the six Library reads) are offered whenever the chat has a
+Library and the Agent may read it: retrieval can find the wrong excerpt, and
+the old rule of offering no tools once retrieval found something left the
+model unable to look further. A question retrieval already answered still
+gets one round of tool calls before it must answer. `tools_find` is offered
+whenever anything is deferred; it searches names, descriptions and guidance,
+activates up to five matches for the next round, and is recorded like any
+other call. The run emits `tools.resolved` (profile, the three lists, the
+definition bytes) and `tools.activated`, so every omission is observable.
+
+`AITools::present` turns the offered ids into provider definitions for the
+profile: compact models get each tool's "Use when / Not for" guidance and an
+example in the description. An invalid input's error carries the tool's
+example in `details.example`, so a model can correct itself in one round.
+
+`AITools::validateCatalog` checks every registered tool (family set, schema is
+an object, the example passes the tool's own parser, guidance names only real
+tools). The contract test calls it for the built-in families, and the task,
+Lab and Studio tests call it after registering theirs.
+
 ## Adding a tool
 
 1. Pick the family it belongs to (or add one: declare `QList<Definition>
@@ -83,8 +120,12 @@ After an applied edit or an undo, `ChatStore` reports it and the Library's catal
    `strictObject`/`stringField`/`intField`/... that matches the schema, and
    input and output summaries for the `tool.started`/`tool.completed` events.
    Parsers, handlers and summaries are plain functions or captureless lambdas.
-4. If the tool should only be offered in some runs, extend
-   `providerTools` in `ai_tools_catalog.cpp` and `Availability`.
+4. Give it `Traits` with `applyTraits` at the end of the family function:
+   its family, when to use it and when not, an example input, side effects
+   and concurrency. Mark it `core` only if nearly every run with that family
+   needs it. Which runs it is offered in follows from its family (see
+   [Capability resolution](#capability-resolution)); a family that only some
+   runs need gets an availability rule in `ai_tools_resolve.cpp`.
 5. Record the contract: run `core-ai-tool-contracts-test` with
    `ARCHIVIST_UPDATE_TOOL_CONTRACTS=1`, review the
    `tests/fixtures/ai_tool_contracts.json` diff, and add behavior tests to

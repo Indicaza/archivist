@@ -27,6 +27,7 @@
 #include "Core/Support/js_compat.h"
 #include "Core/Support/json_values.h"
 #include "Core/core_error.h"
+#include "ai_model_profiles.h"
 #include "ai_provider.h"
 #include "ai_run_repository.h"
 #include "ai_tools.h"
@@ -56,6 +57,9 @@ using ContextCompilers::SourceMessage;
 
 namespace
 {
+// Tool rounds for a question retrieval already answered.
+constexpr int groundedToolRounds = 1;
+
 AIRuntime *activeAIRuntime = nullptr;
 constexpr int deltaFlushIntervalMs = 33;
 constexpr int maximumFocusedConversationMessages = 4;
@@ -108,7 +112,7 @@ const QRegularExpression &explicitToolTestingPattern()
 const QRegularExpression &explicitLibraryMutationPattern()
 {
     static const QRegularExpression pattern(
-        QStringLiteral("(?:\\b(?:create|write|draft|add|save|make|edit|update|patch|rename|move|reorganize|organize)\\b[\\s\\S]{0,120}\\b(?:files?|documents?|documentation|docs?|notes?|markdown|folders?|director(?:y|ies))\\b|\\b(?:files?|documents?|documentation|docs?|notes?|markdown|folders?|director(?:y|ies))\\b[\\s\\S]{0,120}\\b(?:create|write|draft|add|save|make|edit|update|patch|rename|move|reorganize|organize)\\b|\\b(?:create|write|draft|save|edit|update|patch|rename|move)\\b[\\s\\S]{0,120}\\.(?:md|markdown|txt|json|yaml|yml|toml|csv)\\b)"),
+        QStringLiteral("(?:\\b(?:change|replace|fix|set|remove|delete|insert|append|rewrite|correct|rename|refactor)\\b[\\s\\S]{0,120}(?:\\b(?:files?|config|configuration|code|function|class|line|lines|setting|value)\\b|[\\w-]+\\.[A-Za-z]{1,6}\\b)|\\b(?:create|write|draft|add|save|make|edit|update|patch|rename|move|reorganize|organize)\\b[\\s\\S]{0,120}\\b(?:files?|documents?|documentation|docs?|notes?|markdown|folders?|director(?:y|ies))\\b|\\b(?:files?|documents?|documentation|docs?|notes?|markdown|folders?|director(?:y|ies))\\b[\\s\\S]{0,120}\\b(?:create|write|draft|add|save|make|edit|update|patch|rename|move|reorganize|organize)\\b|\\b(?:create|write|draft|save|edit|update|patch|rename|move)\\b[\\s\\S]{0,120}\\.(?:md|markdown|txt|json|yaml|yml|toml|csv)\\b)"),
         QRegularExpression::CaseInsensitiveOption
     );
     return pattern;
@@ -195,6 +199,20 @@ const QRegularExpression &workspaceFollowUpPattern()
             "switch\\s+back|go\\s+back|change\\s+it\\s+back|back\\s+to\\s+(?:the\\s+)?(?:last|previous|old|other)|put\\s+it\\s+back|"
             "undo|redo|revert|do\\s+(?:that|it)\\s+again|again|one\\s+more|next\\s+one|keep\\s+(?:it|that|this)|save\\s+(?:it|that|this)|"
             "bigger|smaller|wider|narrower|swap\\s+them|flip\\s+(?:it|them)|mirror)\\b"
+        ),
+        QRegularExpression::CaseInsensitiveOption
+    );
+    return pattern;
+}
+
+// Building, testing, running or Git: offers the engineering families now
+// instead of after a tools_find round. A hint, never authority.
+const QRegularExpression &engineeringPattern()
+{
+    static const QRegularExpression pattern(
+        QStringLiteral(
+            "\\b(?:build|rebuild|compile|compiler|tests?|unit\\s+tests?|ctest|lint|linter|format(?:ter)?|run\\s+(?:the\\s+)?(?:app|script|command|program)|"
+            "npm\\s+run|cmake|ninja|make|cargo|pytest|git|commit|diff|branch|worktree|staged|unstaged|log\\s+of|build\\s+log|stack\\s+trace)\\b"
         ),
         QRegularExpression::CaseInsensitiveOption
     );
@@ -550,6 +568,8 @@ struct InstructionFlags
     QString agentDraftSnapshot; // the Agent draft open beside this conversation ("" when none)
     bool referenceEnvelope = false; // Context Assembly v3 sends reference material as quoted user-role data
     QStringList missingPermissions; // "Title" (id) of each permission this turn's tools needed but the Agent lacks
+    bool toolsAvailable = false;
+    bool findAvailable = false; // tools_find is offered
 };
 
 QString toolAwareInstructions(const QString &base, const InstructionFlags &input)
@@ -612,26 +632,26 @@ QString toolAwareInstructions(const QString &base, const InstructionFlags &input
     }
 
     if (input.initialRetrievalAvailable) {
-        lines << QStringLiteral("Archivist already ran Library retrieval for this request and supplied %1 relevant <source> excerpt%2.")
+        lines << QStringLiteral("Archivist already ran Library retrieval for this request and supplied %1 relevant <source> excerpt%2, each with file-id, path, start-line and end-line handles.")
                      .arg(input.initialRetrievalSourceCount)
-                     .arg(input.initialRetrievalSourceCount == 1 ? QString() : QStringLiteral("s"))
-              << QStringLiteral("Do not repeat Library text, filename, or directory discovery.")
-              << QStringLiteral("The supplied <source> blocks already contain file-id, path, start-line, and end-line handles.");
-
-        if (input.verificationToolsAvailable) {
-            lines << QStringLiteral("The only available verification tool is read_file_ranges. Each range accepts either a source file-id UUID or its exact source path.")
-                  << QStringLiteral("Verify only the central canonical evidence that materially affects the answer.")
-                  << QStringLiteral("Use one read_file_ranges call to verify every needed excerpt, with at most three supplied ranges.")
-                  << QStringLiteral("Do not reread supporting examples already present unless they are necessary to resolve uncertainty.")
-                  << QStringLiteral("Never request a range broader than one supplied source block.");
-        } else {
-            lines << QStringLiteral("No model-directed verification tool is exposed because the user did not request verification and the supplied evidence is already sufficient.");
+                     .arg(input.initialRetrievalSourceCount == 1 ? QString() : QStringLiteral("s"));
+        if (input.toolsAvailable) {
+            lines << QStringLiteral("Answer from them when they are enough. Use tools only for what they don't cover, and don't search for what a <source> block already shows.");
         }
-    } else {
+        if (input.verificationToolsAvailable) {
+            lines << QStringLiteral("To verify, read the central excerpts again with one read_file_ranges call (at most three ranges, each no broader than its supplied source block).");
+        }
+    } else if (input.toolsAvailable) {
         lines << QStringLiteral("No usable automatic Library retrieval evidence was included.")
               << QStringLiteral("Use discovery tools only when the answer actually requires Library evidence.")
-              << QStringLiteral("Search before reading, use file IDs returned by discovery tools, and prefer bounded line ranges when a full file is unnecessary.")
-              << QStringLiteral("Never claim a tool succeeded when its result reports an error.");
+              << QStringLiteral("Search before reading, use file IDs returned by discovery tools, and prefer bounded line ranges when a full file is unnecessary.");
+    }
+
+    if (input.toolsAvailable) {
+        lines << QStringLiteral("Call several independent tools in one step when you can. Never claim a tool succeeded when its result reports an error; read the error's hint and correct the call.");
+    }
+    if (input.findAvailable) {
+        lines << QStringLiteral("If no tool you have fits a step, call tools_find with what you want to do before saying you can't.");
     }
 
     lines << QStringLiteral("Start directly with the answer. Never announce retrieval, tool use, or source consultation.")
@@ -976,6 +996,7 @@ private:
         QVariantList toolIds;
     };
     ToolPlan planTools(int initialRetrievalSourceCount, const QString &userContent, bool referenceEnvelope);
+    void refreshTools();
 
     struct PreparedContext
     {
@@ -1106,6 +1127,12 @@ private:
     QJsonArray m_tools;
     int m_maximumToolRounds = 6;
     ToolPlan m_toolPlan;
+    // What the capability system offers this turn, and what tools_find
+    // activated since (docs/sprints/agent-dexterity.md).
+    AIModelProfiles::Profile m_profile;
+    AITools::ResolveRequest m_resolveRequest;
+    AITools::Resolution m_resolution;
+    QSet<QString> m_activatedTools;
     // Context Assembly v3: the turn's ledger keeps counting tool output.
     bool m_assemblyActive = false;
     Context::BudgetLedger m_assemblyLedger{0, 0};
@@ -2527,11 +2554,9 @@ ChatRunJob::ToolPlan ChatRunJob::planTools(int initialRetrievalSourceCount, cons
     const bool initialRetrievalAvailable = initialRetrievalSourceCount > 0;
     const bool toolTestingRequested = explicitToolTestingPattern().match(userContent).hasMatch();
     const bool verificationRequested = explicitToolRequestPattern().match(userContent).hasMatch() || toolTestingRequested;
-    const bool verificationToolsAvailable = initialRetrievalAvailable && verificationRequested;
-    // The workspace tools are offered on every turn, so a request phrased in
-    // unexpected words still gets acted on. Whether a change applies right
-    // away is the workspace's call (the conversation in front, locks); the
-    // classification only routes the turn.
+    // Whether a workspace change applies right away is the workspace's call
+    // (the conversation in front, locks); the classification only routes
+    // the turn.
     m_workspaceRequested = m_workspaceIntent.wanted;
     m_workspaceLastingPreference = m_workspaceRequested && lastingPreferencePattern().match(userContent).hasMatch();
     // "Save this layout" or "create a new layout" is about the workspace, not files.
@@ -2543,136 +2568,98 @@ ChatRunJob::ToolPlan ChatRunJob::planTools(int initialRetrievalSourceCount, cons
     const bool mutationAsked = explicitLibraryMutationPattern().match(userContent).hasMatch()
         && (!m_workspaceRequested || (strongLibraryMutationPattern().match(userContent).hasMatch() && !layoutOnly));
     m_mutationProposalRequested = mutationAsked && m_granted.contains(AgentPolicy::libraryProposeEdits);
-    const bool discoveryToolsSuppressed = initialRetrievalAvailable && !toolTestingRequested;
-    const bool fullFileReadSuppressed = initialRetrievalAvailable && !toolTestingRequested;
-    m_maximumToolRounds = toolTestingRequested ? 6 : initialRetrievalAvailable ? 1 : 6;
 
-    QVariantList providerTools;
-
-    // A pure layout request gets the workspace tools only.
-    if (!m_libraryId.isEmpty() && !m_workspaceIntent.layoutOnly
-        && (!initialRetrievalAvailable || verificationToolsAvailable || mutationAsked || toolTestingRequested)) {
-        AITools::Availability availability;
-        availability.discovery = !discoveryToolsSuppressed;
-        availability.fullFileRead = !fullFileReadSuppressed;
-        availability.verification = verificationToolsAvailable || toolTestingRequested;
-        availability.mutationProposals = mutationAsked;
-        providerTools = AITools::providerTools(availability);
+    // The capability system decides what is offered (ai_tools_resolve.cpp):
+    // core tools of every family that applies, families the message points
+    // at, and tools_find for the rest. The hints above only save a round;
+    // nothing the Agent is allowed to use is out of reach of tools_find.
+    m_profile = AIModelProfiles::forModel(m_provider, m_model, m_generation.value(QStringLiteral("toolProfile")).toString());
+    AITools::ResolveRequest request;
+    request.consumer = QStringLiteral("chat");
+    request.granted = m_granted;
+    request.hasLibrary = !m_libraryId.isEmpty();
+    request.gitRepository = !m_run.value(QStringLiteral("workspace")).toMap().value(QStringLiteral("repositoryKey")).toString().isEmpty();
+    request.maxTools = m_profile.maxTools;
+    request.toolBudgetBytes = m_profile.toolBudgetBytes;
+    if (mutationAsked) {
+        request.askedFamilies.insert(QStringLiteral("edit"));
     }
-
-    if (m_workspaceToolsOffered) {
-        // Looking at the workspace, then showing or arranging, takes a few
-        // rounds even when retrieval already found the files.
-        AITools::Availability workspaceOnly;
-        workspaceOnly.discovery = false;
-        workspaceOnly.fullFileRead = false;
-        workspaceOnly.verification = false;
-        workspaceOnly.workspace = true;
-        providerTools.append(AITools::providerTools(workspaceOnly));
-        m_maximumToolRounds = m_workspaceIntent.layoutOnly ? 4 : std::max(m_maximumToolRounds, m_workspaceRequested ? 8 : 3);
+    if (engineeringPattern().match(userContent).hasMatch()) {
+        request.askedFamilies.insert(QStringLiteral("execute"));
+        request.askedFamilies.insert(QStringLiteral("verify"));
+        request.askedFamilies.insert(QStringLiteral("git"));
+        request.askedFamilies.insert(QStringLiteral("artifacts"));
     }
-
-    // Assigning and steering Agent tasks, only for an Agent a person allowed
-    // to delegate (its policy holds tasks.delegate). The task runtime still
-    // checks every assignment against that policy.
+    if (m_workspaceIntent.layoutOnly) {
+        // A pure layout request: the Library isn't part of it.
+        for (const QString &family : {QStringLiteral("read"), QStringLiteral("search"), QStringLiteral("edit")}) {
+            request.unavailableFamilies.insert(family, QStringLiteral("This message only rearranges the workspace."));
+        }
+    }
+    if (!m_workspaceToolsOffered) {
+        request.unavailableFamilies.insert(QStringLiteral("workspace"), QStringLiteral("The workspace can't be reached from this conversation."));
+    } else if (m_workspaceRequested || m_workspaceIntent.followUp) {
+        request.askedFamilies.insert(QStringLiteral("workspace"));
+    }
+    // Assigning and steering Agent tasks, and Lab experiments: offered to an
+    // Agent a person allowed to (the runtimes still check every call).
     if (m_granted.contains(AgentPolicy::tasksDelegate)) {
-        AITools::Availability tasksOnly;
-        tasksOnly.discovery = false;
-        tasksOnly.fullFileRead = false;
-        tasksOnly.verification = false;
-        tasksOnly.tasks = true;
-        providerTools.append(AITools::providerTools(tasksOnly));
-        m_maximumToolRounds = std::max(m_maximumToolRounds, 4);
+        request.askedFamilies.insert(QStringLiteral("tasks"));
     }
-
-    // Intelligence Lab experiments, only for an Agent a person allowed to
-    // run them (lab.experiment). The tools refuse paid runs and raised limits.
     if (m_granted.contains(AgentPolicy::labExperiment)) {
-        AITools::Availability labOnly;
-        labOnly.discovery = false;
-        labOnly.fullFileRead = false;
-        labOnly.verification = false;
-        labOnly.lab = true;
-        providerTools.append(AITools::providerTools(labOnly));
-        m_maximumToolRounds = std::max(m_maximumToolRounds, 6);
+        request.askedFamilies.insert(QStringLiteral("lab"));
+    }
+    if (helpQuestionPattern().match(userContent).hasMatch()) {
+        request.askedFamilies.insert(QStringLiteral("help"));
     }
 
-    // The Studio: the conversation in it is the open draft's Designer,
-    // and a message asking for a team of agents opens one. The tools edit
-    // the draft through the Studio's own commands; they cannot read private
-    // agent conversations or allow spending.
+    // The Studio: the conversation in it is the open draft's Designer, and a
+    // message asking for a team of agents opens one. The tools edit the draft
+    // through the Studio's own commands; they cannot read private agent
+    // conversations or allow spending.
     const AITools::StudioHooks studio = AITools::studioHooks();
     const bool studioReachable = studio.available && studio.available();
     m_studioSnapshot = studioReachable && studio.snapshot ? studio.snapshot(m_chatId) : QString();
     m_studioToolsOffered = studioReachable && (!m_studioSnapshot.isEmpty() || (studio.askedFor && studio.askedFor(userContent)));
     if (m_studioToolsOffered) {
-        AITools::Availability studioOnly;
-        studioOnly.discovery = false;
-        studioOnly.fullFileRead = false;
-        studioOnly.verification = false;
-        studioOnly.studio = true;
-        providerTools.append(AITools::providerTools(studioOnly));
-        m_maximumToolRounds = std::max(m_maximumToolRounds, 8);
+        request.askedFamilies.insert(QStringLiteral("studio"));
+    } else {
+        request.unavailableFamilies.insert(QStringLiteral("studio"), QStringLiteral("Only in the Studio's conversation, or when asking for a team of agents."));
     }
 
     // Drafting an Agent: the tool proposes, the person creates it in the
-    // editor. It saves nothing, so any Agent may offer it. A team is the
-    // Studio's job, so drafting a new Agent is never offered beside the
-    // Studio's tools. Editing the saved Agent selected in the Studio (its
-    // draft open beside this chat) is: agents_edit alone, still needing the
-    // draft's id and revision and the "Edit drafts" permission.
+    // editor. A team is the Studio's job, so drafting a new Agent is never
+    // offered beside the Studio's tools. Editing the saved Agent selected in
+    // the Studio (its draft open beside this chat) is: agents_edit alone,
+    // still needing the draft's id and revision and "Edit drafts".
     const AITools::AgentDraftHooks drafts = AITools::agentDraftHooks();
     m_agentDraftSnapshot = drafts.snapshot ? drafts.snapshot(m_chatId) : QString();
-    if (m_studioToolsOffered && !m_agentDraftSnapshot.isEmpty()) {
-        AITools::Availability draftsOnly;
-        draftsOnly.discovery = false;
-        draftsOnly.fullFileRead = false;
-        draftsOnly.verification = false;
-        draftsOnly.agentDrafts = true;
-        for (const QVariant &tool : AITools::providerTools(draftsOnly)) {
-            // Orchestration's AgentDraftTool::editToolId; AI doesn't include it.
-            if (tool.toMap().value(QStringLiteral("name")).toString() == QStringLiteral("agents_edit")) {
-                providerTools.append(tool);
-            }
+    // Orchestration's AgentDraftTool::editToolId; AI doesn't include it.
+    const QString draftTool = QStringLiteral("agents_draft");
+    const QString editTool = QStringLiteral("agents_edit");
+    if (m_agentDraftSnapshot.isEmpty()) {
+        request.unavailableTools.insert(editTool, QStringLiteral("No Agent draft is open beside this conversation."));
+    }
+    if (m_studioToolsOffered) {
+        request.unavailableTools.insert(draftTool, QStringLiteral("A team is designed in the Studio."));
+        if (!m_agentDraftSnapshot.isEmpty()) {
+            request.askedFamilies.insert(QStringLiteral("agents"));
         }
-    } else if (!m_studioToolsOffered && (!m_agentDraftSnapshot.isEmpty() || agentDraftPattern().match(userContent).hasMatch())) {
-        AITools::Availability draftsOnly;
-        draftsOnly.discovery = false;
-        draftsOnly.fullFileRead = false;
-        draftsOnly.verification = false;
-        draftsOnly.agentDrafts = true;
-        providerTools.append(AITools::providerTools(draftsOnly));
-        m_maximumToolRounds = std::max(m_maximumToolRounds, 2);
+    } else if (!m_agentDraftSnapshot.isEmpty() || agentDraftPattern().match(userContent).hasMatch()) {
+        request.askedFamilies.insert(QStringLiteral("agents"));
     }
+    request.activated = m_activatedTools;
+    m_resolveRequest = request;
+    refreshTools();
 
-    if (helpQuestionPattern().match(userContent).hasMatch()) {
-        AITools::Availability helpOnly;
-        helpOnly.discovery = false;
-        helpOnly.fullFileRead = false;
-        helpOnly.verification = false;
-        helpOnly.help = true;
-        providerTools.append(AITools::providerTools(helpOnly));
-        m_maximumToolRounds = std::max(m_maximumToolRounds, 2);
-    }
-
-    // Only the tools this Agent's permissions allow; the model learns which
-    // permissions it lacks so it can tell the person what to turn on.
-    const QStringList missing = AITools::missingPermissions(providerTools, m_granted);
-    providerTools = AITools::permittedTools(providerTools, m_granted);
-
-    QVariantList toolIds;
-    m_tools = QJsonArray();
-
-    for (const QVariant &value : providerTools) {
-        const QVariantMap tool = value.toMap();
-        toolIds.append(tool.value(QStringLiteral("name")));
-        m_tools.append(QJsonObject{
-            {QStringLiteral("type"), QStringLiteral("function")},
-            {QStringLiteral("name"), tool.value(QStringLiteral("name")).toString()},
-            {QStringLiteral("description"), tool.value(QStringLiteral("description")).toString()},
-            {QStringLiteral("parameters"), QJsonObject::fromVariantMap(tool.value(QStringLiteral("parameters")).toMap())},
-            {QStringLiteral("strict"), true},
-        });
+    const bool verificationToolsAvailable = initialRetrievalAvailable && verificationRequested;
+    m_maximumToolRounds = m_workspaceIntent.layoutOnly ? 4 : m_profile.maxToolRounds;
+    // A question retrieval already answered gets a short leash: one round of
+    // checks, then the answer (M1 7b, G8). Asking for changes,
+    // engineering work, the workspace or a tool test keeps the full budget.
+    if (initialRetrievalAvailable && !toolTestingRequested && !mutationAsked && !m_workspaceRequested
+        && !request.askedFamilies.contains(QStringLiteral("execute"))) {
+        m_maximumToolRounds = std::min(m_maximumToolRounds, groundedToolRounds);
     }
 
     InstructionFlags flags;
@@ -2681,8 +2668,10 @@ ChatRunJob::ToolPlan ChatRunJob::planTools(int initialRetrievalSourceCount, cons
     flags.verificationToolsAvailable = verificationToolsAvailable;
     flags.mutationProposalRequested = m_mutationProposalRequested;
     flags.toolTestingRequested = toolTestingRequested;
-    flags.workspaceToolsAvailable = m_workspaceToolsOffered;
+    flags.workspaceToolsAvailable = m_resolution.ids(QStringLiteral("offered")).contains(QStringLiteral("workspace_compose"));
     flags.workspaceRequested = m_workspaceRequested;
+    flags.toolsAvailable = !m_tools.isEmpty();
+    flags.findAvailable = m_resolution.ids(QStringLiteral("offered")).contains(QStringLiteral("tools_find"));
     if (m_workspaceRequested) {
         // Saves a round trip: the model starts out knowing the panels and layouts.
         const QVariantMap &described = m_workspaceDescribed;
@@ -2695,8 +2684,15 @@ ChatRunJob::ToolPlan ChatRunJob::planTools(int initialRetrievalSourceCount, cons
     flags.studioSnapshot = m_studioSnapshot;
     flags.agentDraftSnapshot = m_agentDraftSnapshot;
     flags.referenceEnvelope = referenceEnvelope;
-    for (const QString &id : std::as_const(missing)) {
-        flags.missingPermissions.append(QStringLiteral("\"%1\" (%2)").arg(AgentPolicy::permissionTitle(id), id));
+    // Permissions the families this message points at would need.
+    for (const AITools::Offer &offer : std::as_const(m_resolution.offers)) {
+        if (offer.state == QStringLiteral("withheld") && offer.reason == QStringLiteral("permission")
+            && (request.askedFamilies.contains(offer.family) || offer.family == QStringLiteral("read") || offer.family == QStringLiteral("search"))) {
+            const QString entry = QStringLiteral("\"%1\" (%2)").arg(AgentPolicy::permissionTitle(offer.detail), offer.detail);
+            if (!flags.missingPermissions.contains(entry)) {
+                flags.missingPermissions.append(entry);
+            }
+        }
     }
     // The Agent's identity first, then the person's own preferences, which
     // refine style and collaboration without replacing it.
@@ -2712,10 +2708,39 @@ ChatRunJob::ToolPlan ChatRunJob::planTools(int initialRetrievalSourceCount, cons
     plan.toolTestingRequested = toolTestingRequested;
     plan.verificationRequested = verificationRequested;
     plan.verificationToolsAvailable = verificationToolsAvailable;
-    plan.discoveryToolsSuppressed = discoveryToolsSuppressed;
-    plan.fullFileReadSuppressed = fullFileReadSuppressed;
-    plan.toolIds = toolIds;
+    plan.discoveryToolsSuppressed = false;
+    plan.fullFileReadSuppressed = false;
+    for (const QString &id : m_resolution.ids(QStringLiteral("offered"))) {
+        plan.toolIds.append(id);
+    }
+    emitEvent(QStringLiteral("tools.resolved"), {
+        {QStringLiteral("profile"), m_profile.id},
+        {QStringLiteral("resolution"), m_resolution.toMap()},
+        {QStringLiteral("toolDefinitionBytes"), JsonValues::toJson(m_tools.toVariantList()).size()},
+    });
     return plan;
+}
+
+// The tools sent with the next request: the resolution again with whatever
+// tools_find activated, presented for this model's profile.
+void ChatRunJob::refreshTools()
+{
+    m_resolveRequest.activated = m_activatedTools;
+    m_resolution = AITools::resolve(m_resolveRequest);
+    m_tools = QJsonArray();
+    for (const QVariant &value : AITools::present(m_resolution.ids(QStringLiteral("offered")), m_profile.guidance, m_profile.examples)) {
+        const QVariantMap tool = value.toMap();
+        QJsonObject definition{
+            {QStringLiteral("type"), QStringLiteral("function")},
+            {QStringLiteral("name"), tool.value(QStringLiteral("name")).toString()},
+            {QStringLiteral("description"), tool.value(QStringLiteral("description")).toString()},
+            {QStringLiteral("parameters"), QJsonObject::fromVariantMap(tool.value(QStringLiteral("parameters")).toMap())},
+        };
+        if (m_profile.strictSchemas) {
+            definition.insert(QStringLiteral("strict"), true);
+        }
+        m_tools.append(definition);
+    }
 }
 
 // A layout request only picks a recipe and fills slots, which needs little
@@ -2766,7 +2791,7 @@ void ChatRunJob::startRound()
     if (!m_tools.isEmpty()) {
         body.insert(QStringLiteral("tools"), m_tools);
         body.insert(QStringLiteral("tool_choice"), m_finalRound ? QStringLiteral("none") : QStringLiteral("auto"));
-        body.insert(QStringLiteral("parallel_tool_calls"), false);
+        body.insert(QStringLiteral("parallel_tool_calls"), m_profile.parallelToolCalls);
 
         if (!m_previousResponseId.isEmpty()) {
             body.insert(QStringLiteral("previous_response_id"), m_previousResponseId);
@@ -2813,6 +2838,9 @@ void ChatRunJob::startChatRound()
 
         body.insert(QStringLiteral("tools"), tools);
         body.insert(QStringLiteral("tool_choice"), m_finalRound ? QStringLiteral("none") : QStringLiteral("auto"));
+        if (m_profile.parallelToolCalls) {
+            body.insert(QStringLiteral("parallel_tool_calls"), true);
+        }
     }
 
     openStream(body);
@@ -3048,6 +3076,15 @@ void ChatRunJob::roundFinished(const QString &responseId)
         }
     }
 
+    // tools_find activated something: it is offered from this round on.
+    if (m_activatedTools != m_resolveRequest.activated) {
+        refreshTools();
+        emitEvent(QStringLiteral("tools.activated"), {
+            {QStringLiteral("activated"), QStringList(m_activatedTools.cbegin(), m_activatedTools.cend())},
+            {QStringLiteral("toolCount"), m_tools.size()},
+        });
+    }
+
     m_previousResponseId = responseId;
     m_roundInput = outputs;
     ++m_round;
@@ -3071,6 +3108,17 @@ QVariantMap ChatRunJob::executeToolCall(const QVariantMap &call)
     context.workspaceLastingPreference = m_workspaceLastingPreference;
     context.studio = m_studioToolsOffered;
     context.grantedPermissions = m_granted;
+    context.consumer = QStringLiteral("chat");
+    context.resultBudgetChars = m_profile.resultBudgetChars;
+    context.libraryRoot = m_run.value(QStringLiteral("workspace")).toMap().value(QStringLiteral("workspaceRoot")).toString();
+    context.discover = [this](const QVariantMap &request) {
+        const QVariantMap found = AITools::discover(m_resolution, request.value(QStringLiteral("query")).toString(),
+                                                    request.value(QStringLiteral("family")).toString(), 6);
+        for (const QVariant &id : found.value(QStringLiteral("activated")).toList()) {
+            m_activatedTools.insert(id.toString());
+        }
+        return found;
+    };
 
     QString code;
     QString message;

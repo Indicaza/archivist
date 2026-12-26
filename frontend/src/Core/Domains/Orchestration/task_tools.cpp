@@ -589,6 +589,12 @@ QList<AITools::Definition> taskTools()
             return summary;
         },
     });
+    AITools::applyTraits(tools, {
+        {QStringLiteral("tasks_assign"), AITools::Traits{.family = QStringLiteral("tasks"), .useWhen = QStringLiteral("Hand a bounded piece of work to another Agent."), .avoidWhen = QStringLiteral("Work you can finish in this reply."), .sideEffects = QStringLiteral("records"), .latency = QStringLiteral("fast"), .idempotent = false, .provenance = QStringLiteral("orchestration")}},
+        {QStringLiteral("tasks_list"), AITools::Traits{.family = QStringLiteral("tasks"), .useWhen = QStringLiteral("See the tasks this conversation assigned."), .provenance = QStringLiteral("orchestration")}},
+        {QStringLiteral("tasks_get"), AITools::Traits{.family = QStringLiteral("tasks"), .useWhen = QStringLiteral("Read one task: status, result and evidence."), .provenance = QStringLiteral("orchestration")}},
+        {QStringLiteral("tasks_steer"), AITools::Traits{.family = QStringLiteral("tasks"), .useWhen = QStringLiteral("Pause, resume, cancel or redirect a task."), .sideEffects = QStringLiteral("records"), .idempotent = false, .provenance = QStringLiteral("orchestration")}},
+    });
     return tools;
 }
 } // namespace
