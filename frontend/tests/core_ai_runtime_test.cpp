@@ -1104,7 +1104,7 @@ private slots:
     {
         FakeOpenAI server(true);
         if (server.offDeviceBaseUrl().isEmpty()) {
-            QSKIP("This machine has no network address to stand in for another computer.");
+            QSKIP("No network address of this machine can stand in for another computer here (none, or a firewall drops connections to this test).");
         }
         qunsetenv("OPENAI_API_KEY");
         qunsetenv("OPENAI_BASE_URL");
@@ -1987,7 +1987,7 @@ private slots:
         FakeOpenAI server(true);
         const QString offDevice = server.offDeviceBaseUrl();
         if (offDevice.isEmpty()) {
-            QSKIP("This machine has no network address to stand in for another computer.");
+            QSKIP("No network address of this machine can stand in for another computer here (none, or a firewall drops connections to this test).");
         }
         useContextAssembly();
         {
@@ -2089,7 +2089,7 @@ private slots:
         FakeOpenAI server(true);
         const QString offDevice = server.offDeviceBaseUrl();
         if (offDevice.isEmpty()) {
-            QSKIP("This machine has no network address to stand in for another computer.");
+            QSKIP("No network address of this machine can stand in for another computer here (none, or a firewall drops connections to this test).");
         }
         useContextAssembly({{QStringLiteral("totalTokens"), 10000}, {QStringLiteral("responseTokenReserve"), 300}, {QStringLiteral("recallTokens"), 2000},
                             {QStringLiteral("recallScope"), QStringLiteral("all-chats")}});

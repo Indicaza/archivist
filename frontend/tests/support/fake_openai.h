@@ -58,15 +58,33 @@ public:
     QString baseUrl() const { return QStringLiteral("http://127.0.0.1:%1/v1").arg(server.serverPort()); }
 
     // http://<a non-loopback IPv4 address of this machine>:<port>/v1, or
-    // empty when the machine has none (then the test can't run here).
+    // empty when the machine has none, or when this program can't receive
+    // a connection through it (the macOS application firewall drops data
+    // sent to an unsigned program's listener); then the test can't run here.
     QString offDeviceBaseUrl() const
     {
         for (const QHostAddress &address : QNetworkInterface::allAddresses()) {
             if (address.protocol() == QAbstractSocket::IPv4Protocol && !address.isLoopback() && !address.isLinkLocal()) {
-                return QStringLiteral("http://%1:%2/v1").arg(address.toString()).arg(server.serverPort());
+                return receivesThrough(address) ? QStringLiteral("http://%1:%2/v1").arg(address.toString()).arg(server.serverPort()) : QString();
             }
         }
         return {};
+    }
+
+    // Whether bytes sent to this program through `address` arrive.
+    static bool receivesThrough(const QHostAddress &address)
+    {
+        QTcpServer probe;
+        if (!probe.listen(QHostAddress::AnyIPv4)) {
+            return false;
+        }
+        QTcpSocket client;
+        client.connectToHost(address, probe.serverPort());
+        if (!client.waitForConnected(2000) || client.write("probe") != 5 || !client.waitForBytesWritten(2000) || !probe.waitForNewConnection(2000)) {
+            return false;
+        }
+        QTcpSocket *accepted = probe.nextPendingConnection();
+        return accepted && (accepted->bytesAvailable() > 0 || accepted->waitForReadyRead(2000));
     }
 
     static QByteArray sse(const QList<QJsonObject> &events)
