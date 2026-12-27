@@ -21,8 +21,10 @@ evidence, decisions, results and what is left. Keep it current.
 
 ## Status
 
-Phases 1–11 done; phase 12 (final regression, Mac/PC verification, PR) in
-progress. Migration 41 (unshipped, still editable on this branch):
+All phases done. PR 217 (to main, not merged). Verified: Linux 77/77 at
+3882387; macOS and Windows `verify --full` PASSED 77/77 at 954c187 (the
+only later change is a test file). The first Windows run found four
+Windows-only bugs, fixed in 3fc54d0 and 954c187. Migration 41 (unshipped, still editable on this branch):
 `tool_jobs`, `agents.skills_config`, `agent_tasks.worktree_library_id`,
 `capability_findings`, `capability_requests`, the `ai_tool_executions`
 rebuild. Scenarios A–G each have a deterministic test (see "Scenarios").
@@ -269,7 +271,7 @@ Details and decisions are added below as each phase lands.
 - [x] 9. Quartermaster and Toolsmith.
 - [x] 10. MCP adapter (client and narrow server).
 - [x] 11. UI: capability management, agent editor skills, activity feedback; screenshots.
-- [ ] 12. Scenarios A–G, final regression, architecture audit, PR.
+- [x] 12. Scenarios A–G, final regression, architecture audit, PR (#217).
 
 ## Acceptance criteria
 
