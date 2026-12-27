@@ -119,6 +119,15 @@ const runWork = loadQmlLibrary(
     runWork.label({ toolCalls: 2, skills: ["review-diff"], failed: 1 }),
     "Skill review-diff · 1 tool error",
   );
+  // Commands that ran with the network open or without a sandbox say so.
+  assert.equal(
+    runWork.label({ toolCalls: 1, commands: 1, commandsNetworkAllowed: 1, testsPassed: 2 }),
+    "Ran 1 command with network, 2 tests passed",
+  );
+  assert.equal(
+    runWork.label({ toolCalls: 2, commands: 2, commandsUnsandboxed: 2, commandsNetworkAllowed: 0 }),
+    "Ran 2 commands without a sandbox",
+  );
   assert.equal(runWork.troubled({ testsFailed: 1 }), true);
   assert.equal(runWork.troubled({ files: 3 }), false);
 }

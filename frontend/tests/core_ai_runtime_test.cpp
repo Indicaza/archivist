@@ -15,6 +15,7 @@
 #include "Core/Domains/AI/ai_settings.h"
 #include "Core/Domains/AI/ai_tools.h"
 #include "Core/Domains/Execution/execution_tools.h"
+#include "Core/Domains/Execution/command_sandbox.h"
 #include "Core/Domains/Skills/skill_tools.h"
 #include "Core/Domains/Orchestration/task_worktree_tools.h"
 #include "Core/Support/secret_store.h"
@@ -3888,6 +3889,10 @@ private slots:
         const QVariantMap work = messages.last().toMap().value(QStringLiteral("work")).toMap();
         QCOMPARE(work.value(QStringLiteral("commands")).toInt(), 1);
         QCOMPARE(work.value(QStringLiteral("commandsFailed")).toInt(), 0);
+        // The line says what was enforced: offline in a sandbox is the quiet
+        // default; without one the command ran with the person's access.
+        QCOMPARE(work.value(QStringLiteral("commandsNetworkAllowed")).toInt(), 0);
+        QCOMPARE(work.value(QStringLiteral("commandsUnsandboxed")).toInt(), CommandSandbox::available().isolated() ? 0 : 1);
     }
 
     void skillsArePickedFromTheAgentSettingAndTheMessage()

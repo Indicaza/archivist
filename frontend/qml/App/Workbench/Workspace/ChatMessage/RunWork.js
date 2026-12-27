@@ -17,6 +17,8 @@ function label(work) {
     var passed = Number(value.testsPassed || 0)
     var testsFailed = Number(value.testsFailed || 0)
     var commandsFailed = Number(value.commandsFailed || 0)
+    var networkAllowed = Number(value.commandsNetworkAllowed || 0)
+    var unsandboxed = Number(value.commandsUnsandboxed || 0)
     var gitReads = Number(value.gitReads || 0)
     var edits = Number(value.edits || 0)
     var failed = Number(value.failed || 0)
@@ -30,6 +32,13 @@ function label(work) {
     }
     if (commands > 0) {
         var ran = "Ran " + plural(commands, "command", "commands")
+        // What was enforced, when it isn't the quiet default (a sandbox
+        // with no network).
+        if (unsandboxed > 0) {
+            ran += " without a sandbox"
+        } else if (networkAllowed > 0) {
+            ran += " with network"
+        }
         if (passed + testsFailed > 0) {
             ran += ", " + plural(passed, "test", "tests") + " passed"
             if (testsFailed > 0) {

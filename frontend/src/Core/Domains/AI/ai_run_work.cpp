@@ -30,8 +30,15 @@ QVariantMap toMap(const Tally &tally)
     int commandsFailed = 0;
     int testsPassed = 0;
     int testsFailed = 0;
+    // What was enforced (CommandSandbox::Policy): blocked, allowed or
+    // not-blocked (no sandbox).
+    int networkAllowed = 0;
+    int unsandboxed = 0;
     for (const QString &jobId : tally.jobOrder) {
         const QVariantMap job = tally.jobs.value(jobId);
+        const QString network = job.value(QStringLiteral("network")).toString();
+        networkAllowed += network == QStringLiteral("allowed") ? 1 : 0;
+        unsandboxed += network == QStringLiteral("not-blocked") ? 1 : 0;
         const QString status = job.value(QStringLiteral("status")).toString();
         commandsFailed += status != QStringLiteral("completed") && status != QStringLiteral("running") && status != QStringLiteral("queued") ? 1 : 0;
         testsPassed += job.value(QStringLiteral("passed")).toInt();
@@ -45,6 +52,8 @@ QVariantMap toMap(const Tally &tally)
         {QStringLiteral("commandsFailed"), commandsFailed},
         {QStringLiteral("testsPassed"), testsPassed},
         {QStringLiteral("testsFailed"), testsFailed},
+        {QStringLiteral("commandsNetworkAllowed"), networkAllowed},
+        {QStringLiteral("commandsUnsandboxed"), unsandboxed},
         {QStringLiteral("gitReads"), tally.gitReads},
         {QStringLiteral("edits"), tally.edits},
         {QStringLiteral("failed"), tally.failed},
@@ -68,7 +77,7 @@ QVariantMap byMessage(CoreDatabase &database, const QStringList &assistantMessag
         "COALESCE(json_extract(e.output_json, '$.relativePath'), json_extract(e.input_json, '$.fileId'), json_extract(e.input_json, '$.path')) AS path, "
         "json_extract(e.input_json, '$.name') AS name, json_extract(e.output_json, '$.jobId') AS job_id, "
         "json_extract(e.output_json, '$.status') AS job_status, json_extract(e.output_json, '$.tests.passed') AS passed, "
-        "json_extract(e.output_json, '$.tests.failed') AS tests_failed "
+        "json_extract(e.output_json, '$.tests.failed') AS tests_failed, json_extract(e.output_json, '$.network') AS network "
         "FROM ai_runs r JOIN ai_tool_executions e ON e.run_id = r.id "
         "WHERE r.assistant_message_id IN (%1) ORDER BY e.rowid").arg(marks.join(QLatin1Char(','))));
     for (qsizetype index = 0; index < assistantMessageIds.size(); ++index) {
@@ -114,7 +123,9 @@ QVariantMap byMessage(CoreDatabase &database, const QStringList &assistantMessag
             if (!tally.jobs.contains(jobId)) {
                 tally.jobOrder.append(jobId);
             }
+            const QVariant network = row.value(QStringLiteral("network")).isNull() ? tally.jobs.value(jobId).value(QStringLiteral("network")) : row.value(QStringLiteral("network"));
             tally.jobs.insert(jobId, {{QStringLiteral("status"), row.value(QStringLiteral("job_status"))},
+                                      {QStringLiteral("network"), network},
                                       {QStringLiteral("passed"), row.value(QStringLiteral("passed"))},
                                       {QStringLiteral("testsFailed"), row.value(QStringLiteral("tests_failed"))}});
         }
