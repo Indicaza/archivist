@@ -670,7 +670,8 @@ private slots:
                 socket.send(typed(QString::fromLatin1(answer42)));
                 transcript += socket.until([](const QByteArray &all) { return all.contains("archivist-42"); });
                 socket.send(R"({"type":"kill"})");
-                transcript += socket.until([](const QByteArray &all) { return all.contains("\"exit\""); });
+                // The exit message, not an echoed "exit" a shell printed in pieces.
+                transcript += socket.until([](const QByteArray &all) { return all.contains("\"exitCode\""); });
             }
 
             done = true;
@@ -684,7 +685,7 @@ private slots:
         QVERIFY2(transcript.contains("\"ready\""), transcript.constData());
         QVERIFY2(transcript.contains("\"sentAt\":42"), transcript.constData());
         QVERIFY2(transcript.contains("archivist-42"), transcript.constData());
-        QVERIFY2(transcript.contains("\"exit\""), transcript.constData());
+        QVERIFY2(transcript.contains("\"exitCode\""), transcript.constData());
     }
 
     // M1 4e/4f: shell interaction through the platform transport (forkpty
@@ -753,7 +754,9 @@ private slots:
                 socket.send(typed(QString::fromLatin1(afterInterrupt)));
                 second += socket.until([](const QByteArray &all) { return all.contains("after-2"); });
                 socket.send(typed(QStringLiteral("exit 3")));
-                second += socket.until([](const QByteArray &all) { return all.contains("\"exit\""); });
+                // Under load the shell echoes "exit" as its own output frame;
+                // only the exit message carries exitCode.
+                second += socket.until([](const QByteArray &all) { return all.contains("\"exitCode\""); });
             }
 
             done = true;
