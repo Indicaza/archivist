@@ -60,6 +60,13 @@ Error backup(const QString &source, const QString &destination, int busyTimeoutM
     } while (rc == SQLITE_OK || rc == SQLITE_BUSY || rc == SQLITE_LOCKED);
     sqlite3_backup_finish(job);
     const int finalCode = sqlite3_errcode(to);
+    if (rc == SQLITE_DONE) {
+        // The copy keeps the source's WAL flag. Make it a plain rollback-
+        // journal file, so the backup is one self-contained file and opening
+        // it read-only later leaves no -wal or -shm beside it. Archivist
+        // turns WAL back on when it opens a restored database.
+        sqlite3_exec(to, "PRAGMA journal_mode=DELETE", nullptr, nullptr, nullptr);
+    }
     closeAll();
     if (rc != SQLITE_DONE) {
         QFile::remove(destination);

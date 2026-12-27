@@ -46,6 +46,9 @@ if(NOT resources)
 endif()
 file(GLOB web_resources "${resources}/qtwebengine*" "${resources}/icudtl.dat" "${resources}/v8_context_snapshot*.bin")
 file(INSTALL ${web_resources} DESTINATION "${prefix}/resources")
+# Chromium creates resources/locales on first run when it is missing, which
+# would change an installed artifact after it was hashed. Ship it.
+file(MAKE_DIRECTORY "${prefix}/resources/locales")
 
 archivist_first_existing(locales
     "${ARCHIVIST_QT_TRANSLATIONS}/qtwebengine_locales"

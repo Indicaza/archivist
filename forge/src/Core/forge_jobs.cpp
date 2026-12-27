@@ -27,6 +27,25 @@ namespace Forge
 {
 namespace
 {
+// The last complete JSON object a tool printed (smoke.mjs and the Lab
+// print one report, possibly after log lines).
+QJsonObject lastJsonObject(const QByteArray &output)
+{
+    for (qsizetype at = output.lastIndexOf('{'); at >= 0; at = at > 0 ? output.lastIndexOf('{', at - 1) : -1) {
+        if (at > 0 && output.at(at - 1) != '\n') {
+            continue;
+        }
+        QJsonParseError error;
+        QJsonDocument document = QJsonDocument::fromJson(output.mid(at), &error);
+        if (error.error == QJsonParseError::GarbageAtEnd) {
+            document = QJsonDocument::fromJson(output.mid(at, error.offset), &error);
+        }
+        if (error.error == QJsonParseError::NoError && document.isObject()) {
+            return document.object();
+        }
+    }
+    return {};
+}
 QString npmProgram()
 {
 #ifdef Q_OS_WIN
@@ -303,6 +322,9 @@ Worker::Step Worker::runStep(const QString &program, const QStringList &argument
     auto consume = [&](const QByteArray &chunk) {
         appendLine(m_operations.logFile(m_operation.id), chunk.endsWith('\n') ? chunk.chopped(1) : chunk);
         recent.append(chunk);
+        if (step.output.size() < 32 * 1024 * 1024) {
+            step.output.append(chunk);
+        }
         if (recent.size() > 16384) {
             recent = recent.right(12000);
         }
@@ -789,9 +811,7 @@ int Worker::runVerify()
                                kit, env, 10 * 60000);
     const qint64 smokeMs = smokeTimer.elapsed();
     // --json prints one document at the end of the output.
-    const QByteArray tailText = smoke.tail;
-    const int start = tailText.lastIndexOf("\n{\n");
-    const QJsonObject smokeJson = QJsonDocument::fromJson(start >= 0 ? tailText.mid(start + 1) : tailText).object();
+    const QJsonObject smokeJson = lastJsonObject(smoke.output);
     writeJson(QDir(evidence).filePath(QStringLiteral("smoke.json")), smokeJson);
     QJsonObject smokeSummary{{QStringLiteral("ok"), smoke.ok() && smokeJson.value(QStringLiteral("ok")).toBool()}, {QStringLiteral("durationMs"), smokeMs}};
     const QJsonArray runs = smokeJson.value(QStringLiteral("results")).toArray();
@@ -854,9 +874,7 @@ int Worker::runVerify()
         labTimer.start();
         const Step lab = runStep(labRunner, {QStringLiteral("run"), experiment, QStringLiteral("--json"), QStringLiteral("--started-by"), QStringLiteral("forge")},
                                  kit, labEnv, 15 * 60000);
-        const QByteArray labText = lab.tail;
-        const int brace = labText.indexOf("{\n");
-        const QJsonObject labJson = QJsonDocument::fromJson(brace >= 0 ? labText.mid(brace) : labText).object();
+        const QJsonObject labJson = lastJsonObject(lab.output);
         writeJson(QDir(evidence).filePath(QStringLiteral("lab.json")), labJson);
         const QJsonObject labResult = labJson.value(QStringLiteral("result")).toObject();
         QJsonObject labSummary{{QStringLiteral("ok"), lab.ok() && labJson.value(QStringLiteral("ok")).toBool()},

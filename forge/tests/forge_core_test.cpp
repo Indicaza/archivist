@@ -1,0 +1,536 @@
+// Forge's management rules, against a fake Archivist (fake_app.cpp) in a
+// throwaway Forge home and a throwaway "system" profile. Nothing here
+// reaches a real profile: HOME, XDG folders and the system profile all
+// point into the test's temporary folder before anything runs.
+
+#include "Core/forge_backup.h"
+#include "Core/forge_install.h"
+#include "Core/forge_jobs.h"
+#include "Core/forge_service.h"
+
+#include <QDir>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QThread>
+
+#include <sqlite3.h>
+
+#ifndef Q_OS_WIN
+#include <csignal>
+#include <unistd.h>
+#endif
+
+using namespace Forge;
+
+namespace
+{
+int userVersion(const QString &path)
+{
+    return Sqlite::userVersion(path);
+}
+
+void exec(const QString &path, const QString &sql)
+{
+    sqlite3 *db = nullptr;
+    QCOMPARE(sqlite3_open(path.toUtf8().constData(), &db), SQLITE_OK);
+    char *error = nullptr;
+    const int rc = sqlite3_exec(db, sql.toUtf8().constData(), nullptr, nullptr, &error);
+    if (error) {
+        qWarning() << error;
+        sqlite3_free(error);
+    }
+    sqlite3_close(db);
+    QCOMPARE(rc, SQLITE_OK);
+}
+
+int count(const QString &path, const QString &table)
+{
+    sqlite3 *db = nullptr;
+    sqlite3_open_v2(path.toUtf8().constData(), &db, SQLITE_OPEN_READONLY, nullptr);
+    sqlite3_stmt *statement = nullptr;
+    int n = -1;
+    if (sqlite3_prepare_v2(db, QStringLiteral("SELECT count(*) FROM %1").arg(table).toUtf8().constData(), -1, &statement, nullptr) == SQLITE_OK
+        && sqlite3_step(statement) == SQLITE_ROW) {
+        n = sqlite3_column_int(statement, 0);
+    }
+    sqlite3_finalize(statement);
+    sqlite3_close(db);
+    return n;
+}
+
+Actor person()
+{
+    Actor a;
+    a.name = QStringLiteral("tester");
+    return a;
+}
+
+Actor agent()
+{
+    Actor a;
+    a.kind = QStringLiteral("agent");
+    a.name = QStringLiteral("test-agent");
+    return a;
+}
+
+QString errorCategory(const QJsonObject &response)
+{
+    return response.value(QStringLiteral("error")).toObject().value(QStringLiteral("category")).toString();
+}
+} // namespace
+
+class ForgeCoreTest : public QObject
+{
+    Q_OBJECT
+
+private:
+    QTemporaryDir m_root;
+    QString m_system; // the fake app's "system" profile, i.e. Stable's data
+    int m_staged = 0;
+
+    Home home() const { return Home(m_root.filePath(QStringLiteral("forge"))); }
+    QString database() const { return QDir(m_system).filePath(QStringLiteral("archivist.db")); }
+
+    // A packaged build, made from the fake app. `flags` are files placed
+    // beside the executable: fake-fail-migration, fake-crash, ...
+    Installation installFake(const QString &channel, int schema, const QStringList &flags = {}, bool verified = true)
+    {
+        const QString staging = m_root.filePath(QStringLiteral("staging-%1").arg(++m_staged));
+        const QString exe = QDir(staging).filePath(executableRelativePath());
+        QDir().mkpath(QFileInfo(exe).absolutePath());
+        if (!QFile::copy(QStringLiteral(FORGE_FAKE_APP), exe)) {
+            qFatal("couldn't copy the fake app");
+        }
+        QFile::setPermissions(exe, QFile::permissions(exe) | QFileDevice::ExeOwner);
+        auto writeBeside = [&](const QString &name, const QByteArray &content) {
+            QFile f(QDir(QFileInfo(exe).absolutePath()).filePath(name));
+            f.open(QIODevice::WriteOnly);
+            f.write(content);
+        };
+        writeBeside(QStringLiteral("fake-schema.txt"), QByteArray::number(schema));
+        for (const QString &flag : flags) {
+            writeBeside(flag, "1");
+        }
+        InstallRequest request;
+        request.stagingDirectory = staging;
+        request.channel = channel;
+        request.label = QStringLiteral("%1 v%2").arg(channel).arg(schema);
+        request.manifest = QJsonObject{{QStringLiteral("source"), QJsonObject{{QStringLiteral("kind"), QStringLiteral("commit")},
+                                                                               {QStringLiteral("sha"), QStringLiteral("%1").arg(schema, 40, 10, QLatin1Char('0'))}}},
+                                       {QStringLiteral("schema"), QJsonObject{{QStringLiteral("latest"), schema}}}};
+        Result<Installation> installed = install(home(), request, *loadSettings(home()).value);
+        if (!installed.ok()) {
+            qFatal("install failed: %s", qPrintable(installed.error.message));
+        }
+        Installation i = *installed.value;
+        i.latestSchema = schema;
+        if (verified) {
+            i.verificationStatus = QStringLiteral("passed");
+            i.verifiedArtifactSha256 = i.artifactSha256;
+        }
+        Registry(home()).save(i);
+        return i;
+    }
+
+    QJsonObject runInline(QJsonObject (*call)(Service &, const QString &), const QString &id, const Actor &actor = person())
+    {
+        Service service(home(), actor);
+        service.setInlineWorkers(true);
+        return call(service, id);
+    }
+
+    Operation operationOf(const QJsonObject &response)
+    {
+        const QString id = response.value(QStringLiteral("result")).toObject().value(QStringLiteral("operation")).toString();
+        Result<Operation> op = Operations(home()).load(id);
+        if (!op.ok()) {
+            qFatal("no operation in %s", QJsonDocument(response).toJson().constData());
+        }
+        return *op.value;
+    }
+
+    // Stable at schema 42 holding real-looking data.
+    Installation makeStable()
+    {
+        const Installation preview = installFake(channelPreview, 42);
+        Service service(home(), person());
+        service.setInlineWorkers(true);
+        const Operation op = operationOf(service.promote(preview.id, false, false, QStringLiteral("first stable")));
+        if (op.state != opSucceeded) {
+            qFatal("first promotion failed: %s", qPrintable(op.error.message));
+        }
+        // What the first launch would have created, with a note in it.
+        QDir().mkpath(m_system);
+        exec(database(), QStringLiteral("PRAGMA user_version = 42; CREATE TABLE notes(text TEXT); INSERT INTO notes VALUES ('kept');"));
+        QFile key(QDir(m_system).filePath(QStringLiteral("credential-vault.key")));
+        key.open(QIODevice::WriteOnly);
+        key.write("synthetic-key-material");
+        return *Registry(home()).installation(Registry(home()).channels().value->stable).value;
+    }
+
+private slots:
+    void init()
+    {
+        QVERIFY(m_root.isValid());
+        // Everything a stray write could reach points into the temp folder.
+        for (const char *name : {"HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "APPDATA", "LOCALAPPDATA"}) {
+            qputenv(name, m_root.filePath(QStringLiteral("home")).toUtf8());
+        }
+        QDir(m_root.path()).removeRecursively();
+        QDir().mkpath(m_root.path());
+        m_system = m_root.filePath(QStringLiteral("system-profile"));
+        qputenv("FAKEAPP_SYSTEM_DIR", m_system.toUtf8());
+        QVERIFY(home().ensure());
+        Settings settings;
+        settings.desktopShortcut = false;
+        QVERIFY(saveSettings(home(), settings));
+    }
+
+    // ---- containment ----------------------------------------------------
+
+    void managesOnlyItsOwnFolders()
+    {
+        const Home h = home();
+        QVERIFY(h.manages(h.installsDir(), QDir(h.installsDir()).filePath(QStringLiteral("x"))));
+        QVERIFY(!h.manages(h.installsDir(), h.installsDir()));
+        QVERIFY(!h.manages(h.installsDir(), h.installsDir() + QStringLiteral("/../profiles/x")));
+        QVERIFY(!h.manages(h.installsDir(), m_system));
+        QVERIFY(!h.manages(m_system, QDir(m_system).filePath(QStringLiteral("archivist.db")))); // not an area of Forge's
+        // A symlink inside Forge's folder that points outside is not Forge's.
+        const QString outside = m_root.filePath(QStringLiteral("outside"));
+        QDir().mkpath(outside);
+        QFile marker(QDir(outside).filePath(QStringLiteral("precious")));
+        marker.open(QIODevice::WriteOnly);
+        marker.close();
+        const QString link = QDir(h.installsDir()).filePath(QStringLiteral("escape"));
+        QVERIFY(QFile::link(outside, link));
+        QVERIFY(!h.manages(h.installsDir(), QDir(link).filePath(QStringLiteral("precious"))));
+        QString error;
+        removeManaged(h, h.installsDir(), link, &error);
+        QVERIFY(!QFileInfo(link).exists() || QFileInfo(link).isSymLink());
+        QVERIFY(QFileInfo::exists(QDir(outside).filePath(QStringLiteral("precious"))));
+    }
+
+    // ---- installation and isolation ------------------------------------
+
+    void installsWithIsolatedProfileAndIntegrity()
+    {
+        const Installation exp = installFake(channelExperimental, 42);
+        QCOMPARE(exp.profileMode, QStringLiteral("directory"));
+        QVERIFY(exp.profilePath.startsWith(home().profilesDir() + QLatin1Char('/')));
+        const QJsonObject identity = readJson(QDir(exp.root(home())).filePath(identityFileName)).value.value();
+        QCOMPARE(identity.value(QStringLiteral("channel")).toString(), channelExperimental);
+        QCOMPARE(identity.value(QStringLiteral("allowEnvironmentCredentials")).toBool(true), false);
+        QCOMPARE(checkIntegrity(home(), exp), QString());
+        // The fake app resolves its own profile, not the system one.
+        const Result<QJsonObject> info = installationInfo(exp, home());
+        QVERIFY(info.ok());
+        QCOMPARE(info.value->value(QStringLiteral("identity")).toObject().value(QStringLiteral("profileDirectory")).toString(), exp.profilePath);
+        // Any change to the artifact is caught.
+        QFile extra(QFileInfo(exp.executablePath(home())).absolutePath() + QStringLiteral("/tampered"));
+        extra.open(QIODevice::WriteOnly);
+        extra.close();
+        QVERIFY(!checkIntegrity(home(), exp).isEmpty());
+    }
+
+    // ---- policy ----------------------------------------------------------
+
+    void agentsCantTouchStableOrApprove()
+    {
+        const Installation stable = makeStable();
+        const Installation candidate = installFake(channelExperimental, 43);
+        Service robot(home(), agent());
+
+        QCOMPARE(errorCategory(robot.build(QStringLiteral("main"), channelPreview)), Errors::unauthorized);
+        QCOMPARE(errorCategory(robot.build(QStringLiteral("main"), channelStable)), Errors::invalidArgument);
+        QCOMPARE(errorCategory(robot.launch(stable.id)), Errors::unauthorized);
+        QCOMPARE(errorCategory(robot.stop(stable.id)), Errors::unauthorized);
+        QCOMPARE(errorCategory(robot.updateSettings({{QStringLiteral("repository"), QStringLiteral("/")}})), Errors::unauthorized);
+        QCOMPARE(errorCategory(robot.importDevelopmentData(database(), true)), Errors::unauthorized);
+        QCOMPARE(errorCategory(robot.remove(stable.id)), Errors::unauthorized);
+
+        // Promotion becomes a request, nothing more.
+        const QJsonObject asked = robot.promote(candidate.id, false, false, QStringLiteral("faster search"));
+        QCOMPARE(errorCategory(asked), Errors::approvalRequired);
+        const QString approvalId = asked.value(QStringLiteral("approval")).toString();
+        QVERIFY2(!approvalId.isEmpty(), QJsonDocument(asked).toJson().constData());
+        QCOMPARE(Registry(home()).channels().value->stable, stable.id);
+
+        // An agent can't approve, even its own request, and a person must
+        // confirm interactively.
+        QCOMPARE(errorCategory(robot.decide(approvalId, true, true)), Errors::unauthorized);
+        Service human(home(), person());
+        human.setInlineWorkers(true);
+        QCOMPARE(errorCategory(human.decide(approvalId, true, false)), Errors::approvalRequired);
+        QCOMPARE(Registry(home()).channels().value->stable, stable.id);
+
+        // Approved by a person: it runs, once.
+        const Operation op = operationOf(human.decide(approvalId, true, true));
+        QCOMPARE(op.state, opSucceeded);
+        QVERIFY(Registry(home()).channels().value->stable != stable.id);
+        QCOMPARE(errorCategory(human.decide(approvalId, true, true)), Errors::conflict);
+    }
+
+    void approvalIsBoundToTheArtifact()
+    {
+        makeStable();
+        Installation candidate = installFake(channelExperimental, 43);
+        Service robot(home(), agent());
+        const QJsonObject asked = robot.promote(candidate.id, false, false, {});
+        const QString approvalId = asked.value(QStringLiteral("approval")).toString();
+        QVERIFY2(!approvalId.isEmpty(), QJsonDocument(asked).toJson().constData());
+        // The candidate's artifact changes after the request.
+        candidate.artifactSha256 = QStringLiteral("0").repeated(64);
+        candidate.verifiedArtifactSha256 = candidate.artifactSha256;
+        Registry(home()).save(candidate);
+        Service human(home(), person());
+        human.setInlineWorkers(true);
+        const QJsonObject decided = human.decide(approvalId, true, true);
+        QVERIFY2(!decided.value(QStringLiteral("ok")).toBool(), QJsonDocument(decided).toJson().constData());
+    }
+
+    void unverifiedOrDamagedBuildsArentPromoted()
+    {
+        const Installation stable = makeStable();
+        const Installation unverified = installFake(channelPreview, 43, {}, false);
+        Service human(home(), person());
+        human.setInlineWorkers(true);
+        QCOMPARE(errorCategory(human.promote(unverified.id, false, false)), Errors::verificationFailed);
+
+        const Installation tampered = installFake(channelPreview, 43);
+        QFile extra(QFileInfo(tampered.executablePath(home())).absolutePath() + QStringLiteral("/tampered"));
+        extra.open(QIODevice::WriteOnly);
+        extra.close();
+        const Operation op = operationOf(human.promote(tampered.id, false, false));
+        QCOMPARE(op.state, opFailed);
+        QCOMPARE(op.error.category, Errors::integrity);
+        QCOMPARE(Registry(home()).channels().value->stable, stable.id);
+        QCOMPARE(userVersion(database()), 42);
+    }
+
+    // ---- promotion -------------------------------------------------------
+
+    void promotesWithBackupAndMigration()
+    {
+        const Installation stable = makeStable();
+        const Installation candidate = installFake(channelPreview, 43);
+        Service human(home(), person());
+        human.setInlineWorkers(true);
+        const Operation op = operationOf(human.promote(candidate.id, false, false, QStringLiteral("test")));
+        QVERIFY2(op.state == opSucceeded, qPrintable(op.error.message));
+
+        const Registry::Channels channels = *Registry(home()).channels().value;
+        const Installation promoted = *Registry(home()).installation(channels.stable).value;
+        QCOMPARE(promoted.channel, channelStable);
+        QCOMPARE(promoted.promotedFrom, candidate.id);
+        QCOMPARE(promoted.artifactSha256, candidate.artifactSha256); // the same verified files
+        QCOMPARE(channels.lastKnownGood, stable.id);
+        QCOMPARE(userVersion(database()), 43);
+        QCOMPARE(count(database(), QStringLiteral("notes")), 1);
+        QVERIFY(!QFileInfo::exists(QDir(m_system).filePath(QStringLiteral("forge-maintenance.json"))));
+
+        // The backup holds the data as it was, at schema 42, with the key.
+        const QList<BackupManifest> backups = Backups(home()).list();
+        QVERIFY(!backups.isEmpty());
+        const BackupManifest &before = backups.first();
+        QCOMPARE(before.schema, 42);
+        QCOMPARE(Backups(home()).verify(before), QString());
+        bool hasKey = false;
+        for (const QJsonValue &f : before.files) {
+            hasKey = hasKey || f.toObject().value(QStringLiteral("path")).toString().endsWith(QStringLiteral("credential-vault.key"));
+        }
+        QVERIFY(hasKey);
+    }
+
+    void failedTrialMigrationLeavesStableAlone()
+    {
+        const Installation stable = makeStable();
+        const QByteArray before = [&] { QFile f(database()); f.open(QIODevice::ReadOnly); return f.readAll(); }();
+        const Installation broken = installFake(channelPreview, 43, {QStringLiteral("fake-fail-migration")});
+        Service human(home(), person());
+        human.setInlineWorkers(true);
+        const Operation op = operationOf(human.promote(broken.id, false, false));
+        QCOMPARE(op.state, opFailed);
+        bool trialFailed = false;
+        for (const Stage &s : op.stages) {
+            trialFailed = trialFailed || (s.id == QLatin1String("trial") && s.state == QLatin1String("failed"));
+        }
+        QVERIFY2(trialFailed, qPrintable(op.error.message));
+        QCOMPARE(Registry(home()).channels().value->stable, stable.id);
+        QCOMPARE(userVersion(database()), 42);
+        QFile after(database());
+        after.open(QIODevice::ReadOnly);
+        QCOMPARE(after.readAll(), before);
+        QVERIFY(!QFileInfo::exists(QDir(m_system).filePath(QStringLiteral("forge-maintenance.json"))));
+    }
+
+    void crashingNewStableIsRolledBack()
+    {
+        const Installation stable = makeStable();
+        const Installation crashing = installFake(channelPreview, 43, {QStringLiteral("fake-crash")});
+        Service human(home(), person());
+        human.setInlineWorkers(true);
+        const Operation op = operationOf(human.promote(crashing.id, false, true)); // launch to confirm
+        QCOMPARE(op.state, opFailed);
+        QCOMPARE(Registry(home()).channels().value->stable, stable.id);
+        QCOMPARE(userVersion(database()), 42);
+        QCOMPARE(count(database(), QStringLiteral("notes")), 1);
+    }
+
+    void rollbackKeepsNewerData()
+    {
+        const Installation old = makeStable();
+        const Installation candidate = installFake(channelPreview, 43);
+        Service human(home(), person());
+        human.setInlineWorkers(true);
+        QCOMPARE(operationOf(human.promote(candidate.id, false, false)).state, opSucceeded);
+        // Work done on the new Stable.
+        exec(database(), QStringLiteral("INSERT INTO notes VALUES ('written after the upgrade');"));
+        QCOMPARE(count(database(), QStringLiteral("notes")), 2);
+
+        const Operation op = operationOf(human.rollback(old.id, false, false, QStringLiteral("regression")));
+        QVERIFY2(op.state == opSucceeded, qPrintable(op.error.message));
+        QCOMPARE(Registry(home()).channels().value->stable, old.id);
+        // The old build can't open schema 43, so the data from before the
+        // upgrade comes back...
+        QCOMPARE(userVersion(database()), 42);
+        QCOMPARE(count(database(), QStringLiteral("notes")), 1);
+        // ...and today's data is kept in a backup, not lost.
+        bool kept = false;
+        for (const BackupManifest &b : Backups(home()).list()) {
+            if (b.schema == 43) {
+                QTemporaryDir copy;
+                QCOMPARE(Backups(home()).materialize(b, copy.path()).message, QString());
+                kept = count(QDir(copy.path()).filePath(QStringLiteral("archivist.db")), QStringLiteral("notes")) == 2;
+            }
+        }
+        QVERIFY(kept);
+    }
+
+    void interruptedPromotionIsRecovered()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("Uses POSIX signals to interrupt the worker; Windows recovery awaits OS verification.");
+#else
+        const Installation stable = makeStable();
+        const Installation slow = installFake(channelPreview, 43, {QStringLiteral("fake-slow-migration")});
+        Service human(home(), person()); // a real detached worker this time
+        const QJsonObject started = human.promote(slow.id, false, false);
+        QVERIFY2(started.value(QStringLiteral("ok")).toBool(), QJsonDocument(started).toJson().constData());
+        const QString id = started.value(QStringLiteral("result")).toObject().value(QStringLiteral("operation")).toString();
+        // Wait for the trial migration (slow) to start, then kill the
+        // worker and everything it started, as a power cut would.
+        Operation op;
+        QTRY_VERIFY_WITH_TIMEOUT(([&] {
+            op = *Operations(home()).load(id).value;
+            for (const Stage &s : op.stages) {
+                if (s.id == QLatin1String("trial") && s.state == QLatin1String("running")) {
+                    return op.workerPid > 0;
+                }
+            }
+            return false;
+        }()), 20000);
+        ::kill(-pid_t(op.workerPid), SIGKILL);
+        ::kill(pid_t(op.workerPid), SIGKILL);
+        QTRY_VERIFY_WITH_TIMEOUT(!Processes::alive(op.workerPid), 5000);
+
+        op = *Operations(home()).load(id).value;
+        QVERIFY(Operations(home()).settleIfStale(op));
+        QCOMPARE(op.state, opInterrupted);
+        const QJsonArray recovery = human.status().value(QStringLiteral("result")).toObject().value(QStringLiteral("recovery")).toArray();
+        QCOMPARE(recovery.size(), 1);
+
+        Service inlineHuman(home(), person());
+        inlineHuman.setInlineWorkers(true);
+        const Operation recovered = operationOf(inlineHuman.recover(id));
+        QVERIFY2(recovered.state == opSucceeded, qPrintable(recovered.error.message));
+        // Interrupted before the switch: Stable is exactly as it was.
+        QCOMPARE(Registry(home()).channels().value->stable, stable.id);
+        QCOMPARE(userVersion(database()), 42);
+        QCOMPARE(count(database(), QStringLiteral("notes")), 1);
+        QVERIFY(!QFileInfo::exists(QDir(m_system).filePath(QStringLiteral("forge-maintenance.json"))));
+        QCOMPARE(inlineHuman.status().value(QStringLiteral("result")).toObject().value(QStringLiteral("recovery")).toArray().size(), 0);
+#endif
+    }
+
+    // ---- backups ---------------------------------------------------------
+
+    void backupCapturesUncheckpointedWal()
+    {
+        const QString profile = m_root.filePath(QStringLiteral("wal-profile"));
+        QDir().mkpath(profile);
+        const QString db = QDir(profile).filePath(QStringLiteral("archivist.db"));
+        // A writer that keeps its connection open, so the rows sit in the WAL.
+        sqlite3 *writer = nullptr;
+        QCOMPARE(sqlite3_open(db.toUtf8().constData(), &writer), SQLITE_OK);
+        sqlite3_exec(writer, "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; PRAGMA user_version=42;"
+                             "CREATE TABLE notes(text TEXT); INSERT INTO notes VALUES ('a'),('b'),('c');", nullptr, nullptr, nullptr);
+        QVERIFY(QFileInfo(db + QStringLiteral("-wal")).size() > 0);
+
+        ProfileLocation location;
+        location.dataDirectory = profile;
+        const Result<BackupManifest> backup = Backups(home()).create(location, QStringLiteral("test"), QString());
+        sqlite3_close(writer);
+        QVERIFY2(!QFileInfo::exists(Backups(home()).folder(backup.value->id) + QStringLiteral("/profile/archivist.db-wal")), "the backup is a single, complete file");
+        QVERIFY2(backup.ok(), qPrintable(backup.error.message));
+        QCOMPARE(backup.value->schema, 42);
+        QTemporaryDir copy;
+        QCOMPARE(Backups(home()).materialize(*backup.value, copy.path()).message, QString());
+        QVERIFY(!QFileInfo::exists(QDir(copy.path()).filePath(QStringLiteral("archivist.db-wal"))));
+        QCOMPARE(count(QDir(copy.path()).filePath(QStringLiteral("archivist.db")), QStringLiteral("notes")), 3);
+    }
+
+    void experimentalProfilesGetNoVault()
+    {
+        makeStable();
+        const Installation exp = installFake(channelExperimental, 43);
+        QVERIFY(!QFileInfo::exists(QDir(exp.profilePath).filePath(QStringLiteral("credential-vault.key"))));
+        QVERIFY(!QFileInfo::exists(QDir(exp.profilePath).filePath(QStringLiteral("archivist.db"))));
+        const QJsonObject identity = readJson(QDir(exp.root(home())).filePath(identityFileName)).value.value();
+        QCOMPARE(identity.value(QStringLiteral("allowEnvironmentCredentials")).toBool(true), false);
+    }
+
+    // ---- cleanup ---------------------------------------------------------
+
+    void cleanupNeverOffersProtectedThings()
+    {
+        const Installation stable = makeStable();
+        Installation pinned = installFake(channelExperimental, 43);
+        pinned.pinned = true;
+        Registry(home()).save(pinned);
+        Settings settings = *loadSettings(home()).value;
+        settings.keepExperimental = 1;
+        saveSettings(home(), settings);
+        const Installation newest = installFake(channelExperimental, 43);
+        const Installation old = installFake(channelExperimental, 43);
+        Q_UNUSED(newest);
+        Q_UNUSED(old);
+
+        Service human(home(), person());
+        const QJsonArray items = human.cleanupPlan().value(QStringLiteral("result")).toObject().value(QStringLiteral("items")).toArray();
+        QStringList ids;
+        for (const QJsonValue &v : items) {
+            ids << v.toObject().value(QStringLiteral("id")).toString();
+            const QString path = v.toObject().value(QStringLiteral("path")).toString();
+            QVERIFY2(path.startsWith(home().root() + QLatin1Char('/')), qPrintable(path));
+            QVERIFY(!path.startsWith(m_system));
+        }
+        for (const QString &id : ids) {
+            QVERIFY(!id.contains(stable.id));
+            QVERIFY(!id.contains(pinned.id));
+            QVERIFY(!id.startsWith(QStringLiteral("backup")));
+        }
+        QVERIFY2(!ids.isEmpty(), "one old experimental build should be offered");
+        // Only plan items can be removed.
+        QVERIFY(!human.cleanup(QJsonArray{QStringLiteral("installation:") + stable.id}).value(QStringLiteral("ok")).toBool());
+        QVERIFY(!human.cleanup(QJsonArray{QStringLiteral("path:") + m_system}).value(QStringLiteral("ok")).toBool());
+        // An agent can't remove Stable through cleanup either.
+        QVERIFY(!Service(home(), agent()).cleanup(QJsonArray{QStringLiteral("installation:") + stable.id}).value(QStringLiteral("ok")).toBool());
+    }
+};
+
+QTEST_GUILESS_MAIN(ForgeCoreTest)
+#include "forge_core_test.moc"

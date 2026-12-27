@@ -960,12 +960,12 @@ QJsonObject Service::remove(const QString &id)
     if (!found.ok()) {
         return failure(found.error);
     }
+    if (m_actor.agent() && found.value->channel != channelExperimental) {
+        return failure({Errors::unauthorized, QStringLiteral("Agents can remove Experimental builds only.")});
+    }
     const QString reason = protectedReason(*found.value);
     if (!reason.isEmpty() || found.value->channel == channelStable) {
         return failure({Errors::conflict, QStringLiteral("%1 can't be removed: %2.").arg(found.value->label, reason.isEmpty() ? QStringLiteral("it is a Stable installation") : reason)});
-    }
-    if (m_actor.agent() && found.value->channel != channelExperimental) {
-        return failure({Errors::unauthorized, QStringLiteral("Agents can remove Experimental builds only.")});
     }
     QJsonArray items{QJsonObject{{QStringLiteral("id"), QStringLiteral("install:") + id}, {QStringLiteral("kind"), QStringLiteral("installation")},
                                  {QStringLiteral("area"), QStringLiteral("installs")}, {QStringLiteral("path"), found.value->root(m_home)},

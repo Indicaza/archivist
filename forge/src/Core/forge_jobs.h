@@ -37,7 +37,8 @@ public:
         int exitCode = -1;
         bool cancelled = false;
         bool timedOut = false;
-        QByteArray tail; // the last lines of output
+        QByteArray tail;   // the last lines of output
+        QByteArray output; // all of it, up to 32 MB (for tools that print a JSON report)
         [[nodiscard]] bool ok() const { return exitCode == 0 && !cancelled && !timedOut; }
     };
     // Runs a program in its own process group (killed with its children on
