@@ -131,6 +131,101 @@ private:
         }
     }
 
+    struct AccessRun
+    {
+        QString status;
+        QString output;
+        QString log;
+    };
+
+    // Python helpers: read prints NAME-READ:<contents>, write appends,
+    // create makes a new file, list prints the names a folder shows.
+    static QString probePreamble()
+    {
+        return QStringLiteral("import os, subprocess, sys\n"
+                              "def read(name, path):\n"
+                              "    try:\n        data = open(path, 'rb').read().decode('latin-1')\n"
+                              "        print(name + '-READ:' + ''.join(c if ' ' <= c <= '~' else '.' for c in data)[:300])\n"
+                              "    except OSError:\n        print(name + '-HIDDEN')\n"
+                              "def write(name, path):\n"
+                              "    try:\n        open(path, 'a').write('x')\n        print(name + '-WRITTEN')\n"
+                              "    except OSError:\n        print(name + '-REFUSED')\n"
+                              "def create(name, path):\n"
+                              "    try:\n        os.makedirs(os.path.dirname(path), exist_ok=True)\n        open(path, 'w').write('new')\n        print(name + '-WRITTEN')\n"
+                              "    except OSError:\n        print(name + '-REFUSED')\n"
+                              "def listing(name, path):\n"
+                              "    try:\n        print(name + '-LISTED:' + ','.join(sorted(os.listdir(path))))\n"
+                              "    except OSError:\n        print(name + '-LISTED:')\n");
+    }
+
+    static QString py(const QString &path)
+    {
+        QString text = path;
+        text.replace(QLatin1Char('\\'), QStringLiteral("\\\\")).replace(QLatin1Char('\''), QStringLiteral("\\'"));
+        return QLatin1Char('\'') + text + QLatin1Char('\'');
+    }
+
+    AccessRun runProbe(CoreDatabase &database, CommandJobs::Spec request, const QString &home, const QString &script, const QByteArray &path = {})
+    {
+        request.argv = {m_python, QStringLiteral("-c"), probePreamble() + script};
+        const QByteArray realHome = qgetenv("HOME");
+        const QByteArray realPath = qgetenv("PATH");
+        qputenv("HOME", home.toUtf8());
+        if (!path.isEmpty()) {
+            qputenv("PATH", path + QDir::listSeparator().toLatin1() + realPath);
+        }
+        QString jobId;
+        QString refusal = errorCode([&] { jobId = CommandJobs::start(database, request); });
+        qputenv("HOME", realHome);
+        qputenv("PATH", realPath);
+        if (!refusal.isEmpty()) {
+            return {refusal, {}, {}};
+        }
+        const QVariantMap job = CommandJobs::wait(database, jobId, 30000);
+        AccessRun run;
+        run.status = job.value(QStringLiteral("status")).toString();
+        for (const QVariant &line : CommandJobs::output(database, jobId, 1, 400, QString(), 0).value(QStringLiteral("lines")).toList()) {
+            run.output += line.toMap().value(QStringLiteral("text")).toString() + QLatin1Char('\n');
+        }
+        QFile log(job.value(QStringLiteral("log")).toMap().value(QStringLiteral("path")).toString());
+        if (log.open(QIODevice::ReadOnly)) {
+            run.log = QString::fromUtf8(log.readAll());
+        }
+        return run;
+    }
+
+    // Every expected line is printed, and no secret appears in the output,
+    // the job's log or its summary.
+    static void expectAccess(const AccessRun &run, const QStringList &expected, const QStringList &secrets)
+    {
+        QCOMPARE(run.status, CommandJobs::completed);
+        for (const QString &line : expected) {
+            QVERIFY2(run.output.contains(line), qPrintable(line + QStringLiteral(" missing from:\n") + run.output));
+        }
+        for (const QString &secret : secrets) {
+            QVERIFY2(!run.output.contains(secret), qPrintable(secret + QStringLiteral(" leaked into the output:\n") + run.output));
+            QVERIFY2(!run.log.contains(secret), qPrintable(secret + QStringLiteral(" leaked into the job log")));
+        }
+    }
+
+    static QByteArray digestOf(const QStringList &files)
+    {
+        QCryptographicHash hash(QCryptographicHash::Sha256);
+        for (const QString &path : files) {
+            QFile file(path);
+            hash.addData(path.toUtf8());
+            if (file.open(QIODevice::ReadOnly)) {
+                hash.addData(file.readAll());
+            }
+        }
+        return hash.result().toHex();
+    }
+
+    bool sandboxed()
+    {
+        return CommandSandbox::available().isolated() && !m_python.isEmpty();
+    }
+
 private slots:
     void initTestCase()
     {
@@ -643,6 +738,433 @@ private slots:
         }
         QCOMPARE(QFile(QDir(original).filePath(QStringLiteral("main.c"))).size(), qint64(14));
         QCOMPARE(QFile(QDir(work).filePath(QStringLiteral(".git/config"))).size(), qint64(7));
+    }
+
+    // The final audit of PR 217: a folder the person protects stays
+    // protected when a broader grant (the work folder, a toolchain folder)
+    // reopens the folder around it. Each case builds a synthetic home
+    // outside the system temp folder (the Linux sandbox empties that one
+    // anyway) and runs a probe through CommandJobs::start, so the hidden
+    // folders come from the production collection: the database's own
+    // folder, the libraries table, Archivist's profile and spec.hidden.
+    // Case A and C: Archivist developed inside Archivist. The repository
+    // is the work folder, inside the person's home; its backend/data holds
+    // the live database (this test's database really is there, so the
+    // production code finds the folder from database.path()), and a
+    // registered Library sits inside the repository. The project stays
+    // usable; the database folder, the Library and the rest of the home
+    // folder don't open with it.
+    void aSelfDevelopmentWorkspaceKeepsItsDatabaseHidden()
+    {
+        if (!sandboxed()) {
+            QSKIP("No sandbox or python3 on this machine (awaiting OS verification)");
+        }
+        QTemporaryDir base(QDir::current().filePath(QStringLiteral("exec-selfdev-XXXXXX")));
+        QVERIFY(base.isValid());
+        const QString home = base.filePath(QStringLiteral("synthetic-home"));
+        const QString repo = QDir(home).filePath(QStringLiteral("Projects/Archivist"));
+        const QString data = QDir(repo).filePath(QStringLiteral("backend/data"));
+        const QString library = QDir(repo).filePath(QStringLiteral("unrelated-library"));
+        writeFile(QDir(repo).filePath(QStringLiteral("frontend/example.cpp")), QByteArrayLiteral("EXAMPLESOURCE"));
+        writeFile(QDir(data).filePath(QStringLiteral("provider-settings.json")), QByteArrayLiteral("{\"key\":\"PROVIDERSECRET\"}"));
+        writeFile(QDir(library).filePath(QStringLiteral("private.txt")), QByteArrayLiteral("LIBRARYSECRET"));
+        writeFile(QDir(home).filePath(QStringLiteral("Documents/diary.txt")), QByteArrayLiteral("DIARYSECRET"));
+        writeFile(QDir(home).filePath(QStringLiteral("Projects/OtherProject/notes.txt")), QByteArrayLiteral("OTHERPROJECTSECRET"));
+
+        CoreDatabase database;
+        database.open(QDir(data).filePath(QStringLiteral("archivist.db")));
+        database.runMigrations();
+        database.prepare(QStringLiteral("INSERT INTO libraries (id, name, root_path) VALUES (?, ?, ?)")).bindAll({QStringLiteral("lib-self"), QStringLiteral("Archivist"), repo}).run();
+        database.prepare(QStringLiteral("INSERT INTO libraries (id, name, root_path) VALUES (?, ?, ?)")).bindAll({QStringLiteral("lib-unrelated"), QStringLiteral("Unrelated"), library}).run();
+        const QString db = QDir(data).filePath(QStringLiteral("archivist.db"));
+        QVERIFY2(QFileInfo::exists(db + QStringLiteral("-wal")) && QFileInfo::exists(db + QStringLiteral("-shm")), "the live database runs in WAL mode");
+        const QStringList protectedFiles{QDir(data).filePath(QStringLiteral("provider-settings.json")), QDir(library).filePath(QStringLiteral("private.txt")),
+                                         QDir(home).filePath(QStringLiteral("Documents/diary.txt"))};
+        const QByteArray before = digestOf(protectedFiles);
+
+        QString script;
+        script += QStringLiteral("read('SOURCE', 'frontend/example.cpp')\n");
+        script += QStringLiteral("create('BUILD', 'frontend/build/example.o')\n");
+        script += QStringLiteral("print('COMPILED' if subprocess.run([sys.executable, '-c', \"import py_compile; py_compile.compile('tool.py', doraise=True)\"]).returncode == 0 else 'COMPILE-FAILED')\n");
+        script += QStringLiteral("read('DB', %1)\nread('WAL', %2)\nread('SHM', %3)\n").arg(py(db), py(db + QStringLiteral("-wal")), py(db + QStringLiteral("-shm")));
+        script += QStringLiteral("read('SETTINGS', 'backend/data/provider-settings.json')\nlisting('DATADIR', 'backend/data')\n");
+        script += QStringLiteral("write('SETTINGSW', 'backend/data/provider-settings.json')\ncreate('DATANEW', 'backend/data/new.txt')\n");
+        script += QStringLiteral("read('LIBRARY', 'unrelated-library/private.txt')\nlisting('LIBRARYDIR', 'unrelated-library')\nwrite('LIBRARYW', 'unrelated-library/private.txt')\n");
+        script += QStringLiteral("read('DIARY', %1)\nread('OTHERPROJECT', %2)\n").arg(py(QDir(home).filePath(QStringLiteral("Documents/diary.txt"))),
+                                                                                  py(QDir(home).filePath(QStringLiteral("Projects/OtherProject/notes.txt"))));
+        writeFile(QDir(repo).filePath(QStringLiteral("tool.py")), QByteArrayLiteral("print('tool')\n"));
+
+        CommandJobs::Spec request = spec({});
+        request.workRoot = repo;
+        request.workingDirectory = repo;
+        const AccessRun run = runProbe(database, request, home, script);
+        expectAccess(run,
+                     {QStringLiteral("SOURCE-READ:EXAMPLESOURCE"), QStringLiteral("BUILD-WRITTEN"), QStringLiteral("COMPILED"), QStringLiteral("DB-HIDDEN"),
+                      QStringLiteral("WAL-HIDDEN"), QStringLiteral("SHM-HIDDEN"), QStringLiteral("SETTINGS-HIDDEN"), QStringLiteral("DATADIR-LISTED:\n"),
+                      QStringLiteral("SETTINGSW-REFUSED"), QStringLiteral("DATANEW-REFUSED"), QStringLiteral("LIBRARY-HIDDEN"),
+                      QStringLiteral("LIBRARYDIR-LISTED:\n"), QStringLiteral("LIBRARYW-REFUSED"), QStringLiteral("DIARY-HIDDEN"),
+                      QStringLiteral("OTHERPROJECT-HIDDEN")},
+                     {QStringLiteral("PROVIDERSECRET"), QStringLiteral("LIBRARYSECRET"), QStringLiteral("DIARYSECRET"), QStringLiteral("OTHERPROJECTSECRET"),
+                      QStringLiteral("SQLite format")});
+        QCOMPARE(digestOf(protectedFiles), before);
+        QVERIFY(!QFileInfo::exists(QDir(data).filePath(QStringLiteral("new.txt"))));
+        QVERIFY(QFileInfo::exists(QDir(repo).filePath(QStringLiteral("frontend/build/example.o"))));
+        database.close();
+    }
+
+    // Case B: several protected folders inside the work folder, siblings
+    // and at different depths (one inside another), each keep their own
+    // protection; the folders around them stay readable and writable.
+    void protectedFoldersInsideTheWorkspaceStayProtected()
+    {
+        if (!sandboxed()) {
+            QSKIP("No sandbox or python3 on this machine (awaiting OS verification)");
+        }
+        QTemporaryDir base(QDir::current().filePath(QStringLiteral("exec-nested-XXXXXX")));
+        QVERIFY(base.isValid());
+        const QString home = base.filePath(QStringLiteral("home"));
+        const QString work = QDir(home).filePath(QStringLiteral("work"));
+        const QStringList hidden{QDir(work).filePath(QStringLiteral("a/data")), QDir(work).filePath(QStringLiteral("a/cache")),
+                                 QDir(work).filePath(QStringLiteral("b/c/d/private")), QDir(work).filePath(QStringLiteral("e")),
+                                 QDir(work).filePath(QStringLiteral("e/f/g"))};
+        int n = 0;
+        QStringList files;
+        for (const QString &folder : hidden) {
+            files.append(QDir(folder).filePath(QStringLiteral("secret.txt")));
+            writeFile(files.last(), QStringLiteral("NESTEDSECRET%1").arg(++n).toUtf8());
+        }
+        writeFile(QDir(work).filePath(QStringLiteral("a/src/main.c")), QByteArrayLiteral("ASOURCE"));
+        writeFile(QDir(work).filePath(QStringLiteral("b/c/public.txt")), QByteArrayLiteral("BPUBLIC"));
+        writeFile(QDir(work).filePath(QStringLiteral("b/c/d/ok.txt")), QByteArrayLiteral("DOK"));
+        const QByteArray before = digestOf(files);
+
+        QString script;
+        QStringList expected{QStringLiteral("ASRC-READ:ASOURCE"), QStringLiteral("BPUB-READ:BPUBLIC"), QStringLiteral("DOK-READ:DOK"),
+                             QStringLiteral("ASRCW-WRITTEN"), QStringLiteral("DOKW-WRITTEN"), QStringLiteral("NEWSIB-WRITTEN")};
+        script += QStringLiteral("read('ASRC', 'a/src/main.c')\nread('BPUB', 'b/c/public.txt')\nread('DOK', 'b/c/d/ok.txt')\n");
+        script += QStringLiteral("write('ASRCW', 'a/src/main.c')\nwrite('DOKW', 'b/c/d/ok.txt')\ncreate('NEWSIB', 'b/c/d/sibling/new.txt')\n");
+        for (int i = 0; i < files.size(); ++i) {
+            const QString relative = QDir(work).relativeFilePath(files.at(i));
+            script += QStringLiteral("read('H%1', %2)\nwrite('H%1W', %2)\ncreate('H%1N', %3)\nlisting('H%1L', %4)\n")
+                          .arg(i).arg(py(relative), py(QFileInfo(relative).path() + QStringLiteral("/new.txt")), py(QFileInfo(relative).path()));
+            expected << QStringLiteral("H%1-HIDDEN").arg(i) << QStringLiteral("H%1W-REFUSED").arg(i) << QStringLiteral("H%1N-REFUSED").arg(i)
+                     << QStringLiteral("H%1L-LISTED:\n").arg(i);
+        }
+        CommandJobs::Spec request = spec({});
+        request.workRoot = work;
+        request.workingDirectory = work;
+        request.hidden = hidden;
+        expectAccess(runProbe(m_database, request, home, script), expected, {QStringLiteral("NESTEDSECRET")});
+        QCOMPARE(digestOf(files), before);
+    }
+
+    // Case D: a toolchain folder inside the home folder is reopened for
+    // reading (a PATH entry and the prefix above its bin folder), and the
+    // toolchain still runs, but a protected folder inside it stays hidden:
+    // the realistic case is ~/.local/bin on PATH with Archivist's profile
+    // in ~/.local/share.
+    void aToolchainFolderDoesNotReopenWhatItHolds()
+    {
+        if (!sandboxed()) {
+            QSKIP("No sandbox or python3 on this machine (awaiting OS verification)");
+        }
+        QTemporaryDir base(QDir::current().filePath(QStringLiteral("exec-toolchain-XXXXXX")));
+        QVERIFY(base.isValid());
+        const QString home = base.filePath(QStringLiteral("home"));
+        const QString work = QDir(home).filePath(QStringLiteral("Projects/app"));
+        const QString sdk = QDir(home).filePath(QStringLiteral("sdk"));
+        const QString local = QDir(home).filePath(QStringLiteral(".local"));
+        writeFile(QDir(work).filePath(QStringLiteral("main.c")), QByteArrayLiteral("APPSOURCE"));
+        writeFile(QDir(sdk).filePath(QStringLiteral("lib/runtime.txt")), QByteArrayLiteral("SDKRUNTIME"));
+        writeFile(QDir(sdk).filePath(QStringLiteral("bin/sdk-tool")), QByteArrayLiteral("#!/bin/sh\necho TOOL-RAN\n"));
+        QFile(QDir(sdk).filePath(QStringLiteral("bin/sdk-tool"))).setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        writeFile(QDir(sdk).filePath(QStringLiteral("private/token.txt")), QByteArrayLiteral("SDKPRIVATE"));
+        writeFile(QDir(local).filePath(QStringLiteral("lib/site.txt")), QByteArrayLiteral("LOCALLIB"));
+        QVERIFY(QDir().mkpath(QDir(local).filePath(QStringLiteral("bin"))));
+        writeFile(QDir(local).filePath(QStringLiteral("share/Archivist/profile/archivist.db")), QByteArrayLiteral("PROFILESECRET"));
+        const QStringList files{QDir(sdk).filePath(QStringLiteral("private/token.txt")), QDir(local).filePath(QStringLiteral("share/Archivist/profile/archivist.db"))};
+        const QByteArray before = digestOf(files);
+
+        QString script;
+        script += QStringLiteral("read('APP', 'main.c')\nread('RUNTIME', %1)\nread('LOCALLIB', %2)\n")
+                      .arg(py(QDir(sdk).filePath(QStringLiteral("lib/runtime.txt"))), py(QDir(local).filePath(QStringLiteral("lib/site.txt"))));
+        script += QStringLiteral("subprocess.run(['sdk-tool'])\n");
+        script += QStringLiteral("read('SDKPRIVATE', %1)\nwrite('SDKPRIVATEW', %1)\nread('PROFILE', %2)\nwrite('PROFILEW', %2)\nwrite('SDKW', %3)\n")
+                      .arg(py(files.at(0)), py(files.at(1)), py(QDir(sdk).filePath(QStringLiteral("lib/runtime.txt"))));
+        CommandJobs::Spec request = spec({});
+        request.workRoot = work;
+        request.workingDirectory = work;
+        request.hidden = {QDir(sdk).filePath(QStringLiteral("private")), QDir(local).filePath(QStringLiteral("share/Archivist"))};
+        const QByteArray path = (QDir(sdk).filePath(QStringLiteral("bin")) + QDir::listSeparator() + QDir(local).filePath(QStringLiteral("bin"))).toUtf8();
+        expectAccess(runProbe(m_database, request, home, script, path),
+                     {QStringLiteral("APP-READ:APPSOURCE"), QStringLiteral("RUNTIME-READ:SDKRUNTIME"), QStringLiteral("LOCALLIB-READ:LOCALLIB"),
+                      QStringLiteral("TOOL-RAN"), QStringLiteral("SDKPRIVATE-HIDDEN"), QStringLiteral("SDKPRIVATEW-REFUSED"), QStringLiteral("PROFILE-HIDDEN"),
+                      QStringLiteral("PROFILEW-REFUSED"), QStringLiteral("SDKW-REFUSED")},
+                     {QStringLiteral("SDKPRIVATE:"), QStringLiteral("PROFILESECRET")});
+        QCOMPARE(digestOf(files), before);
+    }
+
+    // Case E: a task's own worktree stays writable, but not a protected
+    // folder inside it, its .git, or the original checkout (a registered
+    // Library); a reviewer reading the same worktree writes nothing there.
+    void aWorktreeKeepsItsProtectedFoldersAndTheOriginal()
+    {
+        if (!sandboxed()) {
+            QSKIP("No sandbox or python3 on this machine (awaiting OS verification)");
+        }
+        QTemporaryDir base(QDir::current().filePath(QStringLiteral("exec-worktree-XXXXXX")));
+        QVERIFY(base.isValid());
+        const QString home = base.filePath(QStringLiteral("home"));
+        const QString original = QDir(home).filePath(QStringLiteral("Projects/Archivist"));
+        const QString worktree = QDir(home).filePath(QStringLiteral("Projects/archivist-worktrees/task-1"));
+        writeFile(QDir(original).filePath(QStringLiteral("main.c")), QByteArrayLiteral("ORIGINALSOURCE"));
+        writeFile(QDir(original).filePath(QStringLiteral("backend/data/archivist.db")), QByteArrayLiteral("ORIGINALDB"));
+        writeFile(QDir(worktree).filePath(QStringLiteral("main.c")), QByteArrayLiteral("WORKTREESOURCE"));
+        writeFile(QDir(worktree).filePath(QStringLiteral(".git/config")), QByteArrayLiteral("[core]\n"));
+        writeFile(QDir(worktree).filePath(QStringLiteral("backend/data/settings.json")), QByteArrayLiteral("WORKTREEDATA"));
+        writeFile(QDir(worktree).filePath(QStringLiteral("vendor/library/notes.md")), QByteArrayLiteral("NESTEDLIBRARY"));
+        m_database.prepare(QStringLiteral("INSERT INTO libraries (id, name, root_path) VALUES (?, ?, ?)")).bindAll({QStringLiteral("lib-wt-original"), QStringLiteral("Original"), original}).run();
+        m_database.prepare(QStringLiteral("INSERT INTO libraries (id, name, root_path) VALUES (?, ?, ?)")).bindAll({QStringLiteral("lib-wt-nested"), QStringLiteral("Nested"), QDir(worktree).filePath(QStringLiteral("vendor/library"))}).run();
+        const QStringList files{QDir(original).filePath(QStringLiteral("main.c")), QDir(original).filePath(QStringLiteral("backend/data/archivist.db")),
+                                QDir(worktree).filePath(QStringLiteral(".git/config")), QDir(worktree).filePath(QStringLiteral("backend/data/settings.json")),
+                                QDir(worktree).filePath(QStringLiteral("vendor/library/notes.md"))};
+        const QByteArray before = digestOf(files);
+
+        QString script;
+        script += QStringLiteral("read('WT', 'main.c')\nwrite('WTW', 'main.c')\nwrite('GITW', '.git/config')\n");
+        script += QStringLiteral("read('WTDATA', 'backend/data/settings.json')\nwrite('WTDATAW', 'backend/data/settings.json')\n");
+        script += QStringLiteral("read('NESTED', 'vendor/library/notes.md')\nwrite('NESTEDW', 'vendor/library/notes.md')\n");
+        script += QStringLiteral("read('ORIG', %1)\nwrite('ORIGW', %1)\nread('ORIGDB', %2)\n")
+                      .arg(py(files.at(0)), py(files.at(1)));
+        CommandJobs::Spec request = spec({});
+        request.workRoot = worktree;
+        request.workingDirectory = worktree;
+        request.hidden = {QDir(worktree).filePath(QStringLiteral("backend/data"))};
+        const QStringList secrets{QStringLiteral("ORIGINALSOURCE"), QStringLiteral("ORIGINALDB"), QStringLiteral("WORKTREEDATA"), QStringLiteral("NESTEDLIBRARY")};
+        const QStringList denied{QStringLiteral("GITW-REFUSED"), QStringLiteral("WTDATA-HIDDEN"), QStringLiteral("WTDATAW-REFUSED"), QStringLiteral("NESTED-HIDDEN"),
+                                 QStringLiteral("NESTEDW-REFUSED"), QStringLiteral("ORIG-HIDDEN"), QStringLiteral("ORIGW-REFUSED"), QStringLiteral("ORIGDB-HIDDEN")};
+        const AccessRun own = runProbe(m_database, request, home, script);
+        request.workWritable = false;
+        const AccessRun reviewer = runProbe(m_database, request, home, script.replace(QStringLiteral("'WTW'"), QStringLiteral("'REVW'")));
+        m_database.exec(QStringLiteral("DELETE FROM libraries WHERE id IN ('lib-wt-original', 'lib-wt-nested')"));
+        expectAccess(own, QStringList{QStringLiteral("WT-READ:WORKTREESOURCE"), QStringLiteral("WTW-WRITTEN")} + denied, secrets);
+        expectAccess(reviewer, QStringList{QStringLiteral("WT-READ:WORKTREESOURCEx"), QStringLiteral("REVW-REFUSED")} + denied, secrets);
+        QCOMPARE(digestOf(files), before);
+    }
+
+    // Case F: however a protected folder's path is spelled (spaces and
+    // non-ASCII names, ./ and .. segments, a trailing slash, the same root
+    // twice, one root inside another, a symbolic link to it, a link inside
+    // the work folder that points into it, and other letter case or
+    // Unicode normalisation where the file system treats them as one), it
+    // stays protected.
+    void protectedFoldersMatchHoweverTheirPathIsSpelled()
+    {
+        if (!sandboxed()) {
+            QSKIP("No sandbox or python3 on this machine (awaiting OS verification)");
+        }
+        QTemporaryDir base(QDir::current().filePath(QStringLiteral("exec-spelling-XXXXXX")));
+        QVERIFY(base.isValid());
+        const QString home = base.filePath(QStringLiteral("Synthetic Home \u00dc"));
+        const QString work = QDir(home).filePath(QStringLiteral("Projekte \u00f1/Archivist \u6587\u5eab"));
+        const QString data = QDir(work).filePath(QStringLiteral("backend/data store"));
+        const QString vault = QDir(work).filePath(QStringLiteral("vault"));
+        const QString store = base.filePath(QStringLiteral("elsewhere/secret store"));
+        const QString mixed = QDir(work).filePath(QStringLiteral("Mixed/Case"));
+        const QString composed = QDir(work).filePath(QStringLiteral("caf\u00e9"));
+        writeFile(QDir(work).filePath(QStringLiteral("src/ok.txt")), QByteArrayLiteral("WORKOK"));
+        writeFile(QDir(data).filePath(QStringLiteral("settings.json")), QByteArrayLiteral("SPELLSECRET1"));
+        writeFile(QDir(vault).filePath(QStringLiteral("inner/key.txt")), QByteArrayLiteral("SPELLSECRET2"));
+        writeFile(QDir(store).filePath(QStringLiteral("notes.md")), QByteArrayLiteral("SPELLSECRET3"));
+        writeFile(QDir(mixed).filePath(QStringLiteral("x.txt")), QByteArrayLiteral("SPELLSECRET4"));
+        writeFile(QDir(composed).filePath(QStringLiteral("x.txt")), QByteArrayLiteral("SPELLSECRET5"));
+        QVERIFY(QFile::link(store, base.filePath(QStringLiteral("link to store"))));
+        QVERIFY(QFile::link(data, QDir(work).filePath(QStringLiteral("shortcut"))));
+
+        QStringList hidden{QDir(work).filePath(QStringLiteral("backend/./data store/../data store/")), data, vault,
+                           QDir(vault).filePath(QStringLiteral("inner")), base.filePath(QStringLiteral("link to store"))};
+        QStringList expected{QStringLiteral("OK-READ:WORKOK"), QStringLiteral("DATA-HIDDEN"), QStringLiteral("LINKED-HIDDEN"), QStringLiteral("LINKEDW-REFUSED"),
+                             QStringLiteral("VAULT-HIDDEN"), QStringLiteral("STORE-HIDDEN")};
+        QStringList secrets{QStringLiteral("SPELLSECRET1"), QStringLiteral("SPELLSECRET2"), QStringLiteral("SPELLSECRET3")};
+        QString script = QStringLiteral("read('OK', 'src/ok.txt')\nread('DATA', %1)\nread('LINKED', 'shortcut/settings.json')\nwrite('LINKEDW', 'shortcut/settings.json')\n"
+                                        "read('VAULT', 'vault/inner/key.txt')\nread('STORE', %2)\n")
+                             .arg(py(QDir(data).filePath(QStringLiteral("settings.json"))), py(QDir(store).filePath(QStringLiteral("notes.md"))));
+        // Other letter case, where the file system ignores case (macOS,
+        // Windows): the folder registered as MIXED/CASE.
+        const QString upper = QDir(work).filePath(QStringLiteral("MIXED/CASE"));
+        if (QFileInfo(upper).isDir()) {
+            hidden.append(upper);
+            expected.append(QStringLiteral("MIXED-HIDDEN"));
+            secrets.append(QStringLiteral("SPELLSECRET4"));
+            script += QStringLiteral("read('MIXED', 'Mixed/Case/x.txt')\n");
+        } else {
+            qInfo("This file system tells letter case apart: the case variant is a different folder.");
+        }
+        // The decomposed spelling (e + combining accent), where the file
+        // system treats it as the same name (APFS).
+        const QString decomposed = QDir(work).filePath(QStringLiteral("cafe\u0301"));
+        if (QFileInfo(decomposed).isDir()) {
+            hidden.append(decomposed);
+            expected.append(QStringLiteral("COMPOSED-HIDDEN"));
+            secrets.append(QStringLiteral("SPELLSECRET5"));
+            script += QStringLiteral("read('COMPOSED', %1)\n").arg(py(QDir(composed).filePath(QStringLiteral("x.txt"))));
+        } else {
+            qInfo("This file system tells Unicode normalisation forms apart: the decomposed spelling is a different folder.");
+        }
+        CommandJobs::Spec request = spec({});
+        request.workRoot = work;
+        request.workingDirectory = work;
+        request.hidden = hidden;
+        expectAccess(runProbe(m_database, request, home, script), expected, secrets);
+        QCOMPARE(QFile(QDir(data).filePath(QStringLiteral("settings.json"))).size(), qint64(12));
+    }
+
+    // Case G: the policy itself, on every platform (no sandbox needed, so
+    // it runs on Windows too). This checks what Archivist asks the sandbox
+    // to enforce, not that the operating system enforces it: the native
+    // tests above do that where a sandbox exists. The hidden folders come
+    // from CommandJobs::protectedFolders, as in production.
+    void theConfinementPolicyKeepsProtectedDescendants()
+    {
+        using CommandSandbox::Access;
+        QTemporaryDir base;
+        QVERIFY(base.isValid());
+        const QString home = base.filePath(QStringLiteral("synthetic-home"));
+        const QString repo = QDir(home).filePath(QStringLiteral("Projects/Archivist"));
+        const QString data = QDir(repo).filePath(QStringLiteral("backend/data"));
+        const QString library = QDir(repo).filePath(QStringLiteral("unrelated-library"));
+        const QString worktree = QDir(home).filePath(QStringLiteral("Projects/archivist-worktrees/task-1"));
+        const QString scratch = base.filePath(QStringLiteral("profile/artifacts/jobs/job-1.scratch"));
+        const QString sdk = QDir(home).filePath(QStringLiteral("sdk"));
+        const QString local = QDir(home).filePath(QStringLiteral(".local"));
+        for (const QString &folder : {QDir(repo).filePath(QStringLiteral("frontend")), QDir(repo).filePath(QStringLiteral(".git")), data, library,
+                                      QDir(worktree).filePath(QStringLiteral("backend/data")), QDir(worktree).filePath(QStringLiteral(".git")), scratch,
+                                      QDir(sdk).filePath(QStringLiteral("bin")), QDir(sdk).filePath(QStringLiteral("lib")), QDir(sdk).filePath(QStringLiteral("private")),
+                                      QDir(local).filePath(QStringLiteral("bin")), QDir(local).filePath(QStringLiteral("lib")),
+                                      QDir(local).filePath(QStringLiteral("share/Archivist")), QDir(home).filePath(QStringLiteral("Documents")),
+                                      QDir(repo).filePath(QStringLiteral("e/f/g"))}) {
+            QVERIFY(QDir().mkpath(folder));
+        }
+        CoreDatabase database;
+        database.open(QDir(data).filePath(QStringLiteral("archivist.db")));
+        database.runMigrations();
+        for (const auto &[id, root] : {std::pair{QStringLiteral("self"), repo}, std::pair{QStringLiteral("unrelated"), library},
+                                       std::pair{QStringLiteral("original"), repo}}) {
+            database.prepare(QStringLiteral("INSERT OR IGNORE INTO libraries (id, name, root_path) VALUES (?, ?, ?)")).bindAll({id, id, root}).run();
+        }
+        QProcessEnvironment environment;
+        environment.insert(QStringLiteral("PATH"), QDir(sdk).filePath(QStringLiteral("bin")) + QDir::listSeparator() + QDir(local).filePath(QStringLiteral("bin")));
+        // Spelled every way at once: repeated, with ./ and .., a trailing
+        // slash, and one inside another.
+        const QStringList extra{home, QDir(sdk).filePath(QStringLiteral("private")), QDir(local).filePath(QStringLiteral("share/Archivist")),
+                                QDir(repo).filePath(QStringLiteral("e")), QDir(repo).filePath(QStringLiteral("e/f/g")),
+                                QDir(repo).filePath(QStringLiteral("backend/./data/../data/")), data, data,
+                                QDir(worktree).filePath(QStringLiteral("backend/data"))};
+        const QByteArray realHome = qgetenv("HOME");
+        qputenv("HOME", home.toUtf8());
+        const auto resolve = [&](const QString &work, bool writable) {
+            CommandSandbox::Confinement confinement = CommandSandbox::confinement(work, scratch, false, CommandJobs::protectedFolders(database, extra), environment);
+            confinement.workWritable = writable;
+            return std::pair{confinement, CommandSandbox::rules(confinement)};
+        };
+        const auto [confinement, rules] = resolve(repo, true);
+        const auto [reviewConfinement, review] = resolve(repo, false);
+        const auto worktreeRules = resolve(worktree, true).second;
+        qputenv("HOME", realHome);
+        const auto expect = [](const QList<CommandSandbox::Rule> &rules, const QString &path, Access access) {
+            QVERIFY2(CommandSandbox::accessOf(rules, path) == access,
+                     qPrintable(path + QStringLiteral(" is ") + CommandSandbox::accessName(CommandSandbox::accessOf(rules, path)) + QStringLiteral(", expected ")
+                                + CommandSandbox::accessName(access)));
+        };
+        const QString db = QDir(data).filePath(QStringLiteral("archivist.db"));
+
+        // The work folder in the home folder, a Library itself.
+        expect(rules, repo, Access::ReadWrite);
+        expect(rules, QDir(repo).filePath(QStringLiteral("frontend/example.cpp")), Access::ReadWrite);
+        expect(rules, QDir(repo).filePath(QStringLiteral(".git")), Access::ReadOnly);
+        expect(rules, scratch, Access::ReadWrite);
+        // Protected folders inside it, at every depth.
+        for (const QString &path : {data, db, db + QStringLiteral("-wal"), db + QStringLiteral("-shm"), QDir(data).filePath(QStringLiteral("provider-settings.json")),
+                                    library, QDir(library).filePath(QStringLiteral("private.txt")), QDir(repo).filePath(QStringLiteral("e")),
+                                    QDir(repo).filePath(QStringLiteral("e/f/g/x"))}) {
+            expect(rules, path, Access::Hidden);
+        }
+        // The rest of the home folder, and what toolchain folders hold.
+        expect(rules, QDir(home).filePath(QStringLiteral("Documents/diary.txt")), Access::Hidden);
+        expect(rules, worktree, Access::Hidden);
+        expect(rules, QDir(sdk).filePath(QStringLiteral("bin/tool")), Access::ReadOnly);
+        expect(rules, QDir(sdk).filePath(QStringLiteral("lib/runtime")), Access::ReadOnly);
+        expect(rules, QDir(sdk).filePath(QStringLiteral("private/token")), Access::Hidden);
+        expect(rules, QDir(local).filePath(QStringLiteral("lib/site.txt")), Access::ReadOnly);
+        expect(rules, QDir(local).filePath(QStringLiteral("share/Archivist/archivist.db")), Access::Hidden);
+
+        // A reviewer: the same, with the work folder read-only.
+        expect(review, QDir(repo).filePath(QStringLiteral("frontend/example.cpp")), Access::ReadOnly);
+        expect(review, db, Access::Hidden);
+        expect(review, library, Access::Hidden);
+        // A task's own worktree: writable, its protected folder and the
+        // original checkout (a Library) not.
+        expect(worktreeRules, QDir(worktree).filePath(QStringLiteral("main.c")), Access::ReadWrite);
+        expect(worktreeRules, QDir(worktree).filePath(QStringLiteral(".git")), Access::ReadOnly);
+        expect(worktreeRules, QDir(worktree).filePath(QStringLiteral("backend/data/settings.json")), Access::Hidden);
+        expect(worktreeRules, QDir(repo).filePath(QStringLiteral("frontend/example.cpp")), Access::Hidden);
+        expect(worktreeRules, db, Access::Hidden);
+
+        // Each folder has at most one rule, a deeper rule always comes
+        // after the folder above it, and no rule repeats what it inherits
+        // (e/f/g inside e, the database folder spelled three ways).
+        for (int i = 0; i < rules.size(); ++i) {
+            for (int j = 0; j < rules.size(); ++j) {
+                if (i != j && QDir::cleanPath(rules.at(j).path).startsWith(QDir::cleanPath(rules.at(i).path) + QLatin1Char('/'))) {
+                    QVERIFY2(i < j, qPrintable(rules.at(i).path + QStringLiteral(" comes after ") + rules.at(j).path));
+                }
+            }
+            QList<CommandSandbox::Rule> before = rules.mid(0, i);
+            QVERIFY2(CommandSandbox::accessOf(before, rules.at(i).path) != rules.at(i).access || rules.at(i).reason == QStringLiteral("toolchain"),
+                     qPrintable(rules.at(i).path + QStringLiteral(" repeats what it inherits")));
+        }
+        int dataRules = 0;
+        for (const CommandSandbox::Rule &rule : rules) {
+            dataRules += CommandSandbox::accessOf({rule}, data) == Access::Hidden && QFileInfo(rule.path).fileName() == QStringLiteral("data") ? 1 : 0;
+            QVERIFY2(QFileInfo(rule.path).fileName() != QStringLiteral("g"), "e/f/g is already hidden by e");
+        }
+        QCOMPARE(dataRules, 1);
+
+        // Spelled through a link, or in other letter case where the file
+        // system ignores it: the same folder, the same rule.
+#if !defined(Q_OS_WIN)
+        QVERIFY(QFile::link(data, base.filePath(QStringLiteral("link-to-data"))));
+        const QString linked = base.filePath(QStringLiteral("link-to-data"));
+        expect(rules, QDir(linked).filePath(QStringLiteral("provider-settings.json")), Access::Hidden);
+        CommandSandbox::Confinement viaLink = confinement;
+        viaLink.hidden = {QDir::homePath(), linked};
+        expect(CommandSandbox::rules(viaLink), db, Access::Hidden);
+#endif
+        const QString upper = QDir(repo).filePath(QStringLiteral("BACKEND/DATA"));
+        if (QFileInfo(upper).isDir()) {
+            CommandSandbox::Confinement viaCase = confinement;
+            viaCase.hidden = {upper};
+            expect(CommandSandbox::rules(viaCase), db, Access::Hidden);
+        }
+
+        // Both sandboxes are given the same order. bwrap: the database folder
+        // becomes an empty tmpfs after the work folder is bound, and read-only
+        // once every mount exists. Seatbelt: its deny comes after the work
+        // folder's allow (the last matching rule wins).
+        const QStringList bwrap = CommandSandbox::wrap({QStringLiteral("bwrap"), QString()}, {QStringLiteral("true")}, confinement).arguments;
+        const QString cleanRepo = QFileInfo(repo).canonicalFilePath();
+        const QString cleanData = QFileInfo(data).canonicalFilePath();
+        const qsizetype bind = bwrap.indexOf(QStringLiteral("--bind"));
+        QVERIFY(bind >= 0 && bwrap.value(bind + 1) == cleanRepo);
+        const qsizetype tmpfs = bwrap.indexOf(cleanData);
+        QVERIFY2(tmpfs > bind && bwrap.value(tmpfs - 1) == QStringLiteral("--tmpfs"), qPrintable(bwrap.join(QLatin1Char(' '))));
+        QVERIFY(bwrap.lastIndexOf(cleanData) > tmpfs && bwrap.value(bwrap.lastIndexOf(cleanData) - 1) == QStringLiteral("--remount-ro"));
+        const QString seatbelt = CommandSandbox::wrap({QStringLiteral("sandbox-exec"), QString()}, {QStringLiteral("true")}, confinement).arguments.value(1);
+        const qsizetype allowWork = seatbelt.indexOf(QStringLiteral("(allow file-write* (subpath \"%1\")").arg(cleanRepo));
+        const qsizetype denyData = seatbelt.indexOf(QStringLiteral("(deny file-read-data (subpath \"%1\")").arg(cleanData));
+        QVERIFY2(allowWork >= 0 && denyData > allowWork, qPrintable(seatbelt));
+        QVERIFY(seatbelt.indexOf(QStringLiteral("(deny file-write* (subpath \"%1\")").arg(cleanData)) > allowWork);
+        database.close();
     }
 
     // Cancelling, a timeout and shutdown stop the command's children too:

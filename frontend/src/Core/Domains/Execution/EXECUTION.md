@@ -92,7 +92,7 @@ depends on what the project's own files tell its tools to do.
 | --- | --- | --- | --- |
 | Writes outside the work folder and scratch | enforced: read-only | enforced: denied | **not restricted** |
 | The work folder's `.git` | enforced: read-only | enforced: denied | not restricted |
-| Reading the home folder, Archivist's profile, caches and database folder, other Libraries | enforced: hidden (empty tmpfs) | enforced for contents (file-read-data denied); a file's existence can still be checked | **not restricted** |
+| Reading the home folder, Archivist's profile, caches and database folder, other Libraries, including ones inside the work folder or a toolchain folder | enforced: hidden (empty, read-only tmpfs) | enforced for contents (file-read-data and writes denied); a file's existence can still be checked | **not restricted** |
 | The original checkout during a worktree task | enforced: hidden (it is a Library) | enforced for contents | not restricted |
 | The work folder of a task that isn't in its own worktree (a reviewer, a delegate, a task before `worktree_start`) | enforced: read-only | enforced: denied | **not restricted** (recorded as a limitation) |
 | Toolchain inside the home folder (PATH entries, the prefix above a `bin`, CMAKE_PREFIX_PATH, CARGO_HOME, NVM_DIR, ...) | readable, read-only | readable | readable |
@@ -106,6 +106,35 @@ depends on what the project's own files tell its tools to do.
 | Persistence: files a command leaves in the work folder | project content: they run next time a build does | project content | project content |
 | Prompt-only | nothing: no rule above relies on the model following instructions | nothing | the build-and-test allowlist is a guard against casual tools, not a sandbox: npm, python and node run whatever the project holds |
 
+### Overlapping folders
+
+The folders a command may use overlap: the work folder (often a repository
+inside the home folder), scratch (inside Archivist's profile), toolchain
+folders (inside the home folder), and protected folders that can sit inside
+any of them: the live database's folder in `backend/data` when Archivist is
+developed inside Archivist, a Library inside the repository, Archivist's
+profile under `~/.local/share` with `~/.local/bin` on PATH.
+
+`CommandSandbox::rules` resolves them. Every protected folder keeps its own
+canonical entry; none is folded into an ancestor, because the ancestor can
+be reopened. One rule per folder is applied by depth, so a folder's rule
+overrides its parent's whichever grants more: the home folder is hidden, the
+repository inside it is reopened, `backend/data` inside that is hidden
+again. At one folder the work folder or scratch wins over a protection (a
+Library that is the work folder is the work folder), and a protection wins
+over a toolchain folder. A toolchain folder only reopens reading where it
+was hidden, so one inside the work folder stays writable. A rule is dropped
+only when the rules before it already give its folder that access. Both
+sandboxes apply the same list: bubblewrap mounts in that order (a hidden
+folder is an empty tmpfs, remounted read-only once the mounts inside it
+exist), and Seatbelt applies the last matching rule. No combination needs a
+refusal: either sandbox can express any depth of alternation.
+
+Before the final audit of PR 217, nested protected folders were dropped as
+covered by the home folder, so the work folder or a toolchain folder
+reopened them. The before-and-after record is in
+`docs/sprints/agent-dexterity.md` ("Final sandbox correction").
+
 What isn't covered anywhere: the work folder itself (a command can read and
 change everything in it, and its build scripts run as written); a command
 with the network open can send anything it can read; resources (CPU, memory,
@@ -114,7 +143,14 @@ never counted as isolation: it separates source, not privileges.
 
 Tests: `core_execution_test.cpp` (`theNetworkOpensOnlyWithThePersonsPermission`,
 `withoutASandboxCommandsNeedConsent`, `theSandboxHidesThePersonsOtherFiles`,
-`stoppingACommandStopsItsChildren`, `theSandboxConfinesWritesAndNetwork`).
+`stoppingACommandStopsItsChildren`, `theSandboxConfinesWritesAndNetwork`;
+for overlapping folders `aSelfDevelopmentWorkspaceKeepsItsDatabaseHidden`,
+`protectedFoldersInsideTheWorkspaceStayProtected`,
+`aToolchainFolderDoesNotReopenWhatItHolds`,
+`aWorktreeKeepsItsProtectedFoldersAndTheOriginal` and
+`protectedFoldersMatchHoweverTheirPathIsSpelled`, which need a sandbox, and
+`theConfinementPolicyKeepsProtectedDescendants`, which checks the resolved
+policy on every platform but proves nothing about enforcement).
 Network checks use a listener on this machine; no external service is
 contacted.
 

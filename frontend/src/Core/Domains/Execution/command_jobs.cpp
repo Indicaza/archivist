@@ -351,6 +351,20 @@ int recoverInterrupted(CoreDatabase &database)
     return database.changes();
 }
 
+QStringList protectedFolders(CoreDatabase &database, const QStringList &extra)
+{
+    // The person's home folder is added by confinement().
+    QStringList hidden = extra;
+    hidden << AppProfile::dataLocation() << AppProfile::cacheLocation() << AppProfile::profilesRoot() << QFileInfo(database.path()).absolutePath();
+    for (const QVariantMap &row : database.prepare(QStringLiteral("SELECT root_path FROM libraries")).all()) {
+        const QString root = row.value(QStringLiteral("root_path")).toString();
+        if (!root.isEmpty()) {
+            hidden.append(root);
+        }
+    }
+    return hidden;
+}
+
 QString start(CoreDatabase &database, const Spec &input)
 {
     (void)processStartedAt();
@@ -427,18 +441,8 @@ QString start(CoreDatabase &database, const Spec &input)
 
     QStringList argv = spec.argv;
     argv[0] = resolved;
-    // What the command must not read: the person's home folder (added by
-    // confinement()), Archivist's profile, caches and database folder, and
-    // every other Library.
-    QStringList hidden = spec.hidden;
-    hidden << AppProfile::dataLocation() << AppProfile::cacheLocation() << AppProfile::profilesRoot() << QFileInfo(database.path()).absolutePath();
-    for (const QVariantMap &row : database.prepare(QStringLiteral("SELECT root_path FROM libraries")).all()) {
-        const QString root = row.value(QStringLiteral("root_path")).toString();
-        if (!root.isEmpty()) {
-            hidden.append(root);
-        }
-    }
-    CommandSandbox::Confinement confinement = CommandSandbox::confinement(spec.workRoot, scratch, policy.networkOpen && isolation.isolated(), hidden, environment);
+    CommandSandbox::Confinement confinement = CommandSandbox::confinement(spec.workRoot, scratch, policy.networkOpen && isolation.isolated(),
+                                                                          protectedFolders(database, spec.hidden), environment);
     confinement.workWritable = spec.workWritable;
     const CommandSandbox::Launch launch = CommandSandbox::wrap(isolation, argv, confinement);
     const QString logPath = QDir(artifactsDirectory()).filePath(jobId + QStringLiteral(".log"));

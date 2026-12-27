@@ -226,9 +226,20 @@ QString clean(const QString &path)
     if (path.isEmpty() || !QDir::isAbsolutePath(path)) {
         return {};
     }
-    const QFileInfo info(path);
-    const QString canonical = info.canonicalFilePath();
-    return QDir::cleanPath(canonical.isEmpty() ? info.absoluteFilePath() : canonical);
+    // A path that doesn't exist (yet) resolves through its nearest existing
+    // folder, so a link above it still leads to the real folder.
+    QString existing = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+    QString rest;
+    while (!QFileInfo::exists(existing)) {
+        const QString parent = QFileInfo(existing).path();
+        if (parent == existing) {
+            return existing + rest;
+        }
+        rest = QLatin1Char('/') + QFileInfo(existing).fileName() + rest;
+        existing = parent;
+    }
+    const QString canonical = QFileInfo(existing).canonicalFilePath();
+    return QDir::cleanPath((canonical.isEmpty() ? existing : canonical) + rest);
 }
 
 bool within(const QString &path, const QString &root)
@@ -272,18 +283,99 @@ QStringList credentialFiles(const QStringList &readable)
     return files;
 }
 
-// Deepest last, nested ones dropped: hiding a folder hides what's in it.
-QStringList outermost(QStringList roots)
+// Path segments: a folder's rules come after its parent's.
+int depthOf(const QString &path)
 {
-    std::sort(roots.begin(), roots.end(), [](const QString &a, const QString &b) { return a.size() < b.size(); });
-    QStringList kept;
-    for (const QString &root : std::as_const(roots)) {
-        if (!root.isEmpty() && root != QStringLiteral("/") && !withinAny(root, kept)) {
-            kept.append(root);
+    return int(path.split(QLatin1Char('/'), Qt::SkipEmptyParts).size());
+}
+
+bool samePath(const QString &a, const QString &b)
+{
+    return within(a, b) && within(b, a);
+}
+}
+
+QList<Rule> rules(const Confinement &confinement, const QStringList &emptied)
+{
+    // Every grant and every protection keeps its own canonical folder; none
+    // is merged into an ancestor. Ordered by depth, so a deeper rule
+    // overrides the folder above it, whichever kind each is. At one folder
+    // the strongest grant comes last: a toolchain folder, then .git, then a
+    // protected folder, then the work folder and scratch (a Library that is
+    // the work folder is the work folder).
+    struct Candidate
+    {
+        Rule rule;
+        int rank = 0;
+    };
+    QList<Candidate> candidates;
+    const auto add = [&](const QString &path, Access access, const QString &reason, int rank) {
+        const QString folder = clean(path);
+        if (!folder.isEmpty() && folder != QStringLiteral("/")) {
+            candidates.append({{folder, access, reason}, rank});
+        }
+    };
+    for (const QString &folder : confinement.readable) {
+        add(folder, Access::ReadOnly, QStringLiteral("toolchain"), 0);
+    }
+    const QString work = clean(confinement.workRoot);
+    const QString gitMetadata = work.isEmpty() ? QString() : QDir(work).filePath(QStringLiteral(".git"));
+    if (!gitMetadata.isEmpty() && QFileInfo::exists(gitMetadata)) {
+        // The work folder's own Git metadata: a command may build, not commit.
+        add(gitMetadata, Access::ReadOnly, QStringLiteral("git"), 1);
+    }
+    for (const QString &folder : emptied) {
+        add(folder, Access::Hidden, QStringLiteral("emptied"), 2);
+    }
+    for (const QString &folder : confinement.hidden) {
+        add(folder, Access::Hidden, QStringLiteral("protected"), 2);
+    }
+    add(confinement.workRoot, confinement.workWritable ? Access::ReadWrite : Access::ReadOnly, QStringLiteral("work"), 3);
+    add(confinement.scratch, Access::ReadWrite, QStringLiteral("scratch"), 3);
+    std::stable_sort(candidates.begin(), candidates.end(), [](const Candidate &a, const Candidate &b) {
+        const int depthA = depthOf(a.rule.path);
+        const int depthB = depthOf(b.rule.path);
+        return depthA != depthB ? depthA < depthB : a.rank < b.rank;
+    });
+
+    // A rule is dropped only when the rules before it already give its
+    // folder the same access, so dropping it changes nothing. A toolchain
+    // folder only reopens reading where it was hidden: inside the work
+    // folder it stays as writable as the work folder.
+    QList<Rule> kept;
+    for (const Candidate &candidate : std::as_const(candidates)) {
+        const Access inherited = accessOf(kept, candidate.rule.path);
+        const bool needed = candidate.rule.reason == QStringLiteral("toolchain") ? inherited == Access::Hidden : inherited != candidate.rule.access;
+        if (needed) {
+            kept.append(candidate.rule);
         }
     }
     return kept;
 }
+
+Access accessOf(const QList<Rule> &rules, const QString &path)
+{
+    const QString target = QDir::isAbsolutePath(path) ? clean(path) : path;
+    Access access = Access::ReadOnly;
+    for (const Rule &rule : rules) {
+        if (within(target, rule.path)) {
+            access = rule.access;
+        }
+    }
+    return access;
+}
+
+QString accessName(Access access)
+{
+    switch (access) {
+    case Access::Hidden:
+        return QStringLiteral("hidden");
+    case Access::ReadWrite:
+        return QStringLiteral("read-write");
+    case Access::ReadOnly:
+        break;
+    }
+    return QStringLiteral("read-only");
 }
 
 Confinement confinement(const QString &workRoot, const QString &scratch, bool network, const QStringList &hidden, const QProcessEnvironment &environment)
@@ -292,11 +384,22 @@ Confinement confinement(const QString &workRoot, const QString &scratch, bool ne
     result.workRoot = workRoot;
     result.scratch = scratch;
     result.network = network;
-    QStringList roots{clean(QDir::homePath())};
-    for (const QString &root : hidden) {
-        roots.append(clean(root));
+    // Every protected folder keeps its own entry, nested or not: a folder
+    // inside the home folder still needs its own rule once the work folder
+    // or a toolchain folder reopens the folders around it.
+    for (const QString &root : QStringList{QDir::homePath()} + hidden) {
+        const QString folder = clean(root);
+        if (folder.isEmpty() || folder == QStringLiteral("/")) {
+            continue;
+        }
+        bool seen = false;
+        for (const QString &existing : std::as_const(result.hidden)) {
+            seen = seen || samePath(existing, folder);
+        }
+        if (!seen) {
+            result.hidden.append(folder);
+        }
     }
-    result.hidden = outermost(roots);
 
     // The toolchain the environment names: PATH entries (and the prefix
     // above a bin folder, where an interpreter keeps its libraries) and the
@@ -321,6 +424,8 @@ Confinement confinement(const QString &workRoot, const QString &scratch, bool ne
     }
     for (const QString &folder : std::as_const(candidates)) {
         // Never a hidden root itself (~/bin's parent is the home folder).
+        // A protected folder inside a toolchain folder stays protected:
+        // rules() orders it after the toolchain folder.
         if (folder.isEmpty() || !QFileInfo(folder).isDir() || result.hidden.contains(folder) || !withinAny(folder, result.hidden)
             || result.readable.contains(folder)) {
             continue;
@@ -335,48 +440,42 @@ Launch wrap(const Isolation &isolation, const QStringList &argv, const Confineme
     if (argv.isEmpty()) {
         return {};
     }
-    const QString work = clean(confinement.workRoot);
-    const QString scratch = clean(confinement.scratch);
-    QStringList before;
-    QStringList insideWork;
-    for (const QString &root : confinement.hidden) {
-        if (root == work) {
-            continue;
-        }
-        (within(root, work) ? insideWork : before).append(root);
-    }
-    const QStringList masked = credentialFiles(confinement.readable);
-    // The work folder's own Git metadata: a command may build, not commit.
-    const QString gitMetadata = QDir(work).filePath(QStringLiteral(".git"));
-    const bool hasGit = QFileInfo::exists(gitMetadata);
-
     if (isolation.mechanism == QStringLiteral("bwrap")) {
+        // /tmp is an empty tmpfs for every command; it is part of the same
+        // ordering, so a protected folder or the work folder inside /tmp
+        // still gets its own rule.
+        const QList<Rule> ordered = rules(confinement, {QStringLiteral("/tmp")});
         QStringList arguments{
             QStringLiteral("--ro-bind"), QStringLiteral("/"), QStringLiteral("/"),
             QStringLiteral("--dev"), QStringLiteral("/dev"),
             QStringLiteral("--proc"), QStringLiteral("/proc"),
-            QStringLiteral("--tmpfs"), QStringLiteral("/tmp"),
         };
-        for (const QString &root : std::as_const(before)) {
-            // /tmp is already an empty tmpfs.
-            if (QFileInfo(root).isDir() && !within(root, QStringLiteral("/tmp"))) {
-                arguments << QStringLiteral("--tmpfs") << root;
+        // Mounts in rule order: each one covers the folders above it. A
+        // protected folder becomes an empty tmpfs, made read-only once every
+        // mount inside it exists, so nothing can be written there either.
+        QStringList readOnlyAfter;
+        for (const Rule &rule : ordered) {
+            const QFileInfo info(rule.path);
+            if (rule.access == Access::Hidden) {
+                if (info.isDir()) {
+                    arguments << QStringLiteral("--tmpfs") << rule.path;
+                    if (rule.reason != QStringLiteral("emptied")) {
+                        readOnlyAfter.append(rule.path);
+                    }
+                } else if (info.exists()) {
+                    arguments << QStringLiteral("--ro-bind") << QStringLiteral("/dev/null") << rule.path;
+                }
+            } else if (info.exists()) {
+                arguments << (rule.access == Access::ReadWrite ? QStringLiteral("--bind") : QStringLiteral("--ro-bind")) << rule.path << rule.path;
             }
         }
-        for (const QString &folder : confinement.readable) {
-            arguments << QStringLiteral("--ro-bind") << folder << folder;
-        }
-        for (const QString &file : masked) {
-            arguments << QStringLiteral("--ro-bind") << QStringLiteral("/dev/null") << file;
-        }
-        arguments << (confinement.workWritable ? QStringLiteral("--bind") : QStringLiteral("--ro-bind")) << work << work << QStringLiteral("--bind") << scratch << scratch;
-        if (hasGit) {
-            arguments << QStringLiteral("--ro-bind") << gitMetadata << gitMetadata;
-        }
-        for (const QString &root : std::as_const(insideWork)) {
-            if (QFileInfo(root).isDir()) {
-                arguments << QStringLiteral("--tmpfs") << root;
+        for (const QString &file : credentialFiles(confinement.readable)) {
+            if (accessOf(ordered, file) != Access::Hidden) {
+                arguments << QStringLiteral("--ro-bind") << QStringLiteral("/dev/null") << file;
             }
+        }
+        for (const QString &folder : std::as_const(readOnlyAfter)) {
+            arguments << QStringLiteral("--remount-ro") << folder;
         }
         arguments << QStringLiteral("--unshare-pid") << QStringLiteral("--unshare-ipc") << QStringLiteral("--unshare-uts")
                   << QStringLiteral("--die-with-parent") << QStringLiteral("--new-session");
@@ -388,33 +487,34 @@ Launch wrap(const Isolation &isolation, const QStringList &argv, const Confineme
         return {QStandardPaths::findExecutable(QStringLiteral("bwrap")), arguments};
     }
     if (isolation.mechanism == QStringLiteral("sandbox-exec")) {
-        const auto subpaths = [](const QStringList &paths) {
-            QString text;
-            for (const QString &path : paths) {
-                text += QStringLiteral(" (subpath %1)").arg(seatbeltString(path));
-                // The same folder through the data volume's firmlink.
-                if (path.startsWith(QStringLiteral("/Users/"))) {
-                    text += QStringLiteral(" (subpath %1)").arg(seatbeltString(QStringLiteral("/System/Volumes/Data") + path));
-                }
+        const auto subpath = [](const QString &path) {
+            QString text = QStringLiteral(" (subpath %1)").arg(seatbeltString(path));
+            // The same folder through the data volume's firmlink.
+            if (path.startsWith(QStringLiteral("/Users/"))) {
+                text += QStringLiteral(" (subpath %1)").arg(seatbeltString(QStringLiteral("/System/Volumes/Data") + path));
             }
             return text;
         };
-        QString profile = QStringLiteral("(version 1)(allow default)");
-        if (!confinement.hidden.isEmpty()) {
-            profile += QStringLiteral("(deny file-read-data%1)").arg(subpaths(confinement.hidden));
-            profile += QStringLiteral("(allow file-read-data%1)").arg(subpaths(QStringList{work, scratch} + confinement.readable));
+        const QList<Rule> ordered = rules(confinement);
+        // Seatbelt applies the last matching rule, so the same order gives
+        // the same result: each folder's rule overrides its parent's.
+        QString profile = QStringLiteral("(version 1)(allow default)(deny file-write*)(allow file-write* (subpath \"/dev\"))");
+        for (const Rule &rule : ordered) {
+            const QString target = subpath(rule.path);
+            switch (rule.access) {
+            case Access::Hidden:
+                profile += QStringLiteral("(deny file-read-data%1)(deny file-write*%1)").arg(target);
+                break;
+            case Access::ReadOnly:
+                profile += QStringLiteral("(allow file-read-data%1)(deny file-write*%1)").arg(target);
+                break;
+            case Access::ReadWrite:
+                profile += QStringLiteral("(allow file-read-data%1)(allow file-write*%1)").arg(target);
+                break;
+            }
         }
-        for (const QString &file : masked) {
+        for (const QString &file : credentialFiles(confinement.readable)) {
             profile += QStringLiteral("(deny file-read-data (literal %1))").arg(seatbeltString(file));
-        }
-        profile += confinement.workWritable
-            ? QStringLiteral("(deny file-write*)(allow file-write* (subpath %1) (subpath %2) (subpath \"/dev\"))").arg(seatbeltString(work), seatbeltString(scratch))
-            : QStringLiteral("(deny file-write*)(allow file-write* (subpath %1) (subpath \"/dev\"))").arg(seatbeltString(scratch));
-        if (hasGit) {
-            profile += QStringLiteral("(deny file-write* (subpath %1))").arg(seatbeltString(gitMetadata));
-        }
-        if (!insideWork.isEmpty()) {
-            profile += QStringLiteral("(deny file-read-data%1)(deny file-write*%1)").arg(subpaths(insideWork));
         }
         if (!confinement.network) {
             profile += QStringLiteral("(deny network*)(allow network* (local unix))");

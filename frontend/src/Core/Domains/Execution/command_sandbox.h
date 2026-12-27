@@ -3,6 +3,7 @@
 #include <QProcessEnvironment>
 #include <QString>
 #include <QStringList>
+#include <QList>
 #include <QVariantMap>
 
 #include <optional>
@@ -20,7 +21,9 @@
 //   bwrap         Linux (bubblewrap): writes only to the work folder and the
 //                 job's scratch folder; the person's home folder, the
 //                 Archivist profile and other Libraries hidden, except the
-//                 toolchain the environment names; the work folder's .git
+//                 toolchain the environment names (a protected folder inside
+//                 the work folder or a toolchain folder stays hidden: see
+//                 rules()); the work folder's .git
 //                 read-only; no network unless authorized; its own process
 //                 tree
 //   sandbox-exec  macOS (Seatbelt): the same reads, writes and network
@@ -114,13 +117,40 @@ struct Confinement
     // False: the work folder is mounted read-only (scratch stays writable).
     bool workWritable = true;
     // Folders the command must not read: the person's home folder, the
-    // Archivist profile, other Libraries. The work folder and scratch stay
-    // readable even inside one.
+    // Archivist profile, other Libraries. Each keeps its own entry, even
+    // inside another: the work folder or a toolchain folder can reopen the
+    // folder around it, never one inside it.
     QStringList hidden;
     // Folders inside a hidden one that stay readable (the toolchain:
     // PATH entries, CMAKE_PREFIX_PATH, CARGO_HOME, ...).
     QStringList readable;
 };
+
+// The resolved file policy, one rule per folder, in the order both
+// sandboxes apply it: by depth, so a folder's rule overrides its parent's
+// whichever grants more. The work folder (read-only when workWritable is
+// false), scratch, the toolchain folders, the work folder's .git
+// (read-only) and every hidden folder each get a rule; a rule that changes
+// nothing is left out. `emptied` adds folders the sandbox empties anyway
+// (bwrap's /tmp). Everything without a rule is read-only.
+enum class Access
+{
+    Hidden,
+    ReadOnly,
+    ReadWrite,
+};
+struct Rule
+{
+    QString path;
+    Access access = Access::ReadOnly;
+    // work | scratch | toolchain | git | protected | emptied
+    QString reason;
+};
+[[nodiscard]] QList<Rule> rules(const Confinement &confinement, const QStringList &emptied = {});
+// What `rules` give `path` (canonical when absolute): the last rule that
+// holds it.
+[[nodiscard]] Access accessOf(const QList<Rule> &rules, const QString &path);
+[[nodiscard]] QString accessName(Access access);
 // The default hidden and readable folders for `environment` (the
 // command's environment) and the person's home and profile folders.
 [[nodiscard]] Confinement confinement(const QString &workRoot, const QString &scratch, bool network, const QStringList &hidden,

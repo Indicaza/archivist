@@ -22,7 +22,8 @@ evidence, decisions, results and what is left. Keep it current.
 ## Status
 
 All phases done, then a corrective pass on Zach's audit of `94949dd` (see
-"Corrective pass" below). PR 217 (to main, not merged). Migrations 41 and
+"Corrective pass" below) and a final sandbox correction on the audit of
+`edc80d2` ("Final sandbox correction"). PR 217 (to main, not merged). Migrations 41 and
 42 are unshipped; 42 repairs development databases that ran an early draft
 of 41. Next free migration: 43. Scenarios A–G each have a deterministic
 test (see "Scenarios"). Verification of the corrective head is recorded in
@@ -409,6 +410,51 @@ budget violations or leaks in either run. Latency is CPU-bound (about
   listed `verify-solution` and "Test the library tools" listed
   `write-regression-test` (caught by `toolPlanFollowsTheRequest`).
 
+## Final sandbox correction (audit of edc80d2, 2026-12-27)
+
+Finding (P0): nested protected folders lost their protection once the work
+folder or a toolchain folder reopened the folder around them.
+`CommandSandbox::confinement` folded every protected folder into its
+outermost ancestor (`outermost()`), so with the repository inside the home
+folder, `backend/data` (the live database) and a Library inside the
+repository were dropped as "already hidden by the home folder", and the
+work folder's bind mount (Seatbelt: its allow rule) reopened them. A
+toolchain prefix did the same: `~/.local/bin` on PATH reopened
+`~/.local`, and with it a profile in `~/.local/share`.
+
+Confirmed on Linux (bubblewrap) by five native tests written first. On the
+old code a sandboxed command in the synthetic repository read
+`archivist.db`, its `-wal` and `-shm`, `provider-settings.json` and the
+nested Library, and wrote into both; the toolchain case read the profile
+and a protected folder inside an SDK. Output in
+`agent-dexterity/evidence/nested-protection-before-after.txt`.
+
+Correction: `CommandSandbox::rules` keeps one canonical rule per folder
+(protected, work, scratch, toolchain, `.git`) and orders them by depth, so a
+deeper rule always overrides its parent; a rule is dropped only when what
+comes before already gives that access (see EXECUTION.md "Overlapping
+folders"). bubblewrap mounts in that order and remounts each hidden tmpfs
+read-only at the end, so writes into a protected folder are refused rather
+than landing in an empty tmpfs; Seatbelt emits the same order (the last
+matching rule wins) and now denies writes in a hidden folder explicitly.
+Paths that don't exist yet resolve through their nearest existing folder, so
+a link above them still leads to the real folder.
+`CommandJobs::protectedFolders` is the production collection, shared by
+`start` and the policy test. No migration, no new permission, no refusal
+code: both sandboxes can express every combination.
+
+| Case | Test (`core-execution-test`) | Needs a sandbox |
+| --- | --- | --- |
+| A, C: Archivist inside Archivist (live database in `backend/data`, a Library in the repository, the rest of the home folder) | aSelfDevelopmentWorkspaceKeepsItsDatabaseHidden | yes |
+| B: protected siblings at several depths inside the work folder | protectedFoldersInsideTheWorkspaceStayProtected | yes |
+| D: toolchain folders (an SDK prefix, `~/.local`) | aToolchainFolderDoesNotReopenWhatItHolds | yes |
+| E: a task's own worktree and a reviewer of it | aWorktreeKeepsItsProtectedFoldersAndTheOriginal | yes |
+| F: spaces, non-ASCII, `./` and `..`, repeated and overlapping roots, links, letter case and Unicode normalisation where the file system ignores them | protectedFoldersMatchHoweverTheirPathIsSpelled | yes |
+| G: the resolved policy and the bwrap and Seatbelt text it produces | theConfinementPolicyKeepsProtectedDescendants | no (runs on Windows; not proof of enforcement) |
+
+Behaviour change: a registered Library inside the work folder is now hidden
+from that work folder's commands, like any other Library.
+
 ## Outstanding limitations
 
 - MCP: stdio servers only (no Streamable HTTP client yet); no resources or
@@ -424,4 +470,9 @@ budget violations or leaks in either run. Latency is CPU-bound (about
   tasks outside their worktree is recorded there but not enforced.
 - A hidden folder's files can still be checked for existence under macOS
   Seatbelt; only their contents are unreadable.
+- Protected folders are resolved when a command starts: one created while
+  it runs (a new Library, a database moved there) isn't hidden from that
+  command.
+- On Windows the overlapping-folder policy is computed and tested
+  (`theConfinementPolicyKeepsProtectedDescendants`) but nothing enforces it.
 - A Git worktree separates sources; it is not a security sandbox.

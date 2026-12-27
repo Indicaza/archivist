@@ -72,6 +72,13 @@ struct Spec
 // records the decision as "policy" (CommandSandbox::Policy::toMap):
 // requested, authorized and effective network, reads, writes, processes
 // and limitations.
+// What a command must not read, besides the person's home folder (which
+// CommandSandbox::confinement adds): `extra` (Spec::hidden), Archivist's
+// profile, cache and profiles folders, the database's own folder (with its
+// -wal and -shm files) and every registered Library, the work folder's own
+// included (the work folder's rule overrides it).
+[[nodiscard]] QStringList protectedFolders(CoreDatabase &database, const QStringList &extra);
+
 QString start(CoreDatabase &database, const Spec &spec);
 
 // The job as stored: {id, toolId, kind, label, argv, workingDirectory,
