@@ -49,6 +49,13 @@ public:
     Q_INVOKABLE QVariantMap agentById(const QString &agentId) const;
     // Policy (agent_policy.h): the permissions an Agent can hold, {id, title, summary}.
     Q_INVOKABLE QVariantList permissionCatalog() const;
+    // Skills an Agent can be given (built-in, the person's own, imported):
+    // {name, description, source, trusted, version, hash, valid, problems}.
+    // A Library's own skills are found per conversation, not listed here.
+    Q_INVOKABLE QVariantList skillCatalog() const;
+    // Copies a skill folder (a file: URL or path to the folder or its
+    // SKILL.md) into the person's skills. {ok, name} or {ok: false, error}.
+    Q_INVOKABLE QVariantMap importSkill(const QString &folderUrl);
     Q_INVOKABLE void loadVersions(const QString &agentId);
     // fileUrl: a file: URL from a file dialog, or a local path.
     Q_INVOKABLE void exportAgent(const QString &agentId, const QString &fileUrl);

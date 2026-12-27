@@ -197,6 +197,7 @@ private:
     void setActiveRun(const QJsonObject &run);
     void setRunPhase(const QString &phase);
     void updateRunActivity(const QString &eventType, const QJsonObject &payload);
+    void refreshMessageWork(const QString &messageId);
     void setCancellingRun(bool cancelling);
     void clearActiveRun();
     void flushPendingRunDelta();

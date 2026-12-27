@@ -28,6 +28,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QProcess>
 
 #include <algorithm>
 
@@ -35,6 +36,90 @@ namespace Lab::Fixtures
 {
 namespace
 {
+// A Library the dataset marks `git: true` becomes a repository with one
+// commit, by a fixed author at a fixed time, so Git tools see the same
+// history in every run, and `git status` and `git diff` have something to
+// show: files listed in `uncommitted` are left out of the commit (untracked),
+// and the files under `committedFrom` (a dataset folder) are committed in
+// place of the Library's own, which then show as changed.
+bool commitLibrary(const QString &root, const QStringList &uncommitted, const QString &committedFrom, QString *error)
+{
+    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+    for (const QString &key : {QStringLiteral("GIT_AUTHOR_DATE"), QStringLiteral("GIT_COMMITTER_DATE")}) {
+        environment.insert(key, QStringLiteral("2026-01-01T00:00:00Z"));
+    }
+    for (const QString &key : {QStringLiteral("GIT_AUTHOR_NAME"), QStringLiteral("GIT_COMMITTER_NAME")}) {
+        environment.insert(key, QStringLiteral("Lab fixture"));
+    }
+    for (const QString &key : {QStringLiteral("GIT_AUTHOR_EMAIL"), QStringLiteral("GIT_COMMITTER_EMAIL")}) {
+        environment.insert(key, QStringLiteral("lab@archivist.invalid"));
+    }
+    environment.insert(QStringLiteral("GIT_CONFIG_NOSYSTEM"), QStringLiteral("1"));
+    environment.insert(QStringLiteral("GIT_CONFIG_GLOBAL"), QStringLiteral("/dev/null"));
+    // Library files are copied read-only (copyTree); Windows can't delete or
+    // rewrite a read-only file, so each step makes its file writable first
+    // and the committed tree is made read-only again at the end.
+    const auto writable = [](const QString &path) { QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner); };
+    QString failed;
+    const auto step = [&failed](bool done, const QString &what) {
+        if (!done && failed.isEmpty()) {
+            failed = what;
+        }
+        return done;
+    };
+    // Keep the uncommitted files aside while committing, then put them back.
+    const QString aside = root + QStringLiteral(".uncommitted");
+    for (const QString &file : uncommitted) {
+        QDir().mkpath(QFileInfo(QDir(aside).filePath(file)).absolutePath());
+        step(QFile::rename(QDir(root).filePath(file), QDir(aside).filePath(file)), QStringLiteral("set aside %1").arg(file));
+    }
+    QHash<QString, QByteArray> working;
+    if (!committedFrom.isEmpty()) {
+        QDirIterator files(committedFrom, QDir::Files, QDirIterator::Subdirectories);
+        while (files.hasNext()) {
+            const QString committed = files.next();
+            const QString relative = QDir(committedFrom).relativeFilePath(committed);
+            QFile current(QDir(root).filePath(relative));
+            working.insert(relative, current.open(QIODevice::ReadOnly) ? current.readAll() : QByteArray());
+            current.close();
+            if (current.exists()) {
+                writable(current.fileName());
+                step(QFile::remove(current.fileName()), QStringLiteral("replace %1").arg(relative));
+            }
+            QDir().mkpath(QFileInfo(current.fileName()).absolutePath());
+            step(QFile::copy(committed, current.fileName()), QStringLiteral("copy the committed %1").arg(relative));
+            writable(current.fileName());
+        }
+    }
+    const auto git = [&](const QStringList &arguments) {
+        QProcess process;
+        process.setProcessEnvironment(environment);
+        process.setWorkingDirectory(root);
+        process.start(QStringLiteral("git"), arguments);
+        const bool done = process.waitForFinished(30000) && process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
+        return step(done, QStringLiteral("git %1 (%2)").arg(arguments.first(), QString::fromUtf8(process.readAllStandardError()).trimmed().left(300)));
+    };
+    bool ok = failed.isEmpty() && git({QStringLiteral("init"), QStringLiteral("-q"), QStringLiteral("-b"), QStringLiteral("main")})
+              && git({QStringLiteral("add"), QStringLiteral("-A")}) && git({QStringLiteral("commit"), QStringLiteral("-q"), QStringLiteral("-m"), QStringLiteral("Initial version")});
+    for (const QString &file : uncommitted) {
+        QDir().mkpath(QFileInfo(QDir(root).filePath(file)).absolutePath());
+        ok = step(QFile::rename(QDir(aside).filePath(file), QDir(root).filePath(file)), QStringLiteral("put back %1").arg(file)) && ok;
+    }
+    for (auto it = working.constBegin(); it != working.constEnd(); ++it) {
+        QFile file(QDir(root).filePath(it.key()));
+        ok = step(file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(it.value()) == it.value().size(),
+                  QStringLiteral("restore the working %1").arg(it.key())) && ok;
+        file.close();
+        QFile::setPermissions(file.fileName(), QFile::ReadOwner | QFile::ReadGroup | QFile::ReadOther);
+    }
+    QDir(aside).removeRecursively();
+    ok = ok && failed.isEmpty();
+    if (!ok && error) {
+        *error = QStringLiteral("Couldn't make %1 a Git repository (is git installed?): %2 failed.").arg(QFileInfo(root).fileName(), failed);
+    }
+    return ok;
+}
+
 bool copyTree(const QString &from, const QString &to, QString *error)
 {
     QDir().mkpath(to);
@@ -157,6 +242,14 @@ std::optional<Snapshot> buildSnapshot(const Dataset &dataset, const QString &dir
             const QString id = library.value(QStringLiteral("id")).toString();
             const QString target = QDir(snapshot.librariesDirectory).filePath(id);
             if (!copyTree(QDir(dataset.directory).filePath(library.value(QStringLiteral("path")).toString()), target, error)) {
+                return std::nullopt;
+            }
+            if (library.value(QStringLiteral("git")).toBool()
+                && !commitLibrary(target, library.value(QStringLiteral("uncommitted")).toStringList(),
+                                  library.value(QStringLiteral("committedFrom")).toString().isEmpty()
+                                      ? QString()
+                                      : QDir(dataset.directory).filePath(library.value(QStringLiteral("committedFrom")).toString()),
+                                  error)) {
                 return std::nullopt;
             }
             const QString libraryId = LibraryRepository::createLibrary(database, {{QStringLiteral("rootPath"), target}, {QStringLiteral("name"), id}})

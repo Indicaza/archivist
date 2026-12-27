@@ -32,12 +32,17 @@ struct InvalidInput
 [[nodiscard]] int intField(const QVariantMap &map, const QString &key, qint64 minimum, qint64 maximum, std::optional<int> fallback = std::nullopt);
 [[nodiscard]] QString enumField(const QVariantMap &map, const QString &key, const QStringList &values);
 [[nodiscard]] bool boolField(const QVariantMap &map, const QString &key);
+// An array of 0..maximumItems strings, each 1..maximumLength characters
+// (trimmed unless `keepSpaces`).
+[[nodiscard]] QStringList stringListField(const QVariantMap &map, const QString &key, int maximumItems, int maximumLength, bool keepSpaces = false);
 
 // ---- provider-facing JSON schemas ----
 [[nodiscard]] QVariantMap objectSchema(const QVariantMap &properties, const QStringList &required);
 [[nodiscard]] QVariantMap stringSchema(int minimum, int maximum, const QString &description = {});
 [[nodiscard]] QVariantMap integerSchema(int minimum, int maximum = 0);
 [[nodiscard]] QVariantMap enumSchema(const QStringList &values, const QString &description = {});
+[[nodiscard]] QVariantMap stringArraySchema(int maximumItems, int maximumLength, const QString &description = {});
+[[nodiscard]] QVariantMap booleanSchema(const QString &description = {});
 
 // ---- summaries ----
 // The listed keys of map (missing keys become invalid QVariants, as before).

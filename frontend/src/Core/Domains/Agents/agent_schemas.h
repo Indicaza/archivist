@@ -15,6 +15,11 @@ namespace AgentSchemas
 [[nodiscard]] std::optional<QVariantMap> outputContract(const QVariant &value, bool partial);
 [[nodiscard]] std::optional<QVariantMap> generation(const QVariant &value, bool partial);
 [[nodiscard]] std::optional<QVariantMap> context(const QVariant &value);
+// The Agent's skills (agents.skills_config, see Skills/SKILLS.md):
+// {mode: auto|assigned|off, assigned: [names], pinned: {name: sha256}}.
+// Missing parts take their defaults; bad names or modes are refused.
+[[nodiscard]] std::optional<QVariantMap> skills(const QVariant &value);
+[[nodiscard]] QVariantMap defaultSkills();
 
 inline constexpr int maximumNameLength = 120;
 inline constexpr int maximumRoleLength = 200;

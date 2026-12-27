@@ -29,4 +29,8 @@ using Launcher = std::function<bool(const QString &labRoot, const QString &runId
 
 // Call once, before the AI runtime starts. `labRoot` empty: Records::defaultRoot().
 void registerLabTools(Launcher launcher, const QString &labRoot = {});
+// What registerLabTools installed, for other callers that start runs (the
+// Toolbox's evaluations): one way to launch a run. Empty before it's called.
+[[nodiscard]] Launcher launcher();
+[[nodiscard]] QString labRoot();
 }

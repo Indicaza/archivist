@@ -1,6 +1,7 @@
 #include "chat_store.h"
 #include "chat_message_model.h"
 
+#include "Core/Domains/AI/ai_run_work.h"
 #include "Core/Domains/AI/ai_runtime.h"
 #include "Core/Domains/Observatory/live_events.h"
 #include "Core/Domains/AppState/app_state_repository.h"
@@ -932,6 +933,14 @@ void ChatStore::handleRunEvent(const QJsonObject &event)
         endRunPresentationTrace(runId, eventType.mid(4));
     }
 
+    if (
+        eventType == QStringLiteral("run.completed")
+        || eventType == QStringLiteral("run.cancelled")
+        || eventType == QStringLiteral("run.failed")
+    ) {
+        refreshMessageWork(m_activeRunAssistantMessageId);
+    }
+
     if (eventType == QStringLiteral("run.completed")) {
         updateMessageStatus(
             m_activeRunAssistantMessageId,
@@ -1575,6 +1584,41 @@ void ChatStore::updateMessageStatus(
     }
 }
 
+// What the reply did, from its run's tool records, once the run ends.
+void ChatStore::refreshMessageWork(const QString &messageId)
+{
+    CoreRuntime *core = CoreRuntime::active();
+
+    if (messageId.isEmpty() || !core) {
+        return;
+    }
+
+    core->read(
+        [messageId](CoreDatabase &database) { return QVariant(AIRunWork::byMessage(database, {messageId})); },
+        this,
+        [this, messageId](const CoreResult &result) {
+            const QVariantMap work = result.ok ? result.value.toMap().value(messageId).toMap() : QVariantMap{};
+
+            if (work.isEmpty()) {
+                return;
+            }
+
+            QVariantList nextMessages = m_messages;
+
+            for (qsizetype index = 0; index < nextMessages.size(); ++index) {
+                QVariantMap message = nextMessages.at(index).toMap();
+
+                if (message.value(QStringLiteral("id")).toString() == messageId) {
+                    message.insert(QStringLiteral("work"), work);
+                    nextMessages[index] = message;
+                    setMessages(nextMessages);
+                    return;
+                }
+            }
+        }
+    );
+}
+
 void ChatStore::refresh()
 {
     if (m_loadingChats) {
@@ -1846,6 +1890,7 @@ void ChatStore::refreshSelectedMessages()
             // On the database thread: the query alone, without queueing.
             LiveEvents::Scope live(QStringLiteral("chat"), QStringLiteral("load-message-page"));
             QVariantMap page = ChatRepository::messagePage(database, requestedChatId, initialMessagePageSize);
+            page.insert(QStringLiteral("messages"), AIRunWork::attach(database, page.value(QStringLiteral("messages")).toList()));
             live.setField(QStringLiteral("messages"), page.value(QStringLiteral("messages")).toList().size());
             return QVariant(page);
         },
@@ -1951,9 +1996,11 @@ void ChatStore::loadOlderMessages()
 
     core->read(
         [requestedChatId, requestedBeforeMessageId](CoreDatabase &database) {
-            return QVariant(ChatRepository::messagePage(
+            QVariantMap page = ChatRepository::messagePage(
                 database, requestedChatId, olderMessagePageSize, requestedBeforeMessageId
-            ));
+            );
+            page.insert(QStringLiteral("messages"), AIRunWork::attach(database, page.value(QStringLiteral("messages")).toList()));
+            return QVariant(page);
         },
         this,
         [this, requestedChatId, requestedBeforeMessageId](const CoreResult &result) {

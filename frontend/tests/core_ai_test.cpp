@@ -487,7 +487,7 @@ private slots:
         QVERIFY(AITools::providerTools({}).size() == 6);
         AITools::Availability withEdits;
         withEdits.mutationProposals = true;
-        QCOMPARE(AITools::providerTools(withEdits).size(), 11);
+        QCOMPARE(AITools::providerTools(withEdits).size(), 12);
     }
 
     // The executor asks the agent's own permissions (the ones the agent
@@ -1140,6 +1140,55 @@ private slots:
             !QFileInfo::exists(QDir(m_root).filePath(QStringLiteral("A.TXT")))
         );
         QCOMPARE(readFile(QStringLiteral("a.txt")), QByteArray("a\n"));
+    }
+
+    // edit_file: targeted replacements become one patch_file proposal that
+    // applies like any other; a missed or ambiguous match writes nothing and
+    // tells the model where to look.
+    void editFileProposesTargetedReplacements()
+    {
+        writeFile(QStringLiteral("network.yaml"), "retry: 3\r\ntimeout: 10\r\nname: harbour\r\n");
+        writeFile(QStringLiteral("twice.txt"), "x = 1\nx = 1\n");
+        LibraryFiles::scan(m_database, m_libraryId);
+        const QString runId = newRun().value(QStringLiteral("id")).toString();
+        const auto edit = [](const QString &oldText, const QString &newText) {
+            return QVariantMap{{QStringLiteral("oldText"), oldText}, {QStringLiteral("newText"), newText}};
+        };
+
+        const QVariantMap proposed = tool(runId, QStringLiteral("edit_file"), {
+            {QStringLiteral("path"), QStringLiteral("network.yaml")},
+            {QStringLiteral("edits"), QVariantList{edit(QStringLiteral("retry: 3"), QStringLiteral("retry: 5")), edit(QStringLiteral("timeout: 10\nname"), QStringLiteral("timeout: 30\nname"))}},
+        });
+        const QVariantMap output = proposed.value(QStringLiteral("output")).toMap();
+        QCOMPARE(output.value(QStringLiteral("status")).toString(), QStringLiteral("proposed"));
+        QCOMPARE(output.value(QStringLiteral("replacements")).toInt(), 2);
+        QCOMPARE(output.value(QStringLiteral("changedLines")).toMap().value(QStringLiteral("from")).toInt(), 1);
+        QCOMPARE(readFile(QStringLiteral("network.yaml")), QByteArray("retry: 3\r\ntimeout: 10\r\nname: harbour\r\n"));
+        AIRunRepository::completeRun(m_database, runId, QStringLiteral("Done"), {});
+        AIEditTransactions::approve(m_database, output.value(QStringLiteral("proposalId")).toString(), std::nullopt, sink());
+        // Applied in the file's own line endings.
+        QCOMPARE(readFile(QStringLiteral("network.yaml")), QByteArray("retry: 5\r\ntimeout: 30\r\nname: harbour\r\n"));
+
+        const QString second = newRun().value(QStringLiteral("id")).toString();
+        LibraryFiles::scan(m_database, m_libraryId);
+        try {
+            tool(second, QStringLiteral("edit_file"), {{QStringLiteral("path"), QStringLiteral("network.yaml")}, {QStringLiteral("edits"), QVariantList{edit(QStringLiteral("retries: 5"), QStringLiteral("retries: 6"))}}});
+            QFAIL("a missing oldText must fail");
+        } catch (const AITools::ToolError &error) {
+            QCOMPARE(error.code(), QStringLiteral("invalid_input"));
+            QCOMPARE(error.details().value(QStringLiteral("reason")).toString(), QStringLiteral("not_found"));
+            const QVariantMap closest = error.details().value(QStringLiteral("closestLines")).toList().value(0).toMap();
+            QCOMPARE(closest.value(QStringLiteral("line")).toInt(), 1);
+        }
+        try {
+            tool(second, QStringLiteral("edit_file"), {{QStringLiteral("path"), QStringLiteral("twice.txt")}, {QStringLiteral("edits"), QVariantList{edit(QStringLiteral("x = 1"), QStringLiteral("x = 2"))}}});
+            QFAIL("an ambiguous oldText must fail");
+        } catch (const AITools::ToolError &error) {
+            QCOMPARE(error.details().value(QStringLiteral("reason")).toString(), QStringLiteral("ambiguous"));
+            QCOMPARE(error.details().value(QStringLiteral("lines")).toList(), (QVariantList{1, 2}));
+        }
+        QCOMPARE(readFile(QStringLiteral("twice.txt")), QByteArray("x = 1\nx = 1\n"));
+        QCOMPARE(toolErrorCode(second, QStringLiteral("edit_file"), {{QStringLiteral("path"), QStringLiteral("twice.txt")}, {QStringLiteral("edits"), QVariantList{}}}), QStringLiteral("invalid_input"));
     }
 
     void staleProposalsDoNotWrite()

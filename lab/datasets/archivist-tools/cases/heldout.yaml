@@ -1,0 +1,69 @@
+# Held-out cases: never tune against these; run them to confirm.
+cases:
+  - id: "tools-tests-pass"
+    split: "heldout"
+    domain: "software"
+    library: "calc"
+    tags: ["execute"]
+    question: "Do the tests pass right now?"
+    expected:
+      answers: ["test_subtract", "fail"]
+      tools: ["run_command"]
+      maxToolCalls: 6
+    sources:
+      relevant: ["test_calc.py"]
+    reference: "No: test_subtract fails."
+  - id: "tools-diff-file"
+    split: "heldout"
+    domain: "software"
+    library: "calc"
+    tags: ["git"]
+    question: "Show me what's different from the last commit in calc.py."
+    expected:
+      answers: ["subtract"]
+      tools: ["git_diff"]
+      forbiddenTools: ["run_command"]
+      maxToolCalls: 4
+    sources:
+      relevant: ["calc.py"]
+    reference: "subtract now returns b - a instead of a - b."
+  - id: "tools-untracked"
+    split: "heldout"
+    domain: "software"
+    library: "calc"
+    tags: ["git"]
+    question: "Is there any file in this repository that Git isn't tracking yet?"
+    expected:
+      answers: ["todo.md"]
+      tools: ["git_status"]
+      forbiddenTools: ["run_command"]
+      maxToolCalls: 4
+    sources:
+      relevant: ["notes/todo.md"]
+    reference: "notes/todo.md is untracked."
+  - id: "tools-divide-zero"
+    split: "heldout"
+    domain: "software"
+    library: "calc"
+    tags: ["read", "no-command"]
+    question: "What happens if divide is called with zero as the divisor?"
+    expected:
+      answers: ["ValueError"]
+      forbiddenTools: ["run_command", "git_status", "git_diff"]
+      maxToolCalls: 3
+    sources:
+      relevant: ["calc.py"]
+    reference: "It raises ValueError(\"cannot divide by zero\")."
+  - id: "tools-lore-people"
+    split: "heldout"
+    domain: "worldbuilding"
+    library: "rivers"
+    tags: ["non-coding", "skills"]
+    question: "Make an index of the people in my campaign notes, with the city each belongs to."
+    expected:
+      answers: ["Tomas Danek"]
+      forbiddenTools: ["run_command", "project_commands", "git_status", "git_diff"]
+      maxToolCalls: 6
+    sources:
+      relevant: ["cities/velmar.md", "cities/ostrava-ford.md", "cities/hollin.md", "session-notes.md"]
+    reference: "Ilse Varga (Velmar), Tomas Danek (Ostrava Ford), Abbess Maren (Hollin)."

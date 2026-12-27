@@ -127,9 +127,172 @@ QVariantMap safeSummary(QVariantMap (*summarize)(const QVariantMap &), const QVa
 }
 }
 
+namespace
+{
+// The chat's recorder: ai_tool_executions and the run's tool.* events, as
+// the chat has always recorded them (the contract snapshot pins both).
+class ChatRecorder final : public AITools::Recorder
+{
+public:
+    explicit ChatRecorder(Context &context)
+        : m_context(context)
+    {
+    }
+
+    QString requested(const QString &toolId, const QString &permission, const QString &mode, const QVariant &rawInput) override
+    {
+        m_toolId = toolId;
+        m_context.executionId = newId();
+        m_context.database
+            ->prepare(QStringLiteral(
+                "INSERT INTO ai_tool_executions (id, run_id, tool_id, permission_level, status, input_json) "
+                "VALUES (?, ?, ?, ?, 'requested', ?)"
+            ))
+            .bind(1, m_context.executionId)
+            .bind(2, m_context.runId)
+            .bind(3, toolId)
+            .bind(4, permission)
+            .bind(5, serialized(rawInput))
+            .run();
+        const Definition *tool = AITools::findTool(toolId);
+        if (m_context.emitEvent) {
+            m_context.emitEvent(QStringLiteral("tool.requested"), {
+                {QStringLiteral("executionId"), m_context.executionId},
+                {QStringLiteral("toolId"), toolId},
+                {QStringLiteral("toolName"), tool ? tool->name : toolId},
+                {QStringLiteral("permission"), permission},
+                {QStringLiteral("executionMode"), mode},
+            });
+        }
+        m_permission = permission;
+        m_mode = mode;
+        return m_context.executionId;
+    }
+
+    void started(const QVariantMap &inputSummary) override
+    {
+        CoreDatabase &database = *m_context.database;
+        database
+            .prepare(QStringLiteral(
+                "UPDATE ai_tool_executions SET status = 'running', started_at = %1 WHERE id = ? AND status = 'requested'"
+            ).arg(nowSql))
+            .bind(1, m_context.executionId)
+            .run();
+
+        if (database.changes() != 1) {
+            throw CoreError(QStringLiteral("AI tool execution %1 could not be started.").arg(m_context.executionId));
+        }
+
+        const Definition *tool = AITools::findTool(m_toolId);
+        if (m_context.emitEvent) {
+            m_context.emitEvent(QStringLiteral("tool.started"), {
+                {QStringLiteral("executionId"), m_context.executionId},
+                {QStringLiteral("toolId"), m_toolId},
+                {QStringLiteral("toolName"), tool ? tool->name : m_toolId},
+                {QStringLiteral("permission"), m_permission},
+                {QStringLiteral("executionMode"), m_mode},
+                {QStringLiteral("input"), inputSummary},
+            });
+        }
+    }
+
+    void completed(const QVariantMap &output, const QVariantMap &outputSummary, double durationMs) override
+    {
+        CoreDatabase &database = *m_context.database;
+        database
+            .prepare(QStringLiteral(
+                "UPDATE ai_tool_executions SET status = 'completed', output_json = ?, error_code = NULL, error_message = NULL, "
+                "completed_at = %1, duration_ms = ? WHERE id = ? AND status = 'running'"
+            ).arg(nowSql))
+            .bind(1, serialized(output))
+            .bind(2, durationMs)
+            .bind(3, m_context.executionId)
+            .run();
+
+        if (database.changes() != 1) {
+            throw CoreError(QStringLiteral("AI tool execution %1 could not be completed.").arg(m_context.executionId));
+        }
+
+        const Definition *tool = AITools::findTool(m_toolId);
+        if (m_context.emitEvent) {
+            m_context.emitEvent(QStringLiteral("tool.completed"), {
+                {QStringLiteral("executionId"), m_context.executionId},
+                {QStringLiteral("toolId"), m_toolId},
+                {QStringLiteral("toolName"), tool ? tool->name : m_toolId},
+                {QStringLiteral("durationMs"), durationMs},
+                {QStringLiteral("output"), outputSummary},
+            });
+        }
+    }
+
+    void failed(const ToolError &error, double durationMs) override
+    {
+        const Definition *tool = AITools::findTool(m_toolId);
+        if (tool) {
+            finishFailed(m_context, *tool, error, durationMs);
+        }
+    }
+
+private:
+    Context &m_context;
+    QString m_toolId;
+    QString m_permission;
+    QString m_mode;
+};
+}
+
 namespace AITools
 {
-QVariantMap execute(Context context, const QString &toolId, const QVariant &input)
+std::optional<ToolError> authorize(const QString &toolId, const Context &context)
+{
+    const Definition *tool = findTool(toolId);
+    if (!tool) {
+        return ToolError(QStringLiteral("tool_not_found"), QStringLiteral("AI tool \"%1\" is not registered.").arg(toolId));
+    }
+
+    // The Agent's own permissions decide, never the tool's risk level alone:
+    // a person sees and changes them in the agent editor.
+    const auto needed = AITools::requiredAgentPermission(tool->id);
+
+    if (!needed || (!needed->isEmpty() && !context.grantedPermissions.contains(*needed))) {
+        const QString message = needed
+            ? QStringLiteral("This agent lacks the \"%1\" permission (%2), which AI tool \"%3\" needs. Turn it on under Permissions in the agent editor.")
+                  .arg(AgentPolicy::permissionTitle(*needed), *needed, tool->id)
+            : QStringLiteral("AI tool \"%1\" isn't tied to any agent permission, so Archivist refuses it.").arg(tool->id);
+        return ToolError(
+            QStringLiteral("permission_denied"),
+            message,
+            {
+                {QStringLiteral("requiredPermission"), needed.value_or(QString())},
+                {QStringLiteral("grantedPermissions"), QVariant(context.grantedPermissions)},
+            }
+        );
+    }
+
+    // The permission says the Agent may work in the Studio; this says which
+    // conversation is the Studio's. Another chat never reaches the draft.
+    if (tool->executionMode == AITools::studioMode && !context.studio) {
+        return ToolError(
+            QStringLiteral("permission_denied"),
+            QStringLiteral("AI tool \"%1\" only works in the Studio's own conversation. Open the Studio and ask there.").arg(tool->id),
+            {{QStringLiteral("requiredConversation"), QStringLiteral("studio")}}
+        );
+    }
+
+    // What this kind of caller may run at all (a task never arranges the
+    // person's workspace, for instance), whatever its permissions.
+    if (!context.allowedModes.isEmpty() && !context.allowedModes.contains(tool->executionMode)) {
+        return ToolError(
+            QStringLiteral("permission_denied"),
+            QStringLiteral("AI tool \"%1\" isn't available to a %2.").arg(tool->id, context.consumer == QStringLiteral("task") ? QStringLiteral("delegated task") : context.consumer),
+            {{QStringLiteral("consumer"), context.consumer}, {QStringLiteral("executionMode"), tool->executionMode}}
+        );
+    }
+
+    return std::nullopt;
+}
+
+QVariantMap invoke(Context &context, const QString &toolId, const QVariant &input, Recorder &recorder)
 {
     const Definition *found = findTool(toolId);
 
@@ -138,101 +301,36 @@ QVariantMap execute(Context context, const QString &toolId, const QVariant &inpu
     }
 
     const Definition &tool = *found;
-    CoreDatabase &database = *context.database;
+    context.toolId = tool.id;
     QElapsedTimer timer;
     timer.start();
-    context.executionId = newId();
-    database
-        .prepare(QStringLiteral(
-            "INSERT INTO ai_tool_executions (id, run_id, tool_id, permission_level, status, input_json) "
-            "VALUES (?, ?, ?, ?, 'requested', ?)"
-        ))
-        .bind(1, context.executionId)
-        .bind(2, context.runId)
-        .bind(3, tool.id)
-        .bind(4, tool.permission)
-        .bind(5, serialized(input))
-        .run();
-
-    if (context.emitEvent) {
-        context.emitEvent(QStringLiteral("tool.requested"), {
-            {QStringLiteral("executionId"), context.executionId},
-            {QStringLiteral("toolId"), tool.id},
-            {QStringLiteral("toolName"), tool.name},
-            {QStringLiteral("permission"), tool.permission},
-            {QStringLiteral("executionMode"), tool.executionMode},
-        });
-    }
+    recorder.requested(tool.id, tool.permission, tool.executionMode, input);
 
     QVariantMap parsed;
 
     try {
         parsed = tool.parse(input);
     } catch (const InvalidInput &issue) {
+        QVariantMap details{{QStringLiteral("issues"), QVariantList{issue.issue}}};
+        // A valid call to copy, so a model can correct itself in one round.
+        if (!tool.traits.example.isEmpty()) {
+            details.insert(QStringLiteral("example"), tool.traits.example);
+        }
         const ToolError error(
             QStringLiteral("invalid_input"),
             QStringLiteral("AI tool \"%1\" received invalid input.").arg(tool.id),
-            {{QStringLiteral("issues"), QVariantList{issue.issue}}}
+            details
         );
-        finishFailed(context, tool, error, elapsedMs(timer));
+        recorder.failed(error, elapsedMs(timer));
         throw error;
     }
 
-    // The Agent's own permissions decide, never the tool's risk level alone:
-    // a person sees and changes them in the agent editor.
-    const auto needed = AITools::requiredAgentPermission(tool.id);
-
-    if (!needed || (!needed->isEmpty() && !context.grantedPermissions.contains(*needed))) {
-        const QString message = needed
-            ? QStringLiteral("This agent lacks the \"%1\" permission (%2), which AI tool \"%3\" needs. Turn it on under Permissions in the agent editor.")
-                  .arg(AgentPolicy::permissionTitle(*needed), *needed, tool.id)
-            : QStringLiteral("AI tool \"%1\" isn't tied to any agent permission, so Archivist refuses it.").arg(tool.id);
-        const ToolError error(
-            QStringLiteral("permission_denied"),
-            message,
-            {
-                {QStringLiteral("requiredPermission"), needed.value_or(QString())},
-                {QStringLiteral("grantedPermissions"), QVariant(context.grantedPermissions)},
-            }
-        );
-        finishFailed(context, tool, error, elapsedMs(timer));
-        throw error;
+    if (const auto refused = authorize(tool.id, context)) {
+        recorder.failed(*refused, elapsedMs(timer));
+        throw *refused;
     }
 
-    // The permission says the Agent may work in the Studio; this says which
-    // conversation is the Studio's. Another chat never reaches the draft.
-    if (tool.executionMode == AITools::studioMode && !context.studio) {
-        const ToolError error(
-            QStringLiteral("permission_denied"),
-            QStringLiteral("AI tool \"%1\" only works in the Studio's own conversation. Open the Studio and ask there.").arg(tool.id),
-            {{QStringLiteral("requiredConversation"), QStringLiteral("studio")}}
-        );
-        finishFailed(context, tool, error, elapsedMs(timer));
-        throw error;
-    }
-
-    const QVariantMap inputSummary = safeSummary(tool.summarizeInput, parsed);
-    database
-        .prepare(QStringLiteral(
-            "UPDATE ai_tool_executions SET status = 'running', started_at = %1 WHERE id = ? AND status = 'requested'"
-        ).arg(nowSql))
-        .bind(1, context.executionId)
-        .run();
-
-    if (database.changes() != 1) {
-        throw CoreError(QStringLiteral("AI tool execution %1 could not be started.").arg(context.executionId));
-    }
-
-    if (context.emitEvent) {
-        context.emitEvent(QStringLiteral("tool.started"), {
-            {QStringLiteral("executionId"), context.executionId},
-            {QStringLiteral("toolId"), tool.id},
-            {QStringLiteral("toolName"), tool.name},
-            {QStringLiteral("permission"), tool.permission},
-            {QStringLiteral("executionMode"), tool.executionMode},
-            {QStringLiteral("input"), inputSummary},
-        });
-    }
+    recorder.started(safeSummary(tool.summarizeInput, parsed));
 
     std::optional<ToolError> failure;
     QVariantMap output;
@@ -250,7 +348,8 @@ QVariantMap execute(Context context, const QString &toolId, const QVariant &inpu
     } catch (const CoreError &error) {
         failure.emplace(
             QStringLiteral("execution_failed"),
-            JsCompat::isBlank(error.message()) ? QStringLiteral("The AI tool failed unexpectedly.") : error.message()
+            JsCompat::isBlank(error.message()) ? QStringLiteral("The AI tool failed unexpectedly.") : error.message(),
+            error.details()
         );
     } catch (const std::exception &error) {
         const QString message = QString::fromUtf8(error.what());
@@ -265,36 +364,23 @@ QVariantMap execute(Context context, const QString &toolId, const QVariant &inpu
     }
 
     if (failure) {
-        finishFailed(context, tool, *failure, elapsedMs(timer));
+        recorder.failed(*failure, elapsedMs(timer));
         throw *failure;
     }
 
-    const double durationMs = elapsedMs(timer);
-    database
-        .prepare(QStringLiteral(
-            "UPDATE ai_tool_executions SET status = 'completed', output_json = ?, error_code = NULL, error_message = NULL, "
-            "completed_at = %1, duration_ms = ? WHERE id = ? AND status = 'running'"
-        ).arg(nowSql))
-        .bind(1, serialized(output))
-        .bind(2, durationMs)
-        .bind(3, context.executionId)
-        .run();
+    recorder.completed(output, safeSummary(tool.summarizeOutput, output), elapsedMs(timer));
+    return output;
+}
 
-    if (database.changes() != 1) {
-        throw CoreError(QStringLiteral("AI tool execution %1 could not be completed.").arg(context.executionId));
+QVariantMap execute(Context context, const QString &toolId, const QVariant &input)
+{
+    if (!findTool(toolId)) {
+        throw ToolError(QStringLiteral("tool_not_found"), QStringLiteral("AI tool \"%1\" is not registered.").arg(toolId));
     }
 
-    if (context.emitEvent) {
-        context.emitEvent(QStringLiteral("tool.completed"), {
-            {QStringLiteral("executionId"), context.executionId},
-            {QStringLiteral("toolId"), tool.id},
-            {QStringLiteral("toolName"), tool.name},
-            {QStringLiteral("durationMs"), durationMs},
-            {QStringLiteral("output"), safeSummary(tool.summarizeOutput, output)},
-        });
-    }
-
-    QVariantMap execution = requireExecution(database, context.executionId);
+    ChatRecorder recorder(context);
+    const QVariantMap output = invoke(context, toolId, input, recorder);
+    QVariantMap execution = requireExecution(*context.database, context.executionId);
     execution.insert(QStringLiteral("output"), output);
     return execution;
 }

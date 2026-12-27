@@ -26,5 +26,6 @@ Kept in `scripts/test-workspace-assets.mjs`, which fails when a file is added he
 | `ChatMessage/RichMessageContent.qml` | `ChatMessage` | yes |
 | `ChatMessage/RunActivityCard.qml` | `ChatMessage` | yes |
 | `ChatMessage/RunActivityRow.qml` | `RunActivityCard` | yes |
+| `ChatMessage/RunWork.js` | `ChatMessage` (the work line under a reply) | yes |
 | `ChatMessage/TimeDivider.qml` | `ChatMessage`, `ChatSurface` (pinned time label) | yes |
 | `JumpToLatestButton/JumpToLatestButton.qml` | `ChatSurface` | yes |

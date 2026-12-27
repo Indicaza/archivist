@@ -1702,6 +1702,23 @@ private slots:
         QVERIFY(result.value("ok").toBool());
     }
 
+    // "Go to the first error": the conversation in front opens the file at
+    // its line; a background one is refused.
+    void agentLocationsOpenOnlyFromTheConversationInFront()
+    {
+        WorkspaceStore store;
+        store.setCollection(QStringLiteral("agent-location"));
+        QSignalSpy opened(&store, &WorkspaceStore::locationRequested);
+        const QVariantMap request{{"action", "location"}, {"path", "/work/src/main.cpp"}, {"line", 12}, {"column", 5}, {"explicit", true}, {"chatId", "c1"}};
+        QCOMPARE(store.runAgentRequest(request, false).value("code").toString(), QStringLiteral("NOT_ALLOWED"));
+        QCOMPARE(opened.count(), 0);
+        const QVariantMap result = store.runAgentRequest(request, true);
+        QVERIFY2(result.value("ok").toBool(), qPrintable(result.value("error").toString()));
+        QCOMPARE(opened.count(), 1);
+        QCOMPARE(opened.first().value(0).toString(), QStringLiteral("/work/src/main.cpp"));
+        QCOMPARE(opened.first().value(1).toInt(), 12);
+    }
+
     // Requests from the conversation in front apply at once; anything else
     // waits for the person.
     void agentRequestsApplyOrWaitForThePerson()

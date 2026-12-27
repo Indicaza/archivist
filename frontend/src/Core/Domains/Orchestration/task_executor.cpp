@@ -3,16 +3,21 @@
 #include "agent_tasks.h"
 #include "harness_runs.h"
 #include "task_lifecycle.h"
+#include "Core/Domains/AI/ai_tools.h"
 #include "Core/Domains/AI/ai_tools_definition.h"
 #include "Core/Domains/AI/ai_tools_input.h"
 #include "Core/Domains/AI/ai_tools_read.h"
 #include "Core/Domains/Agents/agent_policy.h"
+#include "Core/Domains/Execution/command_jobs.h"
+#include "Core/Domains/Libraries/library_repository.h"
 #include "Core/Domains/Observatory/live_events.h"
 #include "Core/Support/core_values.h"
 #include "Core/Support/json_values.h"
 #include "Core/core_error.h"
 
+#include <QDir>
 #include <QElapsedTimer>
+#include <QFileInfo>
 #include <algorithm>
 #include <cmath>
 #include <optional>
@@ -44,13 +49,77 @@ bool hasLibrary(const QVariantMap &task)
     return !isNullish(task.value(QStringLiteral("libraryId"))) && !task.value(QStringLiteral("libraryId")).toString().isEmpty();
 }
 
+// What a delegated task may run at all, whatever its permissions: Library
+// reads, commands (code.execute), Git reads, its own worktree
+// (code.worktree) and, inside that worktree only, the three text edits,
+// which are written there instead of proposed. Never the person's
+// workspace, the Studio or another chat's state.
+const QStringList &taskModes()
+{
+    static const QStringList modes{AITools::directMode, AITools::executeMode, AITools::gitMode,     AITools::worktreeMode,
+                                   AITools::proposalMode, AITools::requestsMode, AITools::toolsmithMode, AITools::integrationMode};
+    return modes;
+}
+
+bool isWorktreeEdit(const QString &toolId)
+{
+    return toolId == QStringLiteral("edit_file") || toolId == QStringLiteral("create_file") || toolId == QStringLiteral("patch_file");
+}
+
+// The Library a call works in: the task's own worktree once it has one.
+QString workingLibraryId(const QVariantMap &task)
+{
+    const QString worktree = task.value(QStringLiteral("worktreeLibraryId")).toString();
+    return worktree.isEmpty() ? task.value(QStringLiteral("libraryId")).toString() : worktree;
+}
+
+QString libraryRootOf(CoreDatabase &database, const QVariantMap &task)
+{
+    if (!hasLibrary(task)) {
+        return {};
+    }
+    const auto library = LibraryRepository::libraryById(database, workingLibraryId(task));
+    return library ? library->value(QStringLiteral("rootPath")).toString() : QString();
+}
+
+bool isGitCheckout(const QString &root)
+{
+    for (QDir dir(root); !root.isEmpty();) {
+        if (QFileInfo::exists(dir.filePath(QStringLiteral(".git")))) {
+            return true;
+        }
+        if (!dir.cdUp()) {
+            return false;
+        }
+    }
+    return false;
+}
+
+// The engine's context for one of this task's calls.
+AITools::Context contextFor(CoreDatabase &database, const QVariantMap &task)
+{
+    AITools::Context context;
+    context.database = &database;
+    context.consumer = QStringLiteral("task");
+    context.allowedModes = taskModes();
+    context.grantedPermissions = permissionsOf(task);
+    context.taskId = task.value(QStringLiteral("id")).toString();
+    context.libraryId = hasLibrary(task) ? workingLibraryId(task) : QString();
+    context.libraryRoot = libraryRootOf(database, task);
+    context.isolatedWorktree = !task.value(QStringLiteral("worktreeLibraryId")).toString().isEmpty();
+    context.cancelled = [] { return false; };
+    return context;
+}
+
 struct Grant
 {
     QString permission;
     const AITools::Definition *definition = nullptr; // null for agents_delegate
 };
 
-// Why `name` isn't available to this task, or the grant when it is.
+// Why `name` isn't available to this task, or the grant when it is. The
+// engine's own policy (AITools::authorize) decides permissions and modes;
+// this adds what only a task knows: its Library and work folder.
 std::optional<Grant> grantFor(CoreDatabase &database, const QVariantMap &task, const QString &name, QString *why)
 {
     const QStringList granted = permissionsOf(task);
@@ -68,20 +137,52 @@ std::optional<Grant> grantFor(CoreDatabase &database, const QVariantMap &task, c
     }
 
     const AITools::Definition *tool = AITools::findTool(name);
-    if (!tool || !isLibraryRead(*tool)) {
+    if (!tool || (tool->executionMode == AITools::directMode && !isLibraryRead(*tool)) || !taskModes().contains(tool->executionMode)
+        || (tool->executionMode == AITools::proposalMode && !isWorktreeEdit(tool->id))) {
         *why = QStringLiteral("\"%1\" isn't a tool tasks can use.").arg(name);
         return std::nullopt;
     }
-    if (!granted.contains(AgentPolicy::libraryRead)) {
-        *why = QStringLiteral("This task may not read Libraries (library.read).");
+    // Edits need the task's own worktree: elsewhere a task proposes nothing
+    // and writes nothing.
+    if (tool->executionMode == AITools::proposalMode && task.value(QStringLiteral("worktreeLibraryId")).toString().isEmpty()) {
+        *why = granted.contains(AgentPolicy::codeWorktree)
+            ? QStringLiteral("Edits are written only in the task's own worktree: call worktree_start first.")
+            : QStringLiteral("A task changes files only in a worktree of its own, which needs \"Work on its own branch\" (code.worktree).");
+        return std::nullopt;
+    }
+    if (tool->id == QStringLiteral("git_commit") && task.value(QStringLiteral("worktreeLibraryId")).toString().isEmpty()) {
+        *why = QStringLiteral("A task commits only in its own worktree: call worktree_start first.");
+        return std::nullopt;
+    }
+    const AITools::Context context = contextFor(database, task);
+    if (const auto refused = AITools::authorize(tool->id, context)) {
+        *why = refused->message();
         return std::nullopt;
     }
     if (!hasLibrary(task)) {
         *why = QStringLiteral("This task has no Library in its memory scope.");
         return std::nullopt;
     }
-    return Grant{AgentPolicy::libraryRead, tool};
+    if (tool->executionMode != AITools::directMode && !QFileInfo(context.libraryRoot).isDir()) {
+        *why = QStringLiteral("The task's Library folder isn't available, so commands and Git can't run.");
+        return std::nullopt;
+    }
+    if ((tool->executionMode == AITools::gitMode || tool->executionMode == AITools::worktreeMode) && !isGitCheckout(context.libraryRoot)) {
+        *why = QStringLiteral("The task's Library isn't in a Git repository.");
+        return std::nullopt;
+    }
+    return Grant{AITools::requiredAgentPermission(tool->id).value_or(QString()), tool};
 }
+
+// The engine reports to the task's own record (written by execute()).
+struct TaskRecorder final : AITools::Recorder
+{
+    QString requested(const QString &, const QString &, const QString &, const QVariant &) override { return {}; }
+    void started(const QVariantMap &) override {}
+    void completed(const QVariantMap &, const QVariantMap &outputSummary, double) override { summary = outputSummary; }
+    void failed(const AITools::ToolError &, double) override {}
+    QVariantMap summary;
+};
 
 // Reads whose output is one piece of Library text: they produce an artifact.
 bool isArtifactTool(const QString &name)
@@ -101,7 +202,7 @@ QVariantMap artifactOf(const QString &recordId, const QVariantMap &task, const Q
         {QStringLiteral("id"), TaskExecutor::artifactPrefix + recordId},
         {QStringLiteral("kind"), QStringLiteral("library_text")},
         {QStringLiteral("taskId"), task.value(QStringLiteral("id"))},
-        {QStringLiteral("libraryId"), task.value(QStringLiteral("libraryId"))},
+        {QStringLiteral("libraryId"), workingLibraryId(task)},
         {QStringLiteral("fileId"), file.value(QStringLiteral("id"))},
         {QStringLiteral("relativePath"), file.value(QStringLiteral("relativePath"))},
         {QStringLiteral("contentSha256"), JsonValues::sha256Hex(output.value(QStringLiteral("content")).toString().toUtf8())},
@@ -224,12 +325,15 @@ QVariantList toolsFor(CoreDatabase &database, const QVariantMap &task)
     QString why;
 
     for (const AITools::Definition &tool : AITools::definitions()) {
-        if (isLibraryRead(tool) && grantFor(database, task, tool.id, &why)) {
+        if (!taskModes().contains(tool.executionMode)) {
+            continue;
+        }
+        if (const auto grant = grantFor(database, task, tool.id, &why)) {
             tools.append(QVariantMap{
                 {QStringLiteral("name"), tool.id},
                 {QStringLiteral("description"), tool.description},
                 {QStringLiteral("parameters"), tool.schema},
-                {QStringLiteral("permission"), AgentPolicy::libraryRead},
+                {QStringLiteral("permission"), grant->permission},
             });
         }
     }
@@ -317,18 +421,16 @@ QVariantMap execute(CoreDatabase &database, const QVariantMap &task, int round, 
             output = HarnessRuns::delegate(database, task, input, call.callId);
             summary = HarnessRuns::delegateSummary(output);
         } else {
-            const AITools::Definition &tool = *grant->definition;
-            AITools::Context context;
-            context.database = &database;
-            context.libraryId = task.value(QStringLiteral("libraryId")).toString();
+            // The shared engine: the same parsing, policy, run, error and
+            // cancellation rules as a chat; the record is this task's.
+            AITools::Context context = contextFor(database, task);
             context.executionId = recordId;
-            context.cancelled = cancelled ? cancelled : [] { return false; };
-            const QVariantMap parsed = tool.parse(input);
-            output = tool.run(parsed, context);
-            summary = tool.summarizeOutput ? tool.summarizeOutput(output) : QVariantMap{};
-            if (context.cancelled()) {
-                throw AITools::ReadTools::ToolCancelled{};
+            if (cancelled) {
+                context.cancelled = cancelled;
             }
+            TaskRecorder recorder;
+            output = AITools::invoke(context, grant->definition->id, input, recorder);
+            summary = recorder.summary;
         }
     } catch (const AITools::Input::InvalidInput &issue) {
         code = QStringLiteral("invalid_input");
@@ -339,6 +441,13 @@ QVariantMap execute(CoreDatabase &database, const QVariantMap &task, int round, 
     } catch (const AITools::ToolError &error) {
         code = error.code();
         message = error.message();
+        // What to fix, in the message the model sees: the issues and a
+        // valid example (invalid input), or the engine's recovery hints.
+        QVariantMap details = error.details();
+        details.remove(QStringLiteral("grantedPermissions"));
+        if (!details.isEmpty()) {
+            message += QStringLiteral(" ") + JsonValues::toJsonString(details).left(1500);
+        }
     } catch (const CoreError &error) {
         code = error.details().value(QStringLiteral("code")).toString().isEmpty()
             ? QStringLiteral("execution_failed")
@@ -538,6 +647,23 @@ QString progress(CoreDatabase &database, const QString &taskId)
             line += QStringLiteral(", task %1").arg(summary.value(QStringLiteral("taskId")).toString());
         } else if (!record.value(QStringLiteral("errorCode")).toString().isEmpty()) {
             line += QStringLiteral(" (%1)").arg(record.value(QStringLiteral("errorCode")).toString());
+        }
+        // A command's call "completes" when the job starts. Say what the job
+        // itself did, from its row: after a crash it is interrupted, with
+        // an unknown outcome, and must not read as done.
+        const QString jobId = summary.value(QStringLiteral("jobId")).toString();
+        if (!jobId.isEmpty()) {
+            const QVariantMap job = CommandJobs::job(database, jobId);
+            if (!job.isEmpty()) {
+                line += QStringLiteral("; command %1").arg(job.value(QStringLiteral("status")).toString());
+                if (job.contains(QStringLiteral("exitCode")) && !job.value(QStringLiteral("exitCode")).isNull()) {
+                    line += QStringLiteral(", exit code %1").arg(job.value(QStringLiteral("exitCode")).toInt());
+                }
+                const QString note = job.value(QStringLiteral("summary")).toMap().value(QStringLiteral("note")).toString();
+                if (!note.isEmpty()) {
+                    line += QStringLiteral(" (%1)").arg(note);
+                }
+            }
         }
         lines.append(line);
     }

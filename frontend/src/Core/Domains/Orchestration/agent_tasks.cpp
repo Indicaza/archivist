@@ -28,7 +28,7 @@ const QString taskColumns = QStringLiteral(
     "checkpoint_json, attempt, max_attempts, budget_limit_micros, budget_reserved_micros, "
     "budget_allocated_micros, spent_charged_micros, spent_estimated_micros, spent_confirmed_micros, "
     "input_tokens, output_tokens, origin_chat_id, library_id, created_at, updated_at, started_at, finished_at, "
-    "harness_run_id, member_id, hat_id"
+    "harness_run_id, member_id, hat_id, worktree_library_id"
 );
 
 [[noreturn]] void refuse(const QString &code, const QString &message, QVariantMap details = {})
@@ -137,6 +137,7 @@ QVariantMap mapTask(CoreDatabase &database, const QVariantMap &row)
          }},
         {QStringLiteral("originChatId"), nullable(row.value(QStringLiteral("origin_chat_id")))},
         {QStringLiteral("libraryId"), nullable(row.value(QStringLiteral("library_id")))},
+        {QStringLiteral("worktreeLibraryId"), nullable(row.value(QStringLiteral("worktree_library_id")))},
         {QStringLiteral("harnessRunId"), nullable(row.value(QStringLiteral("harness_run_id")))},
         {QStringLiteral("memberId"), nullable(row.value(QStringLiteral("member_id")))},
         // The Hat of the conversation the work came from, fixed at creation:

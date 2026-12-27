@@ -1,12 +1,19 @@
 #include "Core/Domains/Agents/agent_policy.h"
 #include "Core/Domains/Agents/agent_repository.h"
+#include "Core/Domains/Execution/command_jobs.h"
+#include "Core/Domains/Execution/execution_tools.h"
+#include "Core/Domains/AI/edit_proposals.h"
+#include "Core/Domains/Libraries/library_files.h"
+#include "Core/Domains/Libraries/library_repository.h"
 #include "Core/Domains/Models/model_catalog_cache.h"
 #include "Core/Domains/Orchestration/agent_tasks.h"
+#include "Core/Domains/Orchestration/task_executor.h"
 #include "Core/Domains/Orchestration/task_lifecycle.h"
 #include "Core/Domains/Orchestration/task_pricing.h"
 #include "Core/Domains/Orchestration/task_prompt.h"
 #include "Core/Domains/Orchestration/task_runner.h"
 #include "Core/Domains/Orchestration/task_service.h"
+#include "Core/Domains/Orchestration/task_worktree_tools.h"
 #include "Core/Support/core_values.h"
 #include "Core/core_error.h"
 #include "support/fake_openai.h"
@@ -17,6 +24,8 @@
 #include <QJsonDocument>
 #include <QNetworkAccessManager>
 #include <QTemporaryDir>
+#include <QProcess>
+#include <QStandardPaths>
 #include <QtTest>
 
 #include <atomic>
@@ -473,6 +482,204 @@ private slots:
         QVERIFY(!QJsonDocument::fromVariant(AgentTasks::events(m_database, id)).toJson().contains("opaque"));
     }
 
+    // A delegated task runs commands on the shared engine: the round holds
+    // (no model request, nothing polled) until the job ends, and the next
+    // request carries the job's final outcome, not "still running".
+    void aTaskWaitsForItsCommandWithoutPolling()
+    {
+        const QString python = QStandardPaths::findExecutable(QStringLiteral("python3")).isEmpty()
+            ? QStandardPaths::findExecutable(QStringLiteral("python")) : QStandardPaths::findExecutable(QStringLiteral("python3"));
+        if (python.isEmpty()) {
+            QSKIP("python3 is needed to run a portable command");
+        }
+        ExecutionTools::registerExecutionTools();
+        QTemporaryDir folder;
+        QFile script(folder.filePath(QStringLiteral("check.py")));
+        QVERIFY(script.open(QIODevice::WriteOnly));
+        script.write("import time\ntime.sleep(0.6)\nprint('3 checks passed')\n");
+        script.close();
+        const QString libraryId = LibraryRepository::createLibrary(m_database, {{QStringLiteral("name"), QStringLiteral("Checks")}, {QStringLiteral("rootPath"), folder.path()}})
+                                      .value(QStringLiteral("library")).toMap().value(QStringLiteral("id")).toString();
+        QVERIFY(!libraryId.isEmpty());
+
+        // Without code.execute it isn't offered.
+        const QString readOnly = AgentTasks::createTask(m_database, {{QStringLiteral("agentId"), agent(QStringLiteral("local"), QStringLiteral("local-test")).value(QStringLiteral("id"))},
+                                                                     {QStringLiteral("libraryId"), libraryId},
+                                                                     {QStringLiteral("assignment"), QVariantMap{{QStringLiteral("title"), QStringLiteral("Look")}, {QStringLiteral("objective"), QStringLiteral("Look.")}, {QStringLiteral("acceptanceCriteria"), QVariantList{QStringLiteral("Looked")}}}}})
+                                     .value(QStringLiteral("task")).toMap().value(QStringLiteral("id")).toString();
+        QStringList names;
+        for (const QVariant &tool : TaskExecutor::toolsFor(m_database, load(readOnly))) {
+            names.append(tool.toMap().value(QStringLiteral("name")).toString());
+        }
+        QVERIFY(names.contains(QStringLiteral("read_file")));
+        QVERIFY(!names.contains(QStringLiteral("run_command")));
+        // Asked for anyway: refused by the engine's policy and recorded.
+        AgentTasks::start(m_database, readOnly);
+        const QVariantMap refused = TaskExecutor::execute(m_database, load(readOnly), 1, {QStringLiteral("x1"), QStringLiteral("run_command"), QStringLiteral("{\"argv\":[\"ls\"]}")});
+        QCOMPARE(refused.value(QStringLiteral("error")).toMap().value(QStringLiteral("code")).toString(), QStringLiteral("permission_denied"));
+        QVERIFY2(refused.value(QStringLiteral("error")).toMap().value(QStringLiteral("message")).toString().contains(QStringLiteral("code.execute")),
+                 qPrintable(refused.value(QStringLiteral("error")).toMap().value(QStringLiteral("message")).toString()));
+        QCOMPARE(TaskExecutor::records(m_database, readOnly).value(0).toMap().value(QStringLiteral("status")).toString(), QStringLiteral("refused"));
+        AgentTasks::cancel(m_database, readOnly);
+
+        const QVariantMap worker = agent(QStringLiteral("local"), QStringLiteral("local-test"),
+                                         {{QStringLiteral("permissions"), QVariantList{AgentPolicy::libraryRead, AgentPolicy::codeExecute, AgentPolicy::codeUnsandboxed}}});
+        const QString id = AgentTasks::createTask(m_database, {{QStringLiteral("agentId"), worker.value(QStringLiteral("id"))},
+                                                               {QStringLiteral("libraryId"), libraryId},
+                                                               {QStringLiteral("assignment"), QVariantMap{{QStringLiteral("title"), QStringLiteral("Run the checks")}, {QStringLiteral("objective"), QStringLiteral("Run check.py.")}, {QStringLiteral("acceptanceCriteria"), QVariantList{QStringLiteral("The checks ran")}}}}})
+                               .value(QStringLiteral("task")).toMap().value(QStringLiteral("id")).toString();
+        m_runner->tick();
+        QTRY_COMPARE(m_log->sent.size(), 1);
+        QVERIFY(QJsonDocument(m_log->sent.first()->body).toJson().contains("\"run_command\""));
+
+        TaskModel::Outcome round{true, {}, 100, 20, {}};
+        const QString arguments = QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("argv"), QJsonArray{python, QStringLiteral("check.py")}}, {QStringLiteral("cwd"), QString()}, {QStringLiteral("kind"), QStringLiteral("test")}, {QStringLiteral("timeoutSeconds"), 60}, {QStringLiteral("waitSeconds"), 30}, {QStringLiteral("network"), false}}).toJson(QJsonDocument::Compact));
+        round.toolCalls = {{{QStringLiteral("callId"), QStringLiteral("c1")}, {QStringLiteral("name"), QStringLiteral("run_command")}, {QStringLiteral("arguments"), arguments}}};
+        QElapsedTimer timer;
+        timer.start();
+        answer(0, round);
+        // The runner's thread isn't blocked by the command, and no request
+        // goes out while it runs.
+        QVERIFY2(timer.elapsed() < 500, qPrintable(QString::number(timer.elapsed())));
+        QCOMPARE(m_log->sent.size(), 1);
+        QTRY_COMPARE_WITH_TIMEOUT(m_log->sent.size(), 2, 15000);
+
+        const QJsonArray messages = m_log->sent.at(1)->body.value(QStringLiteral("messages")).toArray();
+        const QByteArray toolOutput = messages.last().toObject().value(QStringLiteral("content")).toString().toUtf8();
+        QVERIFY2(toolOutput.contains("\"status\":\"completed\""), toolOutput.left(1500).constData());
+        QVERIFY(toolOutput.contains("3 checks passed"));
+        QVERIFY(!toolOutput.contains("Still running"));
+        bool waited = false;
+        for (const QVariant &event : AgentTasks::events(m_database, id)) {
+            waited = waited || event.toMap().value(QStringLiteral("eventType")).toString() == QStringLiteral("tool.waiting");
+        }
+        QVERIFY(waited);
+        AgentTasks::cancel(m_database, id);
+    }
+
+    // Scenario C, deterministic: a task with "Work on its own branch" starts
+    // a worktree, runs the fixture's test (fails), fixes the code with
+    // edit_file (written directly there, no proposal), runs the test again
+    // (passes) and commits. The person's checkout is never touched.
+    void aTaskFixesABugOnItsOwnBranch()
+    {
+        const QString python = QStandardPaths::findExecutable(QStringLiteral("python3")).isEmpty()
+            ? QStandardPaths::findExecutable(QStringLiteral("python")) : QStandardPaths::findExecutable(QStringLiteral("python3"));
+        const QString git = QStandardPaths::findExecutable(QStringLiteral("git"));
+        if (python.isEmpty() || git.isEmpty()) {
+            QSKIP("python3 and git are needed");
+        }
+        ExecutionTools::registerExecutionTools();
+        TaskWorktreeTools::registerTaskWorktreeTools();
+        QTemporaryDir parent;
+        const QString repo = parent.filePath(QStringLiteral("calc"));
+        QDir().mkpath(repo);
+        const auto run = [&](const QStringList &arguments) {
+            QProcess process;
+            process.setWorkingDirectory(repo);
+            process.start(git, QStringList{QStringLiteral("-c"), QStringLiteral("user.name=Fixture"), QStringLiteral("-c"), QStringLiteral("user.email=fixture@example.invalid")} + arguments);
+            process.waitForFinished(30000);
+            return process.exitCode();
+        };
+        const auto write = [&](const QString &name, const QByteArray &text) {
+            QFile file(QDir(repo).filePath(name));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(text);
+        };
+        QCOMPARE(run({QStringLiteral("init"), QStringLiteral("-q"), QStringLiteral("-b"), QStringLiteral("main")}), 0);
+        write(QStringLiteral("calc.py"), "def add(a, b):\n    return a - b\n");
+        // The independent check: the task can't redefine success.
+        write(QStringLiteral("test_calc.py"), "import sys\nfrom calc import add\nok = add(2, 3) == 5\nprint('1 passed' if ok else 'FAILED: add(2, 3) != 5')\nsys.exit(0 if ok else 1)\n");
+        QCOMPARE(run({QStringLiteral("add"), QStringLiteral(".")}), 0);
+        QCOMPARE(run({QStringLiteral("commit"), QStringLiteral("-q"), QStringLiteral("-m"), QStringLiteral("Fixture")}), 0);
+        const QString libraryId = LibraryRepository::createLibrary(m_database, {{QStringLiteral("rootPath"), repo}}).value(QStringLiteral("library")).toMap().value(QStringLiteral("id")).toString();
+        LibraryFiles::scan(m_database, libraryId);
+
+        const QVariantMap worker = agent(QStringLiteral("local"), QStringLiteral("local-test"),
+                                         {{QStringLiteral("permissions"), QVariantList{AgentPolicy::libraryRead, AgentPolicy::libraryProposeEdits, AgentPolicy::codeExecute, AgentPolicy::codeUnsandboxed, AgentPolicy::codeWorktree}}});
+        const QString id = AgentTasks::createTask(m_database, {{QStringLiteral("agentId"), worker.value(QStringLiteral("id"))},
+                                                               {QStringLiteral("libraryId"), libraryId},
+                                                               {QStringLiteral("assignment"), QVariantMap{{QStringLiteral("title"), QStringLiteral("Fix add")}, {QStringLiteral("objective"), QStringLiteral("Make test_calc.py pass.")}, {QStringLiteral("acceptanceCriteria"), QVariantList{QStringLiteral("test_calc.py passes")}}}}})
+                               .value(QStringLiteral("task")).toMap().value(QStringLiteral("id")).toString();
+        m_runner->tick();
+        QTRY_COMPARE(m_log->sent.size(), 1);
+        const QByteArray offered = QJsonDocument(m_log->sent.first()->body).toJson();
+        QVERIFY(offered.contains("\"worktree_start\""));
+        // No edits before the worktree exists.
+        QVERIFY(!offered.contains("\"edit_file\""));
+
+        const auto call = [](const QString &name, const QJsonObject &arguments) {
+            TaskModel::Outcome round{true, {}, 100, 20, {}};
+            round.toolCalls = {{{QStringLiteral("callId"), QStringLiteral("c-") + name}, {QStringLiteral("name"), name},
+                                {QStringLiteral("arguments"), QString::fromUtf8(QJsonDocument(arguments).toJson(QJsonDocument::Compact))}}};
+            return round;
+        };
+        // -B: a same-size edit within the same second would otherwise reuse
+        // the stale bytecode from the first run.
+        const QJsonObject test{{QStringLiteral("argv"), QJsonArray{python, QStringLiteral("-B"), QStringLiteral("test_calc.py")}}, {QStringLiteral("cwd"), QString()}, {QStringLiteral("kind"), QStringLiteral("test")},
+                               {QStringLiteral("timeoutSeconds"), 60}, {QStringLiteral("waitSeconds"), 30}, {QStringLiteral("network"), false}};
+        const auto lastOutput = [this](int index) {
+            const QJsonArray messages = m_log->sent.at(index)->body.value(QStringLiteral("messages")).toArray();
+            return messages.last().toObject().value(QStringLiteral("content")).toString();
+        };
+
+        answer(0, call(QStringLiteral("worktree_start"), {{QStringLiteral("branch"), QString()}}));
+        QTRY_COMPARE(m_log->sent.size(), 2);
+        QVERIFY2(lastOutput(1).contains(QStringLiteral("\"created\":true")), qPrintable(lastOutput(1)));
+        QVERIFY(QJsonDocument(m_log->sent.at(1)->body).toJson().contains("\"edit_file\""));
+
+        answer(1, call(QStringLiteral("run_command"), test));
+        QTRY_COMPARE_WITH_TIMEOUT(m_log->sent.size(), 3, 15000);
+        QVERIFY2(lastOutput(2).contains(QStringLiteral("\"status\":\"failed\"")), qPrintable(lastOutput(2)));
+
+        answer(2, call(QStringLiteral("edit_file"), {{QStringLiteral("path"), QStringLiteral("calc.py")},
+                                                      {QStringLiteral("edits"), QJsonArray{QJsonObject{{QStringLiteral("oldText"), QStringLiteral("a - b")}, {QStringLiteral("newText"), QStringLiteral("a + b")}}}}}));
+        QTRY_COMPARE(m_log->sent.size(), 4);
+        QVERIFY2(lastOutput(3).contains(QStringLiteral("\"applied\":true")), qPrintable(lastOutput(3)));
+
+        answer(3, call(QStringLiteral("run_command"), test));
+        QTRY_COMPARE_WITH_TIMEOUT(m_log->sent.size(), 5, 15000);
+        QVERIFY2(lastOutput(4).contains(QStringLiteral("\"status\":\"completed\"")), qPrintable(lastOutput(4)));
+
+        answer(4, call(QStringLiteral("git_commit"), {{QStringLiteral("message"), QStringLiteral("Fix add")}, {QStringLiteral("paths"), QJsonArray{}}}));
+        QTRY_COMPARE(m_log->sent.size(), 6);
+        QVERIFY2(lastOutput(5).contains(QStringLiteral("\"pushed\":false")), qPrintable(lastOutput(5)));
+
+        // The person's checkout still has the bug and no new commit; the
+        // branch has the fix, with the task in its trailer.
+        QFile original(QDir(repo).filePath(QStringLiteral("calc.py")));
+        QVERIFY(original.open(QIODevice::ReadOnly));
+        QVERIFY(original.readAll().contains("a - b"));
+        const QVariantMap task = load(id);
+        const auto library = LibraryRepository::libraryById(m_database, task.value(QStringLiteral("worktreeLibraryId")).toString());
+        QVERIFY(library);
+        QFile changed(QDir(library->value(QStringLiteral("rootPath")).toString()).filePath(QStringLiteral("calc.py")));
+        QVERIFY(changed.open(QIODevice::ReadOnly));
+        QVERIFY(changed.readAll().contains("a + b"));
+        QProcess log;
+        log.start(git, {QStringLiteral("-C"), library->value(QStringLiteral("rootPath")).toString(), QStringLiteral("log"), QStringLiteral("-1"), QStringLiteral("--format=%B")});
+        log.waitForFinished(30000);
+        QVERIFY(QString::fromUtf8(log.readAllStandardOutput()).contains(QStringLiteral("Archivist-Task: ") + id));
+        QCOMPARE(run({QStringLiteral("rev-list"), QStringLiteral("--count"), QStringLiteral("main")}), 0);
+        QVERIFY(AIEditProposals::proposalsByChat(m_database, QString()).isEmpty());
+
+        // Audit §14: what a reviewer is shown tells committed, uncommitted
+        // and failed work apart, from Git and the job records.
+        QFile leftover(QDir(library->value(QStringLiteral("rootPath")).toString()).filePath(QStringLiteral("notes.txt")));
+        QVERIFY(leftover.open(QIODevice::WriteOnly));
+        leftover.write("unfinished\n");
+        leftover.close();
+        const QString report = TaskWorktreeTools::workReport(m_database, load(id));
+        QVERIFY2(report.contains(QStringLiteral("Commits:\n")) && report.contains(QStringLiteral("Fix add")), qPrintable(report));
+        QVERIFY2(report.contains(QStringLiteral("Uncommitted:\n")) && report.contains(QStringLiteral("notes.txt")), qPrintable(report));
+        QStringList statuses;
+        for (const QVariant &job : CommandJobs::jobs(m_database, QString(), id, 20)) {
+            statuses.prepend(job.toMap().value(QStringLiteral("status")).toString());
+        }
+        QCOMPARE(statuses, (QStringList{CommandJobs::failed, CommandJobs::completed}));
+        AgentTasks::cancel(m_database, id);
+    }
+
     void paidRequestsAreReservedAndChargedFromReportedUsage()
     {
         // An Agent with no output cap gets the runner's, so the request has
@@ -663,6 +870,159 @@ private slots:
             recovered = recovered || event.toMap().value(QStringLiteral("eventType")).toString() == QStringLiteral("task.recovered");
         }
         QVERIFY(!recovered);
+    }
+
+    // A task on a Library that is a subfolder of a repository: its worktree
+    // opens at the same subfolder, and its Git status, commit and the
+    // reviewer's report cover only that folder, even when something else in
+    // the worktree changed.
+    void aSubfolderTaskKeepsItsGitToItsFolder()
+    {
+        const QString git = QStandardPaths::findExecutable(QStringLiteral("git"));
+        if (git.isEmpty()) {
+            QSKIP("git is needed");
+        }
+        ExecutionTools::registerExecutionTools();
+        TaskWorktreeTools::registerTaskWorktreeTools();
+        QTemporaryDir parent;
+        const QString repo = parent.filePath(QStringLiteral("mono"));
+        const auto run = [&](const QString &where, const QStringList &arguments) {
+            QProcess process;
+            process.setWorkingDirectory(where);
+            process.start(git, QStringList{QStringLiteral("-c"), QStringLiteral("user.name=Fixture"), QStringLiteral("-c"), QStringLiteral("user.email=fixture@example.invalid")} + arguments);
+            process.waitForFinished(30000);
+            return QString::fromUtf8(process.readAllStandardOutput());
+        };
+        const auto write = [](const QString &path, const QByteArray &text) {
+            QDir().mkpath(QFileInfo(path).absolutePath());
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(text);
+        };
+        QDir().mkpath(repo);
+        run(repo, {QStringLiteral("init"), QStringLiteral("-q"), QStringLiteral("-b"), QStringLiteral("main")});
+        write(QDir(repo).filePath(QStringLiteral("app/calc.py")), "def add(a, b):\n    return a - b\n");
+        write(QDir(repo).filePath(QStringLiteral("private/secret.txt")), "PRIVMARK one\n");
+        run(repo, {QStringLiteral("add"), QStringLiteral("-A")});
+        run(repo, {QStringLiteral("commit"), QStringLiteral("-q"), QStringLiteral("-m"), QStringLiteral("Fixture")});
+        const QString libraryId = LibraryRepository::createLibrary(m_database, {{QStringLiteral("rootPath"), QDir(repo).filePath(QStringLiteral("app"))}})
+                                      .value(QStringLiteral("library")).toMap().value(QStringLiteral("id")).toString();
+        LibraryFiles::scan(m_database, libraryId);
+        const QVariantMap worker = agent(QStringLiteral("local"), QStringLiteral("local-test"),
+                                         {{QStringLiteral("permissions"), QVariantList{AgentPolicy::libraryRead, AgentPolicy::libraryProposeEdits, AgentPolicy::codeWorktree}}});
+        const QString id = AgentTasks::createTask(m_database, {{QStringLiteral("agentId"), worker.value(QStringLiteral("id"))},
+                                                               {QStringLiteral("libraryId"), libraryId},
+                                                               {QStringLiteral("assignment"), QVariantMap{{QStringLiteral("title"), QStringLiteral("Fix add")}, {QStringLiteral("objective"), QStringLiteral("Fix add.")}, {QStringLiteral("acceptanceCriteria"), QVariantList{QStringLiteral("add adds")}}}}})
+                               .value(QStringLiteral("task")).toMap().value(QStringLiteral("id")).toString();
+        const auto call = [](const QString &name, const QJsonObject &arguments) {
+            TaskModel::Outcome round{true, {}, 100, 20, {}};
+            round.toolCalls = {{{QStringLiteral("callId"), QStringLiteral("c-") + name}, {QStringLiteral("name"), name},
+                                {QStringLiteral("arguments"), QString::fromUtf8(QJsonDocument(arguments).toJson(QJsonDocument::Compact))}}};
+            return round;
+        };
+        const auto lastOutput = [this](int index) {
+            return m_log->sent.at(index)->body.value(QStringLiteral("messages")).toArray().last().toObject().value(QStringLiteral("content")).toString();
+        };
+        m_runner->tick();
+        QTRY_COMPARE(m_log->sent.size(), 1);
+        answer(0, call(QStringLiteral("worktree_start"), {{QStringLiteral("branch"), QString()}}));
+        QTRY_COMPARE(m_log->sent.size(), 2);
+        const auto library = LibraryRepository::libraryById(m_database, load(id).value(QStringLiteral("worktreeLibraryId")).toString());
+        QVERIFY(library);
+        const QString root = library->value(QStringLiteral("rootPath")).toString();
+        // The worktree Library is the same subfolder, not the whole checkout.
+        QCOMPARE(QFileInfo(root).fileName(), QStringLiteral("app"));
+        const QString top = QFileInfo(root).absolutePath();
+        // Something outside the Library changed in the worktree.
+        write(QDir(top).filePath(QStringLiteral("private/secret.txt")), "PRIVMARK changed\n");
+
+        answer(1, call(QStringLiteral("edit_file"), {{QStringLiteral("path"), QStringLiteral("calc.py")},
+                                                      {QStringLiteral("edits"), QJsonArray{QJsonObject{{QStringLiteral("oldText"), QStringLiteral("a - b")}, {QStringLiteral("newText"), QStringLiteral("a + b")}}}}}));
+        QTRY_COMPARE(m_log->sent.size(), 3);
+        answer(2, call(QStringLiteral("git_status"), {}));
+        QTRY_COMPARE(m_log->sent.size(), 4);
+        QVERIFY2(lastOutput(3).contains(QStringLiteral("calc.py")), qPrintable(lastOutput(3)));
+        QVERIFY2(!lastOutput(3).contains(QStringLiteral("private")), qPrintable(lastOutput(3)));
+        answer(3, call(QStringLiteral("git_commit"), {{QStringLiteral("message"), QStringLiteral("Fix add")}, {QStringLiteral("paths"), QJsonArray{}}}));
+        QTRY_COMPARE(m_log->sent.size(), 5);
+        QVERIFY2(lastOutput(4).contains(QStringLiteral("\"pushed\":false")), qPrintable(lastOutput(4)));
+        QVERIFY2(!lastOutput(4).contains(QStringLiteral("private")), qPrintable(lastOutput(4)));
+
+        // The commit holds only the Library's change; the outside change
+        // stays uncommitted, and the reviewer's report doesn't name it.
+        QCOMPARE(run(top, {QStringLiteral("show"), QStringLiteral("--name-only"), QStringLiteral("--format="), QStringLiteral("HEAD")}).trimmed(), QStringLiteral("app/calc.py"));
+        QVERIFY(run(top, {QStringLiteral("status"), QStringLiteral("--porcelain")}).contains(QStringLiteral("private/secret.txt")));
+        const QString report = TaskWorktreeTools::workReport(m_database, load(id));
+        QVERIFY2(report.contains(QStringLiteral("Fix add")) && report.contains(QStringLiteral("calc.py")), qPrintable(report));
+        QVERIFY2(!report.contains(QStringLiteral("private")) && !report.contains(QStringLiteral("PRIVMARK")), qPrintable(report));
+        // The person's checkout is untouched.
+        QVERIFY(run(repo, {QStringLiteral("status"), QStringLiteral("--porcelain")}).trimmed().isEmpty());
+        AgentTasks::cancel(m_database, id);
+    }
+
+    // Scenario G: Archivist dies while a task's command runs. On the next
+    // start the task is recovered, the command is reported as interrupted
+    // with an unknown outcome (never as passed, never run again on its own),
+    // and the retried attempt is told so.
+    void aCrashWhileACommandRunsLeavesNoClaimedResult()
+    {
+        const QString python = QStandardPaths::findExecutable(QStringLiteral("python3")).isEmpty()
+            ? QStandardPaths::findExecutable(QStringLiteral("python")) : QStandardPaths::findExecutable(QStringLiteral("python3"));
+        if (python.isEmpty()) {
+            QSKIP("python3 is needed to run a portable command");
+        }
+        ExecutionTools::registerExecutionTools();
+        QTemporaryDir folder;
+        QFile script(folder.filePath(QStringLiteral("slow.py")));
+        QVERIFY(script.open(QIODevice::WriteOnly));
+        script.write("import time\ntime.sleep(30)\nprint('all passed')\n");
+        script.close();
+        const QString libraryId = LibraryRepository::createLibrary(m_database, {{QStringLiteral("name"), QStringLiteral("Slow")}, {QStringLiteral("rootPath"), folder.path()}})
+                                      .value(QStringLiteral("library")).toMap().value(QStringLiteral("id")).toString();
+        const QVariantMap worker = agent(QStringLiteral("local"), QStringLiteral("local-test"),
+                                         {{QStringLiteral("permissions"), QVariantList{AgentPolicy::libraryRead, AgentPolicy::codeExecute, AgentPolicy::codeUnsandboxed}}});
+        const QString id = AgentTasks::createTask(m_database, {{QStringLiteral("agentId"), worker.value(QStringLiteral("id"))},
+                                                               {QStringLiteral("libraryId"), libraryId},
+                                                               {QStringLiteral("assignment"), QVariantMap{{QStringLiteral("title"), QStringLiteral("Run the suite")}, {QStringLiteral("objective"), QStringLiteral("Run slow.py.")}, {QStringLiteral("acceptanceCriteria"), QVariantList{QStringLiteral("The suite ran")}}}}})
+                               .value(QStringLiteral("task")).toMap().value(QStringLiteral("id")).toString();
+        m_runner->tick();
+        QTRY_COMPARE(m_log->sent.size(), 1);
+        TaskModel::Outcome round{true, {}, 100, 20, {}};
+        const QString arguments = QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("argv"), QJsonArray{python, QStringLiteral("slow.py")}}, {QStringLiteral("cwd"), QString()}, {QStringLiteral("kind"), QStringLiteral("test")}, {QStringLiteral("timeoutSeconds"), 120}, {QStringLiteral("waitSeconds"), 0}, {QStringLiteral("network"), false}}).toJson(QJsonDocument::Compact));
+        round.toolCalls = {{{QStringLiteral("callId"), QStringLiteral("c1")}, {QStringLiteral("name"), QStringLiteral("run_command")}, {QStringLiteral("arguments"), arguments}}};
+        answer(0, round);
+        const auto jobOf = [&] {
+            return m_database.prepare(QStringLiteral("SELECT id, status FROM tool_jobs WHERE task_id = ?")).bind(1, id).all().value(0);
+        };
+        QTRY_COMPARE(jobOf().value(QStringLiteral("status")).toString(), CommandJobs::running);
+        const QString jobId = jobOf().value(QStringLiteral("id")).toString();
+
+        // The process dies: the runner goes without a word, the task stays
+        // running, and the row still says running. (Here the child is
+        // stopped and the row put back as a dead process would leave it.)
+        m_runner.reset();
+        QVERIFY(CommandJobs::cancel(jobId));
+        QTRY_VERIFY(jobOf().value(QStringLiteral("status")).toString() != CommandJobs::running);
+        m_database.prepare(QStringLiteral("UPDATE tool_jobs SET status = 'running', finished_at = NULL, created_at = '2000-01-01T00:00:00.000Z' WHERE id = ?")).bind(1, jobId).run();
+        QCOMPARE(status(id), TaskLifecycle::running);
+
+        makeRunner();
+        QCOMPARE(m_runner->recover(), 1);
+        QCOMPARE(status(id), TaskLifecycle::queued);
+        m_runner->tick();
+        QTRY_COMPARE(m_log->sent.size(), 2);
+
+        // The command's record says what is known: it didn't finish.
+        const QVariantMap job = CommandJobs::job(m_database, jobId);
+        QCOMPARE(job.value(QStringLiteral("status")).toString(), CommandJobs::interrupted);
+        QVERIFY(job.value(QStringLiteral("summary")).toMap().value(QStringLiteral("note")).toString().contains(QStringLiteral("unknown")));
+        QCOMPARE(m_database.prepare(QStringLiteral("SELECT COUNT(*) AS n FROM tool_jobs WHERE task_id = ?")).bind(1, id).all().value(0).value(QStringLiteral("n")).toInt(), 1);
+
+        // The retried attempt hears that its earlier command was cut off.
+        const QByteArray retried = QJsonDocument(m_log->sent.at(1)->body).toJson();
+        QVERIFY2(retried.contains("interrupted"), retried.left(3000).constData());
+        QVERIFY(!retried.contains("all passed"));
+        AgentTasks::cancel(m_database, id);
     }
 
     void aRestartRecoversWhatWasRunning()

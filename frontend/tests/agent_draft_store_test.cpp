@@ -20,6 +20,7 @@
 #include <QDir>
 #include <QMutex>
 #include <QTemporaryDir>
+#include <QJSEngine>
 #include <QtTest>
 
 #include <atomic>
@@ -206,6 +207,50 @@ private slots:
         QCOMPARE(m_store->definition().value(QStringLiteral("role")).toString(), QStringLiteral("From the YAML"));
         m_store->undo();
         QVERIFY(!m_store->definition().value(QStringLiteral("policy")).toMap().value(QStringLiteral("permissions")).toStringList().contains(removed));
+        m_store->close(true);
+    }
+
+    // The editor's Skills section: one setting, validated, undoable, and
+    // part of the YAML.
+    void theSkillsSettingIsEditedAndChecked()
+    {
+        QVERIFY(m_store->openNew(QStringLiteral("blank"), chat).value(QStringLiteral("ok")).toBool());
+        QCOMPARE(m_store->definition().value(QStringLiteral("skills")).toMap().value(QStringLiteral("mode")).toString(), QStringLiteral("auto"));
+        const Map chosen = m_store->set(QStringLiteral("skills"), Map{{QStringLiteral("mode"), QStringLiteral("assigned")},
+                                                                     {QStringLiteral("assigned"), QStringList{QStringLiteral("review-diff")}},
+                                                                     {QStringLiteral("pinned"), Map{}}});
+        QVERIFY2(chosen.value(QStringLiteral("ok")).toBool(), qPrintable(chosen.value(QStringLiteral("message")).toString()));
+        const Map skills = m_store->definition().value(QStringLiteral("skills")).toMap();
+        QCOMPARE(skills.value(QStringLiteral("mode")).toString(), QStringLiteral("assigned"));
+        QCOMPARE(skills.value(QStringLiteral("assigned")).toStringList(), QStringList{QStringLiteral("review-diff")});
+        QVERIFY(m_store->yaml().contains(QStringLiteral("review-diff")));
+
+        // As the editor's QML sends it: a JavaScript object (a QJSValue).
+        QJSEngine engine;
+        const QJSValue fromQml = engine.evaluate(QStringLiteral("({ mode: 'auto', assigned: ['review-diff', 'verify-solution'], pinned: {} })"));
+        const Map viaQml = m_store->set(QStringLiteral("skills"), QVariant::fromValue(fromQml));
+        QVERIFY2(viaQml.value(QStringLiteral("ok")).toBool() && !viaQml.contains(QStringLiteral("code")), qPrintable(viaQml.value(QStringLiteral("message")).toString()));
+        QCOMPARE(m_store->definition().value(QStringLiteral("skills")).toMap().value(QStringLiteral("assigned")).toStringList().size(), 2);
+        QVERIFY(m_store->set(QStringLiteral("skills"), Map{{QStringLiteral("mode"), QStringLiteral("assigned")}, {QStringLiteral("assigned"), QStringList{QStringLiteral("review-diff")}}})
+                    .value(QStringLiteral("ok")).toBool());
+
+        QVERIFY(!m_store->set(QStringLiteral("skills"), Map{{QStringLiteral("mode"), QStringLiteral("always")}}).value(QStringLiteral("ok")).toBool());
+        QVERIFY(!m_store->set(QStringLiteral("skills"), Map{{QStringLiteral("assigned"), QStringList{QStringLiteral("Bad Name")}}}).value(QStringLiteral("ok")).toBool());
+        QCOMPARE(m_store->definition().value(QStringLiteral("skills")).toMap().value(QStringLiteral("mode")).toString(), QStringLiteral("assigned"));
+
+        m_store->undo();
+        QCOMPARE(m_store->definition().value(QStringLiteral("skills")).toMap().value(QStringLiteral("mode")).toString(), QStringLiteral("auto"));
+        m_store->close(true);
+
+        // Saved with the Agent, and read back from the database.
+        const QString agentId = saveAgent(QStringLiteral("Reviewer"), QStringLiteral("Reviews changes.")).value(QStringLiteral("id")).toString();
+        QVERIFY(m_store->openAgent(agentId, chat).value(QStringLiteral("ok")).toBool());
+        QVERIFY(m_store->set(QStringLiteral("skills"), Map{{QStringLiteral("mode"), QStringLiteral("off")}}).value(QStringLiteral("ok")).toBool());
+        QVERIFY(m_store->dirty());
+        QCOMPARE(saveAndWait(), QString());
+        CoreDatabase database;
+        database.open(m_databasePath);
+        QCOMPARE(AgentRepository::agentById(database, agentId)->value(QStringLiteral("skills")).toMap().value(QStringLiteral("mode")).toString(), QStringLiteral("off"));
         m_store->close(true);
     }
 

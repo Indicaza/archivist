@@ -5,6 +5,7 @@
 #include "Core/Domains/Observatory/live_session.h"
 
 #include <QCryptographicHash>
+#include <functional>
 #include <sqlite3.h>
 #include <QDir>
 #include <QElapsedTimer>
@@ -83,6 +84,50 @@ QStringList schemaOf(CoreDatabase &database)
 int countOf(CoreDatabase &database, const QString &sql)
 {
     return database.prepare(sql).scalar().toInt();
+}
+
+// Each table's row count and a digest of its rows, value for value, over
+// the columns it had in `columnsOf` (all of them when empty): what an
+// upgrade must keep.
+QHash<QString, QString> tableDigests(CoreDatabase &database, const QHash<QString, QString> &columnsOf = {})
+{
+    QHash<QString, QString> digests;
+    for (const QVariantMap &row : database.prepare(QStringLiteral("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")).all()) {
+        const QString table = row.value(QStringLiteral("name")).toString();
+        QStringList columns;
+        if (columnsOf.contains(table)) {
+            columns = columnsOf.value(table).section(QLatin1Char(' '), 2).split(QLatin1Char(','));
+        } else {
+            for (const QVariantMap &column : database.prepare(QStringLiteral("SELECT name FROM pragma_table_info(?)")).bind(1, table).all()) {
+                columns.append(column.value(QStringLiteral("name")).toString());
+            }
+        }
+        if (columns.isEmpty() || columns.first().isEmpty()) {
+            continue;
+        }
+        QStringList quoted;
+        for (const QString &column : std::as_const(columns)) {
+            quoted.append(QStringLiteral("quote(\"%1\")").arg(column));
+        }
+        QStringList lines;
+        for (const QVariantMap &line : database.prepare(QStringLiteral("SELECT %1 AS line FROM \"%2\"").arg(quoted.join(QStringLiteral(" || '|' || ")), table)).all()) {
+            lines.append(line.value(QStringLiteral("line")).toString());
+        }
+        lines.sort();
+        const QByteArray hash = QCryptographicHash::hash(lines.join(QLatin1Char('\n')).toUtf8(), QCryptographicHash::Sha256).toHex().left(16);
+        digests.insert(table, QStringLiteral("%1 %2 %3").arg(lines.size()).arg(QString::fromLatin1(hash), columns.join(QLatin1Char(','))));
+    }
+    return digests;
+}
+
+QString errorOf(const std::function<void()> &action)
+{
+    try {
+        action();
+    } catch (const std::exception &error) {
+        return QString::fromUtf8(error.what()).isEmpty() ? QStringLiteral("error") : QString::fromUtf8(error.what());
+    }
+    return {};
 }
 
 // A copy of the bundled migrations in `target` whose manifest `edit` may
@@ -432,6 +477,132 @@ private slots:
             "SELECT priority FROM knowledge_jobs WHERE id = 'job-1'")).scalar().toInt(), 0);
         QVERIFY(upgraded.prepare(QStringLiteral(
             "SELECT checked_at FROM knowledge_claims WHERE id = 'claim-1'")).scalar().isNull());
+    }
+
+    // Audit §17. A populated schema-40 profile (the v23 records, v39
+    // memories, and tests/fixtures/dexterity-v40.sql: an Agent with
+    // revisions, chat runs, delegated tasks and tool executions at every
+    // schema-40 permission level) upgrades through 41 and 42 to the fresh
+    // schema. Every row of every table is kept, value for value; the
+    // rebuilt ai_tool_executions keeps its keys, permission levels and
+    // indexes; SQLite's checks pass; and a restart applies nothing.
+    void aPopulatedV40DatabaseKeepsEveryRecordThroughTheAgentTables()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString v40 = directory.filePath(QStringLiteral("migrations-v40"));
+        QVERIFY(QDir().mkpath(v40));
+        QVERIFY(copyMigrationsUpTo(40, v40));
+        CoreDatabase fresh;
+        fresh.open(directory.filePath(QStringLiteral("fresh.db")));
+        fresh.runMigrations();
+
+        const QString path = directory.filePath(QStringLiteral("profile.db"));
+        QHash<QString, QString> before;
+        {
+            CoreDatabase old;
+            old.open(path);
+            QCOMPARE(old.runMigrations(v40), 40);
+            for (const char *name : {"/database-v23.sql", "/memories-v39.sql", "/dexterity-v40.sql"}) {
+                QFile fixture(QStringLiteral(ARCHIVIST_TEST_FIXTURES) + QLatin1String(name));
+                QVERIFY(fixture.open(QIODevice::ReadOnly));
+                old.exec(QString::fromUtf8(fixture.readAll()));
+            }
+            before = tableDigests(old);
+            for (const char *table : {"agents", "agent_versions", "agent_tasks", "agent_task_events", "ai_runs", "ai_tool_executions", "libraries", "memories", "chats", "messages"}) {
+                QVERIFY2(before.value(QString::fromLatin1(table)).section(QLatin1Char(' '), 0, 0).toInt() > 0, table);
+            }
+        }
+        CoreDatabase database;
+        database.open(path);
+        QCOMPARE(database.runMigrations(), CoreDatabase::latestBundledVersion() - 40);
+        QCOMPARE(database.userVersion(), CoreDatabase::latestBundledVersion());
+        QCOMPARE(schemaOf(database), schemaOf(fresh));
+        const QHash<QString, QString> after = tableDigests(database, before);
+        for (auto it = before.cbegin(); it != before.cend(); ++it) {
+            QVERIFY2(after.value(it.key()) == it.value(), qPrintable(it.key()));
+        }
+        // Every permission level schema 40 allowed is still there, on the same rows (the digest above).
+        QCOMPARE(database.prepare(QStringLiteral("SELECT group_concat(permission_level, ',') FROM (SELECT DISTINCT permission_level FROM ai_tool_executions ORDER BY permission_level)")).scalar().toString(),
+                 QStringLiteral("consequential,external-provider-action,read-only,safe-local-mutation"));
+        QCOMPARE(database.prepare(QStringLiteral("SELECT skills_config FROM agents WHERE id = 'agent-dex'")).scalar().toString(), QStringLiteral("{}"));
+        QVERIFY(database.prepare(QStringLiteral("SELECT worktree_library_id FROM agent_tasks WHERE id = 'task-child'")).scalar().isNull());
+        QCOMPARE(database.prepare(QStringLiteral("PRAGMA integrity_check")).scalar().toString(), QStringLiteral("ok"));
+        QVERIFY(database.prepare(QStringLiteral("PRAGMA foreign_key_check")).all().isEmpty());
+        QCOMPARE(database.prepare(QStringLiteral("PRAGMA foreign_keys")).scalar().toInt(), 1);
+        // The new level is accepted, and the foreign key to ai_runs holds.
+        database.exec(QStringLiteral("INSERT INTO ai_tool_executions (id, run_id, tool_id, permission_level, input_json) VALUES ('exec-run', 'run-2', 'run_command', 'local-execution', '{}')"));
+        QCOMPARE(errorOf([&] { database.exec(QStringLiteral("INSERT INTO ai_tool_executions (id, run_id, tool_id, permission_level, input_json) VALUES ('exec-orphan', 'no-run', 'run_command', 'local-execution', '{}')")); }).isEmpty(), false);
+        database.close();
+
+        CoreDatabase restarted;
+        restarted.open(path);
+        QCOMPARE(restarted.runMigrations(), 0);
+        QCOMPARE(schemaOf(restarted), schemaOf(fresh));
+        QCOMPARE(countOf(restarted, QStringLiteral("SELECT count(*) FROM ai_tool_executions")), 7);
+        QCOMPARE(restarted.prepare(QStringLiteral("PRAGMA integrity_check")).scalar().toString(), QStringLiteral("ok"));
+    }
+
+    // Audit §17. Migration 41 grew while its pull request was open, so a
+    // development profile can be at version 41 with only an early draft
+    // applied (tests/fixtures/migration-0041-draft.sql: tool_jobs alone).
+    // Migration 42 brings it to the fresh schema without losing anything.
+    void aDevelopmentDatabaseFromAnEarlyDraftOf41IsRepaired()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString draft = directory.filePath(QStringLiteral("migrations-draft"));
+        QVERIFY(QDir().mkpath(draft));
+        QVERIFY(copyMigrationsUpTo(40, draft));
+        QVERIFY(QFile::copy(QStringLiteral(ARCHIVIST_TEST_FIXTURES "/migration-0041-draft.sql"), QDir(draft).filePath(QStringLiteral("0041.sql"))));
+        {
+            const QString manifestPath = QDir(draft).filePath(QStringLiteral("migrations.json"));
+            QJsonObject manifest = readJson(manifestPath);
+            QJsonArray migrations = manifest.value(QStringLiteral("migrations")).toArray();
+            migrations.append(QJsonObject{{QStringLiteral("version"), 41}, {QStringLiteral("file"), QStringLiteral("0041.sql")},
+                                          {QStringLiteral("foreignKeysDisabled"), false}, {QStringLiteral("checkForeignKeys"), false}});
+            manifest.insert(QStringLiteral("migrations"), migrations);
+            manifest.insert(QStringLiteral("latestVersion"), 41);
+            QFile out(manifestPath);
+            QVERIFY(out.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            out.write(QJsonDocument(manifest).toJson());
+        }
+        CoreDatabase fresh;
+        fresh.open(directory.filePath(QStringLiteral("fresh.db")));
+        fresh.runMigrations();
+
+        const QString path = directory.filePath(QStringLiteral("dev.db"));
+        QHash<QString, QString> before;
+        {
+            CoreDatabase old;
+            old.open(path);
+            QCOMPARE(old.runMigrations(draft), 41);
+            for (const char *name : {"/database-v23.sql", "/memories-v39.sql", "/dexterity-v40.sql"}) {
+                QFile fixture(QStringLiteral(ARCHIVIST_TEST_FIXTURES) + QLatin1String(name));
+                QVERIFY(fixture.open(QIODevice::ReadOnly));
+                old.exec(QString::fromUtf8(fixture.readAll()));
+            }
+            old.exec(QStringLiteral("INSERT INTO tool_jobs (id, tool_id, status, created_at) VALUES ('job-draft', 'run_command', 'completed', '2026-12-26T20:00:00.000Z')"));
+            // The draft's table still refuses the level the final 41 added.
+            QVERIFY(!errorOf([&] { old.exec(QStringLiteral("INSERT INTO ai_tool_executions (id, run_id, tool_id, permission_level, input_json) VALUES ('x', 'run-2', 'run_command', 'local-execution', '{}')")); }).isEmpty());
+            before = tableDigests(old);
+        }
+        CoreDatabase database;
+        database.open(path);
+        QCOMPARE(database.runMigrations(), CoreDatabase::latestBundledVersion() - 41);
+        QCOMPARE(schemaOf(database), schemaOf(fresh));
+        const QHash<QString, QString> after = tableDigests(database, before);
+        for (auto it = before.cbegin(); it != before.cend(); ++it) {
+            QVERIFY2(after.value(it.key()) == it.value(), qPrintable(it.key()));
+        }
+        database.exec(QStringLiteral("INSERT INTO ai_tool_executions (id, run_id, tool_id, permission_level, input_json) VALUES ('exec-run', 'run-2', 'run_command', 'local-execution', '{}')"));
+        QCOMPARE(countOf(database, QStringLiteral("SELECT count(*) FROM capability_requests")), 0);
+        QCOMPARE(database.prepare(QStringLiteral("PRAGMA integrity_check")).scalar().toString(), QStringLiteral("ok"));
+        QVERIFY(database.prepare(QStringLiteral("PRAGMA foreign_key_check")).all().isEmpty());
+        database.close();
+        CoreDatabase restarted;
+        restarted.open(path);
+        QCOMPARE(restarted.runMigrations(), 0);
     }
 
     // Version 25: OpenAI retired gpt-5-mini, so the built-in agent moves to

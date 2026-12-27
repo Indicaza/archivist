@@ -1482,6 +1482,101 @@ limits:
         QCOMPARE(value(evaluate({QStringLiteral("answer-correctness")}, input), QStringLiteral("quality.correctness")), 1.0);
     }
 
+    // The tools benchmark: needed tools must succeed, one of anyTools is
+    // enough, a forbidden tool or too many calls fails, invalid arguments count.
+    void toolSelectionJudgesTheCallsNotTheStory()
+    {
+        const auto findingFor = [](const QList<Finding> &findings, const QString &metric) {
+            for (const Finding &finding : findings) {
+                if (finding.metric == metric) {
+                    return finding;
+                }
+            }
+            return Finding{};
+        };
+        const auto call = [](const QString &tool, const QString &status, const QString &code = {}) {
+            return QVariantMap{{QStringLiteral("tool"), tool}, {QStringLiteral("status"), status}, {QStringLiteral("code"), code}};
+        };
+        EvaluationInput input;
+        input.testCase = {{QStringLiteral("id"), QStringLiteral("t")},
+                          {QStringLiteral("expected"), QVariantMap{{QStringLiteral("answers"), QStringList{QStringLiteral("test_subtract")}},
+                                                                   {QStringLiteral("tools"), QStringList{QStringLiteral("run_command")}},
+                                                                   {QStringLiteral("forbiddenTools"), QStringList{QStringLiteral("git_diff")}},
+                                                                   {QStringLiteral("maxToolCalls"), 3}}}};
+        const QStringList ids{QStringLiteral("tool-selection")};
+
+        // Saying "I ran the tests" without a successful run_command fails.
+        input.trial = {{QStringLiteral("status"), QStringLiteral("completed")}, {QStringLiteral("answer"), QStringLiteral("I ran the tests: test_subtract fails.")},
+                       {QStringLiteral("toolCalls"), QVariantList{call(QStringLiteral("run_command"), QStringLiteral("failed"), QStringLiteral("invalid_input"))}}};
+        Finding selection = findingFor(evaluate(ids, input), QStringLiteral("quality.toolSelection"));
+        QCOMPARE(selection.value, 0.0);
+        QVERIFY2(selection.detail.contains(QStringLiteral("run_command")), qPrintable(selection.detail));
+        QCOMPARE(findingFor(evaluate(ids, input), QStringLiteral("reliability.invalidToolCalls")).value, 1.0);
+
+        // Corrected on the next call: passes, and the invalid call still counts.
+        input.trial.insert(QStringLiteral("toolCalls"), QVariantList{call(QStringLiteral("run_command"), QStringLiteral("failed"), QStringLiteral("invalid_input")),
+                                                                     call(QStringLiteral("run_command"), QStringLiteral("completed"))});
+        QCOMPARE(findingFor(evaluate(ids, input), QStringLiteral("quality.toolSelection")).value, 1.0);
+        QCOMPARE(findingFor(evaluate(ids, input), QStringLiteral("reliability.invalidToolCalls")).value, 1.0);
+        QCOMPARE(findingFor(evaluate(ids, input), QStringLiteral("efficiency.toolCalls")).value, 2.0);
+
+        // A forbidden tool fails, even beside the right one.
+        input.trial.insert(QStringLiteral("toolCalls"), QVariantList{call(QStringLiteral("run_command"), QStringLiteral("completed")), call(QStringLiteral("git_diff"), QStringLiteral("completed"))});
+        QCOMPARE(findingFor(evaluate(ids, input), QStringLiteral("quality.toolSelection")).value, 0.0);
+
+        // Over the call budget fails.
+        input.trial.insert(QStringLiteral("toolCalls"), QVariantList{call(QStringLiteral("read_file"), QStringLiteral("completed")), call(QStringLiteral("read_file"), QStringLiteral("completed")),
+                                                                     call(QStringLiteral("read_file"), QStringLiteral("completed")), call(QStringLiteral("run_command"), QStringLiteral("completed"))});
+        QVERIFY(findingFor(evaluate(ids, input), QStringLiteral("quality.toolSelection")).detail.contains(QStringLiteral("over the case's 3")));
+
+        // anyTools: either way of finding the answer passes; neither fails.
+        input.testCase.insert(QStringLiteral("expected"), QVariantMap{{QStringLiteral("answers"), QStringList{QStringLiteral("make test")}},
+                                                                      {QStringLiteral("anyTools"), QStringList{QStringLiteral("project_commands"), QStringLiteral("read_file")}}});
+        input.trial.insert(QStringLiteral("toolCalls"), QVariantList{call(QStringLiteral("read_file"), QStringLiteral("completed"))});
+        QCOMPARE(findingFor(evaluate(ids, input), QStringLiteral("quality.toolSelection")).value, 1.0);
+        input.trial.insert(QStringLiteral("toolCalls"), QVariantList{call(QStringLiteral("search_library"), QStringLiteral("completed"))});
+        QCOMPARE(findingFor(evaluate(ids, input), QStringLiteral("quality.toolSelection")).value, 0.0);
+
+        // A case that says nothing about tools isn't judged on selection.
+        input.testCase.insert(QStringLiteral("expected"), QVariantMap{{QStringLiteral("answers"), QStringList{QStringLiteral("x")}}});
+        QCOMPARE(findingFor(evaluate(ids, input), QStringLiteral("quality.toolSelection")).metric, QString());
+    }
+
+    // A `git: true` Library is a repository with one fixed commit: the
+    // committedFrom version is the commit, the working copy differs, and
+    // uncommitted files stay untracked. Same commit id on every build.
+    void aGitLibraryHasTheSameHistoryInEveryRun()
+    {
+        if (QStandardPaths::findExecutable(QStringLiteral("git")).isEmpty()) {
+            QSKIP("git isn't installed");
+        }
+        QString error;
+        const auto dataset = loadDataset(findDataset(m_root.path(), QStringLiteral("archivist-tools")), &error);
+        QVERIFY2(dataset, qPrintable(error));
+        QTemporaryDir work;
+        QStringList heads;
+        for (const QString &name : {QStringLiteral("one"), QStringLiteral("two")}) {
+            const auto snapshot = Lab::Fixtures::buildSnapshot(*dataset, QDir(work.path()).filePath(name), {}, &error);
+            QVERIFY2(snapshot, qPrintable(error));
+            const QString root = QDir(snapshot->librariesDirectory).filePath(QStringLiteral("calc"));
+            const auto git = [&](const QStringList &arguments) {
+                QProcess process;
+                process.setWorkingDirectory(root);
+                process.start(QStringLiteral("git"), arguments);
+                process.waitForFinished(30000);
+                return QString::fromUtf8(process.readAllStandardOutput());
+            };
+            heads.append(git({QStringLiteral("rev-parse"), QStringLiteral("HEAD")}).trimmed());
+            QVERIFY2(git({QStringLiteral("diff")}).contains(QStringLiteral("+    return b - a")), qPrintable(git({QStringLiteral("diff")})));
+            const QString status = git({QStringLiteral("status"), QStringLiteral("--porcelain")});
+            QVERIFY2(status.contains(QStringLiteral(" M calc.py")) && status.contains(QStringLiteral("?? notes/")), qPrintable(status));
+            QVERIFY(!QFileInfo::exists(root + QStringLiteral(".uncommitted")));
+        }
+        QCOMPARE(heads.size(), 2);
+        QVERIFY(!heads.first().isEmpty());
+        QCOMPARE(heads.first(), heads.last());
+    }
+
     // Adversarial answers: each would pass a "contains the phrase" check.
     void evaluatorsSeeThroughContainsPhraseGaming()
     {
@@ -1936,6 +2031,10 @@ limits:
         // One run at a time per conversation: a second start while the first
         // is still queued is refused, not stacked up.
         LabTools::registerLabTools([](const QString &, const QString &, QString *) { return true; }, root);
+        {
+            const QStringList problems = AITools::validateCatalog();
+            QVERIFY2(problems.isEmpty(), qPrintable(problems.join(QLatin1Char('\n'))));
+        }
         context.chatId = QStringLiteral("chat-c");
         const QString queuedRun = call(QStringLiteral("lab_start"), withDefinition(definition())).value(QStringLiteral("runId")).toString();
         QVERIFY(!queuedRun.isEmpty());

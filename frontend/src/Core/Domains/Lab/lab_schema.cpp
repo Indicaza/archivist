@@ -228,7 +228,14 @@ void checkConfiguration(Checker &check, const QVariantMap &config, const QString
 
     const QVariantMap engine = config.value(QStringLiteral("engine")).toMap();
     const QString enginePath = path + QStringLiteral(".engine");
-    check.unknownKeys(engine, {QStringLiteral("provider"), QStringLiteral("model"), QStringLiteral("temperature"), QStringLiteral("maxOutputTokens"), QStringLiteral("topP")}, enginePath);
+    check.unknownKeys(engine, {QStringLiteral("provider"), QStringLiteral("model"), QStringLiteral("temperature"), QStringLiteral("maxOutputTokens"), QStringLiteral("topP"),
+                               QStringLiteral("toolProfile")},
+                      enginePath);
+    if (engine.contains(QStringLiteral("toolProfile"))
+        && !QStringList{QStringLiteral("frontier"), QStringLiteral("standard"), QStringLiteral("compact")}.contains(engine.value(QStringLiteral("toolProfile")).toString())) {
+        check.error(enginePath + QStringLiteral(".toolProfile"), QStringLiteral("UNKNOWN_PROFILE"), QStringLiteral("The tool profile must be frontier, standard or compact."),
+                    QStringLiteral("Leave it out to choose it from the model's name, as chats do."));
+    }
     const QString provider = engine.value(QStringLiteral("provider")).toString();
     const QString model = engine.value(QStringLiteral("model")).toString();
     if (!QStringList{QStringLiteral("mock"), QStringLiteral("openai"), QStringLiteral("local")}.contains(provider)) {
@@ -297,7 +304,11 @@ void checkConfiguration(Checker &check, const QVariantMap &config, const QString
     }
 
     const QVariantMap tools = config.value(QStringLiteral("tools")).toMap();
-    check.unknownKeys(tools, {QStringLiteral("permissions")}, path + QStringLiteral(".tools"));
+    check.unknownKeys(tools, {QStringLiteral("permissions"), QStringLiteral("skills")}, path + QStringLiteral(".tools"));
+    if (tools.contains(QStringLiteral("skills")) && !AgentSchemas::skills(tools.value(QStringLiteral("skills")))) {
+        check.error(path + QStringLiteral(".tools.skills"), QStringLiteral("INVALID_SKILLS"),
+                    QStringLiteral("tools.skills takes mode (auto, assigned or off) and assigned (skill names)."), QStringLiteral("For example {mode: off}."));
+    }
     const QStringList known = AgentPolicy::permissionIds();
     for (const QVariant &permission : tools.value(QStringLiteral("permissions")).toList()) {
         if (!known.contains(permission.toString())) {
@@ -319,6 +330,7 @@ bool changeablePath(const QString &path)
         QStringLiteral("engine.topP"), QStringLiteral("agent.name"), QStringLiteral("agent.role"), QStringLiteral("agent.personality"),
         QStringLiteral("agent.instructions"), QStringLiteral("context.compiler"), QStringLiteral("context.compiler.id"),
         QStringLiteral("context.compiler.version"), QStringLiteral("context.config"), QStringLiteral("hat"), QStringLiteral("tools.permissions"),
+        QStringLiteral("engine.toolProfile"), QStringLiteral("tools.skills"), QStringLiteral("tools.skills.mode"), QStringLiteral("tools.skills.assigned"),
         QStringLiteral("engine"), QStringLiteral("agent"), QStringLiteral("context"), QStringLiteral("tools"),
     };
     if (fixed.contains(path)) {
@@ -407,6 +419,7 @@ QString writeYaml(const QVariantMap &definition)
         QStringLiteral("limits"), QStringLiteral("label"), QStringLiteral("description"), QStringLiteral("changes"), QStringLiteral("engine"),
         QStringLiteral("agent"), QStringLiteral("context"), QStringLiteral("hat"), QStringLiteral("tools"), QStringLiteral("provider"),
         QStringLiteral("model"), QStringLiteral("compiler"), QStringLiteral("config"), QStringLiteral("version"),
+        QStringLiteral("toolProfile"), QStringLiteral("permissions"), QStringLiteral("skills"),
     };
     return StudioYaml::write(definition, order);
 }
@@ -617,6 +630,15 @@ QVariantList dimensions()
     permissions.insert(QStringLiteral("options"), options);
     permissions.insert(QStringLiteral("default"), QVariantList{AgentPolicy::libraryRead});
     list.append(permissions);
+    QVariantMap skills = dimension(QStringLiteral("tools.skills.mode"), QStringLiteral("tools"), QStringLiteral("Skills"), QStringLiteral("enum"),
+                                   QStringLiteral("auto lists the skills that match each message, assigned only tools.skills.assigned, off none (the agent editor's Skills setting)."));
+    skills.insert(QStringLiteral("options"), QVariantList{QStringLiteral("auto"), QStringLiteral("assigned"), QStringLiteral("off")});
+    skills.insert(QStringLiteral("default"), QStringLiteral("auto"));
+    list.append(skills);
+    QVariantMap profile = dimension(QStringLiteral("engine.toolProfile"), QStringLiteral("engine"), QStringLiteral("Tool profile"), QStringLiteral("enum"),
+                                    QStringLiteral("How many tools and how much description the model is sent; left out, it's chosen from the model's name as in chats."));
+    profile.insert(QStringLiteral("options"), QVariantList{QStringLiteral("frontier"), QStringLiteral("standard"), QStringLiteral("compact")});
+    list.append(profile);
     return list;
 }
 
@@ -832,7 +854,7 @@ Validation validate(const QVariantMap &definition, const QVariantList &datasetCa
                                    QStringLiteral("hypothesis"), QStringLiteral("objective"), QStringLiteral("notes"), QStringLiteral("dataset"),
                                    QStringLiteral("repetitions"), QStringLiteral("seed"), QStringLiteral("baseline"), QStringLiteral("candidates"),
                                    QStringLiteral("sweep"), QStringLiteral("factorial"), QStringLiteral("evaluation"), QStringLiteral("limits"),
-                                   QStringLiteral("derivedFrom")},
+                                   QStringLiteral("derivedFrom"), QStringLiteral("skillCandidates")},
                       {});
 
     if (definition.value(QStringLiteral("schema")).toString() != experimentSchema) {
@@ -861,6 +883,16 @@ Validation validate(const QVariantMap &definition, const QVariantList &datasetCa
     out.insert(QStringLiteral("hypothesis"), hypothesis);
     out.insert(QStringLiteral("objective"), objective);
     out.insert(QStringLiteral("notes"), check.text(definition, QStringLiteral("notes"), QStringLiteral("notes"), 20000));
+    // A Toolsmith request's candidate skills (<lab root>/skill-candidates/<id>),
+    // visible to this run's trials only; a variant still has to assign one.
+    if (definition.contains(QStringLiteral("skillCandidates"))) {
+        static const QRegularExpression candidateId(QStringLiteral("^[a-z0-9][a-z0-9-]{0,79}$"));
+        const QString candidates = definition.value(QStringLiteral("skillCandidates")).toString();
+        if (!candidateId.match(candidates).hasMatch()) {
+            check.error(QStringLiteral("skillCandidates"), QStringLiteral("INVALID"), QStringLiteral("skillCandidates is a Toolsmith request id, not a path."));
+        }
+        out.insert(QStringLiteral("skillCandidates"), candidates);
+    }
     if (definition.contains(QStringLiteral("derivedFrom"))) {
         out.insert(QStringLiteral("derivedFrom"), definition.value(QStringLiteral("derivedFrom")).toMap());
     }

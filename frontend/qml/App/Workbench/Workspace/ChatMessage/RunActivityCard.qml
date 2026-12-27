@@ -126,7 +126,16 @@ Rectangle {
         }
 
         if (status === "running") {
-            return toolId === "help_lessons" ? "Finding lessons" : "Reading Library"
+            if (toolId === "help_lessons") {
+                return "Finding lessons"
+            }
+            if (toolId === "run_command" || toolId === "job_wait") {
+                return "Running"
+            }
+            if (toolId.indexOf("git_") === 0) {
+                return "Reading Git"
+            }
+            return "Reading Library"
         }
 
         if (status === "failed" || status === "cancelled") {
@@ -160,6 +169,38 @@ Rectangle {
 
         if (toolId === "read_file") {
             return String(output.relativePath || "File read")
+        }
+
+        // A command's job: how it ended, with test counts when it ran tests.
+        if (toolId === "run_command" || toolId === "job_wait" || toolId === "job_cancel") {
+            var job = String(output.status || "")
+            var tests = output.tests || null
+            var seconds = Number(output.durationMs || 0) / 1000
+            var timing = seconds > 0 ? " · " + (seconds < 10 ? seconds.toFixed(1) : Math.round(seconds)) + " s" : ""
+            if (job === "running" || job === "queued") {
+                return "Still running"
+            }
+            if (tests && Number(tests.passed || 0) + Number(tests.failed || 0) > 0) {
+                return Number(tests.passed || 0) + " passed"
+                    + (Number(tests.failed || 0) > 0 ? " · " + Number(tests.failed) + " failed" : "") + timing
+            }
+            if (job === "completed") {
+                return "Succeeded" + timing
+            }
+            return (job.length > 0 ? job.replace(/_/g, " ") : "Ended")
+                + (output.exitCode !== undefined && output.exitCode !== null ? " · exit " + output.exitCode : "")
+        }
+
+        if (toolId === "git_status") {
+            return String(output.branch || "Git") + (Number(output.changeCount || 0) > 0 ? " · " + Number(output.changeCount) + " changed" : " · clean")
+        }
+
+        if (toolId === "git_diff") {
+            return Number(output.fileCount || 0) + " files · +" + Number(output.added || 0) + " −" + Number(output.removed || 0)
+        }
+
+        if (toolId === "edit_file" || toolId === "patch_file" || toolId === "create_file") {
+            return "Proposed for review"
         }
 
         return "Complete"

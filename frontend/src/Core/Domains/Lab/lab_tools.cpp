@@ -531,6 +531,15 @@ QList<AITools::Definition> labTools()
         [](const QVariantMap &input) { return pick(input, {QStringLiteral("runId")}); },
         [](const QVariantMap &output) { return countOf(output, QStringLiteral("rationale")); },
     });
+    AITools::applyTraits(tools, {
+        {QStringLiteral("lab_overview"), AITools::Traits{.family = QStringLiteral("lab"), .useWhen = QStringLiteral("See experiments, datasets and recent runs."), .provenance = QStringLiteral("lab")}},
+        {QStringLiteral("lab_check"), AITools::Traits{.family = QStringLiteral("lab"), .useWhen = QStringLiteral("Validate and estimate an experiment before starting it."), .provenance = QStringLiteral("lab")}},
+        {QStringLiteral("lab_start"), AITools::Traits{.family = QStringLiteral("lab"), .useWhen = QStringLiteral("Start an experiment run with scripted models."), .sideEffects = QStringLiteral("process"), .latency = QStringLiteral("background"), .idempotent = false, .provenance = QStringLiteral("lab")}},
+        {QStringLiteral("lab_status"), AITools::Traits{.family = QStringLiteral("lab"), .useWhen = QStringLiteral("Check or wait for a run."), .latency = QStringLiteral("slow"), .provenance = QStringLiteral("lab")}},
+        {QStringLiteral("lab_trial"), AITools::Traits{.family = QStringLiteral("lab"), .useWhen = QStringLiteral("Inspect one trial of a run."), .provenance = QStringLiteral("lab")}},
+        {QStringLiteral("lab_cancel"), AITools::Traits{.family = QStringLiteral("lab"), .useWhen = QStringLiteral("Stop a run."), .sideEffects = QStringLiteral("process"), .idempotent = true, .provenance = QStringLiteral("lab")}},
+        {QStringLiteral("lab_propose"), AITools::Traits{.family = QStringLiteral("lab"), .useWhen = QStringLiteral("Turn findings into a follow-up experiment."), .sideEffects = QStringLiteral("records"), .idempotent = false, .provenance = QStringLiteral("lab")}},
+    });
     return tools;
 }
 } // namespace
@@ -541,5 +550,15 @@ void registerLabTools(Launcher launcher, const QString &labRoot)
 {
     installed() = {std::move(launcher), labRoot};
     AITools::registerToolFamily(labTools);
+}
+
+Launcher launcher()
+{
+    return installed().launcher;
+}
+
+QString labRoot()
+{
+    return root();
 }
 }

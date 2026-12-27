@@ -551,6 +551,12 @@ QList<Definition> helpTools()
             };
         },
     });
+    AITools::applyTraits(tools, {
+        {QStringLiteral("help_lessons"), AITools::Traits{.family = QStringLiteral("help"), .useWhen = QStringLiteral("The person asks how to do something in Archivist."), .avoidWhen = QStringLiteral("Questions about their own files: search the Library.")}},
+        {QStringLiteral("help_capabilities"), AITools::Traits{.family = QStringLiteral("help"), .useWhen = QStringLiteral("You need to know what Archivist can do and whether it can right now."), .avoidWhen = QStringLiteral("Finding a tool to call: tools_find.")}},
+        {QStringLiteral("help_compose"), AITools::Traits{.family = QStringLiteral("help"), .useWhen = QStringLiteral("Build a lesson for a task no built-in lesson covers."), .avoidWhen = QStringLiteral("A built-in lesson exists: help_lessons."), .sideEffects = QStringLiteral("records"), .idempotent = false}},
+        {QStringLiteral("help_session"), AITools::Traits{.family = QStringLiteral("help"), .useWhen = QStringLiteral("Check the lesson the person is following now."), .avoidWhen = QStringLiteral("Starting a lesson: help_lessons.")}},
+    });
     return tools;
 }
 } // namespace AITools

@@ -180,6 +180,38 @@ void prune(const QString &repositoryPath);
 // `worktrees/` directory, i.e. the top of a linked worktree.
 [[nodiscard]] bool isLinkedWorktreeRoot(const QString &directoryPath);
 
+// What a Library may see of the repository it lives in. A Library can be a
+// subfolder of a repository; Git run from that subfolder still reports the
+// whole repository, so every Git read for a Library goes through a Scope:
+// commands run from the top level with `pathspec()`, which is top-anchored
+// and literal, so Git itself never produces output outside the Library.
+// `prefix` is the Library's folder relative to the top level ("" when the
+// Library is the whole repository).
+struct Scope
+{
+    Repository repository;
+    QString prefix;
+
+    [[nodiscard]] bool valid() const { return repository.repository; }
+    [[nodiscard]] bool wholeRepository() const { return prefix.isEmpty(); }
+    // Pathspec for `paths` (relative to the Library; validated by the
+    // caller: no "..", not absolute), or the Library itself when empty.
+    // Empty for a whole-repository Library with no paths.
+    [[nodiscard]] QStringList pathspec(const QStringList &paths = {}) const;
+    // "--relative=<prefix>/" for diff-like commands, or nothing: paths come
+    // back relative to the Library and anything outside it is dropped.
+    [[nodiscard]] QStringList relativeOption() const;
+    // A top-level-relative path inside the Library?
+    [[nodiscard]] bool contains(const QString &topRelativePath) const;
+    // A top-level-relative path made relative to the Library.
+    [[nodiscard]] QString toLibraryPath(const QString &topRelativePath) const;
+};
+[[nodiscard]] Scope scope(const QString &libraryRoot);
+// Status of the Library's folder only: paths relative to the Library,
+// untracked files listed one by one when the Library folder itself is
+// untracked. Branch, head and ahead/behind are the repository's.
+[[nodiscard]] Status scopedStatus(const Scope &scope);
+
 // Canonical path when it exists, otherwise the cleaned absolute path.
 [[nodiscard]] QString canonicalPath(const QString &path);
 [[nodiscard]] bool samePath(const QString &left, const QString &right);

@@ -1,11 +1,11 @@
 {
-  "generatedAt": "2026-12-24T20:13:48.627Z",
+  "generatedAt": "2026-12-26T22:23:21.136Z",
   "ui": {
     "workspace": "streamline-flex:workspace-desk",
     "archive": "streamline-flex:archive-box",
     "search": "codicon:search",
-    "plugin": "streamline-flex:new-file",
-    "tools": "streamline-flex:new-file",
+    "plugin": "streamline-flex:module-puzzle-2",
+    "tools": "streamline-flex:screwdriver-wrench",
     "library": "codicon:folder-library",
     "collection": "codicon:files",
     "chat": "streamline-flex:help-chat-1",

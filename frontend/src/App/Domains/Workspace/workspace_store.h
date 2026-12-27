@@ -549,6 +549,8 @@ signals:
     // take its stored geometry.
     void surfaceRecovered(const QString &surfaceId);
     void agentChanged();
+    // An agent asked to open a file at a line (an absolute path).
+    void locationRequested(const QString &path, int line, int column);
     void historyChanged();
     // An agent changed the layout; `summary` says what, in plain words.
     void agentArranged(const QString &summary);

@@ -6,11 +6,18 @@
 #include "Core/Domains/Memory/memory_model_formation.h"
 #include "Core/Domains/UserIntelligence/user_hats.h"
 #include "Core/Domains/Agents/agent_policy.h"
+#include "Core/Domains/AI/ai_run_work.h"
+#include "Core/Support/json_values.h"
+#include "Core/Domains/AI/ai_tools_definition.h"
 #include "Core/Domains/AI/ai_runtime.h"
 #include "Core/Domains/AI/context_compilers.h"
 #include "Core/Domains/AI/ai_key_check.h"
 #include "Core/Domains/AI/ai_settings.h"
 #include "Core/Domains/AI/ai_tools.h"
+#include "Core/Domains/Execution/execution_tools.h"
+#include "Core/Domains/Execution/command_sandbox.h"
+#include "Core/Domains/Skills/skill_tools.h"
+#include "Core/Domains/Orchestration/task_worktree_tools.h"
 #include "Core/Support/secret_store.h"
 #include "Core/Domains/Agents/agent_defaults.h"
 #include "Core/Domains/Agents/agent_repository.h"
@@ -32,6 +39,8 @@
 #include "support/fake_openai.h"
 
 #include <QDir>
+#include <QProcess>
+#include <QStandardPaths>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -349,6 +358,9 @@ private slots:
         // As main.cpp does: offered only to an Agent holding tasks.delegate.
         TaskTools::registerTaskTools();
         AgentDraftTool::registerAgentDraftTool();
+        ExecutionTools::registerExecutionTools();
+        SkillTools::registerSkillTools();
+        TaskWorktreeTools::registerTaskWorktreeTools();
     }
 
     void init()
@@ -554,6 +566,12 @@ private slots:
                 {QStringLiteral("name"), QStringLiteral("list_directory")},
                 {QStringLiteral("arguments"), QStringLiteral(R"({"path":"","limit":10})")},
             }}}),
+            event(QStringLiteral("response.output_item.done"), {{QStringLiteral("item"), QJsonObject{
+                {QStringLiteral("type"), QStringLiteral("function_call")},
+                {QStringLiteral("call_id"), QStringLiteral("call_2")},
+                {QStringLiteral("name"), QStringLiteral("read_file")},
+                {QStringLiteral("arguments"), QStringLiteral(R"({"fileId":"notes.txt"})")},
+            }}}),
             completed(QStringLiteral("resp_1")),
         }));
         openai.responses.append(FakeOpenAI::sse({
@@ -608,6 +626,62 @@ private slots:
         const QVariantList messages = ChatRepository::messages(database, m_chatId);
         QCOMPARE(messages.last().toMap().value(QStringLiteral("content")).toString(), QStringLiteral("The lights are green."));
         QCOMPARE(messages.last().toMap().value(QStringLiteral("status")).toString(), QStringLiteral("complete"));
+        // The reply's work line comes from the executor's records: one file
+        // read (the listing isn't a read), no commands.
+        const QVariantMap work = AIRunWork::attach(database, messages).last().toMap().value(QStringLiteral("work")).toMap();
+        QCOMPARE(work.value(QStringLiteral("toolCalls")).toInt(), 2);
+        QCOMPARE(work.value(QStringLiteral("files")).toInt(), 1);
+        QCOMPARE(work.value(QStringLiteral("commands")).toInt(), 0);
+        QVERIFY(!AIRunWork::attach(database, messages).first().toMap().contains(QStringLiteral("work")));
+    }
+
+    // A small model that makes the same read twice gets a short note, not
+    // the file again; a call with side effects in between would reset it.
+    void aRepeatedReadIsAnsweredFromTheTranscript()
+    {
+        FakeOpenAI openai;
+        QVERIFY(openai.server.isListening());
+        qputenv("OPENAI_API_KEY", "test-key");
+        qputenv("OPENAI_BASE_URL", openai.baseUrl().toUtf8());
+        const auto readCall = [&](const QString &response, const QString &callId) {
+            return FakeOpenAI::sse({
+                created(response),
+                event(QStringLiteral("response.output_item.done"), {{QStringLiteral("item"), QJsonObject{
+                    {QStringLiteral("type"), QStringLiteral("function_call")},
+                    {QStringLiteral("call_id"), callId},
+                    {QStringLiteral("name"), QStringLiteral("read_file")},
+                    {QStringLiteral("arguments"), QStringLiteral(R"({"fileId":"notes.txt"})")},
+                }}}),
+                completed(response),
+            });
+        };
+        openai.responses.append(readCall(QStringLiteral("resp_1"), QStringLiteral("call_1")));
+        openai.responses.append(readCall(QStringLiteral("resp_2"), QStringLiteral("call_2")));
+        openai.responses.append(FakeOpenAI::sse({created(QStringLiteral("resp_3")), delta(QStringLiteral("Green.")), completed(QStringLiteral("resp_3"))}));
+
+        AIRuntime runtime;
+        QVERIFY(runtime.start(m_databasePath));
+        QStringList events;
+        connect(&runtime, &AIRuntime::runEvent, this, [&](const QVariantMap &value) { events.append(value.value(QStringLiteral("eventType")).toString()); });
+        const CoreResult started = call([&](AIRuntime::Callback done) {
+            runtime.startChatRun(m_chatId, QStringLiteral("Test the library tools: read notes.txt and tell me what colour the harbour lights are."), this, done);
+        });
+        QVERIFY2(started.ok, qPrintable(started.errorMessage));
+        const QString runId = started.value.toMap().value(QStringLiteral("run")).toMap().value(QStringLiteral("id")).toString();
+        QTRY_VERIFY_WITH_TIMEOUT(events.contains(QStringLiteral("run.completed")) || events.contains(QStringLiteral("run.failed")), 15000);
+        QVERIFY2(events.contains(QStringLiteral("run.completed")), qPrintable(events.join(QLatin1Char(','))));
+        QCOMPARE(openai.requests.size(), 3);
+
+        const QString first = openai.requests.at(1).value(QStringLiteral("input")).toArray().first().toObject().value(QStringLiteral("output")).toString();
+        const QString second = openai.requests.at(2).value(QStringLiteral("input")).toArray().first().toObject().value(QStringLiteral("output")).toString();
+        QVERIFY2(first.contains(QStringLiteral("notes.txt")), qPrintable(first.left(400)));
+        QVERIFY2(second.contains(QStringLiteral("\"repeated\":true")), qPrintable(second.left(400)));
+        QVERIFY(second.size() < 400);
+        QVERIFY(events.contains(QStringLiteral("tool.repeated")));
+
+        CoreDatabase database;
+        database.open(m_databasePath);
+        QCOMPARE(database.prepare(QStringLiteral("SELECT COUNT(*) AS n FROM ai_tool_executions WHERE run_id = ? AND tool_id = 'read_file'")).bind(1, runId).all().value(0).value(QStringLiteral("n")).toInt(), 1);
     }
 
     // A complete mocked turn, recorded: the trace nests by cause from the
@@ -835,6 +909,134 @@ private slots:
 
     // "Make chat dominant and show three images stacked on the right": one
     // model call that composes, and a short reply grounded in the result.
+    // Scenario A: everyday workspace and job requests are carried out
+    // natively, with no model request: a terminal beside the editor, the
+    // previous layout, the last build log and the first compilation error.
+    void nativeFastPathsNeedNoModel()
+    {
+        const QString python = !QStandardPaths::findExecutable(QStringLiteral("python3")).isEmpty() ? QStandardPaths::findExecutable(QStringLiteral("python3"))
+                                                                                                    : QStandardPaths::findExecutable(QStringLiteral("python"));
+        if (python.isEmpty()) {
+            QSKIP("python3 is needed");
+        }
+        FakeOpenAI openai;
+        qputenv("OPENAI_API_KEY", "test-key");
+        qputenv("OPENAI_BASE_URL", openai.baseUrl().toUtf8());
+        FakeWorkspace workspace;
+        workspace.install();
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            const QString agentId = ChatRepository::chatById(database, m_chatId)->value(QStringLiteral("agentId")).toString();
+            AgentRepository::updateAgent(database, agentId, {{QStringLiteral("policy"), QVariantMap{{QStringLiteral("permissions"), QVariantList{
+                AgentPolicy::libraryRead, AgentPolicy::workspaceArrange, AgentPolicy::codeExecute, AgentPolicy::codeUnsandboxed, AgentPolicy::modelsPaid}}}}});
+        }
+        AIRuntime runtime;
+        QVERIFY(runtime.start(m_databasePath));
+
+        // Nothing has run yet: said plainly, still without the model.
+        Turn turn = runTurn(runtime, QStringLiteral("Open the last build log"));
+        QCOMPARE(openai.requests.size(), 0);
+        QCOMPARE(turn.streamed, QStringLiteral("No command has run in this conversation yet."));
+
+        // A build that fails with a compiler-style error in notes.txt.
+        const QJsonObject build{{QStringLiteral("argv"), QJsonArray{python, QStringLiteral("-c"), QStringLiteral("import sys; print('notes.txt:1:5: error: the lights are not green'); sys.exit(2)")}},
+                                {QStringLiteral("cwd"), QString()}, {QStringLiteral("kind"), QStringLiteral("build")}, {QStringLiteral("timeoutSeconds"), 60},
+                                {QStringLiteral("waitSeconds"), 30}, {QStringLiteral("network"), false}};
+        openai.responses.append(toolTurn(QStringLiteral("resp_build"), QStringLiteral("run_command"), QString::fromUtf8(QJsonDocument(build).toJson(QJsonDocument::Compact))));
+        openai.responses.append(textTurn(QStringLiteral("resp_said"), QStringLiteral("The build failed.")));
+        turn = runTurn(runtime, QStringLiteral("Build the project."));
+        QVERIFY2(turn.events.contains(QStringLiteral("run.completed")), qPrintable(turn.events.join(QLatin1Char(','))));
+        QCOMPARE(openai.requests.size(), 2);
+
+        struct Step
+        {
+            QString message;
+            QString action;
+        };
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            const QString libraryId = ChatRepository::chatById(database, m_chatId)->value(QStringLiteral("libraryId")).toString();
+            const QString fileId = database.prepare(QStringLiteral("SELECT id FROM library_files WHERE library_id = ? AND relative_path = 'notes.txt'"))
+                                       .bind(1, libraryId).scalar().toString();
+            ChatRepository::createAttachment(database, m_chatId, libraryId, fileId);
+        }
+        for (const Step &step : {Step{QStringLiteral("Show this file"), QStringLiteral("show")},
+                                 Step{QStringLiteral("Open a terminal beside the editor"), QStringLiteral("show")},
+                                 Step{QStringLiteral("Restore my previous layout"), QStringLiteral("restore")},
+                                 Step{QStringLiteral("Open the last build log"), QString()},
+                                 Step{QStringLiteral("Go to the first compilation error"), QStringLiteral("location")}}) {
+            const qsizetype before = openai.requests.size();
+            const qsizetype actionsBefore = workspace.actions().size();
+            turn = runTurn(runtime, step.message);
+            qInfo().noquote() << QStringLiteral("[timing] \"%1\": %2 ms end to end, %3 model calls").arg(step.message).arg(turn.elapsedMs).arg(openai.requests.size() - before);
+            QVERIFY2(turn.events.contains(QStringLiteral("run.completed")), qPrintable(step.message + QStringLiteral(": ") + turn.events.join(QLatin1Char(','))));
+            QCOMPARE(int(openai.requests.size() - before), 0);
+            QVERIFY(turn.payloads.value(QStringLiteral("model.completed")).value(QStringLiteral("workspaceNative")).toBool());
+            QVERIFY2(!turn.streamed.isEmpty(), qPrintable(step.message));
+            if (!step.action.isEmpty()) {
+                QVERIFY2(workspace.actions().mid(actionsBefore).contains(step.action), qPrintable(step.message + QStringLiteral(": ") + workspace.actions().mid(actionsBefore).join(QLatin1Char(','))));
+            }
+        }
+        // The terminal went beside the editor; the layout went back one step.
+        QVariantMap shown;
+        QVariantMap restored;
+        QVariantMap location;
+        {
+            std::lock_guard<std::mutex> lock(workspace.mutex);
+            for (const QVariantMap &request : std::as_const(workspace.requests)) {
+                const QString action = request.value(QStringLiteral("action")).toString();
+                if (action == QStringLiteral("show")) {
+                    shown = request;
+                } else if (action == QStringLiteral("restore")) {
+                    restored = request;
+                } else if (action == QStringLiteral("location")) {
+                    location = request;
+                }
+            }
+        }
+        bool fileShown = false;
+        {
+            std::lock_guard<std::mutex> lock(workspace.mutex);
+            for (const QVariantMap &request : std::as_const(workspace.requests)) {
+                fileShown = fileShown || (request.value(QStringLiteral("action")).toString() == QStringLiteral("show")
+                                          && JsonValues::toJsonString(request).contains(QStringLiteral("notes.txt")));
+            }
+        }
+        QVERIFY(fileShown);
+        QVERIFY2(JsonValues::toJsonString(shown).contains(QStringLiteral("terminal")), qPrintable(JsonValues::toJsonString(shown)));
+        QVERIFY2(JsonValues::toJsonString(shown).contains(QStringLiteral("beside the editor")), qPrintable(JsonValues::toJsonString(shown)));
+        QCOMPARE(restored.value(QStringLiteral("scope")).toString(), QStringLiteral("last_change"));
+        // The first error opens where the compiler pointed.
+        QVERIFY2(location.value(QStringLiteral("path")).toString().endsWith(QStringLiteral("/notes.txt")), qPrintable(JsonValues::toJsonString(location)));
+        QCOMPARE(location.value(QStringLiteral("line")).toInt(), 1);
+        QVERIFY2(turn.streamed.startsWith(QStringLiteral("Opened notes.txt:1")), qPrintable(turn.streamed));
+
+        // Showing a log isn't running a command: the work line counts only
+        // the build.
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            const QVariantList messages = AIRunWork::attach(database, ChatRepository::messages(database, m_chatId));
+            int commands = 0;
+            for (const QVariant &message : messages) {
+                commands += message.toMap().value(QStringLiteral("work")).toMap().value(QStringLiteral("commands")).toInt();
+            }
+            QCOMPARE(commands, 1);
+        }
+
+        // Without a key (or with the model gone) these still work: they never
+        // needed the model. Anything else still fails as before.
+        qunsetenv("OPENAI_API_KEY");
+        turn = runTurn(runtime, QStringLiteral("Open the last build log"));
+        QVERIFY2(turn.events.contains(QStringLiteral("run.completed")), qPrintable(turn.events.join(QLatin1Char(','))));
+        QVERIFY(turn.streamed.contains(QStringLiteral("exit 2")));
+        turn = runTurn(runtime, QStringLiteral("What colour are the harbour lights?"));
+        QVERIFY(turn.events.contains(QStringLiteral("run.failed")));
+        qputenv("OPENAI_API_KEY", "test-key");
+    }
+
     void composeRepliesFromTheResult()
     {
         FakeOpenAI openai;
@@ -864,6 +1066,8 @@ private slots:
     void onlyTheStudiosConversationEditsTheDraft()
     {
         StudioTools::registerStudioTools();
+        const QStringList problems = AITools::validateCatalog();
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join(QLatin1Char('\n'))));
         QString conversation = m_chatId;
         QVariantList asked;
         Studio::Gateway::install([&](const QVariantMap &request) -> QVariantMap {
@@ -1087,7 +1291,19 @@ private slots:
         turn = runTurn(runtime, QStringLiteral("What colour are the harbour lights?"));
         QVERIFY(turn.events.contains(QStringLiteral("run.completed")));
         QCOMPARE(turn.payloads.value(QStringLiteral("model.started")).value(QStringLiteral("workspaceIntent")).toString(), QStringLiteral("none"));
-        QVERIFY(toolNames(openai.requests.last()).contains(QStringLiteral("workspace_compose")));
+        // The workspace tools stay within reach through tools_find instead of
+        // riding along with a question that isn't about the workspace.
+        QVERIFY(!toolNames(openai.requests.last()).contains(QStringLiteral("workspace_compose")));
+        QVERIFY(toolNames(openai.requests.last()).contains(QStringLiteral("tools_find")));
+        {
+            const QVariantList deferred = turn.payloads.value(QStringLiteral("tools.resolved")).value(QStringLiteral("resolution")).toMap()
+                                              .value(QStringLiteral("deferred")).toList();
+            bool found = false;
+            for (const QVariant &offer : deferred) {
+                found = found || offer.toMap().value(QStringLiteral("tool")).toString() == QStringLiteral("workspace_compose");
+            }
+            QVERIFY(found);
+        }
         // No workspace summary for a turn that isn't about it.
         QVERIFY(!openai.requests.last().value(QStringLiteral("instructions")).toString().contains(QStringLiteral("<workspace>")));
         QCOMPARE(turn.streamed, QStringLiteral("They are green."));
@@ -3408,57 +3624,63 @@ private:
     }
 
 private slots:
-    // M1 7b (G8): which Library tools a turn is offered depends on what the
-    // message asks and on what retrieval already found, and the Run reports
-    // the plan it used.
+    // Which Library tools a turn is offered: the read tools are the core of
+    // every turn with a Library (retrieval can find the wrong thing, and the
+    // old "no tools once retrieval found something" rule left the model
+    // stuck), the edit tools come when the message asks for a change, and
+    // tools_find reaches everything else. The Run reports the plan it used.
     void toolPlanFollowsTheRequest()
     {
         const QStringList reads{
             QStringLiteral("list_directory"), QStringLiteral("read_file"), QStringLiteral("read_file_range"),
             QStringLiteral("read_file_ranges"), QStringLiteral("search_filenames"), QStringLiteral("search_library"),
+            QStringLiteral("tools_find"),
         };
         const QStringList proposals{
-            QStringLiteral("create_directory"), QStringLiteral("create_file"), QStringLiteral("move_file"),
+            QStringLiteral("create_directory"), QStringLiteral("create_file"), QStringLiteral("edit_file"), QStringLiteral("move_file"),
             QStringLiteral("patch_file"), QStringLiteral("rename_file"),
         };
+        QStringList both = reads + proposals;
+        both.sort();
         const QByteArray reply = textTurn(QStringLiteral("resp_1"), QStringLiteral("Green."));
         const auto plan = [](const ProviderTurn &turn, const char *key) { return turn.payload(QStringLiteral("model.started")).value(QLatin1String(key)); };
 
-        // Retrieval found the answer: no tools at all.
+        // Retrieval found the answer: the reads stay in reach, the rest is findable.
         ProviderTurn turn = providerTurn(QStringLiteral("What colour are the harbour lights?"), {reply});
-        QCOMPARE(turn.tools(), QStringList());
+        QCOMPARE(turn.tools(), reads);
         QCOMPARE(plan(turn, "initialRetrievalAvailable").toBool(), true);
-        QCOMPARE(plan(turn, "discoveryToolsSuppressed").toBool(), true);
-        QCOMPARE(plan(turn, "fullFileReadSuppressed").toBool(), true);
+        QVERIFY(!turn.payload(QStringLiteral("tools.resolved")).value(QStringLiteral("profile")).toString().isEmpty());
 
-        // Asked to verify: only bounded, batched range reads.
+        // Asked to verify: the same tools, and the instructions say to check.
         turn = providerTurn(QStringLiteral("What colour are the harbour lights? Verify it in the library."), {reply});
-        QCOMPARE(turn.tools(), QStringList{QStringLiteral("read_file_ranges")});
+        QCOMPARE(turn.tools(), reads);
         QCOMPARE(plan(turn, "verificationToolsAvailable").toBool(), true);
 
-        // Retrieval found nothing: the full read set.
+        // Retrieval found nothing.
         turn = providerTurn(QStringLiteral("What is the zebra plan?"), {reply});
         QCOMPARE(turn.tools(), reads);
         QCOMPARE(plan(turn, "initialRetrievalAvailable").toBool(), false);
 
-        // Asked to test the tools: the full read set even though retrieval found something.
+        // Asked to test the tools.
         turn = providerTurn(QStringLiteral("Test the library tools on the harbour notes."), {reply});
         QCOMPARE(turn.tools(), reads);
         QCOMPARE(plan(turn, "toolTestingRequested").toBool(), true);
 
         // Asked to test the tools by changing files: reads and proposals.
         turn = providerTurn(QStringLiteral("Test the tools: create two notes files about the harbour."), {reply});
-        QStringList both = reads + proposals;
-        both.sort();
         QCOMPARE(turn.tools(), both);
 
-        // Asked to change files: the proposal tools.
+        // Asked to change files: reads and proposals.
         turn = providerTurn(QStringLiteral("Create a file called plan.md with the harbour notes."), {reply});
-        QCOMPARE(turn.tools(), proposals);
+        QCOMPARE(turn.tools(), both);
         QCOMPARE(plan(turn, "mutationProposalRequested").toBool(), true);
         QStringList reported = plan(turn, "availableToolIds").toStringList();
         reported.sort();
-        QCOMPARE(reported, proposals);
+        QCOMPARE(reported, both);
+
+        // An everyday change ("change X to 5") is a change too.
+        turn = providerTurn(QStringLiteral("Change the harbour light count in notes.txt to 5."), {reply});
+        QCOMPARE(turn.tools(), both);
     }
 
     // The agent editor's permissions decide what a chat reply may do: a tool
@@ -3477,7 +3699,7 @@ private slots:
             AgentRepository::updateAgent(database, agentId, {{QStringLiteral("policy"), QVariantMap{{QStringLiteral("permissions"), list}}}});
         };
         const QStringList proposals{
-            QStringLiteral("create_directory"), QStringLiteral("create_file"), QStringLiteral("move_file"),
+            QStringLiteral("create_directory"), QStringLiteral("create_file"), QStringLiteral("edit_file"), QStringLiteral("move_file"),
             QStringLiteral("patch_file"), QStringLiteral("rename_file"),
         };
         const QByteArray reply = textTurn(QStringLiteral("resp_1"), QStringLiteral("I can't."));
@@ -3497,7 +3719,10 @@ private slots:
         // model knows which permission is missing.
         setPermissions({QStringLiteral("library.read"), QStringLiteral("models.paid")});
         ProviderTurn turn = providerTurn(ask, {reply});
-        QCOMPARE(turn.tools(), QStringList());
+        for (const QString &name : proposals) {
+            QVERIFY2(!turn.tools().contains(name), qPrintable(name));
+        }
+        QVERIFY(turn.tools().contains(QStringLiteral("read_file")));
         QVERIFY2(instructions(turn).contains(QStringLiteral("\"Propose edits\" (library.propose_edits)")), qPrintable(instructions(turn)));
         QCOMPARE(turn.payload(QStringLiteral("model.started")).value(QStringLiteral("mutationProposalRequested")).toBool(), false);
         // Nor any workspace tool, without "Arrange the workspace".
@@ -3508,7 +3733,9 @@ private slots:
         // Turned on, the same message gets them.
         setPermissions({QStringLiteral("library.read"), QStringLiteral("library.propose_edits"), QStringLiteral("models.paid")});
         turn = providerTurn(ask, {reply});
-        QCOMPARE(turn.tools(), proposals);
+        for (const QString &name : proposals) {
+            QVERIFY2(turn.tools().contains(name), qPrintable(name));
+        }
         QVERIFY(!instructions(turn).contains(QStringLiteral("library.propose_edits")));
 
         // Without "Use paid models" nothing is sent to OpenAI.
@@ -3537,6 +3764,193 @@ private slots:
         qunsetenv("OPENAI_BASE_URL");
     }
 
+    // Asking to build or test offers the command tools to an Agent with
+    // "Run commands"; without it they are withheld and the model is told
+    // which permission to turn on. An ordinary question leaves them findable.
+    void engineeringRequestsGetTheCommandTools()
+    {
+        const auto setPermissions = [this](const QVariantList &permissions) {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            const QString agentId = ChatRepository::chatById(database, m_chatId)->value(QStringLiteral("agentId")).toString();
+            AgentRepository::updateAgent(database, agentId, {{QStringLiteral("policy"), QVariantMap{{QStringLiteral("permissions"), permissions}}}});
+        };
+        const QByteArray reply = textTurn(QStringLiteral("resp_1"), QStringLiteral("Done."));
+        const QString ask = QStringLiteral("Run the tests and tell me what fails.");
+
+        setPermissions({AgentPolicy::libraryRead, AgentPolicy::modelsPaid});
+        ProviderTurn turn = providerTurn(ask, {reply});
+        QVERIFY(!turn.tools().contains(QStringLiteral("run_command")));
+        const QString instructions = turn.requests.value(0).value(QStringLiteral("instructions")).toString();
+        QVERIFY2(instructions.contains(QStringLiteral("\"Run commands\" (code.execute)")), qPrintable(instructions.right(1500)));
+
+        setPermissions({AgentPolicy::libraryRead, AgentPolicy::codeExecute, AgentPolicy::codeUnsandboxed, AgentPolicy::modelsPaid});
+        turn = providerTurn(ask, {reply});
+        for (const QString &name : {QStringLiteral("run_command"), QStringLiteral("project_commands"), QStringLiteral("job_wait")}) {
+            QVERIFY2(turn.tools().contains(name), qPrintable(name));
+        }
+        // Not a git repository: the git tools are withheld as unavailable.
+        QVERIFY(!turn.tools().contains(QStringLiteral("git_status")));
+
+        // A small model's budget (10 tools) still keeps the command it was
+        // asked to run; the rest of the family stays one tools_find away.
+        // (Found with Qwen3-4B, which got Git reads and no run_command.)
+        qputenv("ARCHIVIST_TOOL_PROFILE", "compact");
+        turn = providerTurn(ask, {reply});
+        qunsetenv("ARCHIVIST_TOOL_PROFILE");
+        QVERIFY2(turn.tools().contains(QStringLiteral("run_command")), qPrintable(turn.tools().join(QLatin1Char(','))));
+        QVERIFY(turn.tools().contains(QStringLiteral("tools_find")));
+        QVERIFY2(turn.tools().size() <= 11, qPrintable(turn.tools().join(QLatin1Char(',')))); // 10, plus tools_find
+
+        // A question only about Git history gets the Git tools, not commands,
+        // even on a small model's budget. (Found by the Lab tools benchmark:
+        // "What have I changed since the last commit?" was offered
+        // run_command and no git_diff, and Qwen3-4B said it couldn't tell.)
+        if (!QStandardPaths::findExecutable(QStringLiteral("git")).isEmpty()) {
+            QString root;
+            {
+                CoreDatabase database;
+                database.open(m_databasePath);
+                const QString libraryId = ChatRepository::chatById(database, m_chatId).value().value(QStringLiteral("libraryId")).toString();
+                root = LibraryRepository::libraryById(database, libraryId)->value(QStringLiteral("rootPath")).toString();
+            }
+            QProcess git;
+            git.setWorkingDirectory(root);
+            git.start(QStringLiteral("git"), {QStringLiteral("init"), QStringLiteral("-q")});
+            QVERIFY(git.waitForFinished(30000) && git.exitCode() == 0);
+            qputenv("ARCHIVIST_TOOL_PROFILE", "compact");
+            turn = providerTurn(QStringLiteral("What have I changed in the code since the last commit?"), {reply});
+            const QStringList gitOffer = turn.tools();
+            turn = providerTurn(ask, {reply});
+            qunsetenv("ARCHIVIST_TOOL_PROFILE");
+            QVERIFY2(gitOffer.contains(QStringLiteral("git_diff")) && gitOffer.contains(QStringLiteral("git_status")), qPrintable(gitOffer.join(QLatin1Char(','))));
+            QVERIFY2(!gitOffer.contains(QStringLiteral("run_command")), qPrintable(gitOffer.join(QLatin1Char(','))));
+            // Asked to run the tests in a repository, the command still comes first.
+            QVERIFY2(turn.tools().contains(QStringLiteral("run_command")), qPrintable(turn.tools().join(QLatin1Char(','))));
+            QDir(QDir(root).filePath(QStringLiteral(".git"))).removeRecursively();
+        }
+
+        // A task's own worktree is never a chat's, whatever it is granted.
+        setPermissions({AgentPolicy::libraryRead, AgentPolicy::codeExecute, AgentPolicy::codeUnsandboxed, AgentPolicy::codeWorktree, AgentPolicy::modelsPaid});
+        turn = providerTurn(QStringLiteral("Start a worktree and commit the fix."), {reply});
+        QVERIFY(!turn.tools().contains(QStringLiteral("worktree_start")));
+        QString worktreeReason;
+        for (const QVariant &offer : turn.payload(QStringLiteral("tools.resolved")).value(QStringLiteral("resolution")).toMap().value(QStringLiteral("withheld")).toList()) {
+            if (offer.toMap().value(QStringLiteral("tool")).toString() == QStringLiteral("worktree_start")) {
+                worktreeReason = offer.toMap().value(QStringLiteral("reason")).toString();
+            }
+        }
+        QCOMPARE(worktreeReason, QStringLiteral("consumer"));
+        setPermissions({AgentPolicy::libraryRead, AgentPolicy::codeExecute, AgentPolicy::codeUnsandboxed, AgentPolicy::modelsPaid});
+
+        turn = providerTurn(QStringLiteral("What colour are the harbour lights?"), {reply});
+        QVERIFY(!turn.tools().contains(QStringLiteral("run_command")));
+        bool findable = false;
+        for (const QVariant &offer : turn.payload(QStringLiteral("tools.resolved")).value(QStringLiteral("resolution")).toMap().value(QStringLiteral("deferred")).toList()) {
+            findable = findable || offer.toMap().value(QStringLiteral("tool")).toString() == QStringLiteral("run_command");
+        }
+        QVERIFY(findable);
+    }
+
+    // Skills are chosen without a model call: a greeting or an unrelated
+    // question gets none, a matching request lists the skill and its
+    // loading tool, "/name" brings its instructions, and "off" turns them
+    // all off.
+    // A chat really runs a command: the execution is recorded with its
+    // permission level and the reply's work line counts it. (Found with
+    // Qwen3-4B: the record's permission level was refused by the table, so
+    // every chat run_command failed before the process started.)
+    void aChatRunsACommandAndRecordsIt()
+    {
+        const QString python = !QStandardPaths::findExecutable(QStringLiteral("python3")).isEmpty() ? QStandardPaths::findExecutable(QStringLiteral("python3"))
+                                                                                                    : QStandardPaths::findExecutable(QStringLiteral("python"));
+        if (python.isEmpty()) {
+            QSKIP("python3 is needed");
+        }
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            const QString agentId = ChatRepository::chatById(database, m_chatId)->value(QStringLiteral("agentId")).toString();
+            AgentRepository::updateAgent(database, agentId, {{QStringLiteral("policy"), QVariantMap{{QStringLiteral("permissions"), QVariantList{AgentPolicy::libraryRead, AgentPolicy::codeExecute, AgentPolicy::codeUnsandboxed, AgentPolicy::modelsPaid}}}}});
+        }
+        const QJsonObject arguments{{QStringLiteral("argv"), QJsonArray{python, QStringLiteral("-c"), QStringLiteral("print('3 passed')")}}, {QStringLiteral("cwd"), QString()},
+                                    {QStringLiteral("kind"), QStringLiteral("test")}, {QStringLiteral("timeoutSeconds"), 60}, {QStringLiteral("waitSeconds"), 30}, {QStringLiteral("network"), false}};
+        const ProviderTurn turn = providerTurn(QStringLiteral("Run the tests and tell me what fails."),
+                                               {toolTurn(QStringLiteral("resp_run"), QStringLiteral("run_command"), QString::fromUtf8(QJsonDocument(arguments).toJson(QJsonDocument::Compact))),
+                                                textTurn(QStringLiteral("resp_done"), QStringLiteral("Nothing fails."))});
+        QCOMPARE(turn.toolExecutions, 1);
+        CoreDatabase database;
+        database.open(m_databasePath);
+        const auto row = database.prepare(QStringLiteral("SELECT status, permission_level, error_message FROM ai_tool_executions WHERE run_id = ?")).bind(1, turn.runId).one();
+        QVERIFY(row);
+        QVERIFY2(row->value(QStringLiteral("status")).toString() == QStringLiteral("completed"), qPrintable(row->value(QStringLiteral("error_message")).toString()));
+        QCOMPARE(row->value(QStringLiteral("permission_level")).toString(), AITools::localExecutionPermission);
+        const QVariantList messages = AIRunWork::attach(database, ChatRepository::messages(database, m_chatId));
+        const QVariantMap work = messages.last().toMap().value(QStringLiteral("work")).toMap();
+        QCOMPARE(work.value(QStringLiteral("commands")).toInt(), 1);
+        QCOMPARE(work.value(QStringLiteral("commandsFailed")).toInt(), 0);
+        // The line says what was enforced: offline in a sandbox is the quiet
+        // default; without one the command ran with the person's access.
+        QCOMPARE(work.value(QStringLiteral("commandsNetworkAllowed")).toInt(), 0);
+        QCOMPARE(work.value(QStringLiteral("commandsUnsandboxed")).toInt(), CommandSandbox::available().isolated() ? 0 : 1);
+    }
+
+    void skillsArePickedFromTheAgentSettingAndTheMessage()
+    {
+        const auto setSkills = [this](const QVariantMap &skills) {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            const QString agentId = ChatRepository::chatById(database, m_chatId)->value(QStringLiteral("agentId")).toString();
+            AgentRepository::updateAgent(database, agentId, {{QStringLiteral("skills"), skills}});
+        };
+        const QByteArray reply = textTurn(QStringLiteral("resp_1"), QStringLiteral("Done."));
+
+        ProviderTurn turn = providerTurn(QStringLiteral("What colour are the harbour lights?"), {reply});
+        QVERIFY(!turn.tools().contains(QStringLiteral("skills_load")));
+        QVERIFY(!turn.requests.value(0).value(QStringLiteral("instructions")).toString().contains(QStringLiteral("<skills>")));
+        QVERIFY(turn.payload(QStringLiteral("skills.resolved")).isEmpty());
+
+        const QString ask = QStringLiteral("The build fails with a linker error, diagnose the build failure.");
+        turn = providerTurn(ask, {
+            toolCall(QStringLiteral("skills_load"), QStringLiteral(R"({"name":"diagnose-build-failure"})")),
+            textTurn(QStringLiteral("resp_2"), QStringLiteral("Following the skill.")),
+        });
+        const QString instructions = turn.requests.value(0).value(QStringLiteral("instructions")).toString();
+        QVERIFY2(instructions.contains(QStringLiteral("- diagnose-build-failure:")), qPrintable(instructions.right(1500)));
+        QVERIFY(turn.tools().contains(QStringLiteral("skills_load")));
+        QCOMPARE(turn.toolExecutions, 1);
+        QCOMPARE(turn.reply, QStringLiteral("Following the skill."));
+        const QByteArray second = QJsonDocument(turn.requests.value(1)).toJson(QJsonDocument::Compact);
+        QVERIFY2(second.contains("Read the job's"), second.right(800).constData());
+        QVERIFY(!turn.payload(QStringLiteral("skills.resolved")).value(QStringLiteral("skills")).toList().isEmpty());
+
+        turn = providerTurn(QStringLiteral("/review-diff on my last change"), {reply});
+        QVERIFY(turn.requests.value(0).value(QStringLiteral("instructions")).toString().contains(QStringLiteral("<skill name=\"review-diff\"")));
+
+        // On a small model's budget, commands fill the ten slots; the listing
+        // still comes with skills_load, the tool it tells the model to call.
+        // (Found by the Lab tools benchmark: Qwen3-4B was told to call
+        // skills_load on five coding cases, and it wasn't offered.)
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            const QString agentId = ChatRepository::chatById(database, m_chatId)->value(QStringLiteral("agentId")).toString();
+            AgentRepository::updateAgent(database, agentId, {{QStringLiteral("policy"), QVariantMap{{QStringLiteral("permissions"), QVariantList{AgentPolicy::libraryRead, AgentPolicy::codeExecute, AgentPolicy::codeUnsandboxed, AgentPolicy::modelsPaid}}}}});
+        }
+        qputenv("ARCHIVIST_TOOL_PROFILE", "compact");
+        turn = providerTurn(QStringLiteral("Run the tests, the build fails; diagnose the build failure."), {reply});
+        qunsetenv("ARCHIVIST_TOOL_PROFILE");
+        QVERIFY(turn.requests.value(0).value(QStringLiteral("instructions")).toString().contains(QStringLiteral("<skills>")));
+        QVERIFY2(turn.tools().contains(QStringLiteral("skills_load")) && turn.tools().contains(QStringLiteral("run_command")), qPrintable(turn.tools().join(QLatin1Char(','))));
+        QVERIFY2(turn.tools().size() <= 12, qPrintable(turn.tools().join(QLatin1Char(',')))); // 10, skills_load, tools_find
+
+        setSkills({{QStringLiteral("mode"), QStringLiteral("off")}});
+        turn = providerTurn(ask, {reply});
+        QVERIFY(!turn.tools().contains(QStringLiteral("skills_load")));
+        QVERIFY(!turn.requests.value(0).value(QStringLiteral("instructions")).toString().contains(QStringLiteral("<skills>")));
+        setSkills({});
+    }
+
     // M1 7b (G8): after retrieval the tool limit is one round. Calls made at
     // the limit still run, and the round after must answer without tools.
     // (The legacy backend failed the turn at that point instead.)
@@ -3558,7 +3972,9 @@ private slots:
             QStringLiteral("What colour are the harbour lights? Verify it in the library."),
             {
                 toolCall(QStringLiteral("read_file_ranges"), ranges, QStringLiteral("resp_1")),
-                toolCall(QStringLiteral("read_file_ranges"), ranges, QStringLiteral("resp_2")),
+                // A different read: an identical one is answered from the
+                // transcript (aRepeatedReadIsAnsweredFromTheTranscript).
+                toolCall(QStringLiteral("read_file_ranges"), QStringLiteral(R"({"ranges":[{"fileId":"notes.txt","startLine":1,"endLine":2}]})"), QStringLiteral("resp_2")),
                 textTurn(QStringLiteral("resp_3"), QStringLiteral("Green.")),
             }
         );
@@ -3602,7 +4018,27 @@ private slots:
         QCOMPARE(turn.payload(QStringLiteral("retrieval.completed")).value(QStringLiteral("retrievedSourceCount")).toInt(), 0);
         const QString sent = QString::fromUtf8(QJsonDocument(turn.requests.value(0)).toJson(QJsonDocument::Compact));
         QVERIFY2(!sent.contains(QStringLiteral("lights are green")), qPrintable(sent.left(2000)));
-        QCOMPARE(turn.tools(), QStringList());
+        // No tool that reads the Library is offered, and none can be found.
+        const QStringList libraryTools{
+            QStringLiteral("list_directory"), QStringLiteral("read_file"), QStringLiteral("read_file_range"),
+            QStringLiteral("read_file_ranges"), QStringLiteral("search_filenames"), QStringLiteral("search_library"),
+        };
+        for (const QString &name : turn.tools()) {
+            QVERIFY2(!libraryTools.contains(name), qPrintable(name));
+        }
+        const QVariantMap resolution = turn.payload(QStringLiteral("tools.resolved")).value(QStringLiteral("resolution")).toMap();
+        for (const QVariant &value : resolution.value(QStringLiteral("deferred")).toList()) {
+            QVERIFY2(!libraryTools.contains(value.toMap().value(QStringLiteral("tool")).toString()), "a Library read can't be findable");
+        }
+        int withheld = 0;
+        for (const QVariant &value : resolution.value(QStringLiteral("withheld")).toList()) {
+            const QVariantMap offer = value.toMap();
+            if (libraryTools.contains(offer.value(QStringLiteral("tool")).toString())) {
+                QCOMPARE(offer.value(QStringLiteral("reason")).toString(), QStringLiteral("permission"));
+                ++withheld;
+            }
+        }
+        QCOMPARE(withheld, libraryTools.size());
     }
 
     // M1 7b (G11): on a file-change turn the reply says what really happened,

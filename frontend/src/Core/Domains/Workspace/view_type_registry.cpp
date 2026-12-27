@@ -52,6 +52,11 @@ ViewTypeRegistry ViewTypeRegistry::withBuiltIns()
     memory.allowsDuplicates = false;
     registry.registerType(memory);
 
+    // Tools and Skills: one per window set.
+    ViewTypeDescriptor toolbox = builtIn(ViewTypes::Toolbox, QStringLiteral("Tools and Skills"), QStringLiteral("tools"), QStringLiteral("toolbox"), false);
+    toolbox.allowsDuplicates = false;
+    registry.registerType(toolbox);
+
     // The Studio's surfaces: one of each, all showing the open draft.
     const auto studio = [&registry](const QString &typeId, const QString &name, const QString &icon) {
         ViewTypeDescriptor descriptor = builtIn(typeId, name, icon, QStringLiteral("studio"), false);

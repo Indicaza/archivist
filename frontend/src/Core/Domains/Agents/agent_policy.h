@@ -31,6 +31,27 @@ inline const QString studioEdit = QStringLiteral("studio.edit");
 inline const QString tasksDelegate = QStringLiteral("tasks.delegate");
 // Intelligence Lab experiments from a conversation (scripted models only).
 inline const QString labExperiment = QStringLiteral("lab.experiment");
+// Builds, tests and project commands in the Library's folder
+// (Execution/EXECUTION.md). Off by default.
+inline const QString codeExecute = QStringLiteral("code.execute");
+// Network for a command that asks for it (to fetch packages). Without it a
+// command asking for the network is refused, and others run offline where
+// the sandbox can enforce that. The model's request alone never opens it.
+inline const QString codeNetwork = QStringLiteral("code.network");
+// Run commands where the computer has no sandbox (Windows, or Linux without
+// bubblewrap): with the person's full access to files and the network.
+// Without it, commands there are refused. For projects the person trusts.
+inline const QString codeUnsandboxed = QStringLiteral("code.unsandboxed");
+// Its own Git worktree and branch for a delegated task: edits there are
+// written without a proposal, and it may commit there. Never pushes, merges
+// or touches another checkout. Off by default.
+inline const QString codeWorktree = QStringLiteral("code.worktree");
+// Reviewing capability health and writing candidate skills for improvement
+// requests a person approved (Improvement/IMPROVEMENT.md). A candidate is
+// never used until the person promotes it. Off by default.
+inline const QString capabilitiesDevelop = QStringLiteral("capabilities.develop");
+// Tools of MCP servers the person connected (Mcp/MCP.md). Off by default.
+inline const QString integrationsUse = QStringLiteral("integrations.use");
 // Requests to a provider that bills (anything but provider "local").
 inline const QString modelsPaid = QStringLiteral("models.paid");
 

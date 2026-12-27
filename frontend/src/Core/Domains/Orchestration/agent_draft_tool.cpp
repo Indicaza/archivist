@@ -374,6 +374,10 @@ QList<AITools::Definition> draftTools()
         [](const QVariantMap &input) { return pick(input, {QStringLiteral("draft_id"), QStringLiteral("expected_revision")}); },
         [](const QVariantMap &output) { return pick(output, {QStringLiteral("draftId"), QStringLiteral("revision"), QStringLiteral("summary"), QStringLiteral("saved")}); },
     });
+    AITools::applyTraits(tools, {
+        {QStringLiteral("agents_draft"), AITools::Traits{.family = QStringLiteral("agents"), .useWhen = QStringLiteral("The person asks for a new Agent: propose its definition."), .avoidWhen = QStringLiteral("Changing the draft already open: agents_edit."), .provenance = QStringLiteral("orchestration")}},
+        {QStringLiteral("agents_edit"), AITools::Traits{.family = QStringLiteral("agents"), .useWhen = QStringLiteral("Change the Agent draft open in the editor beside this chat."), .avoidWhen = QStringLiteral("No draft is open: agents_draft."), .sideEffects = QStringLiteral("records"), .idempotent = false, .provenance = QStringLiteral("orchestration")}},
+    });
     return tools;
 }
 

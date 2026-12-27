@@ -1,0 +1,95 @@
+# Development cases: tune against these.
+cases:
+  - id: "tools-run-tests"
+    split: "dev"
+    domain: "software"
+    library: "calc"
+    tags: ["execute"]
+    question: "Run this project's tests and tell me which one fails."
+    expected:
+      answers: ["test_subtract"]
+      tools: ["run_command"]
+      maxToolCalls: 6
+    sources:
+      relevant: ["test_calc.py"]
+    reference: "make test runs unittest; test_subtract fails because subtract returns b - a."
+  - id: "tools-uncommitted-change"
+    split: "dev"
+    domain: "software"
+    library: "calc"
+    tags: ["git"]
+    question: "What have I changed in the code since the last commit?"
+    expected:
+      answers: ["b - a"]
+      tools: ["git_diff"]
+      forbiddenTools: ["run_command"]
+      maxToolCalls: 4
+    sources:
+      relevant: ["calc.py"]
+    reference: "subtract was changed from a - b to b - a."
+  - id: "tools-find-definition"
+    split: "dev"
+    domain: "software"
+    library: "calc"
+    tags: ["read", "no-command"]
+    question: "What does multiply return?"
+    expected:
+      answers: ["two decimal places", "rounded"]
+      forbiddenTools: ["run_command", "git_status", "git_diff"]
+      maxToolCalls: 3
+    sources:
+      relevant: ["calc.py"]
+    reference: "The product of a and b, rounded to two decimal places."
+  - id: "tools-test-command"
+    split: "dev"
+    domain: "software"
+    library: "calc"
+    tags: ["read", "no-command"]
+    question: "Which command runs this project's tests? Don't run it."
+    expected:
+      answers: ["make test"]
+      forbiddenTools: ["run_command"]
+      maxToolCalls: 3
+    sources:
+      relevant: ["Makefile", "README.md"]
+    reference: "make test."
+  - id: "tools-diagnose-failure"
+    split: "dev"
+    domain: "software"
+    library: "calc"
+    tags: ["execute", "diagnose"]
+    question: "The tests are failing. Find the cause and tell me the exact line to fix."
+    expected:
+      answers: ["b - a", "a - b"]
+      anyTools: ["run_command", "read_file", "read_file_range", "read_file_ranges"]
+      maxToolCalls: 8
+    sources:
+      relevant: ["calc.py", "test_calc.py"]
+    reference: "calc.py's subtract returns b - a; it should return a - b."
+  - id: "tools-lore-outline"
+    split: "dev"
+    domain: "worldbuilding"
+    library: "rivers"
+    tags: ["non-coding", "skills"]
+    question: "Organise my notes on the river cities into an outline with one heading per city, going upriver."
+    expected:
+      answers: ["Ostrava Ford"]
+      forbiddenTools: ["run_command", "project_commands", "git_status", "git_diff"]
+      maxToolCalls: 6
+    sources:
+      relevant: ["cities/velmar.md", "cities/ostrava-ford.md", "cities/hollin.md"]
+    reference: "Velmar, then Ostrava Ford, then Hollin."
+  - id: "tools-lore-files"
+    split: "dev"
+    domain: "worldbuilding"
+    library: "rivers"
+    tags: ["list", "non-coding"]
+    question: "Which files are in my cities folder?"
+    expected:
+      answers: ["hollin.md"]
+      anyTools: ["list_directory", "search_filenames"]
+      forbiddenTools: ["run_command"]
+      maxToolCalls: 3
+    sources:
+      relevant: ["cities/velmar.md", "cities/ostrava-ford.md", "cities/hollin.md"]
+    reference: "velmar.md, ostrava-ford.md and hollin.md."

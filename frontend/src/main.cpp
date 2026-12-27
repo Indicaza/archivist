@@ -26,6 +26,7 @@
 #include "App/Domains/Account/hat_store.h"
 #include "App/Domains/Account/memory_inspector_store.h"
 #include "App/Domains/Account/memory_manager_store.h"
+#include "App/Domains/Toolbox/toolbox_store.h"
 #include "App/Domains/Lab/lab_store.h"
 #include "Core/Domains/Lab/lab_tools.h"
 #include "App/Domains/Agent/agent_draft_store.h"
@@ -69,9 +70,15 @@
 #include "Core/Domains/AI/ai_settings.h"
 #include "Core/Domains/Knowledge/knowledge_service.h"
 #include "Core/Domains/Orchestration/agent_draft_tool.h"
+#include "Core/Domains/Execution/command_jobs.h"
+#include "Core/Domains/Execution/execution_tools.h"
+#include "Core/Domains/Skills/skill_tools.h"
+#include "Core/Domains/Improvement/improvement_tools.h"
+#include "Core/Domains/Mcp/mcp_tools.h"
 #include "Core/Domains/Studio/studio_tools.h"
 #include "Core/Domains/Orchestration/task_service.h"
 #include "Core/Domains/Orchestration/task_tools.h"
+#include "Core/Domains/Orchestration/task_worktree_tools.h"
 #include "Core/Domains/Retrieval/semantic_index_service.h"
 #include "Core/Domains/Ide/ide_server.h"
 #include "Core/Domains/Identity/auth_backend.h"
@@ -259,8 +266,15 @@ int main(int argc, char *argv[])
     // their own thread, against the same database.
     // Tool families from domains AI doesn't include, before it starts.
     TaskTools::registerTaskTools();
+    TaskWorktreeTools::registerTaskWorktreeTools();
     AgentDraftTool::registerAgentDraftTool();
     StudioTools::registerStudioTools();
+    ExecutionTools::registerExecutionTools();
+    SkillTools::registerSkillTools();
+    ImprovementTools::registerImprovementTools();
+    // Tools of MCP servers the person connected (mcp-servers.json), from the
+    // tool lists cached at their last refresh: no server starts here.
+    McpTools::registerMcpTools();
     LabTools::registerLabTools([](const QString &labRoot, const QString &runId, QString *error) {
         return LabStore::launchRunner(labRoot, runId, {}, error);
     });
@@ -288,6 +302,8 @@ int main(int argc, char *argv[])
     // Quitting is a deliberate stop: running tasks get a short grace period,
     // then are checkpointed to continue the same attempt on the next start.
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &app, [&taskService]() { taskService.stop(); });
+    // Agent commands stop with the app (recorded as cancelled), never left running.
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &app, []() { CommandJobs::shutdown(3000); });
 
     // Semantic indexing of the Libraries that opted in, on its own thread.
     Retrieval::SemanticIndexService semanticIndex;
@@ -349,6 +365,7 @@ int main(int argc, char *argv[])
     // What Archivist remembers from conversations, read when the Hat editor asks.
     MemoryInspectorStore memoryStore;
     MemoryManagerStore memoryManagerStore;
+    ToolboxStore toolboxStore;
     // The Intelligence Lab reads its records (files) only when its view asks.
     LabStore labStore;
     QObject::connect(&aiRuntime, &AIRuntime::learningEvent, &hatStore, &HatStore::handleLearningEvent);
@@ -524,6 +541,7 @@ int main(int argc, char *argv[])
     registerQmlService(&hatStore);
     registerQmlService(&memoryStore);
     registerQmlService(&memoryManagerStore);
+    registerQmlService(&toolboxStore);
     registerQmlService(&labStore);
     registerQmlService(&agentDraftStore);
     registerQmlService(&studioStore);

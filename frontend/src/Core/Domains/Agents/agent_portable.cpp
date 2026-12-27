@@ -24,6 +24,7 @@ const QStringList &portableKeys()
         QStringLiteral("generation"),
         QStringLiteral("context"),
         QStringLiteral("policy"),
+        QStringLiteral("skills"),
     };
     return keys;
 }

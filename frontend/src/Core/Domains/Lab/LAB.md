@@ -54,7 +54,7 @@ evaluation:
 limits: { maxRequests: 800, maxConcurrent: 4, maxTokens: 5000000, maxRuntimeSeconds: 900, maxSpendUsd: 0 }
 ```
 
-`archivist-lab dimensions` lists every path a candidate can change, with its type, range and default. The paths come from the same registries the app uses: engine (provider, model, temperature, output tokens), agent (instructions, personality, role), context (any registered Context Compiler and every config field it declares), retrieval and memory budgets, Hat, and tool permissions. Adding a compiler or a config field to its registry makes it available here without touching the Lab.
+`archivist-lab dimensions` lists every path a candidate can change, with its type, range and default. The paths come from the same registries the app uses: engine (provider, model, temperature, output tokens, tool profile), agent (instructions, personality, role), context (any registered Context Compiler and every config field it declares), retrieval and memory budgets, Hat, tool permissions and skills. Adding a compiler or a config field to its registry makes it available here without touching the Lab.
 
 Validation returns every problem with a path, a code and a hint. A candidate can't change the evaluation, the dataset or the limits (`CANDIDATE_CANNOT_CHANGE_EVALUATION`). A paid engine needs `limits.maxSpendUsd > 0` (`PAID_NEEDS_BUDGET`).
 
@@ -283,6 +283,39 @@ often an outdated file outranks the current one, and latency including the
 query's embedding. When the model has prefixes it runs with and without
 them. Records go to `<root>/retrieval/<runId>.json`; tokens the server did
 not report are null. Results so far are in RETRIEVAL.md.
+
+## Tools benchmark
+
+`lab/datasets/archivist-tools` (v1) asks whether an Agent picks the right
+tool, calls it with valid arguments, leaves alone the ones it doesn't need,
+and stops within a few calls. It runs through `archivist-lab run` like any
+experiment, so it gets paired comparisons, held-out cases and the gates.
+Two Libraries: `calc`, a small Git repository with a failing unit test and
+an uncommitted change, and `rivers`, campaign notes for non-coding work.
+12 cases, 7 dev and 5 held out.
+
+- A dataset Library with `git: true` becomes a repository with one commit by
+  a fixed author at a fixed time, so every snapshot has the same commit id.
+  `committedFrom` (a dataset folder) holds the versions that are committed
+  in place of the Library's own, which then show as changed; `uncommitted`
+  files stay untracked.
+- A case's `expected` adds `tools` (each must succeed at least once),
+  `anyTools` (one of them is enough), `forbiddenTools` and `maxToolCalls`.
+  The `tool-selection` evaluator reads them into `quality.toolSelection`;
+  it also reports `reliability.invalidToolCalls` (arguments the tool refused)
+  and `efficiency.toolCalls` for every trial. The order of calls isn't
+  judged: several orders are right.
+- `engine.toolProfile` (frontier, standard, compact) and `tools.skills`
+  (`mode` auto, assigned or off, and `assigned`) are experiment settings,
+  stored on the trial's Agent as the agent editor stores them.
+  `tools.permissions` may include `code.execute`: commands run in the
+  command sandbox on the snapshot's copy of the Library. The `archivist-lab`
+  process registers the execution and skills tools, not the Lab's own.
+- Running the tests needs `python3` and `make` on the computer.
+
+`lab/experiments/tools-skills-local.yaml` compares skills off and on with
+Qwen3-4B served by llama.cpp at `ARCHIVIST_LOCAL_AI_URL` under the compact
+profile. Results are in `docs/sprints/agent-dexterity.md`.
 
 ## Performance benchmark
 

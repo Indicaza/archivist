@@ -64,6 +64,7 @@ QString fieldTitle(const QString &field)
         {QStringLiteral("maxDelegationDepth"), QStringLiteral("delegation depth")},
         {QStringLiteral("maxDelegatedTasks"), QStringLiteral("delegated tasks")},
         {QStringLiteral("context"), QStringLiteral("context settings")},
+        {QStringLiteral("skills"), QStringLiteral("skills")},
     };
     return titles.value(field, field);
 }
@@ -127,6 +128,8 @@ Result setField(const QVariantMap &definition, const QString &field, const QVari
         next.insert(QStringLiteral("policy"), policy);
     } else if (field == QLatin1String("context")) {
         next.insert(QStringLiteral("context"), value);
+    } else if (field == QLatin1String("skills")) {
+        next.insert(QStringLiteral("skills"), value);
     } else {
         return refuse(QStringLiteral("INVALID_COMMAND"), QStringLiteral("\"%1\" isn't a field an Agent has.").arg(field));
     }
@@ -156,6 +159,7 @@ QVariantMap blankDefinition(const QString &name)
         {QStringLiteral("generation"), AgentDefaults::generation()},
         {QStringLiteral("context"), AgentDefaults::context()},
         {QStringLiteral("policy"), AgentPolicy::defaults()},
+        {QStringLiteral("skills"), AgentSchemas::defaultSkills()},
     };
 }
 
@@ -208,7 +212,10 @@ bool isSensitive(const QVariantMap &command)
     if (op == QLatin1String("definition.replace")) {
         return true;
     }
-    return op == QLatin1String("agent.set") && policyFields().contains(command.value(QStringLiteral("field")).toString());
+    // Skills too: assigning one is what lets someone else's skill text reach
+    // the model, so it stays with the person, like permissions.
+    const QString field = command.value(QStringLiteral("field")).toString();
+    return op == QLatin1String("agent.set") && (policyFields().contains(field) || field == QLatin1String("skills"));
 }
 
 Result apply(const QVariantMap &definition, const QVariantMap &command)
@@ -413,8 +420,10 @@ QStringList changedPaths(const QVariantMap &before, const QVariantMap &after)
             }
         }
     }
-    if (json(before.value(QStringLiteral("context"))) != json(after.value(QStringLiteral("context")))) {
-        paths.append(QStringLiteral("context"));
+    for (const QString &key : {QStringLiteral("context"), QStringLiteral("skills")}) {
+        if (json(before.value(key)) != json(after.value(key))) {
+            paths.append(key);
+        }
     }
     return paths;
 }

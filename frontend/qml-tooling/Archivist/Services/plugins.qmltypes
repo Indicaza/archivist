@@ -508,6 +508,15 @@ Module {
             type: "QVariantList"
         }
         Method {
+            name: "skillCatalog"
+            type: "QVariantList"
+        }
+        Method {
+            name: "importSkill"
+            type: "QVariantMap"
+            Parameter { name: "folderUrl"; type: "QString" }
+        }
+        Method {
             name: "loadVersions"
             Parameter { name: "agentId"; type: "QString" }
         }
@@ -1328,6 +1337,12 @@ Module {
         }
         Signal {
             name: "agentChanged"
+        }
+        Signal {
+            name: "locationRequested"
+            Parameter { name: "path"; type: "QString" }
+            Parameter { name: "line"; type: "int" }
+            Parameter { name: "column"; type: "int" }
         }
         Signal {
             name: "historyChanged"
@@ -4095,6 +4110,94 @@ Module {
         }
         Method {
             name: "revokeSpending"
+        }
+        Method {
+            name: "clearError"
+        }
+    }
+
+    Component {
+        name: "ToolboxStore"
+        prototype: "QObject"
+        exports: ["Archivist.Services/Toolbox 1.0"]
+        exportMetaObjectRevisions: [256]
+        isSingleton: true
+        isCreatable: false
+        Property { name: "tools"; type: "QVariantList"; isReadonly: true; notify: "changed" }
+        Property { name: "skills"; type: "QVariantList"; isReadonly: true; notify: "changed" }
+        Property { name: "findings"; type: "QVariantList"; isReadonly: true; notify: "changed" }
+        Property { name: "requests"; type: "QVariantList"; isReadonly: true; notify: "changed" }
+        Property { name: "counts"; type: "QVariantMap"; isReadonly: true; notify: "changed" }
+        Property { name: "servers"; type: "QVariantList"; isReadonly: true; notify: "changed" }
+        Property { name: "serversFileUrl"; type: "QString"; isReadonly: true }
+        Property { name: "serverProblems"; type: "QStringList"; isReadonly: true; notify: "changed" }
+        Property { name: "insufficient"; type: "QStringList"; isReadonly: true; notify: "changed" }
+        Property { name: "reviewedAt"; type: "QString"; isReadonly: true; notify: "changed" }
+        Property { name: "busy"; type: "bool"; isReadonly: true; notify: "busyChanged" }
+        Property { name: "errorMessage"; type: "QString"; isReadonly: true; notify: "errorMessageChanged" }
+        Signal {
+            name: "changed"
+        }
+        Signal {
+            name: "busyChanged"
+        }
+        Signal {
+            name: "errorMessageChanged"
+        }
+        Method {
+            name: "reload"
+        }
+        Method {
+            name: "review"
+        }
+        Method {
+            name: "dismissFinding"
+            Parameter { name: "findingId"; type: "QString" }
+        }
+        Method {
+            name: "requestFromFinding"
+            Parameter { name: "findingId"; type: "QString" }
+        }
+        Method {
+            name: "decide"
+            Parameter { name: "requestId"; type: "QString" }
+            Parameter { name: "decision"; type: "QString" }
+        }
+        Method {
+            name: "promote"
+            Parameter { name: "requestId"; type: "QString" }
+            Parameter { name: "exportFolder"; type: "QString" }
+            Parameter { name: "acceptLimits"; type: "bool" }
+            Parameter { name: "note"; type: "QString" }
+        }
+        Method {
+            name: "promote"
+            isCloned: true
+            Parameter { name: "requestId"; type: "QString" }
+            Parameter { name: "exportFolder"; type: "QString" }
+            Parameter { name: "acceptLimits"; type: "bool" }
+        }
+        Method {
+            name: "promote"
+            isCloned: true
+            Parameter { name: "requestId"; type: "QString" }
+            Parameter { name: "exportFolder"; type: "QString" }
+        }
+        Method {
+            name: "promote"
+            isCloned: true
+            Parameter { name: "requestId"; type: "QString" }
+        }
+        Method {
+            name: "evaluate"
+            Parameter { name: "requestId"; type: "QString" }
+        }
+        Method {
+            name: "sync"
+        }
+        Method {
+            name: "refreshServer"
+            Parameter { name: "serverId"; type: "QString" }
         }
         Method {
             name: "clearError"

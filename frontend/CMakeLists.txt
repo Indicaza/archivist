@@ -94,6 +94,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Orchestration/agent_draft_tool.cpp
     src/Core/Domains/Orchestration/agent_draft_tool.h
     src/Core/Domains/Orchestration/task_tools.cpp
+    src/Core/Domains/Orchestration/task_worktree_tools.cpp
+    src/Core/Domains/Orchestration/task_worktree_tools.h
     src/Core/Domains/Orchestration/task_tools.h
     src/Core/Domains/Studio/studio_document.cpp
     src/Core/Domains/Studio/studio_document.h
@@ -125,6 +127,22 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Lab/lab_timeline.h
     src/Core/Domains/Lab/lab_retrieval.cpp
     src/Core/Domains/Lab/lab_retrieval.h
+    src/Core/Domains/Improvement/improvement_store.cpp
+    src/Core/Domains/Improvement/improvement_store.h
+    src/Core/Domains/Improvement/improvement_tools.cpp
+    src/Core/Domains/Improvement/improvement_tools.h
+    src/Core/Domains/Mcp/mcp_client.cpp
+    src/Core/Domains/Mcp/mcp_client.h
+    src/Core/Domains/Mcp/mcp_protocol.cpp
+    src/Core/Domains/Mcp/mcp_protocol.h
+    src/Core/Domains/Mcp/mcp_server.cpp
+    src/Core/Domains/Mcp/mcp_server.h
+    src/Core/Domains/Mcp/mcp_tools.cpp
+    src/Core/Domains/Mcp/mcp_tools.h
+    src/Core/Domains/Improvement/quartermaster.cpp
+    src/Core/Domains/Improvement/quartermaster.h
+    src/Core/Domains/Improvement/toolsmith.cpp
+    src/Core/Domains/Improvement/toolsmith.h
     src/Core/Domains/Lab/lab_trial.cpp
     src/Core/Domains/Lab/lab_trial.h
     src/Core/Domains/Lab/lab_engine.cpp
@@ -208,7 +226,9 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Chats/chat_repository.cpp
     src/Core/Domains/Chats/chat_repository.h
     src/Core/Domains/AI/ai_run_repository.cpp
+    src/Core/Domains/AI/ai_run_work.cpp
     src/Core/Domains/AI/ai_run_repository.h
+    src/Core/Domains/AI/ai_run_work.h
     src/Core/Domains/AI/context_compilers.cpp
     src/Core/Domains/AI/context_compilers.h
     src/Core/Domains/AI/chat_evidence.cpp
@@ -218,6 +238,9 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/AI/ai_tools.cpp
     src/Core/Domains/AI/ai_tools.h
     src/Core/Domains/AI/ai_tools_catalog.cpp
+    src/Core/Domains/AI/ai_tools_resolve.cpp
+    src/Core/Domains/AI/ai_model_profiles.cpp
+    src/Core/Domains/AI/ai_model_profiles.h
     src/Core/Domains/AI/ai_tools_definition.h
     src/Core/Domains/AI/ai_tools_input.cpp
     src/Core/Domains/AI/ai_tools_input.h
@@ -331,6 +354,22 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Themes/code_theme_library.cpp
     src/Core/Domains/Themes/code_theme_library.h
     src/Core/Domains/Worktrees/git_worktrees.cpp
+    src/Core/Domains/Execution/command_diagnostics.cpp
+    src/Core/Domains/Execution/command_diagnostics.h
+    src/Core/Domains/Execution/command_jobs.cpp
+    src/Core/Domains/Execution/command_jobs.h
+    src/Core/Domains/Execution/command_sandbox.cpp
+    src/Core/Domains/Execution/command_sandbox.h
+    src/Core/Domains/Execution/execution_tools.cpp
+    src/Core/Domains/Execution/execution_tools.h
+    src/Core/Domains/Skills/skill_package.cpp
+    src/Core/Domains/Skills/skill_package.h
+    src/Core/Domains/Skills/skill_registry.cpp
+    src/Core/Domains/Skills/skill_registry.h
+    src/Core/Domains/Skills/skill_tools.cpp
+    src/Core/Domains/Skills/skill_tools.h
+    src/Core/Domains/Execution/project_commands.cpp
+    src/Core/Domains/Execution/project_commands.h
     src/Core/Domains/Worktrees/git_worktrees.h
     src/Core/Domains/Worktrees/workspace_change_journal.cpp
     src/Core/Domains/Worktrees/workspace_change_journal.h
@@ -422,6 +461,17 @@ qt_add_resources(archivist-core "archivist-core-tutorials"
     PREFIX "/archivist/tutorials"
     BASE "src/Core/Domains/Tutorials"
     FILES src/Core/Domains/Tutorials/lessons.json
+)
+
+# The built-in Agent Skills (see src/Core/Domains/Skills/SKILLS.md).
+file(GLOB ARCHIVIST_BUILT_IN_SKILLS CONFIGURE_DEPENDS
+    RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
+    "src/Core/Domains/Skills/builtin/*/*"
+)
+qt_add_resources(archivist-core "archivist-core-skills"
+    PREFIX "/archivist/skills"
+    BASE "src/Core/Domains/Skills/builtin"
+    FILES ${ARCHIVIST_BUILT_IN_SKILLS}
 )
 
 # Archivist's own colors as a VS Code color theme, for export.
@@ -613,6 +663,8 @@ qt_add_executable(archivist-qt
     src/App/Domains/Account/memory_inspector_store.h
     src/App/Domains/Account/memory_manager_store.cpp
     src/App/Domains/Account/memory_manager_store.h
+    src/App/Domains/Toolbox/toolbox_store.cpp
+    src/App/Domains/Toolbox/toolbox_store.h
     src/App/Domains/Account/memory_presentation.cpp
     src/App/Domains/Account/memory_presentation.h
     src/App/Domains/Lab/lab_store.cpp
@@ -750,6 +802,7 @@ qt_add_qml_module(archivist-qt
         qml/App/Workbench/Workspace/ChatMessage/CodeBlock.qml
         qml/App/Workbench/Workspace/ChatMessage/CodeFoldState.js
         qml/App/Workbench/Workspace/ChatMessage/ChatLaunchRegistry.js
+        qml/App/Workbench/Workspace/ChatMessage/RunWork.js
         qml/App/Workbench/Workspace/ChatMessage/TimeDivider.qml
         qml/App/Workbench/Workspace/ChatMessage/CometGlyph.qml
         qml/App/Workbench/Workspace/ChatMessage/RichMessageCache.js
@@ -796,6 +849,7 @@ qt_add_qml_module(archivist-qt
         qml/App/Agents/AgentTraitSlider.qml
         qml/App/Agents/AgentPermissionsSection.qml
         qml/App/Agents/AgentMemorySection.qml
+        qml/App/Agents/AgentSkillsSection.qml
         qml/App/Agents/AgentAdvancedSection.qml
         qml/App/Agents/AgentTryPanel.qml
         qml/App/Agents/AgentPortrait.qml
@@ -807,6 +861,10 @@ qt_add_qml_module(archivist-qt
         qml/App/Memory/MemoryControls.qml
         qml/App/Memory/MemoryFilters.qml
         qml/App/Memory/MemoryView.qml
+        qml/App/Toolbox/ToolboxFindingCard.qml
+        qml/App/Toolbox/ToolboxRequestCard.qml
+        qml/App/Toolbox/ToolboxRow.qml
+        qml/App/Toolbox/ToolboxView.qml
         qml/App/Hats/HatButton.qml
         qml/App/Hats/HatPicker.qml
         qml/App/Hats/HatPortrait.qml
@@ -912,6 +970,21 @@ qt_add_executable(archivist-lab tools/archivist-lab/main.cpp)
 target_link_libraries(archivist-lab PRIVATE archivist-core)
 set_target_properties(archivist-lab PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)
 add_dependencies(archivist-qt archivist-lab)
+
+# Archivist's narrow MCP server (src/Core/Domains/Mcp/MCP.md): one folder,
+# read-only, over stdio. Built from its own sources and Qt Core only, so it
+# can't reach the database, credentials or the rest of the core.
+qt_add_executable(archivist-mcp
+    tools/archivist-mcp/main.cpp
+    src/Core/Domains/Mcp/mcp_protocol.cpp
+    src/Core/Domains/Mcp/mcp_protocol.h
+    src/Core/Domains/Mcp/mcp_server.cpp
+    src/Core/Domains/Mcp/mcp_server.h
+)
+target_include_directories(archivist-mcp PRIVATE src)
+target_link_libraries(archivist-mcp PRIVATE Qt6::Core)
+set_target_properties(archivist-mcp PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)
+add_dependencies(archivist-qt archivist-mcp)
 target_compile_definitions(archivist-qt PRIVATE ARCHIVIST_LAB_BINARY="$<TARGET_FILE:archivist-lab>")
 
 # Web folders the app serves: the IDE bundle (built by npm run build:ide)
@@ -1181,7 +1254,7 @@ if(ARCHIVIST_BUILD_TESTS)
         src/App/Domains/Agent/agent_draft_store.h
     )
     target_include_directories(agent-draft-store-test PRIVATE src)
-    target_link_libraries(agent-draft-store-test PRIVATE archivist-core Qt6::Network Qt6::Test)
+    target_link_libraries(agent-draft-store-test PRIVATE archivist-core Qt6::Network Qt6::Qml Qt6::Test)
     set_target_properties(agent-draft-store-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME agent-draft-store-test COMMAND agent-draft-store-test)
     set_tests_properties(agent-draft-store-test PROPERTIES TIMEOUT 180)
@@ -1238,6 +1311,28 @@ if(ARCHIVIST_BUILD_TESTS)
     target_link_libraries(core-task-tools-test PRIVATE archivist-core Qt6::Test)
     set_target_properties(core-task-tools-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-task-tools-test COMMAND core-task-tools-test)
+
+    qt_add_executable(core-execution-test tests/core_execution_test.cpp)
+    target_link_libraries(core-execution-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-execution-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-execution-test COMMAND core-execution-test)
+
+    qt_add_executable(core-improvement-test tests/core_improvement_test.cpp)
+    target_link_libraries(core-improvement-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-improvement-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-improvement-test COMMAND core-improvement-test)
+
+    qt_add_executable(core-mcp-test tests/core_mcp_test.cpp)
+    target_link_libraries(core-mcp-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-mcp-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_dependencies(core-mcp-test archivist-mcp)
+    target_compile_definitions(core-mcp-test PRIVATE ARCHIVIST_MCP_BINARY="$<TARGET_FILE:archivist-mcp>")
+    add_test(NAME core-mcp-test COMMAND core-mcp-test)
+
+    qt_add_executable(core-skills-test tests/core_skills_test.cpp)
+    target_link_libraries(core-skills-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-skills-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-skills-test COMMAND core-skills-test)
 
     qt_add_executable(core-libraries-test tests/core_libraries_test.cpp)
     target_link_libraries(core-libraries-test PRIVATE archivist-core Qt6::Test)
@@ -1348,6 +1443,14 @@ if(ARCHIVIST_BUILD_TESTS)
     set_target_properties(core-ai-runtime-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-ai-runtime-test COMMAND core-ai-runtime-test)
 
+    # Tool latency, tool presentation and per-round overhead (agent-dexterity sprint).
+    qt_add_executable(core-tool-bench-test tests/core_tool_bench_test.cpp)
+    target_link_libraries(core-tool-bench-test PRIVATE archivist-core Qt6::Network Qt6::Test)
+    set_target_properties(core-tool-bench-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-tool-bench-test COMMAND core-tool-bench-test)
+    # Latency budgets: measured alone, not while every other test starts.
+    set_tests_properties(core-tool-bench-test PROPERTIES RUN_SERIAL TRUE)
+
     # Scans, saves, moves, renames and AI edits each update derived state once (M1 10d).
     qt_add_executable(library-updates-test
         tests/library_updates_test.cpp
@@ -1391,6 +1494,19 @@ if(ARCHIVIST_BUILD_TESTS)
     target_link_libraries(memory-manager-store-test PRIVATE archivist-core Qt6::Test)
     set_target_properties(memory-manager-store-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME memory-manager-store-test COMMAND memory-manager-store-test)
+
+    # The Tools and Skills view's store over the real core (Improvement).
+    qt_add_executable(toolbox-store-test
+        tests/toolbox_store_test.cpp
+        src/App/Domains/Toolbox/toolbox_store.cpp
+        src/App/Domains/Toolbox/toolbox_store.h
+    )
+    target_include_directories(toolbox-store-test PRIVATE src)
+    target_link_libraries(toolbox-store-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(toolbox-store-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_dependencies(toolbox-store-test archivist-mcp)
+    target_compile_definitions(toolbox-store-test PRIVATE ARCHIVIST_MCP_BINARY="$<TARGET_FILE:archivist-mcp>")
+    add_test(NAME toolbox-store-test COMMAND toolbox-store-test)
 
     qt_add_executable(chat-store-runs-test
         tests/chat_store_runs_test.cpp
