@@ -523,7 +523,7 @@ private slots:
         AgentTasks::cancel(m_database, readOnly);
 
         const QVariantMap worker = agent(QStringLiteral("local"), QStringLiteral("local-test"),
-                                         {{QStringLiteral("permissions"), QVariantList{AgentPolicy::libraryRead, AgentPolicy::codeExecute}}});
+                                         {{QStringLiteral("permissions"), QVariantList{AgentPolicy::libraryRead, AgentPolicy::codeExecute, AgentPolicy::codeUnsandboxed}}});
         const QString id = AgentTasks::createTask(m_database, {{QStringLiteral("agentId"), worker.value(QStringLiteral("id"))},
                                                                {QStringLiteral("libraryId"), libraryId},
                                                                {QStringLiteral("assignment"), QVariantMap{{QStringLiteral("title"), QStringLiteral("Run the checks")}, {QStringLiteral("objective"), QStringLiteral("Run check.py.")}, {QStringLiteral("acceptanceCriteria"), QVariantList{QStringLiteral("The checks ran")}}}}})
@@ -596,7 +596,7 @@ private slots:
         LibraryFiles::scan(m_database, libraryId);
 
         const QVariantMap worker = agent(QStringLiteral("local"), QStringLiteral("local-test"),
-                                         {{QStringLiteral("permissions"), QVariantList{AgentPolicy::libraryRead, AgentPolicy::libraryProposeEdits, AgentPolicy::codeExecute, AgentPolicy::codeWorktree}}});
+                                         {{QStringLiteral("permissions"), QVariantList{AgentPolicy::libraryRead, AgentPolicy::libraryProposeEdits, AgentPolicy::codeExecute, AgentPolicy::codeUnsandboxed, AgentPolicy::codeWorktree}}});
         const QString id = AgentTasks::createTask(m_database, {{QStringLiteral("agentId"), worker.value(QStringLiteral("id"))},
                                                                {QStringLiteral("libraryId"), libraryId},
                                                                {QStringLiteral("assignment"), QVariantMap{{QStringLiteral("title"), QStringLiteral("Fix add")}, {QStringLiteral("objective"), QStringLiteral("Make test_calc.py pass.")}, {QStringLiteral("acceptanceCriteria"), QVariantList{QStringLiteral("test_calc.py passes")}}}}})
@@ -965,7 +965,7 @@ private slots:
         const QString libraryId = LibraryRepository::createLibrary(m_database, {{QStringLiteral("name"), QStringLiteral("Slow")}, {QStringLiteral("rootPath"), folder.path()}})
                                       .value(QStringLiteral("library")).toMap().value(QStringLiteral("id")).toString();
         const QVariantMap worker = agent(QStringLiteral("local"), QStringLiteral("local-test"),
-                                         {{QStringLiteral("permissions"), QVariantList{AgentPolicy::libraryRead, AgentPolicy::codeExecute}}});
+                                         {{QStringLiteral("permissions"), QVariantList{AgentPolicy::libraryRead, AgentPolicy::codeExecute, AgentPolicy::codeUnsandboxed}}});
         const QString id = AgentTasks::createTask(m_database, {{QStringLiteral("agentId"), worker.value(QStringLiteral("id"))},
                                                                {QStringLiteral("libraryId"), libraryId},
                                                                {QStringLiteral("assignment"), QVariantMap{{QStringLiteral("title"), QStringLiteral("Run the suite")}, {QStringLiteral("objective"), QStringLiteral("Run slow.py.")}, {QStringLiteral("acceptanceCriteria"), QVariantList{QStringLiteral("The suite ran")}}}}})

@@ -944,10 +944,10 @@ private slots:
         const QVariantMap spec = customSpec(
             QStringLiteral("fix-with-review"),
             {member(QStringLiteral("lead"), QStringLiteral("coordinator"),
-                    {AgentPolicy::tasksDelegate, AgentPolicy::libraryRead, AgentPolicy::libraryProposeEdits, AgentPolicy::codeExecute, AgentPolicy::codeWorktree}),
+                    {AgentPolicy::tasksDelegate, AgentPolicy::libraryRead, AgentPolicy::libraryProposeEdits, AgentPolicy::codeExecute, AgentPolicy::codeUnsandboxed, AgentPolicy::codeWorktree}),
              member(QStringLiteral("worker"), QStringLiteral("worker"),
-                    {AgentPolicy::libraryRead, AgentPolicy::libraryProposeEdits, AgentPolicy::codeExecute, AgentPolicy::codeWorktree}, 2),
-             member(QStringLiteral("reviewer"), QStringLiteral("reviewer"), {AgentPolicy::libraryRead, AgentPolicy::codeExecute})},
+                    {AgentPolicy::libraryRead, AgentPolicy::libraryProposeEdits, AgentPolicy::codeExecute, AgentPolicy::codeUnsandboxed, AgentPolicy::codeWorktree}, 2),
+             member(QStringLiteral("reviewer"), QStringLiteral("reviewer"), {AgentPolicy::libraryRead, AgentPolicy::codeExecute, AgentPolicy::codeUnsandboxed})},
             {connection(QStringLiteral("lead"), QStringLiteral("worker"), QStringLiteral("delegates")),
              connection(QStringLiteral("reviewer"), QStringLiteral("worker"), QStringLiteral("reviews"))}
         );

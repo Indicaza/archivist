@@ -928,7 +928,7 @@ private slots:
             database.open(m_databasePath);
             const QString agentId = ChatRepository::chatById(database, m_chatId)->value(QStringLiteral("agentId")).toString();
             AgentRepository::updateAgent(database, agentId, {{QStringLiteral("policy"), QVariantMap{{QStringLiteral("permissions"), QVariantList{
-                AgentPolicy::libraryRead, AgentPolicy::workspaceArrange, AgentPolicy::codeExecute, AgentPolicy::modelsPaid}}}}});
+                AgentPolicy::libraryRead, AgentPolicy::workspaceArrange, AgentPolicy::codeExecute, AgentPolicy::codeUnsandboxed, AgentPolicy::modelsPaid}}}}});
         }
         AIRuntime runtime;
         QVERIFY(runtime.start(m_databasePath));
@@ -3783,7 +3783,7 @@ private slots:
         const QString instructions = turn.requests.value(0).value(QStringLiteral("instructions")).toString();
         QVERIFY2(instructions.contains(QStringLiteral("\"Run commands\" (code.execute)")), qPrintable(instructions.right(1500)));
 
-        setPermissions({AgentPolicy::libraryRead, AgentPolicy::codeExecute, AgentPolicy::modelsPaid});
+        setPermissions({AgentPolicy::libraryRead, AgentPolicy::codeExecute, AgentPolicy::codeUnsandboxed, AgentPolicy::modelsPaid});
         turn = providerTurn(ask, {reply});
         for (const QString &name : {QStringLiteral("run_command"), QStringLiteral("project_commands"), QStringLiteral("job_wait")}) {
             QVERIFY2(turn.tools().contains(name), qPrintable(name));
@@ -3830,7 +3830,7 @@ private slots:
         }
 
         // A task's own worktree is never a chat's, whatever it is granted.
-        setPermissions({AgentPolicy::libraryRead, AgentPolicy::codeExecute, AgentPolicy::codeWorktree, AgentPolicy::modelsPaid});
+        setPermissions({AgentPolicy::libraryRead, AgentPolicy::codeExecute, AgentPolicy::codeUnsandboxed, AgentPolicy::codeWorktree, AgentPolicy::modelsPaid});
         turn = providerTurn(QStringLiteral("Start a worktree and commit the fix."), {reply});
         QVERIFY(!turn.tools().contains(QStringLiteral("worktree_start")));
         QString worktreeReason;
@@ -3840,7 +3840,7 @@ private slots:
             }
         }
         QCOMPARE(worktreeReason, QStringLiteral("consumer"));
-        setPermissions({AgentPolicy::libraryRead, AgentPolicy::codeExecute, AgentPolicy::modelsPaid});
+        setPermissions({AgentPolicy::libraryRead, AgentPolicy::codeExecute, AgentPolicy::codeUnsandboxed, AgentPolicy::modelsPaid});
 
         turn = providerTurn(QStringLiteral("What colour are the harbour lights?"), {reply});
         QVERIFY(!turn.tools().contains(QStringLiteral("run_command")));
@@ -3870,7 +3870,7 @@ private slots:
             CoreDatabase database;
             database.open(m_databasePath);
             const QString agentId = ChatRepository::chatById(database, m_chatId)->value(QStringLiteral("agentId")).toString();
-            AgentRepository::updateAgent(database, agentId, {{QStringLiteral("policy"), QVariantMap{{QStringLiteral("permissions"), QVariantList{AgentPolicy::libraryRead, AgentPolicy::codeExecute, AgentPolicy::modelsPaid}}}}});
+            AgentRepository::updateAgent(database, agentId, {{QStringLiteral("policy"), QVariantMap{{QStringLiteral("permissions"), QVariantList{AgentPolicy::libraryRead, AgentPolicy::codeExecute, AgentPolicy::codeUnsandboxed, AgentPolicy::modelsPaid}}}}});
         }
         const QJsonObject arguments{{QStringLiteral("argv"), QJsonArray{python, QStringLiteral("-c"), QStringLiteral("print('3 passed')")}}, {QStringLiteral("cwd"), QString()},
                                     {QStringLiteral("kind"), QStringLiteral("test")}, {QStringLiteral("timeoutSeconds"), 60}, {QStringLiteral("waitSeconds"), 30}, {QStringLiteral("network"), false}};
@@ -3930,7 +3930,7 @@ private slots:
             CoreDatabase database;
             database.open(m_databasePath);
             const QString agentId = ChatRepository::chatById(database, m_chatId)->value(QStringLiteral("agentId")).toString();
-            AgentRepository::updateAgent(database, agentId, {{QStringLiteral("policy"), QVariantMap{{QStringLiteral("permissions"), QVariantList{AgentPolicy::libraryRead, AgentPolicy::codeExecute, AgentPolicy::modelsPaid}}}}});
+            AgentRepository::updateAgent(database, agentId, {{QStringLiteral("policy"), QVariantMap{{QStringLiteral("permissions"), QVariantList{AgentPolicy::libraryRead, AgentPolicy::codeExecute, AgentPolicy::codeUnsandboxed, AgentPolicy::modelsPaid}}}}});
         }
         qputenv("ARCHIVIST_TOOL_PROFILE", "compact");
         turn = providerTurn(QStringLiteral("Run the tests, the build fails; diagnose the build failure."), {reply});

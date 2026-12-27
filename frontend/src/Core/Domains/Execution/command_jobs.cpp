@@ -22,12 +22,19 @@
 #include <QWaitCondition>
 
 #include <atomic>
+#include <system_error>
 #include <memory>
 #include <thread>
 
 #if defined(Q_OS_UNIX)
 #include <csignal>
 #include <unistd.h>
+#endif
+#if defined(Q_OS_WIN)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #endif
 
 namespace CommandJobs
@@ -154,8 +161,55 @@ void finish(const QString &databasePath, const QString &jobId, const QString &st
     }
 }
 
+// A finished job leaves memory: its row and log are the record. Waiters
+// keep their own reference to the state.
+void release(const QString &jobId)
+{
+    QMutexLocker lock(&registry().mutex);
+    registry().jobs.remove(jobId);
+}
+
+#if defined(Q_OS_WIN)
+// A job object holding the command and every process it starts, so cancel,
+// timeout and quitting stop the whole tree (KILL_ON_JOB_CLOSE). A child
+// started in the instant before the command joins it can escape.
+struct ProcessTree
+{
+    HANDLE job = nullptr;
+    explicit ProcessTree(qint64 processId)
+    {
+        job = CreateJobObjectW(nullptr, nullptr);
+        if (!job) {
+            return;
+        }
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof limits);
+        HANDLE process = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, FALSE, DWORD(processId));
+        if (process) {
+            AssignProcessToJobObject(job, process);
+            CloseHandle(process);
+        }
+    }
+    ~ProcessTree()
+    {
+        if (job) {
+            CloseHandle(job);
+        }
+    }
+    void stop()
+    {
+        if (job) {
+            TerminateJobObject(job, 1);
+        }
+    }
+    ProcessTree(const ProcessTree &) = delete;
+    ProcessTree &operator=(const ProcessTree &) = delete;
+};
+#endif
+
 void runJob(std::shared_ptr<State> state, Spec spec, CommandSandbox::Launch launch, QProcessEnvironment environment, QString databasePath,
-            QString jobId, QString logPath)
+            QString jobId, QString logPath, QVariantMap policy)
 {
     QFile log(logPath);
     log.open(QIODevice::WriteOnly | QIODevice::Truncate);
@@ -203,6 +257,9 @@ void runJob(std::shared_ptr<State> state, Spec spec, CommandSandbox::Launch laun
     } else {
         process.closeWriteChannel();
         state->processId = process.processId();
+#if defined(Q_OS_WIN)
+        ProcessTree tree(process.processId());
+#endif
         try {
             CoreDatabase database;
             database.open(databasePath);
@@ -225,6 +282,9 @@ void runJob(std::shared_ptr<State> state, Spec spec, CommandSandbox::Launch laun
                 if (process.processId() > 0) {
                     ::kill(-pid_t(process.processId()), SIGTERM);
                 }
+#endif
+#if defined(Q_OS_WIN)
+                tree.stop();
 #endif
                 process.terminate();
                 if (!process.waitForFinished(3000)) {
@@ -258,11 +318,15 @@ void runJob(std::shared_ptr<State> state, Spec spec, CommandSandbox::Launch laun
     if (logCut) {
         summary.insert(QStringLiteral("logCutAtBytes"), maximumLogBytes);
     }
+    summary.insert(QStringLiteral("policy"), policy);
     finish(databasePath, jobId, status, exitCode, summary, bytes, QString::fromLatin1(hash.result().toHex()));
 
-    QMutexLocker lock(&state->mutex);
-    state->finished = true;
-    state->done.wakeAll();
+    {
+        QMutexLocker lock(&state->mutex);
+        state->finished = true;
+        state->done.wakeAll();
+    }
+    release(jobId);
 }
 
 std::shared_ptr<State> stateOf(const QString &jobId)
@@ -325,7 +389,17 @@ QString start(CoreDatabase &database, const Spec &input)
         && !inside(QDir(spec.workingDirectory).absoluteFilePath(program), spec.workRoot)) {
         refuse(QStringLiteral("OUTSIDE_WORK_ROOT"), QStringLiteral("A program given by path must be inside the Library."));
     }
+    // The application decides, not the model: the network opens only when
+    // the person authorized it, and without a sandbox nothing runs unless
+    // they allowed that. Never a silent fallback to weaker isolation.
     const CommandSandbox::Isolation isolation = CommandSandbox::available();
+    const CommandSandbox::Decision decision =
+        CommandSandbox::decide(isolation, spec.network, {spec.networkAuthorized, spec.withoutSandboxAuthorized});
+    if (!decision.policy) {
+        refuse(decision.code, decision.message, {{QStringLiteral("isolation"), isolation.toMap()}, {QStringLiteral("requested"), QVariantMap{
+            {QStringLiteral("network"), spec.network}}}});
+    }
+    const CommandSandbox::Policy &policy = *decision.policy;
     if (!isolation.isolated() && !CommandSandbox::allowedWithoutIsolation(program)) {
         refuse(QStringLiteral("NOT_ALLOWED_WITHOUT_ISOLATION"),
                QStringLiteral("There's no sandbox on this computer, so only build and test programs may run (npm, cmake, ctest, ninja, make, "
@@ -349,36 +423,54 @@ QString start(CoreDatabase &database, const Spec &input)
         refuse(QStringLiteral("PROGRAM_NOT_FOUND"), QStringLiteral("%1 isn't installed or isn't on PATH.").arg(program));
     }
 
+    QStringList argv = spec.argv;
+    argv[0] = resolved;
+    // What the command must not read: the person's home folder (added by
+    // confinement()), Archivist's profile, caches and database folder, and
+    // every other Library.
+    QStringList hidden = spec.hidden;
+    hidden << AppProfile::dataLocation() << AppProfile::cacheLocation() << AppProfile::profilesRoot() << QFileInfo(database.path()).absolutePath();
+    for (const QVariantMap &row : database.prepare(QStringLiteral("SELECT root_path FROM libraries")).all()) {
+        const QString root = row.value(QStringLiteral("root_path")).toString();
+        if (!root.isEmpty()) {
+            hidden.append(root);
+        }
+    }
+    const CommandSandbox::Launch launch =
+        CommandSandbox::wrap(isolation, argv, CommandSandbox::confinement(spec.workRoot, scratch, policy.networkOpen && isolation.isolated(), hidden, environment));
+    const QString logPath = QDir(artifactsDirectory()).filePath(jobId + QStringLiteral(".log"));
+    // The limit check and the slot are one step under the registry lock, so
+    // callers starting at once can't all pass the check.
+    const auto state = std::make_shared<State>();
     {
         QMutexLocker lock(&registry().mutex);
-        int active = 0;
-        for (const auto &state : std::as_const(registry().jobs)) {
-            QMutexLocker inner(&state->mutex);
-            active += state->finished ? 0 : 1;
-        }
+        const int active = int(registry().jobs.size());
         if (active >= maximumRunningJobs) {
             refuse(QStringLiteral("TOO_MANY_JOBS"), QStringLiteral("%1 commands are already running. Wait for one with job_wait.").arg(active));
         }
-    }
-
-    QStringList argv = spec.argv;
-    argv[0] = resolved;
-    const CommandSandbox::Launch launch = CommandSandbox::wrap(isolation, argv, spec.workRoot, scratch, spec.network);
-    const QString logPath = QDir(artifactsDirectory()).filePath(jobId + QStringLiteral(".log"));
-    database
-        .prepare(QStringLiteral("INSERT INTO tool_jobs (id, run_id, chat_id, task_id, tool_id, kind, status, label, argv_json, working_directory, "
-                                "isolation, network, log_path, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'queued', ?7, ?8, ?9, ?10, ?11, ?12, ?13)"))
-        .bindAll({jobId, CoreValues::nullableString(spec.runId), CoreValues::nullableString(spec.chatId), CoreValues::nullableString(spec.taskId),
-                  spec.toolId, spec.kind, spec.label.left(200), JsonValues::toJsonString(QVariant(spec.argv)), spec.workingDirectory,
-                  isolation.mechanism, spec.network ? 1 : 0, logPath, now()})
-        .run();
-
-    auto state = std::make_shared<State>();
-    {
-        QMutexLocker lock(&registry().mutex);
         registry().jobs.insert(jobId, state);
     }
-    std::thread(runJob, state, spec, launch, environment, database.path(), jobId, logPath).detach();
+    try {
+    database
+        .prepare(QStringLiteral("INSERT INTO tool_jobs (id, run_id, chat_id, task_id, tool_id, kind, status, label, argv_json, working_directory, "
+                                "isolation, network, log_path, created_at, summary_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'queued', ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"))
+        .bindAll({jobId, CoreValues::nullableString(spec.runId), CoreValues::nullableString(spec.chatId), CoreValues::nullableString(spec.taskId),
+                  spec.toolId, spec.kind, spec.label.left(200), JsonValues::toJsonString(QVariant(spec.argv)), spec.workingDirectory,
+                  isolation.mechanism, policy.networkOpen ? 1 : 0, logPath, now(), JsonValues::toJsonString(QVariantMap{{QStringLiteral("policy"), policy.toMap()}})})
+        .run();
+    } catch (...) {
+        release(jobId);
+        throw;
+    }
+
+    try {
+        std::thread(runJob, state, spec, launch, environment, database.path(), jobId, logPath, policy.toMap()).detach();
+    } catch (const std::system_error &error) {
+        release(jobId);
+        finish(database.path(), jobId, failed, QVariant(), {{QStringLiteral("note"), QStringLiteral("Archivist could not start a thread for it.")},
+                                                            {QStringLiteral("policy"), policy.toMap()}}, 0, QString());
+        refuse(QStringLiteral("COMMAND_REFUSED"), QStringLiteral("Archivist could not start the command: %1").arg(QString::fromLocal8Bit(error.what())));
+    }
     return jobId;
 }
 
@@ -516,6 +608,12 @@ int runningCount()
         active += state->finished ? 0 : 1;
     }
     return active;
+}
+
+int trackedCount()
+{
+    QMutexLocker lock(&registry().mutex);
+    return int(registry().jobs.size());
 }
 
 void shutdown(int timeoutMs)

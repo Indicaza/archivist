@@ -48,13 +48,27 @@ struct Spec
     // The folder the command may write: the Library root or an agent
     // worktree. Everything else is read-only where isolation allows.
     QString workRoot;
+    // What the model asked for. Only a request: the network opens only when
+    // networkAuthorized is also set (CommandSandbox::decide).
     bool network = false;
+    // What the person allowed this Agent, from the tool context's granted
+    // permissions (code.network, code.unsandboxed). Never from model input.
+    bool networkAuthorized = false;
+    bool withoutSandboxAuthorized = false;
+    // More folders the command must not read, beyond the person's home
+    // folder, Archivist's profile and the other Libraries.
+    QStringList hidden;
     int timeoutSeconds = 600;
 };
 
 // Throws CoreError with details.code: COMMAND_REFUSED (a program that
-// never runs through here, like git or sudo), NOT_ALLOWED_WITHOUT_ISOLATION,
-// PROGRAM_NOT_FOUND, OUTSIDE_WORK_ROOT, TOO_MANY_JOBS. Returns the job id.
+// never runs through here, like git or sudo), OUTSIDE_WORK_ROOT,
+// NETWORK_NOT_AUTHORIZED, SANDBOX_UNAVAILABLE (no sandbox and the person
+// didn't allow running without one), NOT_ALLOWED_WITHOUT_ISOLATION,
+// PROGRAM_NOT_FOUND, TOO_MANY_JOBS. Returns the job id. The job's summary
+// records the decision as "policy" (CommandSandbox::Policy::toMap):
+// requested, authorized and effective network, reads, writes, processes
+// and limitations.
 QString start(CoreDatabase &database, const Spec &spec);
 
 // The job as stored: {id, toolId, kind, label, argv, workingDirectory,
@@ -92,4 +106,8 @@ void shutdown(int timeoutMs = 5000);
 
 // Jobs running in this process.
 [[nodiscard]] int runningCount();
+// Jobs held in memory (running, or finishing). A finished job lives only in
+// its row and log, so this stays at most the running limit. For tests and
+// diagnostics.
+[[nodiscard]] int trackedCount();
 }

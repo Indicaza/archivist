@@ -5,6 +5,8 @@
 #include <QStringList>
 #include <QVariantMap>
 
+#include <optional>
+
 // How an agent's command is started: the environment it gets and the
 // isolation around it. See EXECUTION.md.
 //
@@ -14,17 +16,28 @@
 // command also gets its own throwaway ARCHIVIST_PROFILE_DIR, so running
 // Archivist's own tests never touches the person's real profile.
 //
-// Isolation is what the OS offers:
-//   bwrap         Linux (bubblewrap): the filesystem read-only except the
-//                 work folder and the job's scratch folder; no network
-//                 unless asked; its own process tree
-//   sandbox-exec  macOS (Seatbelt): writes only to the work folder and the
-//                 scratch folder; no network unless asked
+// Isolation is what the OS offers (EXECUTION.md has the full table):
+//   bwrap         Linux (bubblewrap): writes only to the work folder and the
+//                 job's scratch folder; the person's home folder, the
+//                 Archivist profile and other Libraries hidden, except the
+//                 toolchain the environment names; the work folder's .git
+//                 read-only; no network unless authorized; its own process
+//                 tree
+//   sandbox-exec  macOS (Seatbelt): the same reads, writes and network
+//                 rules; the process tree is stopped by process group
 //   none          anything else (Windows, or neither tool works): the
-//                 command runs as the person. Only known build and test
-//                 programs may run then, and every result says so.
+//                 command runs as the person, with their files and network.
+//                 It runs only for an Agent the person allowed to run
+//                 without a sandbox, and only known build and test programs
+//                 (which can still run any code the project holds).
 // A Git worktree is never counted as isolation: it separates source, not
 // privileges.
+//
+// The model asks; the application decides. A command's network request is
+// only a request: decide() grants it only when the person authorized the
+// network for this Agent, and records both. No backend is ever chosen
+// silently in place of a stronger one: when the sandbox is missing, the
+// command is refused unless the person allowed running without one.
 namespace CommandSandbox
 {
 struct Isolation
@@ -51,14 +64,69 @@ struct Isolation
 // True for a variable name that must never be passed on.
 [[nodiscard]] bool looksSecret(const QString &name);
 
+// What the person allowed this Agent (AgentPolicy code.network and
+// code.unsandboxed), as the tool context carries it. Never the model's input.
+struct Authorization
+{
+    bool network = false;
+    bool withoutSandbox = false;
+};
+
+// The application's decision for one command: what was requested, what was
+// authorized, and what is actually enforced. Recorded with the job.
+struct Policy
+{
+    QString mechanism;
+    bool networkRequested = false;
+    bool networkAuthorized = false;
+    bool withoutSandboxAuthorized = false;
+    // True only when the network is open to the command: authorized and
+    // requested, or no sandbox can close it.
+    bool networkOpen = false;
+    // blocked | allowed | not-blocked (no sandbox can enforce offline)
+    QString network;
+    // Plain words for each guarantee, and what isn't guaranteed.
+    QString reads;
+    QString writes;
+    QString processes;
+    QStringList limitations;
+    [[nodiscard]] QVariantMap toMap() const;
+};
+
+struct Decision
+{
+    std::optional<Policy> policy;
+    // When refused: NETWORK_NOT_AUTHORIZED or SANDBOX_UNAVAILABLE.
+    QString code;
+    QString message;
+};
+[[nodiscard]] Decision decide(const Isolation &isolation, bool networkRequested, const Authorization &authorization);
+
+struct Confinement
+{
+    QString workRoot;
+    QString scratch;
+    bool network = false;
+    // Folders the command must not read: the person's home folder, the
+    // Archivist profile, other Libraries. The work folder and scratch stay
+    // readable even inside one.
+    QStringList hidden;
+    // Folders inside a hidden one that stay readable (the toolchain:
+    // PATH entries, CMAKE_PREFIX_PATH, CARGO_HOME, ...).
+    QStringList readable;
+};
+// The default hidden and readable folders for `environment` (the
+// command's environment) and the person's home and profile folders.
+[[nodiscard]] Confinement confinement(const QString &workRoot, const QString &scratch, bool network, const QStringList &hidden,
+                                      const QProcessEnvironment &environment);
+
 struct Launch
 {
     QString program;
     QStringList arguments;
 };
-// `argv` wrapped in the isolation: writable `workRoot` and `scratch`,
-// everything else read-only, network only when `network`.
-[[nodiscard]] Launch wrap(const Isolation &isolation, const QStringList &argv, const QString &workRoot, const QString &scratch, bool network);
+// `argv` wrapped in the isolation.
+[[nodiscard]] Launch wrap(const Isolation &isolation, const QStringList &argv, const Confinement &confinement);
 
 // Programs allowed when there is no isolation: build tools, test runners
 // and interpreters of the project's own scripts. Matched on the file name

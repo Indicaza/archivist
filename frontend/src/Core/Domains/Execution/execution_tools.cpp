@@ -5,6 +5,7 @@
 #include "project_commands.h"
 
 #include "Core/Domains/AI/ai_tools_definition.h"
+#include "Core/Domains/Agents/agent_policy.h"
 #include "Core/Domains/AI/ai_tools_input.h"
 #include "Core/Domains/AI/ai_tools_read.h"
 #include "Core/Domains/Workspace/workspace_gateway.h"
@@ -80,6 +81,7 @@ QVariantMap compactJob(const QVariantMap &job, int tailLines = 12)
         {QStringLiteral("exitCode"), job.value(QStringLiteral("exitCode"))},
         {QStringLiteral("label"), job.value(QStringLiteral("label"))},
         {QStringLiteral("isolation"), job.value(QStringLiteral("isolation"))},
+        {QStringLiteral("network"), summary.value(QStringLiteral("policy")).toMap().value(QStringLiteral("effective")).toMap().value(QStringLiteral("network"))},
         {QStringLiteral("log"), QVariantMap{
             {QStringLiteral("artifact"), log.value(QStringLiteral("artifact"))},
             {QStringLiteral("lines"), summary.value(QStringLiteral("lines"))},
@@ -116,7 +118,7 @@ QVariantMap compactJob(const QVariantMap &job, int tailLines = 12)
 QVariantMap jobSummary(const QVariantMap &output)
 {
     QVariantMap summary = pick(output, {QStringLiteral("jobId"), QStringLiteral("status"), QStringLiteral("exitCode"), QStringLiteral("isolation"),
-                                        QStringLiteral("durationMs"), QStringLiteral("errorCount")});
+                                        QStringLiteral("network"), QStringLiteral("durationMs"), QStringLiteral("errorCount")});
     if (output.contains(QStringLiteral("tests"))) {
         const QVariantMap tests = output.value(QStringLiteral("tests")).toMap();
         summary.insert(QStringLiteral("tests"), pick(tests, {QStringLiteral("passed"), QStringLiteral("failed"), QStringLiteral("skipped")}));
@@ -203,7 +205,10 @@ QVariantMap runCommand(const QVariantMap &input, Context &context)
     spec.label = spec.argv.join(QLatin1Char(' ')).left(200);
     spec.workRoot = root;
     spec.workingDirectory = QDir(root).filePath(input.value(QStringLiteral("cwd")).toString());
+    // The model's network flag is a request; the person's permissions decide.
     spec.network = input.value(QStringLiteral("network")).toBool();
+    spec.networkAuthorized = context.grantedPermissions.contains(AgentPolicy::codeNetwork);
+    spec.withoutSandboxAuthorized = context.grantedPermissions.contains(AgentPolicy::codeUnsandboxed);
     spec.timeoutSeconds = input.value(QStringLiteral("timeoutSeconds")).toInt();
     QString jobId;
     try {
@@ -665,7 +670,7 @@ QList<Definition> executionTools()
             {QStringLiteral("kind"), enumSchema({QStringLiteral("command"), QStringLiteral("build"), QStringLiteral("test"), QStringLiteral("lint")})},
             {QStringLiteral("timeoutSeconds"), integerSchema(1, 3600)},
             {QStringLiteral("waitSeconds"), integerSchema(0, 600)},
-            {QStringLiteral("network"), booleanSchema(QStringLiteral("Needs the network (installing packages). Usually false."))},
+            {QStringLiteral("network"), booleanSchema(QStringLiteral("Asks for the network (installing packages). Usually false. Refused unless the person allowed Network for commands."))},
         }, runKeys()),
         parseRun, runCommand,
         [](const QVariantMap &input) { return pick(input, {QStringLiteral("argv"), QStringLiteral("cwd"), QStringLiteral("kind"), QStringLiteral("network")}); },

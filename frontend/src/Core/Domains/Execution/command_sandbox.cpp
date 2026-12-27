@@ -8,6 +8,7 @@
 #include <QSet>
 #include <QStandardPaths>
 
+#include <algorithm>
 #include <optional>
 
 namespace CommandSandbox
@@ -27,7 +28,7 @@ Isolation probe()
     const QString forced = qEnvironmentVariable("ARCHIVIST_COMMAND_ISOLATION").trimmed().toLower();
     const Isolation none{
         QStringLiteral("none"),
-        QStringLiteral("No sandbox on this computer: commands run with your account's access, and only build and test programs may run."),
+        QStringLiteral("No sandbox on this computer: a command would run with your account's access to files and the network. It runs only for an Agent you allowed to run without a sandbox, and only build and test programs start."),
     };
     if (forced == QStringLiteral("none")) {
         return none;
@@ -35,11 +36,11 @@ Isolation probe()
 #if defined(Q_OS_LINUX)
     const QString bwrap = QStandardPaths::findExecutable(QStringLiteral("bwrap"));
     if (!bwrap.isEmpty() && bwrapWorks(bwrap)) {
-        return {QStringLiteral("bwrap"), QStringLiteral("Sandboxed (bubblewrap): only the work folder is writable, and there is no network unless the call asks for it.")};
+        return {QStringLiteral("bwrap"), QStringLiteral("Sandboxed (bubblewrap): only the work folder is writable, your home folder and other Libraries are hidden, and there is no network unless you allowed it.")};
     }
 #elif defined(Q_OS_MACOS)
     if (QFileInfo::exists(QStringLiteral("/usr/bin/sandbox-exec"))) {
-        return {QStringLiteral("sandbox-exec"), QStringLiteral("Sandboxed (macOS Seatbelt): only the work folder is writable, and there is no network unless the call asks for it.")};
+        return {QStringLiteral("sandbox-exec"), QStringLiteral("Sandboxed (macOS Seatbelt): only the work folder is writable, your home folder and other Libraries are unreadable, and there is no network unless you allowed it.")};
     }
 #endif
     return none;
@@ -135,23 +136,240 @@ QProcessEnvironment environment(const QProcessEnvironment &base, const QString &
     return result;
 }
 
-Launch wrap(const Isolation &isolation, const QStringList &argv, const QString &workRoot, const QString &scratch, bool network)
+QVariantMap Policy::toMap() const
+{
+    return {
+        {QStringLiteral("mechanism"), mechanism},
+        {QStringLiteral("requested"), QVariantMap{{QStringLiteral("network"), networkRequested}}},
+        {QStringLiteral("authorized"), QVariantMap{{QStringLiteral("network"), networkAuthorized}, {QStringLiteral("withoutSandbox"), withoutSandboxAuthorized}}},
+        {QStringLiteral("effective"), QVariantMap{
+            {QStringLiteral("network"), network},
+            {QStringLiteral("reads"), reads},
+            {QStringLiteral("writes"), writes},
+            {QStringLiteral("processes"), processes},
+        }},
+        {QStringLiteral("limitations"), limitations},
+    };
+}
+
+Decision decide(const Isolation &isolation, bool networkRequested, const Authorization &authorization)
+{
+    Decision decision;
+    if (networkRequested && !authorization.network) {
+        decision.code = QStringLiteral("NETWORK_NOT_AUTHORIZED");
+        decision.message = QStringLiteral("This Agent may not use the network while a command runs. Run it offline (network: false), or ask the person to "
+                                          "allow \"Network for commands\" in the agent editor.");
+        return decision;
+    }
+    if (!isolation.isolated() && !authorization.withoutSandbox) {
+        decision.code = QStringLiteral("SANDBOX_UNAVAILABLE");
+        decision.message = QStringLiteral("There's no sandbox on this computer, so a command would run with the person's full access to files and the "
+                                          "network. It runs only for an Agent they allowed to \"Run without a sandbox\" in the agent editor.");
+        return decision;
+    }
+    Policy policy;
+    policy.mechanism = isolation.mechanism;
+    policy.networkRequested = networkRequested;
+    policy.networkAuthorized = authorization.network;
+    policy.withoutSandboxAuthorized = authorization.withoutSandbox;
+    const bool open = networkRequested || !isolation.isolated();
+    policy.networkOpen = open;
+    policy.network = !isolation.isolated() ? QStringLiteral("not-blocked") : networkRequested ? QStringLiteral("allowed") : QStringLiteral("blocked");
+    if (isolation.mechanism == QStringLiteral("bwrap")) {
+        policy.reads = QStringLiteral("Your home folder, Archivist's profile and other Libraries are hidden, except the toolchain folders the environment "
+                                      "names; the rest of the system is read-only.");
+        policy.writes = QStringLiteral("Only the work folder (not its .git) and the job's scratch folder.");
+        policy.processes = QStringLiteral("Its own process namespace; the whole tree stops on cancel, timeout or when Archivist quits.");
+    } else if (isolation.mechanism == QStringLiteral("sandbox-exec")) {
+        policy.reads = QStringLiteral("File contents in your home folder, Archivist's profile and other Libraries can't be read, except the toolchain "
+                                      "folders the environment names.");
+        policy.writes = QStringLiteral("Only the work folder (not its .git) and the job's scratch folder.");
+        policy.processes = QStringLiteral("Stopped by process group on cancel or timeout; a child that leaves the group can outlive it.");
+        policy.limitations.append(QStringLiteral("Whether a file exists in a hidden folder can still be checked; only its contents are unreadable."));
+    } else {
+        policy.reads = QStringLiteral("Not restricted: everything your account can read.");
+        policy.writes = QStringLiteral("Not restricted: everything your account can write.");
+#if defined(Q_OS_WIN)
+        policy.processes = QStringLiteral("A Windows job object stops the command and its children on cancel, timeout or when Archivist quits.");
+#else
+        policy.processes = QStringLiteral("Stopped by process group on cancel or timeout; a child that leaves the group can outlive it.");
+#endif
+        policy.limitations.append(QStringLiteral("No sandbox: the command runs with your account's access to files and the network."));
+        policy.limitations.append(QStringLiteral("Only build and test programs start, but they run whatever code the project holds."));
+        policy.limitations.append(QStringLiteral("Secrets are kept out of its environment; files on disk are not protected."));
+    }
+    if (isolation.isolated()) {
+        policy.limitations.append(QStringLiteral("The work folder can be read and changed, and its build scripts run as written."));
+    }
+    if (open) {
+        policy.limitations.append(QStringLiteral("The network is open: the command can send anything it can read."));
+    }
+    decision.policy = policy;
+    return decision;
+}
+
+namespace
+{
+QString clean(const QString &path)
+{
+    if (path.isEmpty() || !QDir::isAbsolutePath(path)) {
+        return {};
+    }
+    const QFileInfo info(path);
+    const QString canonical = info.canonicalFilePath();
+    return QDir::cleanPath(canonical.isEmpty() ? info.absoluteFilePath() : canonical);
+}
+
+bool within(const QString &path, const QString &root)
+{
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    const Qt::CaseSensitivity sensitivity = Qt::CaseInsensitive;
+#else
+    const Qt::CaseSensitivity sensitivity = Qt::CaseSensitive;
+#endif
+    if (root == QStringLiteral("/")) {
+        return true;
+    }
+    return path.compare(root, sensitivity) == 0 || path.startsWith(root + QLatin1Char('/'), sensitivity);
+}
+
+bool withinAny(const QString &path, const QStringList &roots)
+{
+    for (const QString &root : roots) {
+        if (within(path, root)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Credential files a toolchain folder can hold; hidden even when the folder
+// stays readable.
+QStringList credentialFiles(const QStringList &readable)
+{
+    static const QStringList names{QStringLiteral("credentials"), QStringLiteral("credentials.toml"), QStringLiteral(".npmrc"),
+                                   QStringLiteral(".pypirc"), QStringLiteral(".netrc"), QStringLiteral(".git-credentials")};
+    QStringList files;
+    for (const QString &folder : readable) {
+        for (const QString &name : names) {
+            const QString file = QDir(folder).filePath(name);
+            if (QFileInfo(file).isFile()) {
+                files.append(file);
+            }
+        }
+    }
+    return files;
+}
+
+// Deepest last, nested ones dropped: hiding a folder hides what's in it.
+QStringList outermost(QStringList roots)
+{
+    std::sort(roots.begin(), roots.end(), [](const QString &a, const QString &b) { return a.size() < b.size(); });
+    QStringList kept;
+    for (const QString &root : std::as_const(roots)) {
+        if (!root.isEmpty() && root != QStringLiteral("/") && !withinAny(root, kept)) {
+            kept.append(root);
+        }
+    }
+    return kept;
+}
+}
+
+Confinement confinement(const QString &workRoot, const QString &scratch, bool network, const QStringList &hidden, const QProcessEnvironment &environment)
+{
+    Confinement result;
+    result.workRoot = workRoot;
+    result.scratch = scratch;
+    result.network = network;
+    QStringList roots{clean(QDir::homePath())};
+    for (const QString &root : hidden) {
+        roots.append(clean(root));
+    }
+    result.hidden = outermost(roots);
+
+    // The toolchain the environment names: PATH entries (and the prefix
+    // above a bin folder, where an interpreter keeps its libraries) and the
+    // toolchain variables. Only folders inside a hidden one need listing.
+    QStringList candidates;
+    for (const QString &entry : environment.value(QStringLiteral("PATH")).split(QDir::listSeparator(), Qt::SkipEmptyParts)) {
+        const QString folder = clean(entry);
+        candidates.append(folder);
+        if (QFileInfo(folder).fileName() == QStringLiteral("bin")) {
+            candidates.append(clean(QFileInfo(folder).path()));
+        }
+    }
+    for (const QString &name : {QStringLiteral("CMAKE_PREFIX_PATH"), QStringLiteral("PYTHONPATH"), QStringLiteral("NODE_PATH")}) {
+        for (const QString &entry : environment.value(name).split(QDir::listSeparator(), Qt::SkipEmptyParts)) {
+            candidates.append(clean(entry));
+        }
+    }
+    for (const QString &name : {QStringLiteral("QTDIR"), QStringLiteral("Qt6_DIR"), QStringLiteral("JAVA_HOME"), QStringLiteral("GOROOT"),
+                                QStringLiteral("GOPATH"), QStringLiteral("CARGO_HOME"), QStringLiteral("RUSTUP_HOME"), QStringLiteral("CONDA_PREFIX"),
+                                QStringLiteral("VIRTUAL_ENV"), QStringLiteral("NVM_DIR"), QStringLiteral("DEVELOPER_DIR"), QStringLiteral("SDKROOT")}) {
+        candidates.append(clean(environment.value(name)));
+    }
+    for (const QString &folder : std::as_const(candidates)) {
+        // Never a hidden root itself (~/bin's parent is the home folder).
+        if (folder.isEmpty() || !QFileInfo(folder).isDir() || result.hidden.contains(folder) || !withinAny(folder, result.hidden)
+            || result.readable.contains(folder)) {
+            continue;
+        }
+        result.readable.append(folder);
+    }
+    return result;
+}
+
+Launch wrap(const Isolation &isolation, const QStringList &argv, const Confinement &confinement)
 {
     if (argv.isEmpty()) {
         return {};
     }
+    const QString work = clean(confinement.workRoot);
+    const QString scratch = clean(confinement.scratch);
+    QStringList before;
+    QStringList insideWork;
+    for (const QString &root : confinement.hidden) {
+        if (root == work) {
+            continue;
+        }
+        (within(root, work) ? insideWork : before).append(root);
+    }
+    const QStringList masked = credentialFiles(confinement.readable);
+    // The work folder's own Git metadata: a command may build, not commit.
+    const QString gitMetadata = QDir(work).filePath(QStringLiteral(".git"));
+    const bool hasGit = QFileInfo::exists(gitMetadata);
+
     if (isolation.mechanism == QStringLiteral("bwrap")) {
         QStringList arguments{
             QStringLiteral("--ro-bind"), QStringLiteral("/"), QStringLiteral("/"),
             QStringLiteral("--dev"), QStringLiteral("/dev"),
             QStringLiteral("--proc"), QStringLiteral("/proc"),
             QStringLiteral("--tmpfs"), QStringLiteral("/tmp"),
-            QStringLiteral("--bind"), workRoot, workRoot,
-            QStringLiteral("--bind"), scratch, scratch,
-            QStringLiteral("--unshare-pid"), QStringLiteral("--unshare-ipc"), QStringLiteral("--unshare-uts"),
-            QStringLiteral("--die-with-parent"), QStringLiteral("--new-session"),
         };
-        if (!network) {
+        for (const QString &root : std::as_const(before)) {
+            // /tmp is already an empty tmpfs.
+            if (QFileInfo(root).isDir() && !within(root, QStringLiteral("/tmp"))) {
+                arguments << QStringLiteral("--tmpfs") << root;
+            }
+        }
+        for (const QString &folder : confinement.readable) {
+            arguments << QStringLiteral("--ro-bind") << folder << folder;
+        }
+        for (const QString &file : masked) {
+            arguments << QStringLiteral("--ro-bind") << QStringLiteral("/dev/null") << file;
+        }
+        arguments << QStringLiteral("--bind") << work << work << QStringLiteral("--bind") << scratch << scratch;
+        if (hasGit) {
+            arguments << QStringLiteral("--ro-bind") << gitMetadata << gitMetadata;
+        }
+        for (const QString &root : std::as_const(insideWork)) {
+            if (QFileInfo(root).isDir()) {
+                arguments << QStringLiteral("--tmpfs") << root;
+            }
+        }
+        arguments << QStringLiteral("--unshare-pid") << QStringLiteral("--unshare-ipc") << QStringLiteral("--unshare-uts")
+                  << QStringLiteral("--die-with-parent") << QStringLiteral("--new-session");
+        if (!confinement.network) {
             arguments.append(QStringLiteral("--unshare-net"));
         }
         arguments.append(QStringLiteral("--"));
@@ -159,10 +377,34 @@ Launch wrap(const Isolation &isolation, const QStringList &argv, const QString &
         return {QStandardPaths::findExecutable(QStringLiteral("bwrap")), arguments};
     }
     if (isolation.mechanism == QStringLiteral("sandbox-exec")) {
-        QString profile = QStringLiteral("(version 1)(allow default)(deny file-write*)"
-                                         "(allow file-write* (subpath %1) (subpath %2) (subpath \"/dev\"))")
-                              .arg(seatbeltString(QFileInfo(workRoot).canonicalFilePath()), seatbeltString(QFileInfo(scratch).canonicalFilePath()));
-        if (!network) {
+        const auto subpaths = [](const QStringList &paths) {
+            QString text;
+            for (const QString &path : paths) {
+                text += QStringLiteral(" (subpath %1)").arg(seatbeltString(path));
+                // The same folder through the data volume's firmlink.
+                if (path.startsWith(QStringLiteral("/Users/"))) {
+                    text += QStringLiteral(" (subpath %1)").arg(seatbeltString(QStringLiteral("/System/Volumes/Data") + path));
+                }
+            }
+            return text;
+        };
+        QString profile = QStringLiteral("(version 1)(allow default)");
+        if (!confinement.hidden.isEmpty()) {
+            profile += QStringLiteral("(deny file-read-data%1)").arg(subpaths(confinement.hidden));
+            profile += QStringLiteral("(allow file-read-data%1)").arg(subpaths(QStringList{work, scratch} + confinement.readable));
+        }
+        for (const QString &file : masked) {
+            profile += QStringLiteral("(deny file-read-data (literal %1))").arg(seatbeltString(file));
+        }
+        profile += QStringLiteral("(deny file-write*)(allow file-write* (subpath %1) (subpath %2) (subpath \"/dev\"))")
+                       .arg(seatbeltString(work), seatbeltString(scratch));
+        if (hasGit) {
+            profile += QStringLiteral("(deny file-write* (subpath %1))").arg(seatbeltString(gitMetadata));
+        }
+        if (!insideWork.isEmpty()) {
+            profile += QStringLiteral("(deny file-read-data%1)(deny file-write*%1)").arg(subpaths(insideWork));
+        }
+        if (!confinement.network) {
             profile += QStringLiteral("(deny network*)(allow network* (local unix))");
         }
         return {QStringLiteral("/usr/bin/sandbox-exec"), QStringList{QStringLiteral("-p"), profile} + argv};

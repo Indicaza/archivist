@@ -1,8 +1,9 @@
 # Execution
 
 How an agent builds, tests and inspects Git: commands as durable jobs,
-sandboxed where the operating system allows, with compact results and
-executor-made evidence. The AI tools live in `execution_tools.cpp`; the
+sandboxed where the operating system allows and refused where it doesn't
+unless the person allowed that, with compact results and executor-made
+evidence. The AI tools live in `execution_tools.cpp`; the
 rules below hold for every caller (a chat today, delegated tasks next).
 
 ## Files
@@ -26,25 +27,89 @@ Execution depends on AI and Worktrees; AI never includes it.
 - **Inside the Library.** The working directory and any program given by a
   relative path must be inside the Library's folder. An installed program
   can be named by its absolute path.
-- **No secrets.** The environment is rebuilt from an allowlist (PATH,
-  locale, toolchain variables, Windows system variables); anything named
-  like a key, token, secret, password, cookie or session is dropped. HOME,
-  TMPDIR and ARCHIVIST_PROFILE_DIR point into the job's scratch folder, so a
-  command can't read the person's dotfiles and Archivist's own tests never
+- **No secrets in the environment.** The environment is rebuilt from an
+  allowlist (PATH, locale, toolchain variables, Windows system variables);
+  anything named like a key, token, secret, password, cookie or session is
+  dropped. HOME, TMPDIR and ARCHIVIST_PROFILE_DIR point into the job's
+  scratch folder, so tools keep caches there and Archivist's own tests never
   touch the real profile. PYTHONDONTWRITEBYTECODE and pytest's
   `-p no:cacheprovider` keep a test run from leaving files in the folder.
-- **Isolation where available.** Linux: bubblewrap, filesystem read-only
-  except the Library and the scratch folder, no network unless the call
-  sets `network`, its own PID namespace. macOS: Seatbelt (`sandbox-exec`),
-  writes only to the Library and scratch, no network unless asked (awaiting
-  OS verification). Elsewhere (Windows, or bwrap blocked by a container):
-  no sandbox, and only build and test programs run (npm, node, cmake, ctest,
-  ninja, make, cargo, go, python, pytest, dotnet, ...). Every result names
-  its isolation. A Git worktree is never counted as isolation.
+  This is not filesystem confidentiality: a program can still open a file by
+  its path. Only the sandbox below hides files.
 - **Bounded.** A timeout (default 600 s, at most 3600 s), at most four jobs at
-  once, and a 64 MB log cap (the summary says when it was cut). Cancelling
-  stops the whole process group on macOS and Linux; on Windows only the top
-  process is stopped (awaiting OS verification).
+  once, and a 64 MB log cap (the summary says when it was cut). The limit is
+  checked and the slot taken in one step, so callers starting together can't
+  exceed it. Only running jobs stay in memory; a finished one is read from
+  its row and log (waiting on it returns at once, cancelling it returns
+  false), so memory doesn't grow with the number of jobs ever run.
+
+## Who decides: requested and effective policy
+
+The model's `run_command` input is a request. The application decides what
+runs, from the permissions the person gave the Agent (`AgentPolicy`), in
+`CommandSandbox::decide`:
+
+| Permission | Without it | With it |
+| --- | --- | --- |
+| `code.execute` (Run commands) | no execute tools are offered or run | commands run in the work folder, offline and sandboxed |
+| `code.network` (Network for commands) | a call with `network: true` is refused (`NETWORK_NOT_AUTHORIZED`) and nothing is recorded or started | the network opens for a call that asks; one that doesn't ask stays offline |
+| `code.unsandboxed` (Run without a sandbox) | where there's no sandbox, every command is refused (`SANDBOX_UNAVAILABLE`) | where there's no sandbox, build and test programs run with the person's access; where there is one, nothing changes |
+
+- The network flag never opens the network on its own, and authorization
+  without a request doesn't either.
+- No weaker backend is chosen silently: when bubblewrap is missing or blocked
+  on Linux, the machine counts as having no sandbox, and commands need
+  `code.unsandboxed` like on Windows.
+- A delegated task runs with its own permissions, which never exceed the
+  assigning Agent's (ORCHESTRATION.md), so a narrower task gets a narrower
+  decision. The decision is made when each call starts; there is no queue
+  of jobs approved earlier, so a permission removed applies to the next call.
+- Writing the work folder is part of `code.execute`: a build writes its
+  outputs there. In a chat the work folder is the Library's folder; in a
+  task with `code.worktree` it is the task's own worktree.
+
+Every job records the decision in its summary as `policy`: the mechanism,
+what was requested (`network`), what was authorized (`network`,
+`withoutSandbox`), what was enforced (`network`: blocked, allowed or
+not-blocked; reads; writes; processes) and its limitations. The row's
+`network` column is 1 when the network was open to the command, including
+when no sandbox could close it. The model sees the effective `network` in
+every result. No environment values are recorded.
+
+## What each backend guarantees
+
+Enforced means the operating system stops it. Best-effort means it usually
+holds but a determined program can get around it. Project content means it
+depends on what the project's own files tell its tools to do.
+
+| | Linux, bubblewrap | macOS, Seatbelt | No sandbox (Windows; Linux without bwrap) |
+| --- | --- | --- | --- |
+| Writes outside the work folder and scratch | enforced: read-only | enforced: denied | **not restricted** |
+| The work folder's `.git` | enforced: read-only | enforced: denied | not restricted |
+| Reading the home folder, Archivist's profile, caches and database folder, other Libraries | enforced: hidden (empty tmpfs) | enforced for contents (file-read-data denied); a file's existence can still be checked | **not restricted** |
+| The original checkout during a worktree task | enforced: hidden (it is a Library) | enforced for contents | not restricted |
+| Toolchain inside the home folder (PATH entries, the prefix above a `bin`, CMAKE_PREFIX_PATH, CARGO_HOME, NVM_DIR, ...) | readable, read-only | readable | readable |
+| Credential files in those toolchain folders (`credentials.toml`, `.npmrc`, `.netrc`, ...) | best-effort: masked by name | best-effort: masked by name | not restricted |
+| The rest of the system (/usr, /opt, /Applications) | read-only | readable | readable |
+| Network | enforced: none unless authorized and asked | enforced: none (local Unix sockets only) unless authorized and asked | **not restricted**; recorded as not-blocked |
+| Secrets in the environment | enforced: allowlist | enforced: allowlist | enforced: allowlist |
+| Processes and children | enforced: own PID namespace, the tree dies with the job or with Archivist | best-effort: process group; a child that leaves the group can outlive it | Windows: job object (kill on close), best-effort for a child started in the instant before the command joins it; Linux: process group |
+| git, gh, sudo, ssh as the program | refused | refused | refused |
+| git run by a project script | can read; can't write `.git` | can read; can't write `.git` | **project content**: not stopped |
+| Persistence: files a command leaves in the work folder | project content: they run next time a build does | project content | project content |
+| Prompt-only | nothing: no rule above relies on the model following instructions | nothing | the build-and-test allowlist is a guard against casual tools, not a sandbox: npm, python and node run whatever the project holds |
+
+What isn't covered anywhere: the work folder itself (a command can read and
+change everything in it, and its build scripts run as written); a command
+with the network open can send anything it can read; resources (CPU, memory,
+disk) are bounded only by the timeout and the log cap. A Git worktree is
+never counted as isolation: it separates source, not privileges.
+
+Tests: `core_execution_test.cpp` (`theNetworkOpensOnlyWithThePersonsPermission`,
+`withoutASandboxCommandsNeedConsent`, `theSandboxHidesThePersonsOtherFiles`,
+`stoppingACommandStopsItsChildren`, `theSandboxConfinesWritesAndNetwork`).
+Network checks use a listener on this machine; no external service is
+contacted.
 
 ## Jobs and evidence
 
@@ -87,6 +152,8 @@ search. "Nothing has run yet" is answered the same way.
 | --- | --- |
 | `run_command`, `job_cancel`, `project_commands`, `job_wait`, `job_output`, `job_show` | `code.execute` (Run commands), off by default |
 | `git_status`, `git_diff`, `git_log`, `git_show` | `library.read`, and only when the Library is in a Git repository |
+| `run_command` with `network: true` | also `code.network` (Network for commands), off by default |
+| `run_command` where there is no sandbox | also `code.unsandboxed` (Run without a sandbox), off by default |
 
 ## Git reads see only the Library's folder
 
