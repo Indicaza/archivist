@@ -1128,6 +1128,11 @@ if(ARCHIVIST_BUILD_TESTS)
     endif()
     add_test(NAME core-app-profile-test COMMAND core-app-profile-test)
 
+    qt_add_executable(core-installation-identity-test tests/core_installation_identity_test.cpp)
+    target_link_libraries(core-installation-identity-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-installation-identity-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-installation-identity-test COMMAND core-installation-identity-test)
+
     qt_add_executable(core-identity-test tests/core_identity_test.cpp)
     target_link_libraries(core-identity-test PRIVATE archivist-core Qt6::Network Qt6::Test)
     set_target_properties(core-identity-test PROPERTIES MACOSX_BUNDLE FALSE)

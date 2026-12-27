@@ -81,6 +81,18 @@ Resolved resolve()
     if (r.profile.isEmpty() && r.outcome == QLatin1String("applied")) {
         r.outcome = QStringLiteral("refused");
     }
+    // Like the real app: a live Forge maintenance marker refuses every run
+    // but Forge's own (installation_identity.cpp).
+    if (r.mode != QLatin1String("test") && r.outcome == QLatin1String("applied")) {
+        QFile marker(QDir(r.profile).filePath(QStringLiteral("forge-maintenance.json")));
+        if (marker.open(QIODevice::ReadOnly)) {
+            const QJsonObject m = QJsonDocument::fromJson(marker.readAll()).object();
+            const QString ours = qEnvironmentVariable("ARCHIVIST_FORGE_MAINTENANCE");
+            if (ours.isEmpty() || ours != m.value(QStringLiteral("forgeOperation")).toString()) {
+                r.outcome = QStringLiteral("refused");
+            }
+        }
+    }
     return r;
 }
 
@@ -123,6 +135,10 @@ int main(int argc, char *argv[])
     }
 
     if (args.contains(QStringLiteral("--upgrade-database"))) {
+        if (r.outcome != QLatin1String("applied")) {
+            fputs("installation refused\n", stderr);
+            return 78;
+        }
         const QString path = QDir(r.profile).filePath(QStringLiteral("archivist.db"));
         if (QFileInfo::exists(beside(QStringLiteral("fake-slow-migration")))) {
             QThread::sleep(30); // long enough for a test to interrupt it

@@ -376,6 +376,13 @@ private slots:
         const Operation op = operationOf(human.promote(crashing.id, false, true)); // launch to confirm
         QCOMPARE(op.state, opFailed);
         QCOMPARE(Registry(home()).channels().value->stable, stable.id);
+        // The copy that never became Stable is gone; the candidate stays.
+        int stables = 0;
+        for (const Installation &i : Registry(home()).installations()) {
+            stables += i.channel == channelStable ? 1 : 0;
+        }
+        QCOMPARE(stables, 1);
+        QVERIFY(Registry(home()).installation(crashing.id).ok());
         QCOMPARE(userVersion(database()), 42);
         QCOMPARE(count(database(), QStringLiteral("notes")), 1);
     }

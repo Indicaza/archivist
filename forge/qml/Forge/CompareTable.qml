@@ -16,6 +16,7 @@ ColumnLayout {
         if (typeof value === "boolean") return value ? "Passed" : "Failed"
         if (unit === "ms") return forge.formatDuration(value)
         if (unit === "bytes") return forge.formatBytes(value)
+        if (unit === "score") return Number(value).toFixed(3)
         return String(value)
     }
     function change(row) {

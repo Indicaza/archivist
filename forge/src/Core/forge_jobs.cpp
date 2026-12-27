@@ -876,14 +876,38 @@ int Worker::runVerify()
                                  kit, labEnv, 15 * 60000);
         const QJsonObject labJson = lastJsonObject(lab.output);
         writeJson(QDir(evidence).filePath(QStringLiteral("lab.json")), labJson);
-        const QJsonObject labResult = labJson.value(QStringLiteral("result")).toObject();
-        QJsonObject labSummary{{QStringLiteral("ok"), lab.ok() && labJson.value(QStringLiteral("ok")).toBool()},
+        // archivist-lab run --json: {ok, result: {run, results: {runId,
+        // status, mockOnly, variants[{id, role, metrics}], comparisons[{candidateId, verdict}]}}}
+        const QJsonObject labRun = labJson.value(QStringLiteral("result")).toObject().value(QStringLiteral("run")).toObject();
+        const QJsonObject labResults = labJson.value(QStringLiteral("result")).toObject().value(QStringLiteral("results")).toObject();
+        QJsonObject verdicts;
+        for (const QJsonValue &c : labResults.value(QStringLiteral("comparisons")).toArray()) {
+            verdicts.insert(c.toObject().value(QStringLiteral("candidateId")).toString(), c.toObject().value(QStringLiteral("verdict")));
+        }
+        QJsonObject baselineMetrics;
+        for (const QJsonValue &v : labResults.value(QStringLiteral("variants")).toArray()) {
+            const QJsonObject variant = v.toObject();
+            if (variant.value(QStringLiteral("id")).toString() == labResults.value(QStringLiteral("baselineId")).toString()) {
+                const QJsonObject metrics = variant.value(QStringLiteral("metrics")).toObject();
+                for (auto it = metrics.begin(); it != metrics.end(); ++it) {
+                    baselineMetrics.insert(it.key(), it.value().toObject().value(QStringLiteral("mean")));
+                }
+            }
+        }
+        // Deterministic means scripted models only, no spending.
+        const bool deterministic = labResults.value(QStringLiteral("mockOnly")).toBool()
+            && !labRun.value(QStringLiteral("authorization")).toObject().value(QStringLiteral("paid")).toBool(true);
+        const bool completed = labResults.value(QStringLiteral("status")).toString() == QLatin1String("completed");
+        QJsonObject labSummary{{QStringLiteral("ok"), lab.ok() && labJson.value(QStringLiteral("ok")).toBool() && completed && deterministic},
                                {QStringLiteral("durationMs"), labTimer.elapsed()},
                                {QStringLiteral("experiment"), QStringLiteral("evidence-retrieval")},
-                               {QStringLiteral("runId"), labResult.value(QStringLiteral("runId")).toString(labResult.value(QStringLiteral("id")).toString())},
-                               {QStringLiteral("status"), labResult.value(QStringLiteral("status")).toString()},
-                               {QStringLiteral("verdicts"), labResult.value(QStringLiteral("verdicts"))},
-                               {QStringLiteral("metrics"), labResult.value(QStringLiteral("baselineMetrics")).isUndefined() ? labResult.value(QStringLiteral("metrics")) : labResult.value(QStringLiteral("baselineMetrics"))}};
+                               {QStringLiteral("runId"), labResults.value(QStringLiteral("runId")).toString()},
+                               {QStringLiteral("status"), labResults.value(QStringLiteral("status")).toString()},
+                               {QStringLiteral("deterministic"), deterministic},
+                               {QStringLiteral("trials"), labResults.value(QStringLiteral("trialsCompleted"))},
+                               {QStringLiteral("primaryMetric"), labResults.value(QStringLiteral("primaryMetric"))},
+                               {QStringLiteral("verdicts"), verdicts},
+                               {QStringLiteral("metrics"), baselineMetrics}};
         result.insert(QStringLiteral("lab"), labSummary);
         if (lab.cancelled) {
             fail({Errors::cancelled, QStringLiteral("Cancelled during the Lab fixture.")});
@@ -896,7 +920,8 @@ int Worker::runVerify()
             record(false, QStringLiteral("Lab fixture failed"));
             return finish();
         }
-        finishStage(QStringLiteral("lab"), QStringLiteral("done"), labSummary.value(QStringLiteral("status")).toString());
+        finishStage(QStringLiteral("lab"), QStringLiteral("done"),
+                    QStringLiteral("%1 trials, scripted models, no spending").arg(labSummary.value(QStringLiteral("trials")).toInt()));
     }
 
     startStage(QStringLiteral("record"));

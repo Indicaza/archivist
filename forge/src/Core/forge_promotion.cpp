@@ -78,11 +78,15 @@ void removeMarker(const QString &profile)
 
 // `--upgrade-database` with the installation's own identity, or a test
 // profile (a trial copy) when `profile` is set.
-Result<QJsonObject> upgradeDatabases(const Home &home, const Installation &installation, const QString &profile, QByteArray *output)
+Result<QJsonObject> upgradeDatabases(const Home &home, const Installation &installation, const QString &profile, QByteArray *output,
+                                     const QString &operation)
 {
     QProcess process;
     QProcessEnvironment env = Processes::scrubbed(QProcessEnvironment::systemEnvironment());
     env.insert(QStringLiteral("QT_QPA_PLATFORM"), QStringLiteral("offscreen"));
+    // The profile carries Forge's maintenance marker while it migrates it;
+    // this tells the app that this run is Forge's own.
+    env.insert(QStringLiteral("ARCHIVIST_FORGE_MAINTENANCE"), operation);
     if (!profile.isEmpty()) {
         env.insert(QStringLiteral("ARCHIVIST_PROFILE_DIR"), profile);
     }
@@ -295,7 +299,7 @@ int Worker::runPromote()
         const QString trial = backups.folder(backup->id) + QStringLiteral("-trial");
         const Error copied = backups.materialize(*backup, trial);
         QByteArray output;
-        const Result<QJsonObject> report = copied.isError() ? Result<QJsonObject>::fail(copied) : upgradeDatabases(m_home, *candidate.value, trial, &output);
+        const Result<QJsonObject> report = copied.isError() ? Result<QJsonObject>::fail(copied) : upgradeDatabases(m_home, *candidate.value, trial, &output, m_operation.id);
         log(QString::fromUtf8(output));
         const QString problem = report.ok() ? migrationProblem(*report.value, candidate.value->latestSchema) : report.error.message;
         removeManaged(m_home, m_home.backupsDir(), trial);
@@ -371,13 +375,22 @@ int Worker::runPromote()
             }
             Q_UNUSED(partial);
         }
+        // The copy never became Stable: take it away so it isn't mistaken
+        // for one (the candidate it was copied from stays).
+        QString removeError;
+        if (registry.forget(promoted.value->id, &removeError)) {
+            removeManaged(m_home, m_home.installsDir(), promoted.value->root(m_home), &removeError);
+        }
+        if (!removeError.isEmpty()) {
+            log(QStringLiteral("!! couldn't remove the unused Stable copy %1: %2").arg(promoted.value->id, removeError));
+        }
     };
 
     // Migrate the real profile while nothing else can open it.
     startStage(QStringLiteral("migrate"));
     if (hasData) {
         QByteArray output;
-        const Result<QJsonObject> report = upgradeDatabases(m_home, *promoted.value, {}, &output);
+        const Result<QJsonObject> report = upgradeDatabases(m_home, *promoted.value, {}, &output, m_operation.id);
         log(QString::fromUtf8(output));
         const QString problem = report.ok() ? migrationProblem(*report.value, promoted.value->latestSchema) : report.error.message;
         if (!problem.isEmpty()) {
@@ -740,7 +753,7 @@ int Worker::runImport()
 
     startStage(QStringLiteral("migrate"));
     QByteArray output;
-    const Result<QJsonObject> report = upgradeDatabases(m_home, *stable.value, {}, &output);
+    const Result<QJsonObject> report = upgradeDatabases(m_home, *stable.value, {}, &output, m_operation.id);
     log(QString::fromUtf8(output));
     removeMarker(location.value->dataDirectory);
     const QString problem = report.ok() ? migrationProblem(*report.value, stable.value->latestSchema) : report.error.message;

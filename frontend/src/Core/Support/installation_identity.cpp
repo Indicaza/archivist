@@ -100,6 +100,11 @@ QString maintenanceMessage(const QString &directory, const Inputs &inputs)
     if (pid > 0 && inputs.processAlive && !inputs.processAlive(pid)) {
         return {}; // left by a Forge that has exited; Forge recovers it
     }
+    // Forge's own migration of this profile runs under the marker.
+    const QString forgeOperation = object.value(QStringLiteral("forgeOperation")).toString();
+    if (!forgeOperation.isEmpty() && inputs.environment.value(QString::fromLatin1(maintenanceVariable)) == forgeOperation) {
+        return {};
+    }
     const QString operation = object.value(QStringLiteral("operation")).toString();
     return QStringLiteral("Archivist Forge is %1 this profile (%2). Open Forge to see its progress; Archivist can start again when it finishes.")
         .arg(operation.isEmpty() ? QStringLiteral("maintaining") : operation, clean(directory));

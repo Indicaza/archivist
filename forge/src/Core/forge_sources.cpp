@@ -1,5 +1,7 @@
 #include "forge_sources.h"
 
+#include <QTemporaryDir>
+
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -59,7 +61,7 @@ Source Source::fromJson(const QJsonObject &o)
 
 Git::Git(QString repository, QString remote) : m_repository(std::move(repository)), m_remote(std::move(remote)) {}
 
-Git::Run Git::run(const QStringList &args, int timeoutMs, const QString &workingDirectory) const
+Git::Run Git::run(const QStringList &args, int timeoutMs, const QString &workingDirectory, const QProcessEnvironment &extra) const
 {
     Run result;
     QProcess process;
@@ -68,6 +70,9 @@ Git::Run Git::run(const QStringList &args, int timeoutMs, const QString &working
     env.insert(QStringLiteral("GIT_TERMINAL_PROMPT"), QStringLiteral("0"));
     env.insert(QStringLiteral("GCM_INTERACTIVE"), QStringLiteral("never"));
     env.insert(QStringLiteral("LC_ALL"), QStringLiteral("C"));
+    for (const QString &key : extra.keys()) {
+        env.insert(key, extra.value(key));
+    }
     process.setProcessEnvironment(env);
     process.setWorkingDirectory(workingDirectory.isEmpty() ? m_repository : workingDirectory);
     process.start(QStringLiteral("git"), args);
@@ -383,18 +388,36 @@ Result<Source> Git::resolve(const QString &spec, bool allowDirty) const
             }
         }
         s = describe(QString::fromUtf8(head.out).trimmed(), s);
-        if (s.dirty) {
+        if (s.dirty || s.untracked > 0) {
             if (!allowDirty) {
                 return Result<Source>::fail(Errors::conflict, QStringLiteral("%1 has uncommitted changes.").arg(path),
                                             QStringLiteral("Commit them, or build a snapshot of the working tree."));
             }
-            // A commit object holding the working tree's tracked changes,
-            // made without touching the worktree, its index or its stashes.
-            const Run snapshot = run({QStringLiteral("stash"), QStringLiteral("create"), QStringLiteral("Forge snapshot")}, 60000, path);
+            // A commit holding the working tree as it is, new files included
+            // (not ignored ones), made through a throwaway index: the
+            // worktree, its index and its stashes are untouched.
+            QTemporaryDir scratch;
+            QProcessEnvironment index;
+            index.insert(QStringLiteral("GIT_INDEX_FILE"), scratch.filePath(QStringLiteral("index")));
+            const QString head = s.sha;
+            const bool staged = scratch.isValid() && run({QStringLiteral("read-tree"), head}, 60000, path, index).ok()
+                && run({QStringLiteral("add"), QStringLiteral("-A")}, 120000, path, index).ok();
+            const Run tree = staged ? run({QStringLiteral("write-tree")}, 60000, path, index) : Run();
+            QProcessEnvironment author; // a snapshot needs no one's Git identity
+            for (const char *name : {"GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"}) {
+                author.insert(QString::fromLatin1(name), QStringLiteral("Archivist Forge"));
+            }
+            for (const char *name : {"GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"}) {
+                author.insert(QString::fromLatin1(name), QStringLiteral("forge@localhost"));
+            }
+            const Run snapshot = tree.ok() ? run({QStringLiteral("commit-tree"), QString::fromUtf8(tree.out).trimmed(), QStringLiteral("-p"), head,
+                                                  QStringLiteral("-m"), QStringLiteral("Forge snapshot of %1").arg(path)}, 30000, path, author)
+                                           : Run();
             const QString snapshotSha = QString::fromUtf8(snapshot.out).trimmed();
             if (!snapshot.ok() || snapshotSha.isEmpty()) {
                 return Result<Source>::fail(Errors::sourceError, QStringLiteral("Couldn't snapshot the uncommitted changes in %1.").arg(path));
             }
+            s.dirty = true;
             s.snapshotSha = snapshotSha;
             // Keep the snapshot reachable so it survives garbage collection.
             run({QStringLiteral("update-ref"), QStringLiteral("refs/forge/snapshots/%1").arg(snapshotSha.left(12)), snapshotSha}, 10000);

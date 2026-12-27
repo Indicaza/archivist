@@ -97,4 +97,7 @@ Decision applyAtStartup();
 
 // The file name of the maintenance marker Forge writes into a profile.
 inline constexpr const char *maintenanceMarker = "forge-maintenance.json";
+// Set by Forge on the one process it runs while it holds the marker (the
+// migration of the profile it is upgrading): the marker's operation id.
+inline constexpr char maintenanceVariable[] = "ARCHIVIST_FORGE_MAINTENANCE";
 } // namespace InstallationIdentity

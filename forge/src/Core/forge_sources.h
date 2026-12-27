@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QProcessEnvironment>
+
 // Source revisions Forge can build (FORGE.md#sources): the current main,
 // local and remote branches, pull requests, exact commits and existing
 // worktrees. Everything goes through the git command line, so the
@@ -51,7 +53,7 @@ public:
         bool timedOut = false;
         [[nodiscard]] bool ok() const { return exitCode == 0 && !timedOut; }
     };
-    Run run(const QStringList &args, int timeoutMs = 30000, const QString &workingDirectory = {}) const;
+    Run run(const QStringList &args, int timeoutMs = 30000, const QString &workingDirectory = {}, const QProcessEnvironment &extra = {}) const;
 
     // Is `repository` a git checkout whose tree has frontend/CMakeLists.txt?
     Result<QString> checkRepository() const;

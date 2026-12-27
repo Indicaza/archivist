@@ -378,6 +378,7 @@ QJsonObject Service::compare(const QString &candidateId, const QString &baseline
         const QJsonObject lab = v.value(QStringLiteral("lab")).toObject();
         e.insert(QStringLiteral("labOk"), lab.value(QStringLiteral("skipped")).toBool() ? QJsonValue() : lab.value(QStringLiteral("ok")));
         e.insert(QStringLiteral("labMs"), lab.value(QStringLiteral("durationMs")));
+        e.insert(QStringLiteral("labCorrectness"), lab.value(QStringLiteral("metrics")).toObject().value(QStringLiteral("quality.correctness")));
         e.insert(QStringLiteral("labVerdicts"), lab.value(QStringLiteral("verdicts")));
         e.insert(QStringLiteral("platform"), v.value(QStringLiteral("platform")));
         e.insert(QStringLiteral("verificationOperation"), i.latestVerification);
@@ -417,6 +418,7 @@ QJsonObject Service::compare(const QString &candidateId, const QString &baseline
     row(QStringLiteral("Smoke check"), QStringLiteral("smokeOk"), QString(), false);
     row(QStringLiteral("Smoke duration"), QStringLiteral("smokeMs"), QStringLiteral("ms"), true);
     row(QStringLiteral("Intelligence fixture"), QStringLiteral("labOk"), QString(), false);
+    row(QStringLiteral("Fixture correctness"), QStringLiteral("labCorrectness"), QStringLiteral("score"), false);
     row(QStringLiteral("Fixture duration"), QStringLiteral("labMs"), QStringLiteral("ms"), true);
     row(QStringLiteral("Build time"), QStringLiteral("buildMs"), QStringLiteral("ms"), true);
     row(QStringLiteral("Artifact size"), QStringLiteral("artifactBytes"), QStringLiteral("bytes"), true);
