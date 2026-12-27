@@ -926,4 +926,86 @@ bool isLinkedWorktreeRoot(const QString &directoryPath)
     const QString gitDirectory = gitDirectoryOf(directoryPath);
     return gitDirectory.contains(QStringLiteral("/worktrees/"));
 }
+
+QStringList Scope::pathspec(const QStringList &paths) const
+{
+    QStringList specs;
+    const QString base = prefix.isEmpty() ? QString() : prefix + QLatin1Char('/');
+    for (const QString &path : paths) {
+        const QString clean = QDir::cleanPath(QDir::fromNativeSeparators(path));
+        specs.append(QStringLiteral(":(top,literal)") + base + (clean == QStringLiteral(".") ? QString() : clean));
+    }
+    if (specs.isEmpty() && !prefix.isEmpty()) {
+        specs.append(QStringLiteral(":(top,literal)") + prefix);
+    }
+    return specs;
+}
+
+QStringList Scope::relativeOption() const
+{
+    return prefix.isEmpty() ? QStringList() : QStringList{QStringLiteral("--relative=") + prefix + QLatin1Char('/')};
+}
+
+bool Scope::contains(const QString &topRelativePath) const
+{
+    if (prefix.isEmpty()) {
+        return true;
+    }
+    const QString path = QDir::fromNativeSeparators(topRelativePath);
+    // Git reports the repository's own spelling, which `prefix` also is;
+    // compare without case where the file system ignores it.
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    const Qt::CaseSensitivity cs = Qt::CaseInsensitive;
+#else
+    const Qt::CaseSensitivity cs = Qt::CaseSensitive;
+#endif
+    return path.compare(prefix, cs) == 0 || path.startsWith(prefix + QLatin1Char('/'), cs);
+}
+
+QString Scope::toLibraryPath(const QString &topRelativePath) const
+{
+    const QString path = QDir::fromNativeSeparators(topRelativePath);
+    return prefix.isEmpty() ? path : path.mid(prefix.size() + 1);
+}
+
+Scope scope(const QString &libraryRoot)
+{
+    Scope scope;
+    scope.repository = inspect(libraryRoot);
+    scope.prefix = scope.repository.prefix;
+    while (scope.prefix.endsWith(QLatin1Char('/'))) {
+        scope.prefix.chop(1);
+    }
+    return scope;
+}
+
+Status scopedStatus(const Scope &scope)
+{
+    if (!scope.valid()) {
+        Status none;
+        none.error = QStringLiteral("Not a Git repository.");
+        return none;
+    }
+    Status status = GitWorktrees::status(scope.repository.topLevel, scope.pathspec(), false);
+    if (!scope.wholeRepository()) {
+        // An untracked Library folder is reported as one entry above it:
+        // list its files instead.
+        for (const Status::Change &change : status.changes) {
+            if (change.code == QLatin1Char('?') && change.path.endsWith(QLatin1Char('/'))
+                && (scope.prefix + QLatin1Char('/')).startsWith(change.path)) {
+                status = GitWorktrees::status(scope.repository.topLevel, scope.pathspec(), true);
+                break;
+            }
+        }
+    }
+    QList<Status::Change> inside;
+    for (const Status::Change &change : std::as_const(status.changes)) {
+        if (scope.contains(change.path) && !scope.toLibraryPath(change.path).isEmpty()) {
+            inside.append({scope.toLibraryPath(change.path), change.code});
+        }
+    }
+    status.changes = inside;
+    return status;
+}
+
 }

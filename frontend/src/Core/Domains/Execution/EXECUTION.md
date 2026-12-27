@@ -88,6 +88,33 @@ search. "Nothing has run yet" is answered the same way.
 | `run_command`, `job_cancel`, `project_commands`, `job_wait`, `job_output`, `job_show` | `code.execute` (Run commands), off by default |
 | `git_status`, `git_diff`, `git_log`, `git_show` | `library.read`, and only when the Library is in a Git repository |
 
+## Git reads see only the Library's folder
+
+A Library can be a subfolder of a larger repository, and Git run from a
+subfolder still reports the whole repository. Reading that Library doesn't
+authorise reading the rest, so every Git read goes through
+`GitWorktrees::Scope` (`Worktrees/git_worktrees.h`): the repository's top
+level plus the Library's folder within it.
+
+- Commands run from the top level with a top-anchored literal pathspec for
+  the folder (`:(top,literal)<prefix>/...`), so Git doesn't produce output
+  for other folders at all. Diffs and stats add `--relative=<prefix>/`, so
+  paths come back relative to the Library; anything that still names a path
+  outside it is dropped (defence in depth).
+- Renames aren't detected (`--no-renames`): a file moved across the edge
+  shows as added or deleted inside, never with its outside path.
+- `git_log` lists only commits that change the folder, with their subject
+  lines. `git_show` of a commit that changes nothing in the folder is refused
+  (its message included); of one that does, the stat lists only the folder.
+- Repository-wide identifiers stay visible: branch, head commit, upstream,
+  ahead/behind counts and an operation in progress. They carry no paths or
+  contents.
+- A Library that is the whole repository behaves as before.
+- The same scope applies to a task's worktree (opened at the same subfolder),
+  its `git_commit` (stages and commits only the folder, whatever else is
+  staged) and the reviewer's work report.
+- Paths are compared without case on macOS and Windows.
+
 ## Adding a recognised log format
 
 Add a pattern to `command_diagnostics.cpp` and a case to

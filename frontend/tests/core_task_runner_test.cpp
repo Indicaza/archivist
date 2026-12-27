@@ -857,6 +857,94 @@ private slots:
         QVERIFY(!recovered);
     }
 
+    // A task on a Library that is a subfolder of a repository: its worktree
+    // opens at the same subfolder, and its Git status, commit and the
+    // reviewer's report cover only that folder, even when something else in
+    // the worktree changed.
+    void aSubfolderTaskKeepsItsGitToItsFolder()
+    {
+        const QString git = QStandardPaths::findExecutable(QStringLiteral("git"));
+        if (git.isEmpty()) {
+            QSKIP("git is needed");
+        }
+        ExecutionTools::registerExecutionTools();
+        TaskWorktreeTools::registerTaskWorktreeTools();
+        QTemporaryDir parent;
+        const QString repo = parent.filePath(QStringLiteral("mono"));
+        const auto run = [&](const QString &where, const QStringList &arguments) {
+            QProcess process;
+            process.setWorkingDirectory(where);
+            process.start(git, QStringList{QStringLiteral("-c"), QStringLiteral("user.name=Fixture"), QStringLiteral("-c"), QStringLiteral("user.email=fixture@example.invalid")} + arguments);
+            process.waitForFinished(30000);
+            return QString::fromUtf8(process.readAllStandardOutput());
+        };
+        const auto write = [](const QString &path, const QByteArray &text) {
+            QDir().mkpath(QFileInfo(path).absolutePath());
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(text);
+        };
+        QDir().mkpath(repo);
+        run(repo, {QStringLiteral("init"), QStringLiteral("-q"), QStringLiteral("-b"), QStringLiteral("main")});
+        write(QDir(repo).filePath(QStringLiteral("app/calc.py")), "def add(a, b):\n    return a - b\n");
+        write(QDir(repo).filePath(QStringLiteral("private/secret.txt")), "PRIVMARK one\n");
+        run(repo, {QStringLiteral("add"), QStringLiteral("-A")});
+        run(repo, {QStringLiteral("commit"), QStringLiteral("-q"), QStringLiteral("-m"), QStringLiteral("Fixture")});
+        const QString libraryId = LibraryRepository::createLibrary(m_database, {{QStringLiteral("rootPath"), QDir(repo).filePath(QStringLiteral("app"))}})
+                                      .value(QStringLiteral("library")).toMap().value(QStringLiteral("id")).toString();
+        LibraryFiles::scan(m_database, libraryId);
+        const QVariantMap worker = agent(QStringLiteral("local"), QStringLiteral("local-test"),
+                                         {{QStringLiteral("permissions"), QVariantList{AgentPolicy::libraryRead, AgentPolicy::libraryProposeEdits, AgentPolicy::codeWorktree}}});
+        const QString id = AgentTasks::createTask(m_database, {{QStringLiteral("agentId"), worker.value(QStringLiteral("id"))},
+                                                               {QStringLiteral("libraryId"), libraryId},
+                                                               {QStringLiteral("assignment"), QVariantMap{{QStringLiteral("title"), QStringLiteral("Fix add")}, {QStringLiteral("objective"), QStringLiteral("Fix add.")}, {QStringLiteral("acceptanceCriteria"), QVariantList{QStringLiteral("add adds")}}}}})
+                               .value(QStringLiteral("task")).toMap().value(QStringLiteral("id")).toString();
+        const auto call = [](const QString &name, const QJsonObject &arguments) {
+            TaskModel::Outcome round{true, {}, 100, 20, {}};
+            round.toolCalls = {{{QStringLiteral("callId"), QStringLiteral("c-") + name}, {QStringLiteral("name"), name},
+                                {QStringLiteral("arguments"), QString::fromUtf8(QJsonDocument(arguments).toJson(QJsonDocument::Compact))}}};
+            return round;
+        };
+        const auto lastOutput = [this](int index) {
+            return m_log->sent.at(index)->body.value(QStringLiteral("messages")).toArray().last().toObject().value(QStringLiteral("content")).toString();
+        };
+        m_runner->tick();
+        QTRY_COMPARE(m_log->sent.size(), 1);
+        answer(0, call(QStringLiteral("worktree_start"), {{QStringLiteral("branch"), QString()}}));
+        QTRY_COMPARE(m_log->sent.size(), 2);
+        const auto library = LibraryRepository::libraryById(m_database, load(id).value(QStringLiteral("worktreeLibraryId")).toString());
+        QVERIFY(library);
+        const QString root = library->value(QStringLiteral("rootPath")).toString();
+        // The worktree Library is the same subfolder, not the whole checkout.
+        QCOMPARE(QFileInfo(root).fileName(), QStringLiteral("app"));
+        const QString top = QFileInfo(root).absolutePath();
+        // Something outside the Library changed in the worktree.
+        write(QDir(top).filePath(QStringLiteral("private/secret.txt")), "PRIVMARK changed\n");
+
+        answer(1, call(QStringLiteral("edit_file"), {{QStringLiteral("path"), QStringLiteral("calc.py")},
+                                                      {QStringLiteral("edits"), QJsonArray{QJsonObject{{QStringLiteral("oldText"), QStringLiteral("a - b")}, {QStringLiteral("newText"), QStringLiteral("a + b")}}}}}));
+        QTRY_COMPARE(m_log->sent.size(), 3);
+        answer(2, call(QStringLiteral("git_status"), {}));
+        QTRY_COMPARE(m_log->sent.size(), 4);
+        QVERIFY2(lastOutput(3).contains(QStringLiteral("calc.py")), qPrintable(lastOutput(3)));
+        QVERIFY2(!lastOutput(3).contains(QStringLiteral("private")), qPrintable(lastOutput(3)));
+        answer(3, call(QStringLiteral("git_commit"), {{QStringLiteral("message"), QStringLiteral("Fix add")}, {QStringLiteral("paths"), QJsonArray{}}}));
+        QTRY_COMPARE(m_log->sent.size(), 5);
+        QVERIFY2(lastOutput(4).contains(QStringLiteral("\"pushed\":false")), qPrintable(lastOutput(4)));
+        QVERIFY2(!lastOutput(4).contains(QStringLiteral("private")), qPrintable(lastOutput(4)));
+
+        // The commit holds only the Library's change; the outside change
+        // stays uncommitted, and the reviewer's report doesn't name it.
+        QCOMPARE(run(top, {QStringLiteral("show"), QStringLiteral("--name-only"), QStringLiteral("--format="), QStringLiteral("HEAD")}).trimmed(), QStringLiteral("app/calc.py"));
+        QVERIFY(run(top, {QStringLiteral("status"), QStringLiteral("--porcelain")}).contains(QStringLiteral("private/secret.txt")));
+        const QString report = TaskWorktreeTools::workReport(m_database, load(id));
+        QVERIFY2(report.contains(QStringLiteral("Fix add")) && report.contains(QStringLiteral("calc.py")), qPrintable(report));
+        QVERIFY2(!report.contains(QStringLiteral("private")) && !report.contains(QStringLiteral("PRIVMARK")), qPrintable(report));
+        // The person's checkout is untouched.
+        QVERIFY(run(repo, {QStringLiteral("status"), QStringLiteral("--porcelain")}).trimmed().isEmpty());
+        AgentTasks::cancel(m_database, id);
+    }
+
     // Scenario G: Archivist dies while a task's command runs. On the next
     // start the task is recovered, the command is reported as interrupted
     // with an unknown outcome (never as passed, never run again on its own),

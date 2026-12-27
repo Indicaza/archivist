@@ -393,6 +393,149 @@ private slots:
         QCOMPARE(code, QStringLiteral("invalid_input"));
     }
 
+    // A Library can be a subfolder of a repository. Git run from there
+    // still reports the whole repository, so every Git tool must see only
+    // the Library's folder: statuses, diffs (staged, unstaged, history),
+    // logs, shown commits, renames across the edge, deletions, untracked
+    // files, explicit paths, and a linked worktree of the same repository.
+    void gitToolsSeeOnlyTheLibrarysFolder()
+    {
+        if (QStandardPaths::findExecutable(QStringLiteral("git")).isEmpty()) {
+            QSKIP("git is needed");
+        }
+        const QString repo = m_directory.filePath(QString::fromUtf8("scoped repo \xc3\xbcn\xc3\xafcode"));
+        QDir().mkpath(repo);
+        const auto git = [&](const QStringList &arguments) { QVERIFY2(GitWorktrees::run(repo, arguments).ok(), qPrintable(arguments.join(' '))); };
+        const auto put = [&](const QString &path, const QByteArray &text) { writeFile(QDir(repo).filePath(path), text); };
+        git({QStringLiteral("init"), QStringLiteral("-q"), QStringLiteral("-b"), QStringLiteral("main")});
+        git({QStringLiteral("config"), QStringLiteral("user.email"), QStringLiteral("test@example.invalid")});
+        git({QStringLiteral("config"), QStringLiteral("user.name"), QStringLiteral("Test")});
+        put(QStringLiteral("authorized/src/app.c"), "AUTHSRC one\n");
+        put(QStringLiteral("authorized/tests/test.c"), "AUTHTEST one\n");
+        put(QStringLiteral("authorized/README.md"), "AUTHREADME one\n");
+        put(QStringLiteral("authorized/moved-out.txt"), "AUTHMOVEDOUT\n");
+        put(QStringLiteral("private/confidential.txt"), "PRIVMARK one\n");
+        put(QStringLiteral("private/moved-in.txt"), "travels in\n");
+        put(QStringLiteral("private/staged-move.txt"), "staged move\n");
+        put(QStringLiteral("other-project/configuration.json"), "{\"OTHERMARK\": 1}\n");
+        put(QStringLiteral("root-only.txt"), "ROOTMARK one\n");
+        git({QStringLiteral("add"), QStringLiteral("-A")});
+        git({QStringLiteral("commit"), QStringLiteral("-q"), QStringLiteral("-m"), QStringLiteral("Initial")});
+        put(QStringLiteral("authorized/src/app.c"), "AUTHSRC two\n");
+        put(QStringLiteral("private/confidential.txt"), "PRIVMARK two\n");
+        git({QStringLiteral("commit"), QStringLiteral("-q"), QStringLiteral("-am"), QStringLiteral("Touch both")});
+        put(QStringLiteral("private/confidential.txt"), "PRIVMARK three\n");
+        git({QStringLiteral("commit"), QStringLiteral("-q"), QStringLiteral("-am"), QStringLiteral("PRIVSUBJECT only")});
+        git({QStringLiteral("mv"), QStringLiteral("private/moved-in.txt"), QStringLiteral("authorized/moved-in.txt")});
+        git({QStringLiteral("mv"), QStringLiteral("authorized/moved-out.txt"), QStringLiteral("other-project/moved-out.txt")});
+        git({QStringLiteral("commit"), QStringLiteral("-q"), QStringLiteral("-m"), QStringLiteral("Move across")});
+        // Working tree: unstaged, staged, deleted, untracked, a staged move in.
+        put(QStringLiteral("authorized/src/app.c"), "AUTHSRC unstaged\n");
+        put(QStringLiteral("private/confidential.txt"), "PRIVMARK unstaged\n");
+        put(QStringLiteral("authorized/README.md"), "AUTHREADME staged\n");
+        put(QStringLiteral("other-project/configuration.json"), "{\"OTHERMARK\": 2}\n");
+        git({QStringLiteral("add"), QStringLiteral("authorized/README.md"), QStringLiteral("other-project/configuration.json")});
+        QVERIFY(QFile::remove(QDir(repo).filePath(QStringLiteral("authorized/tests/test.c"))));
+        QVERIFY(QFile::remove(QDir(repo).filePath(QStringLiteral("root-only.txt"))));
+        put(QStringLiteral("authorized/new.txt"), "AUTHNEW\n");
+        put(QStringLiteral("private/untracked-secret.txt"), "PRIVMARK untracked\n");
+        git({QStringLiteral("mv"), QStringLiteral("private/staged-move.txt"), QStringLiteral("authorized/staged-move.txt")});
+
+        // Everything outside authorized/: markers and paths.
+        const QStringList outside{QStringLiteral("PRIVMARK"), QStringLiteral("PRIVSUBJECT"), QStringLiteral("OTHERMARK"), QStringLiteral("ROOTMARK"),
+                                  QStringLiteral("private"), QStringLiteral("other-project"), QStringLiteral("root-only"), QStringLiteral("confidential")};
+        const QStringList outsideSrc = outside + QStringList{QStringLiteral("AUTHREADME"), QStringLiteral("AUTHTEST"), QStringLiteral("README"),
+                                                             QStringLiteral("tests/"), QStringLiteral("AUTHNEW"), QStringLiteral("moved-in")};
+        const QVariantMap noDiff{{QStringLiteral("base"), QString()}, {QStringLiteral("paths"), QStringList()}, {QStringLiteral("staged"), false}, {QStringLiteral("statOnly"), false}};
+        const auto diffWith = [&](const QString &base, bool staged, const QStringList &paths = {}) {
+            QVariantMap input = noDiff;
+            input.insert(QStringLiteral("base"), base);
+            input.insert(QStringLiteral("staged"), staged);
+            input.insert(QStringLiteral("paths"), paths);
+            return input;
+        };
+        const QVariantMap allLog{{QStringLiteral("ref"), QString()}, {QStringLiteral("path"), QString()}, {QStringLiteral("limit"), 20}};
+        const auto show = [](const QString &ref) {
+            return QVariantMap{{QStringLiteral("ref"), ref}, {QStringLiteral("path"), QString()}, {QStringLiteral("startLine"), 0}, {QStringLiteral("endLine"), 0}};
+        };
+        // Every Git result for a Library root, as the JSON a model would get.
+        const auto everything = [&](const QString &root) {
+            AITools::Context gitContext = context({AgentPolicy::libraryRead});
+            gitContext.libraryRoot = root;
+            QStringList seen;
+            seen.append(JsonValuesText(invoke(gitContext, QStringLiteral("git_status"), {})));
+            for (const QVariantMap &input : {noDiff, diffWith(QString(), true), diffWith(QStringLiteral("HEAD~3"), false), diffWith(QStringLiteral("HEAD~1"), true)}) {
+                seen.append(JsonValuesText(invoke(gitContext, QStringLiteral("git_diff"), input)));
+            }
+            seen.append(JsonValuesText(invoke(gitContext, QStringLiteral("git_log"), allLog)));
+            for (const QString &ref : {QStringLiteral("HEAD"), QStringLiteral("HEAD~1"), QStringLiteral("HEAD~2"), QStringLiteral("HEAD~3")}) {
+                QString code;
+                seen.append(JsonValuesText(invoke(gitContext, QStringLiteral("git_show"), show(ref), &code)) + code);
+            }
+            return seen.join(QLatin1Char('\n'));
+        };
+        const auto assertNone = [](const QString &text, const QStringList &forbidden, const char *where) {
+            for (const QString &marker : forbidden) {
+                QVERIFY2(!text.contains(marker, Qt::CaseInsensitive), qPrintable(QStringLiteral("%1 leaked into %2:\n%3").arg(marker, QString::fromUtf8(where), text.left(3000))));
+            }
+        };
+
+        // 1. The whole repository: everything is visible, as before.
+        const QString whole = everything(repo);
+        for (const QString &marker : {QStringLiteral("PRIVMARK unstaged"), QStringLiteral("OTHERMARK"), QStringLiteral("PRIVSUBJECT"), QStringLiteral("root-only.txt"),
+                                      QStringLiteral("AUTHSRC unstaged")}) {
+            QVERIFY2(whole.contains(marker), qPrintable(marker));
+        }
+
+        // 2. authorized/ only.
+        const QString library = QDir(repo).filePath(QStringLiteral("authorized"));
+        const QString scoped = everything(library);
+        assertNone(scoped, outside, "authorized/");
+        for (const QString &marker : {QStringLiteral("AUTHSRC unstaged"), QStringLiteral("AUTHREADME staged"), QStringLiteral("src/app.c"), QStringLiteral("new.txt"),
+                                      QStringLiteral("tests/test.c"), QStringLiteral("moved-in.txt"), QStringLiteral("staged-move.txt"), QStringLiteral("Touch both")}) {
+            QVERIFY2(scoped.contains(marker), qPrintable(marker + QStringLiteral(" missing from:\n") + scoped.left(3000)));
+        }
+        AITools::Context nested = context({AgentPolicy::libraryRead});
+        nested.libraryRoot = library;
+        const QVariantMap status = invoke(nested, QStringLiteral("git_status"), {});
+        QStringList paths;
+        for (const QVariant &change : status.value(QStringLiteral("changes")).toList()) {
+            paths.append(change.toMap().value(QStringLiteral("path")).toString());
+        }
+        QVERIFY2(paths.contains(QStringLiteral("src/app.c")) && paths.contains(QStringLiteral("tests/test.c")) && paths.contains(QStringLiteral("new.txt")), qPrintable(paths.join(',')));
+        QVERIFY(status.value(QStringLiteral("scope")).toString().contains(QStringLiteral("authorized")));
+        // A commit that changes only other folders isn't shown.
+        QString code;
+        invoke(nested, QStringLiteral("git_show"), show(QStringLiteral("HEAD~1")), &code);
+        QCOMPARE(code, QStringLiteral("invalid_input"));
+        // Logs list only commits that change the Library.
+        QStringList subjects;
+        for (const QVariant &commit : invoke(nested, QStringLiteral("git_log"), allLog).value(QStringLiteral("commits")).toList()) {
+            subjects.append(commit.toMap().value(QStringLiteral("subject")).toString());
+        }
+        QCOMPARE(subjects, (QStringList{QStringLiteral("Move across"), QStringLiteral("Touch both"), QStringLiteral("Initial")}));
+        // 10, 11. Explicit and empty path selections.
+        const QString one = JsonValuesText(invoke(nested, QStringLiteral("git_diff"), diffWith(QString(), false, {QStringLiteral("src/app.c")})));
+        QVERIFY(one.contains(QStringLiteral("AUTHSRC unstaged")));
+        QVERIFY(!one.contains(QStringLiteral("tests/test.c")));
+        // A historical file is read from the Library's folder only.
+        const QVariantMap old = invoke(nested, QStringLiteral("git_show"), {{QStringLiteral("ref"), QStringLiteral("HEAD~3")}, {QStringLiteral("path"), QStringLiteral("src/app.c")},
+                                                                         {QStringLiteral("startLine"), 0}, {QStringLiteral("endLine"), 0}});
+        QVERIFY(old.value(QStringLiteral("text")).toString().contains(QStringLiteral("AUTHSRC one")));
+
+        // 3. authorized/src/ only.
+        assertNone(everything(QDir(repo).filePath(QStringLiteral("authorized/src"))), outsideSrc, "authorized/src/");
+
+        // 13. A linked worktree of the repository, opened at the same folder.
+        const QString worktree = m_directory.filePath(QStringLiteral("scoped worktree"));
+        git({QStringLiteral("worktree"), QStringLiteral("add"), QStringLiteral("-q"), QStringLiteral("-b"), QStringLiteral("agent/test"), worktree});
+        writeFile(QDir(worktree).filePath(QStringLiteral("authorized/src/app.c")), "AUTHSRC worktree\n");
+        writeFile(QDir(worktree).filePath(QStringLiteral("private/confidential.txt")), "PRIVMARK worktree\n");
+        const QString inWorktree = everything(QDir(worktree).filePath(QStringLiteral("authorized")));
+        assertNone(inWorktree, outside, "worktree authorized/");
+        QVERIFY(inWorktree.contains(QStringLiteral("AUTHSRC worktree")));
+    }
+
 private:
     static QString JsonValuesText(const QVariantMap &map)
     {

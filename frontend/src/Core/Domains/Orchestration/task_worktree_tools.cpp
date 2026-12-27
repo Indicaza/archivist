@@ -108,30 +108,38 @@ QVariantMap commit(const QVariantMap &input, Context &context)
     }
     const auto library = LibraryRepository::libraryById(*context.database, worktreeLibraryId);
     const QString root = library ? library->value(QStringLiteral("rootPath")).toString() : QString();
-    const QStringList paths = input.value(QStringLiteral("paths")).toStringList();
-    QStringList add{QStringLiteral("add"), QStringLiteral("--")};
-    add += paths.isEmpty() ? QStringList{QStringLiteral(".")} : paths;
-    const GitWorktrees::CommandResult staged = GitWorktrees::run(root, add);
+    // Only the Library's folder of the worktree: a task on a subfolder
+    // Library commits nothing outside it (GitWorktrees::Scope).
+    const GitWorktrees::Scope scope = GitWorktrees::scope(root);
+    if (!scope.valid()) {
+        throw ToolError(QStringLiteral("execution_failed"), QStringLiteral("The task's worktree isn't a Git checkout."));
+    }
+    const QString top = scope.repository.topLevel;
+    const QStringList pathspec = QStringList{QStringLiteral("--")} + scope.pathspec(input.value(QStringLiteral("paths")).toStringList()) + (scope.wholeRepository() && input.value(QStringLiteral("paths")).toStringList().isEmpty() ? QStringList{QStringLiteral(":(top)")} : QStringList());
+    const GitWorktrees::CommandResult staged = GitWorktrees::run(top, QStringList{QStringLiteral("add"), QStringLiteral("-A")} + pathspec);
     if (!staged.ok()) {
         throw ToolError(QStringLiteral("execution_failed"), QStringLiteral("git add failed: %1").arg(staged.errors.trimmed().left(800)));
     }
-    if (GitWorktrees::run(root, {QStringLiteral("diff"), QStringLiteral("--cached"), QStringLiteral("--quiet")}).exitCode == 0) {
+    if (GitWorktrees::run(top, QStringList{QStringLiteral("diff"), QStringLiteral("--cached"), QStringLiteral("--quiet")} + pathspec).exitCode == 0) {
         throw ToolError(QStringLiteral("invalid_input"), QStringLiteral("Nothing to commit: no changes are staged."));
     }
     // The person's identity where Git has one; otherwise a clearly
     // automated one. The task id goes in a trailer either way.
     QStringList arguments;
-    if (GitWorktrees::run(root, {QStringLiteral("config"), QStringLiteral("user.email")}).output.trimmed().isEmpty()) {
+    if (GitWorktrees::run(top, {QStringLiteral("config"), QStringLiteral("user.email")}).output.trimmed().isEmpty()) {
         arguments << QStringLiteral("-c") << QStringLiteral("user.name=Archivist agent") << QStringLiteral("-c") << QStringLiteral("user.email=agent@archivist.invalid");
     }
     const QString message = input.value(QStringLiteral("message")).toString().trimmed() + QStringLiteral("\n\nArchivist-Task: ") + context.taskId;
+    // With a pathspec, commit takes only those paths, whatever else is staged.
     arguments << QStringLiteral("commit") << QStringLiteral("--no-verify") << QStringLiteral("-m") << message;
-    const GitWorktrees::CommandResult committed = GitWorktrees::run(root, arguments, 60000);
+    arguments += pathspec;
+    const GitWorktrees::CommandResult committed = GitWorktrees::run(top, arguments, 60000);
     if (!committed.ok()) {
         throw ToolError(QStringLiteral("execution_failed"), QStringLiteral("git commit failed: %1").arg((committed.errors + committed.output).trimmed().left(800)));
     }
-    const QString sha = GitWorktrees::run(root, {QStringLiteral("rev-parse"), QStringLiteral("HEAD")}).output.trimmed();
-    const QString stat = GitWorktrees::run(root, {QStringLiteral("show"), QStringLiteral("--stat"), QStringLiteral("--format="), QStringLiteral("HEAD")}).output.trimmed();
+    const QString sha = GitWorktrees::run(top, {QStringLiteral("rev-parse"), QStringLiteral("HEAD")}).output.trimmed();
+    const QString stat = GitWorktrees::run(top, QStringList{QStringLiteral("show"), QStringLiteral("--stat"), QStringLiteral("--no-renames"), QStringLiteral("--format=")} + scope.relativeOption()
+                                                    + QStringList{QStringLiteral("HEAD")} + pathspec).output.trimmed();
     AgentTasks::recordEvent(*context.database, context.taskId, QStringLiteral("worktree.committed"), {{QStringLiteral("sha"), sha}, {QStringLiteral("libraryId"), worktreeLibraryId}});
     return {{QStringLiteral("sha"), sha}, {QStringLiteral("stat"), stat.left(4000)}, {QStringLiteral("pushed"), false}};
 }
@@ -188,14 +196,22 @@ QString workReport(CoreDatabase &database, const QVariantMap &task)
         lines.append(QStringLiteral("The worktree is gone; its changes can't be inspected."));
         return lines.join(QLatin1Char('\n'));
     }
+    // The Library's folder of the worktree only (GitWorktrees::Scope).
+    const GitWorktrees::Scope scope = GitWorktrees::scope(root);
+    const QString top = scope.valid() ? scope.repository.topLevel : root;
+    const QStringList pathspec = QStringList{QStringLiteral("--")} + scope.pathspec();
     const QString range = base.isEmpty() ? QStringLiteral("HEAD") : base + QStringLiteral("..HEAD");
-    const QString commits = GitWorktrees::run(root, {QStringLiteral("log"), QStringLiteral("--format=%h %s"), QStringLiteral("-20"), range}).output.trimmed();
+    const QString commits = GitWorktrees::run(top, QStringList{QStringLiteral("log"), QStringLiteral("--format=%h %s"), QStringLiteral("-20"), range} + pathspec).output.trimmed();
     lines.append(commits.isEmpty() ? QStringLiteral("Commits: none.") : QStringLiteral("Commits:\n") + commits);
     if (!base.isEmpty() && !commits.isEmpty()) {
-        lines.append(QStringLiteral("Changed since %1:\n%2").arg(base.left(12), GitWorktrees::run(root, {QStringLiteral("diff"), QStringLiteral("--stat"), range}).output.trimmed().left(2000)));
+        lines.append(QStringLiteral("Changed since %1:\n%2").arg(base.left(12), GitWorktrees::run(top, QStringList{QStringLiteral("diff"), QStringLiteral("--stat"), QStringLiteral("--no-renames")} + scope.relativeOption()
+                                                                                                         + QStringList{range} + pathspec).output.trimmed().left(2000)));
     }
-    const QString pending = GitWorktrees::run(root, {QStringLiteral("status"), QStringLiteral("--porcelain")}).output.trimmed();
-    lines.append(pending.isEmpty() ? QStringLiteral("Nothing uncommitted.") : QStringLiteral("Uncommitted:\n") + pending.left(2000));
+    QStringList pending;
+    for (const GitWorktrees::Status::Change &change : GitWorktrees::scopedStatus(scope).changes) {
+        pending.append(QStringLiteral("%1 %2").arg(change.code, change.path));
+    }
+    lines.append(pending.isEmpty() ? QStringLiteral("Nothing uncommitted.") : QStringLiteral("Uncommitted:\n") + pending.join(QLatin1Char('\n')).left(2000));
     return lines.join(QLatin1Char('\n'));
 }
 

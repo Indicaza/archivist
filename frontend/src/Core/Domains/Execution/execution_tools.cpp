@@ -361,19 +361,23 @@ QVariantMap jobShow(const QVariantMap &input, Context &context)
 
 // ---- git ----
 
-QString repositoryRoot(const Context &context)
+// Every Git read sees only the Library's folder (GitWorktrees::Scope): a
+// Library may be a subfolder of a larger repository, and the rest of that
+// repository isn't part of what the Agent was allowed to read. Commands run
+// from the repository's top level with the Library's pathspec, so Git never
+// produces output for other folders; paths that come back are checked again.
+GitWorktrees::Scope gitScope(const Context &context)
 {
-    const QString root = workRoot(context);
-    const GitWorktrees::Repository repository = GitWorktrees::inspect(root);
-    if (!repository.repository) {
+    const GitWorktrees::Scope scope = GitWorktrees::scope(workRoot(context));
+    if (!scope.valid()) {
         throw ToolError(QStringLiteral("invalid_input"), QStringLiteral("This Library isn't inside a Git repository."));
     }
-    return root;
+    return scope;
 }
 
-QString git(const QString &root, const QStringList &arguments, int timeoutMs = 30000)
+QString git(const GitWorktrees::Scope &scope, const QStringList &arguments, int timeoutMs = 30000)
 {
-    const GitWorktrees::CommandResult result = GitWorktrees::run(root, QStringList{QStringLiteral("-c"), QStringLiteral("core.quotepath=off"), QStringLiteral("--no-pager")} + arguments, timeoutMs);
+    const GitWorktrees::CommandResult result = GitWorktrees::run(scope.repository.topLevel, QStringList{QStringLiteral("-c"), QStringLiteral("core.quotepath=off"), QStringLiteral("--no-pager")} + arguments, timeoutMs);
     if (!result.ok()) {
         const QString message = result.errors.trimmed().isEmpty() ? result.output.trimmed() : result.errors.trimmed();
         throw ToolError(QStringLiteral("execution_failed"), message.isEmpty() ? QStringLiteral("git failed.") : message.left(600));
@@ -381,10 +385,31 @@ QString git(const QString &root, const QStringList &arguments, int timeoutMs = 3
     return result.output;
 }
 
+// A path Git printed with --relative: inside the Library, or not shown.
+bool libraryRelative(const QString &path)
+{
+    return !path.isEmpty() && !path.startsWith(QStringLiteral("../")) && !path.startsWith(QLatin1Char('/')) && !QDir::isAbsolutePath(path)
+        && !path.split(QLatin1Char('/')).contains(QStringLiteral(".."));
+}
+
+QString scopeNote(const GitWorktrees::Scope &scope)
+{
+    return scope.wholeRepository() ? QString()
+                                   : QStringLiteral("This Library is the folder %1 of its repository: Git results cover only that folder, with paths relative to it.").arg(scope.prefix);
+}
+
+QVariantMap withScope(QVariantMap result, const GitWorktrees::Scope &scope)
+{
+    if (!scope.wholeRepository()) {
+        result.insert(QStringLiteral("scope"), scopeNote(scope));
+    }
+    return result;
+}
+
 QVariantMap gitStatus(const QVariantMap &, Context &context)
 {
-    const QString root = repositoryRoot(context);
-    const GitWorktrees::Status status = GitWorktrees::status(root);
+    const GitWorktrees::Scope scope = gitScope(context);
+    const GitWorktrees::Status status = GitWorktrees::scopedStatus(scope);
     if (!status.available) {
         throw ToolError(QStringLiteral("execution_failed"), status.error.isEmpty() ? QStringLiteral("git status failed.") : status.error);
     }
@@ -395,19 +420,21 @@ QVariantMap gitStatus(const QVariantMap &, Context &context)
         }
         changes.append(QVariantMap{{QStringLiteral("path"), change.path}, {QStringLiteral("code"), QString(change.code)}});
     }
-    return {
+    // Branch, head and ahead/behind are the repository's: identifiers and
+    // counts, no paths or contents.
+    return withScope({
         {QStringLiteral("branch"), status.branch},
         {QStringLiteral("head"), status.head.left(12)},
         {QStringLiteral("detached"), status.detached},
         {QStringLiteral("upstream"), status.upstream},
         {QStringLiteral("ahead"), status.ahead},
         {QStringLiteral("behind"), status.behind},
-        {QStringLiteral("dirty"), status.dirty()},
+        {QStringLiteral("dirty"), !status.changes.isEmpty()},
         {QStringLiteral("changes"), changes},
         {QStringLiteral("changeCount"), status.changes.size()},
         {QStringLiteral("operation"), status.operation},
         {QStringLiteral("codes"), QStringLiteral("? untracked, A added, M modified, D deleted, R renamed, U conflicted, S staged only")},
-    };
+    }, scope);
 }
 
 QVariantMap parseDiff(const QVariant &input)
@@ -415,7 +442,10 @@ QVariantMap parseDiff(const QVariant &input)
     const QVariantMap map = strictObject(input, {QStringLiteral("base"), QStringLiteral("paths"), QStringLiteral("staged"), QStringLiteral("statOnly")});
     QStringList paths;
     for (const QString &path : stringListField(map, QStringLiteral("paths"), 40, 500)) {
-        paths.append(relativePath(path, QStringLiteral("paths")));
+        const QString clean = relativePath(path, QStringLiteral("paths"));
+        if (!clean.isEmpty()) {
+            paths.append(clean);
+        }
     }
     return {
         {QStringLiteral("base"), refField(map, QStringLiteral("base"))},
@@ -427,8 +457,9 @@ QVariantMap parseDiff(const QVariant &input)
 
 QVariantMap gitDiff(const QVariantMap &input, Context &context)
 {
-    const QString root = repositoryRoot(context);
+    const GitWorktrees::Scope scope = gitScope(context);
     QStringList base{QStringLiteral("diff"), QStringLiteral("--no-color"), QStringLiteral("--no-ext-diff")};
+    base += scope.relativeOption();
     if (input.value(QStringLiteral("staged")).toBool()) {
         base.append(QStringLiteral("--cached"));
     }
@@ -437,21 +468,25 @@ QVariantMap gitDiff(const QVariantMap &input, Context &context)
         base.append(ref);
     }
     QStringList pathspec{QStringLiteral("--")};
-    pathspec.append(input.value(QStringLiteral("paths")).toStringList());
+    pathspec.append(scope.pathspec(input.value(QStringLiteral("paths")).toStringList()));
 
     QVariantList files;
     int added = 0;
     int removed = 0;
-    for (const QString &line : git(root, base + QStringList{QStringLiteral("--numstat")} + pathspec).split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+    for (const QString &line : git(scope, base + QStringList{QStringLiteral("--numstat"), QStringLiteral("--no-renames")} + pathspec).split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
         const QStringList parts = line.split(QLatin1Char('\t'));
         if (parts.size() < 3) {
+            continue;
+        }
+        const QString path = parts.mid(2).join(QLatin1Char('\t'));
+        if (!libraryRelative(path)) {
             continue;
         }
         const bool binary = parts.at(0) == QStringLiteral("-");
         added += parts.at(0).toInt();
         removed += parts.at(1).toInt();
         if (files.size() < 300) {
-            files.append(QVariantMap{{QStringLiteral("path"), parts.mid(2).join(QLatin1Char('\t'))}, {QStringLiteral("added"), binary ? 0 : parts.at(0).toInt()},
+            files.append(QVariantMap{{QStringLiteral("path"), path}, {QStringLiteral("added"), binary ? 0 : parts.at(0).toInt()},
                                      {QStringLiteral("removed"), binary ? 0 : parts.at(1).toInt()}, {QStringLiteral("binary"), binary}});
         }
     }
@@ -462,31 +497,39 @@ QVariantMap gitDiff(const QVariantMap &input, Context &context)
         {QStringLiteral("removed"), removed},
     };
     if (input.value(QStringLiteral("statOnly")).toBool() || files.isEmpty()) {
-        return result;
+        return withScope(result, scope);
     }
-    const QString patch = git(root, base + QStringList{QStringLiteral("-U3")} + pathspec, 60000);
+    // --no-renames: a file moved across the Library's edge shows as added or
+    // deleted here, never with the path it had outside.
+    const QString patch = git(scope, base + QStringList{QStringLiteral("-U3"), QStringLiteral("--no-renames")} + pathspec, 60000);
     const int budget = std::clamp(context.resultBudgetChars - 2000, 2000, 30000);
-    if (patch.size() <= budget) {
-        result.insert(QStringLiteral("patch"), patch);
-        return result;
-    }
-    // Whole files only, in order, until the budget: a cut hunk misleads.
+    static const QRegularExpression header(QStringLiteral(R"(^diff --git a/(.+?) b/(.+)$)"), QRegularExpression::MultilineOption);
     QString shown;
     QStringList left;
     const QStringList perFile = patch.split(QStringLiteral("\ndiff --git "));
     for (int index = 0; index < perFile.size(); ++index) {
         const QString piece = index == 0 ? perFile.at(index) : QStringLiteral("diff --git ") + perFile.at(index);
+        if (piece.trimmed().isEmpty()) {
+            continue;
+        }
+        const QRegularExpressionMatch match = header.match(piece);
+        // Defence in depth: a file Git placed outside the Library is dropped.
+        if (!match.hasMatch() || !libraryRelative(match.captured(1)) || !libraryRelative(match.captured(2))) {
+            continue;
+        }
         if (shown.size() + piece.size() + 1 <= budget) {
-            shown += piece + QLatin1Char('\n');
+            shown += piece + (piece.endsWith(QLatin1Char('\n')) ? QString() : QStringLiteral("\n"));
         } else {
-            static const QRegularExpression header(QStringLiteral(R"(^diff --git a/(.+?) b/)"));
-            left.append(header.match(piece).captured(1));
+            // Whole files only, in order, until the budget: a cut hunk misleads.
+            left.append(match.captured(1));
         }
     }
     result.insert(QStringLiteral("patch"), shown);
-    result.insert(QStringLiteral("omittedFiles"), left);
-    result.insert(QStringLiteral("next"), QStringLiteral("The patch was too long to show whole; call git_diff again with paths set to the omitted files you need."));
-    return result;
+    if (!left.isEmpty()) {
+        result.insert(QStringLiteral("omittedFiles"), left);
+        result.insert(QStringLiteral("next"), QStringLiteral("The patch was too long to show whole; call git_diff again with paths set to the omitted files you need."));
+    }
+    return withScope(result, scope);
 }
 
 QVariantMap parseLog(const QVariant &input)
@@ -501,25 +544,27 @@ QVariantMap parseLog(const QVariant &input)
 
 QVariantMap gitLog(const QVariantMap &input, Context &context)
 {
-    const QString root = repositoryRoot(context);
+    const GitWorktrees::Scope scope = gitScope(context);
+    // Only commits that change the Library's folder; their subject lines
+    // are shown (commit-level text written for the change), never what they
+    // changed elsewhere.
     QStringList arguments{QStringLiteral("log"), QStringLiteral("--no-color"), QStringLiteral("-n"), QString::number(input.value(QStringLiteral("limit")).toInt()),
                           QStringLiteral("--format=%H%x1f%an%x1f%aI%x1f%s")};
     if (!input.value(QStringLiteral("ref")).toString().isEmpty()) {
         arguments.append(input.value(QStringLiteral("ref")).toString());
     }
     arguments.append(QStringLiteral("--"));
-    if (!input.value(QStringLiteral("path")).toString().isEmpty()) {
-        arguments.append(input.value(QStringLiteral("path")).toString());
-    }
+    const QString path = input.value(QStringLiteral("path")).toString();
+    arguments.append(scope.pathspec(path.isEmpty() ? QStringList() : QStringList{path}));
     QVariantList commits;
-    for (const QString &line : git(root, arguments).split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+    for (const QString &line : git(scope, arguments).split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
         const QStringList parts = line.split(QChar(0x1f));
         if (parts.size() == 4) {
             commits.append(QVariantMap{{QStringLiteral("commit"), parts.at(0).left(12)}, {QStringLiteral("author"), parts.at(1)},
                                        {QStringLiteral("date"), parts.at(2)}, {QStringLiteral("subject"), parts.at(3).left(300)}});
         }
     }
-    return {{QStringLiteral("commits"), commits}};
+    return withScope({{QStringLiteral("commits"), commits}}, scope);
 }
 
 QVariantMap parseShow(const QVariant &input)
@@ -539,18 +584,32 @@ QVariantMap parseShow(const QVariant &input)
 
 QVariantMap gitShow(const QVariantMap &input, Context &context)
 {
-    const QString root = repositoryRoot(context);
+    const GitWorktrees::Scope scope = gitScope(context);
     const QString ref = input.value(QStringLiteral("ref")).toString();
     const QString path = input.value(QStringLiteral("path")).toString();
     const int budget = std::clamp(context.resultBudgetChars - 2000, 2000, 30000);
     if (path.isEmpty()) {
-        const QString header = git(root, {QStringLiteral("show"), QStringLiteral("--no-color"), QStringLiteral("--stat"), QStringLiteral("--format=%H%n%an <%ae>%n%aI%n%n%B"), ref, QStringLiteral("--")});
-        return {{QStringLiteral("ref"), ref}, {QStringLiteral("commit"), header.left(budget)}, {QStringLiteral("truncated"), header.size() > budget}};
+        QStringList pathspec{QStringLiteral("--")};
+        pathspec += scope.pathspec();
+        if (!scope.wholeRepository()) {
+            // A commit that changes nothing in the Library isn't the
+            // Library's to show, message included.
+            const QString touched = git(scope, QStringList{QStringLiteral("diff-tree"), QStringLiteral("-r"), QStringLiteral("-m"), QStringLiteral("--root"),
+                                                           QStringLiteral("--no-commit-id"), QStringLiteral("--name-only"), ref} + pathspec).trimmed();
+            if (touched.isEmpty()) {
+                throw ToolError(QStringLiteral("invalid_input"), QStringLiteral("That commit changes nothing in this Library's folder (%1), so it isn't shown.").arg(scope.prefix),
+                                {{QStringLiteral("hint"), QStringLiteral("git_log lists the commits that change this Library.")}});
+            }
+        }
+        QStringList arguments{QStringLiteral("show"), QStringLiteral("--no-color"), QStringLiteral("--stat"), QStringLiteral("--no-renames"), QStringLiteral("--format=%H%n%an <%ae>%n%aI%n%n%B")};
+        arguments += scope.relativeOption();
+        arguments.append(ref);
+        const QString header = git(scope, arguments + pathspec);
+        return withScope({{QStringLiteral("ref"), ref}, {QStringLiteral("commit"), header.left(budget)}, {QStringLiteral("truncated"), header.size() > budget}}, scope);
     }
-    // Relative to the Library root, which may be below the repository's top.
-    const GitWorktrees::Repository repository = GitWorktrees::inspect(root);
-    const QString full = repository.prefix.isEmpty() ? path : repository.prefix + QLatin1Char('/') + path;
-    const QStringList lines = git(root, {QStringLiteral("show"), ref + QLatin1Char(':') + full}).split(QLatin1Char('\n'));
+    // Relative to the Library, which may be below the repository's top.
+    const QString full = scope.wholeRepository() ? path : scope.prefix + QLatin1Char('/') + path;
+    const QStringList lines = git(scope, {QStringLiteral("show"), ref + QLatin1Char(':') + full}).split(QLatin1Char('\n'));
     const int first = std::max(1, input.value(QStringLiteral("startLine")).toInt());
     const int requestedLast = input.value(QStringLiteral("endLine")).toInt();
     const int last = std::min<int>(lines.size(), requestedLast > 0 ? requestedLast : int(lines.size()));
