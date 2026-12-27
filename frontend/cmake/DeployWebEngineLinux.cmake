@@ -22,7 +22,7 @@ function(archivist_first_existing out)
 endfunction()
 
 # Qt's install paths may be relative to its prefix.
-foreach(name LIBEXECS DATA TRANSLATIONS)
+foreach(name LIBEXECS DATA TRANSLATIONS PLUGINS)
     if(NOT IS_ABSOLUTE "${ARCHIVIST_QT_${name}}")
         set(ARCHIVIST_QT_${name} "${ARCHIVIST_QT_PREFIX_DIR}/${ARCHIVIST_QT_${name}}")
     endif()
@@ -56,6 +56,33 @@ if(locales)
 else()
     message(WARNING "qtwebengine_locales was not found; web views fall back to English.")
 endif()
+
+# Qt's script deploys the xcb platform plugin only. Add offscreen, which
+# headless verification (Forge, CI) runs with, and Wayland with its
+# companion plugins, so the same installation works on a Wayland desktop.
+# Their RPATH ($ORIGIN/../../..) already points at <prefix>/lib.
+set(plugin_target "${prefix}/lib/qt6/plugins")
+if(NOT EXISTS "${plugin_target}/platforms")
+    file(GLOB_RECURSE existing_xcb "${prefix}/*/libqxcb.so")
+    if(existing_xcb)
+        list(GET existing_xcb 0 first_xcb)
+        get_filename_component(platforms_dir "${first_xcb}" DIRECTORY)
+        get_filename_component(plugin_target "${platforms_dir}" DIRECTORY)
+    endif()
+endif()
+foreach(platform libqoffscreen.so libqwayland.so libqwayland-egl.so libqwayland-generic.so)
+    if(EXISTS "${ARCHIVIST_QT_PLUGINS}/platforms/${platform}")
+        file(INSTALL "${ARCHIVIST_QT_PLUGINS}/platforms/${platform}" DESTINATION "${plugin_target}/platforms")
+    endif()
+endforeach()
+if(NOT EXISTS "${plugin_target}/platforms/libqoffscreen.so")
+    message(WARNING "The offscreen platform plugin was not found under ${ARCHIVIST_QT_PLUGINS}; headless verification of this installation will fail.")
+endif()
+foreach(group wayland-shell-integration wayland-decoration-client wayland-graphics-integration-client)
+    if(EXISTS "${ARCHIVIST_QT_PLUGINS}/${group}")
+        file(INSTALL "${ARCHIVIST_QT_PLUGINS}/${group}" DESTINATION "${plugin_target}")
+    endif()
+endforeach()
 
 # The helper is a Qt program of its own: it finds its libraries through its
 # RPATH and Qt's folders through a qt.conf beside it.

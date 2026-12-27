@@ -10,7 +10,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Quick QuickControls2)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Quick QuickControls2 Svg)
 find_package(SQLite3 REQUIRED)
 qt_standard_project_setup(REQUIRES 6.8)
 qt_policy(SET QTP0004 NEW)
@@ -49,15 +49,16 @@ qt_add_executable(archivist-forge
     src/main.cpp
     src/App/forge_store.cpp src/App/forge_store.h
 )
-target_link_libraries(archivist-forge PRIVATE forge-core Qt6::Gui Qt6::Quick Qt6::QuickControls2)
-file(GLOB_RECURSE FORGE_QML RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" CONFIGURE_DEPENDS qml/Forge/*.qml)
-file(GLOB FORGE_ASSETS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" CONFIGURE_DEPENDS assets/*.svg assets/*.png)
+target_link_libraries(archivist-forge PRIVATE forge-core Qt6::Gui Qt6::Quick Qt6::QuickControls2 Qt6::Svg)
+target_compile_definitions(archivist-forge PRIVATE FORGE_VERSION="${PROJECT_VERSION}")
+file(GLOB_RECURSE FORGE_QML RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" CONFIGURE_DEPENDS qml/Forge/*.qml qml/Forge/*.js)
+file(GLOB FORGE_ASSETS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" CONFIGURE_DEPENDS assets/*.svg)
+set_source_files_properties(qml/Forge/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 qt_add_qml_module(archivist-forge
     URI Forge
     VERSION 1.0
     QML_FILES ${FORGE_QML}
     RESOURCES ${FORGE_ASSETS}
-    NO_RESOURCE_TARGET_PATH
 )
 add_dependencies(archivist-forge archivist-forge-cli)
 
