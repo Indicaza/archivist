@@ -55,6 +55,9 @@ struct Spec
     // permissions (code.network, code.unsandboxed). Never from model input.
     bool networkAuthorized = false;
     bool withoutSandboxAuthorized = false;
+    // False for a delegated task outside its own worktree: the work folder
+    // is read-only where a sandbox can enforce it.
+    bool workWritable = true;
     // More folders the command must not read, beyond the person's home
     // folder, Archivist's profile and the other Libraries.
     QStringList hidden;

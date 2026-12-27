@@ -516,6 +516,64 @@ private slots:
         QVERIFY(!JsonValuesText(job).contains(QStringLiteral("PATH=")));
     }
 
+    // Audit §14. A task changes files only in a worktree of its own. When a
+    // task's command runs anywhere else (the Library it was given, the
+    // parent's Library a delegate inherits, or the worktree a reviewer
+    // reads), the work folder is read-only; scratch stays writable. A chat
+    // and a task in its own worktree keep writing their work folder.
+    void aTaskWritesOnlyInItsOwnWorktree()
+    {
+        if (!CommandSandbox::available().isolated()) {
+            QSKIP("No sandbox on this machine (awaiting OS verification)");
+        }
+        if (m_python.isEmpty()) {
+            QSKIP("python3 is needed");
+        }
+        writeFile(QDir(m_root).filePath(QStringLiteral("touch.py")),
+                  "import os, sys, tempfile\n"
+                  "for path in (sys.argv[1], os.path.join(tempfile.gettempdir(), 'scratch-' + sys.argv[1])):\n"
+                  "    try:\n"
+                  "        with open(path, 'w') as f:\n"
+                  "            f.write('x')\n"
+                  "        print('WROTE', path)\n"
+                  "    except OSError:\n"
+                  "        print('DENIED', path)\n");
+        const QStringList granted{AgentPolicy::libraryRead, AgentPolicy::codeExecute, AgentPolicy::codeUnsandboxed};
+        const auto run = [&](AITools::Context context, const QString &name) {
+            QString code;
+            const QVariantMap started = invoke(context, QStringLiteral("run_command"),
+                                               {{QStringLiteral("argv"), QStringList{m_python, QStringLiteral("touch.py"), name}}, {QStringLiteral("cwd"), QString()},
+                                                {QStringLiteral("kind"), QStringLiteral("command")}, {QStringLiteral("timeoutSeconds"), 60},
+                                                {QStringLiteral("waitSeconds"), 30}, {QStringLiteral("network"), false}}, &code);
+            if (!code.isEmpty()) {
+                qWarning().noquote() << JsonValuesText(started);
+            }
+            return CommandJobs::wait(m_database, started.value(QStringLiteral("jobId")).toString(), 30000);
+        };
+        const auto tail = [](const QVariantMap &job) { return job.value(QStringLiteral("summary")).toMap().value(QStringLiteral("tail")).toStringList().join(QLatin1Char('\n')); };
+
+        AITools::Context task = context(granted);
+        task.chatId.clear();
+        task.consumer = QStringLiteral("task");
+        task.taskId = QStringLiteral("task-elsewhere");
+        const QVariantMap elsewhere = run(task, QStringLiteral("task-elsewhere.txt"));
+        QCOMPARE(elsewhere.value(QStringLiteral("status")).toString(), CommandJobs::completed);
+        QVERIFY2(!QFileInfo::exists(QDir(m_root).filePath(QStringLiteral("task-elsewhere.txt"))), qPrintable(tail(elsewhere)));
+        QVERIFY2(tail(elsewhere).contains(QStringLiteral("WROTE")) && tail(elsewhere).contains(QStringLiteral("scratch-task-elsewhere.txt")), qPrintable(tail(elsewhere)));
+        const QVariantMap policy = elsewhere.value(QStringLiteral("summary")).toMap().value(QStringLiteral("policy")).toMap();
+        QCOMPARE(policy.value(QStringLiteral("effective")).toMap().value(QStringLiteral("workWritable")).toBool(), false);
+        QVERIFY2(policy.value(QStringLiteral("effective")).toMap().value(QStringLiteral("writes")).toString().contains(QStringLiteral("read-only")), qPrintable(JsonValuesText(policy)));
+
+        task.taskId = QStringLiteral("task-own");
+        task.isolatedWorktree = true;
+        const QVariantMap own = run(task, QStringLiteral("task-own.txt"));
+        QVERIFY2(QFileInfo::exists(QDir(m_root).filePath(QStringLiteral("task-own.txt"))), qPrintable(tail(own)));
+        QCOMPARE(own.value(QStringLiteral("summary")).toMap().value(QStringLiteral("policy")).toMap().value(QStringLiteral("effective")).toMap().value(QStringLiteral("workWritable")).toBool(), true);
+
+        const QVariantMap chat = run(context(granted), QStringLiteral("chat.txt"));
+        QVERIFY2(QFileInfo::exists(QDir(m_root).filePath(QStringLiteral("chat.txt"))), qPrintable(tail(chat)));
+    }
+
     // Audit §3: HOME redirection isn't confidentiality. A sandboxed command
     // can't read the person's home folder, Archivist's profile or another
     // Library, can't write the work folder's .git, and during a worktree

@@ -396,7 +396,7 @@ QString start(CoreDatabase &database, const Spec &input)
     // they allowed that. Never a silent fallback to weaker isolation.
     const CommandSandbox::Isolation isolation = CommandSandbox::available();
     const CommandSandbox::Decision decision =
-        CommandSandbox::decide(isolation, spec.network, {spec.networkAuthorized, spec.withoutSandboxAuthorized});
+        CommandSandbox::decide(isolation, spec.network, {spec.networkAuthorized, spec.withoutSandboxAuthorized, spec.workWritable});
     if (!decision.policy) {
         refuse(decision.code, decision.message, {{QStringLiteral("isolation"), isolation.toMap()}, {QStringLiteral("requested"), QVariantMap{
             {QStringLiteral("network"), spec.network}}}});
@@ -438,8 +438,9 @@ QString start(CoreDatabase &database, const Spec &input)
             hidden.append(root);
         }
     }
-    const CommandSandbox::Launch launch =
-        CommandSandbox::wrap(isolation, argv, CommandSandbox::confinement(spec.workRoot, scratch, policy.networkOpen && isolation.isolated(), hidden, environment));
+    CommandSandbox::Confinement confinement = CommandSandbox::confinement(spec.workRoot, scratch, policy.networkOpen && isolation.isolated(), hidden, environment);
+    confinement.workWritable = spec.workWritable;
+    const CommandSandbox::Launch launch = CommandSandbox::wrap(isolation, argv, confinement);
     const QString logPath = QDir(artifactsDirectory()).filePath(jobId + QStringLiteral(".log"));
     // The limit check and the slot are one step under the registry lock, so
     // callers starting at once can't all pass the check.

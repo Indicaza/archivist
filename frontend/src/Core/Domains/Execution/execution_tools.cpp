@@ -209,6 +209,10 @@ QVariantMap runCommand(const QVariantMap &input, Context &context)
     spec.network = input.value(QStringLiteral("network")).toBool();
     spec.networkAuthorized = context.grantedPermissions.contains(AgentPolicy::codeNetwork);
     spec.withoutSandboxAuthorized = context.grantedPermissions.contains(AgentPolicy::codeUnsandboxed);
+    // A delegated task changes files only in its own worktree. Elsewhere
+    // (its given Library, a reviewed task's worktree) the folder is
+    // read-only; a chat writes its Library's folder as before.
+    spec.workWritable = context.consumer != QStringLiteral("task") || context.isolatedWorktree;
     spec.timeoutSeconds = input.value(QStringLiteral("timeoutSeconds")).toInt();
     QString jobId;
     try {

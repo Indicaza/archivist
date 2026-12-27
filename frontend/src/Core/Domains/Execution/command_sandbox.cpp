@@ -146,6 +146,7 @@ QVariantMap Policy::toMap() const
             {QStringLiteral("network"), network},
             {QStringLiteral("reads"), reads},
             {QStringLiteral("writes"), writes},
+            {QStringLiteral("workWritable"), workWritable},
             {QStringLiteral("processes"), processes},
         }},
         {QStringLiteral("limitations"), limitations},
@@ -172,6 +173,7 @@ Decision decide(const Isolation &isolation, bool networkRequested, const Authori
     policy.networkRequested = networkRequested;
     policy.networkAuthorized = authorization.network;
     policy.withoutSandboxAuthorized = authorization.withoutSandbox;
+    policy.workWritable = authorization.workWritable;
     const bool open = networkRequested || !isolation.isolated();
     policy.networkOpen = open;
     policy.network = !isolation.isolated() ? QStringLiteral("not-blocked") : networkRequested ? QStringLiteral("allowed") : QStringLiteral("blocked");
@@ -198,8 +200,17 @@ Decision decide(const Isolation &isolation, bool networkRequested, const Authori
         policy.limitations.append(QStringLiteral("Only build and test programs start, but they run whatever code the project holds."));
         policy.limitations.append(QStringLiteral("Secrets are kept out of its environment; files on disk are not protected."));
     }
+    if (!authorization.workWritable) {
+        // A task outside its own worktree changes nothing in place.
+        if (isolation.isolated()) {
+            policy.writes = QStringLiteral("Only the job's scratch folder: the work folder is read-only, because it isn't this task's own worktree.");
+        } else {
+            policy.limitations.append(QStringLiteral("This task's work folder should stay unchanged (it isn't the task's own worktree), but without a sandbox nothing enforces that."));
+        }
+    }
     if (isolation.isolated()) {
-        policy.limitations.append(QStringLiteral("The work folder can be read and changed, and its build scripts run as written."));
+        policy.limitations.append(authorization.workWritable ? QStringLiteral("The work folder can be read and changed, and its build scripts run as written.")
+                                                             : QStringLiteral("The work folder can be read, and its build scripts run as written."));
     }
     if (open) {
         policy.limitations.append(QStringLiteral("The network is open: the command can send anything it can read."));
@@ -358,7 +369,7 @@ Launch wrap(const Isolation &isolation, const QStringList &argv, const Confineme
         for (const QString &file : masked) {
             arguments << QStringLiteral("--ro-bind") << QStringLiteral("/dev/null") << file;
         }
-        arguments << QStringLiteral("--bind") << work << work << QStringLiteral("--bind") << scratch << scratch;
+        arguments << (confinement.workWritable ? QStringLiteral("--bind") : QStringLiteral("--ro-bind")) << work << work << QStringLiteral("--bind") << scratch << scratch;
         if (hasGit) {
             arguments << QStringLiteral("--ro-bind") << gitMetadata << gitMetadata;
         }
@@ -396,8 +407,9 @@ Launch wrap(const Isolation &isolation, const QStringList &argv, const Confineme
         for (const QString &file : masked) {
             profile += QStringLiteral("(deny file-read-data (literal %1))").arg(seatbeltString(file));
         }
-        profile += QStringLiteral("(deny file-write*)(allow file-write* (subpath %1) (subpath %2) (subpath \"/dev\"))")
-                       .arg(seatbeltString(work), seatbeltString(scratch));
+        profile += confinement.workWritable
+            ? QStringLiteral("(deny file-write*)(allow file-write* (subpath %1) (subpath %2) (subpath \"/dev\"))").arg(seatbeltString(work), seatbeltString(scratch))
+            : QStringLiteral("(deny file-write*)(allow file-write* (subpath %1) (subpath \"/dev\"))").arg(seatbeltString(scratch));
         if (hasGit) {
             profile += QStringLiteral("(deny file-write* (subpath %1))").arg(seatbeltString(gitMetadata));
         }

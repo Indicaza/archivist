@@ -70,6 +70,9 @@ struct Authorization
 {
     bool network = false;
     bool withoutSandbox = false;
+    // False for a delegated task outside its own worktree: it changes
+    // files only there, so its work folder is read-only.
+    bool workWritable = true;
 };
 
 // The application's decision for one command: what was requested, what was
@@ -80,6 +83,7 @@ struct Policy
     bool networkRequested = false;
     bool networkAuthorized = false;
     bool withoutSandboxAuthorized = false;
+    bool workWritable = true;
     // True only when the network is open to the command: authorized and
     // requested, or no sandbox can close it.
     bool networkOpen = false;
@@ -107,6 +111,8 @@ struct Confinement
     QString workRoot;
     QString scratch;
     bool network = false;
+    // False: the work folder is mounted read-only (scratch stays writable).
+    bool workWritable = true;
     // Folders the command must not read: the person's home folder, the
     // Archivist profile, other Libraries. The work folder and scratch stay
     // readable even inside one.

@@ -67,6 +67,12 @@ runs, from the permissions the person gave the Agent (`AgentPolicy`), in
 - Writing the work folder is part of `code.execute`: a build writes its
   outputs there. In a chat the work folder is the Library's folder; in a
   task with `code.worktree` it is the task's own worktree.
+- A delegated task changes files only in a worktree of its own. Anywhere
+  else (the Library it was given before `worktree_start`, the parent's
+  Library a delegate of a worktree task inherits, the worktree a reviewer
+  reads) its commands see the work folder read-only and write only their
+  scratch folder (`TMPDIR`). The policy records `workWritable: false`.
+  Without a sandbox this can't be enforced, and the record says so.
 
 Every job records the decision in its summary as `policy`: the mechanism,
 what was requested (`network`), what was authorized (`network`,
@@ -88,6 +94,7 @@ depends on what the project's own files tell its tools to do.
 | The work folder's `.git` | enforced: read-only | enforced: denied | not restricted |
 | Reading the home folder, Archivist's profile, caches and database folder, other Libraries | enforced: hidden (empty tmpfs) | enforced for contents (file-read-data denied); a file's existence can still be checked | **not restricted** |
 | The original checkout during a worktree task | enforced: hidden (it is a Library) | enforced for contents | not restricted |
+| The work folder of a task that isn't in its own worktree (a reviewer, a delegate, a task before `worktree_start`) | enforced: read-only | enforced: denied | **not restricted** (recorded as a limitation) |
 | Toolchain inside the home folder (PATH entries, the prefix above a `bin`, CMAKE_PREFIX_PATH, CARGO_HOME, NVM_DIR, ...) | readable, read-only | readable | readable |
 | Credential files in those toolchain folders (`credentials.toml`, `.npmrc`, `.netrc`, ...) | best-effort: masked by name | best-effort: masked by name | not restricted |
 | The rest of the system (/usr, /opt, /Applications) | read-only | readable | readable |

@@ -662,6 +662,21 @@ private slots:
         QVERIFY(QString::fromUtf8(log.readAllStandardOutput()).contains(QStringLiteral("Archivist-Task: ") + id));
         QCOMPARE(run({QStringLiteral("rev-list"), QStringLiteral("--count"), QStringLiteral("main")}), 0);
         QVERIFY(AIEditProposals::proposalsByChat(m_database, QString()).isEmpty());
+
+        // Audit §14: what a reviewer is shown tells committed, uncommitted
+        // and failed work apart, from Git and the job records.
+        QFile leftover(QDir(library->value(QStringLiteral("rootPath")).toString()).filePath(QStringLiteral("notes.txt")));
+        QVERIFY(leftover.open(QIODevice::WriteOnly));
+        leftover.write("unfinished\n");
+        leftover.close();
+        const QString report = TaskWorktreeTools::workReport(m_database, load(id));
+        QVERIFY2(report.contains(QStringLiteral("Commits:\n")) && report.contains(QStringLiteral("Fix add")), qPrintable(report));
+        QVERIFY2(report.contains(QStringLiteral("Uncommitted:\n")) && report.contains(QStringLiteral("notes.txt")), qPrintable(report));
+        QStringList statuses;
+        for (const QVariant &job : CommandJobs::jobs(m_database, QString(), id, 20)) {
+            statuses.prepend(job.toMap().value(QStringLiteral("status")).toString());
+        }
+        QCOMPARE(statuses, (QStringList{CommandJobs::failed, CommandJobs::completed}));
         AgentTasks::cancel(m_database, id);
     }
 
