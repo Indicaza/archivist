@@ -21,13 +21,12 @@ evidence, decisions, results and what is left. Keep it current.
 
 ## Status
 
-All phases done. PR 217 (to main, not merged). Verified: Linux 77/77 at
-3882387; macOS and Windows `verify --full` PASSED 77/77 at 954c187 (the
-only later change is a test file). The first Windows run found four
-Windows-only bugs, fixed in 3fc54d0 and 954c187. Migration 41 (unshipped, still editable on this branch):
-`tool_jobs`, `agents.skills_config`, `agent_tasks.worktree_library_id`,
-`capability_findings`, `capability_requests`, the `ai_tool_executions`
-rebuild. Scenarios A–G each have a deterministic test (see "Scenarios").
+All phases done, then a corrective pass on Zach's audit of `94949dd` (see
+"Corrective pass" below). PR 217 (to main, not merged). Migrations 41 and
+42 are unshipped; 42 repairs development databases that ran an early draft
+of 41. Next free migration: 43. Scenarios A–G each have a deterministic
+test (see "Scenarios"). Verification of the corrective head is recorded in
+the PR body.
 
 ### Decisions so far
 
@@ -103,6 +102,34 @@ rebuild. Scenarios A–G each have a deterministic test (see "Scenarios").
 - **R16. A command's call is not its outcome.** A task's earlier-work list
   shows each command with its job's status, so a crash mid-test reads
   `interrupted`, never `completed`.
+
+## Corrective pass (audit of 94949dd, 2026-12-27)
+
+Each finding was confirmed with a test that failed first; the before and
+after output is in the project's evidence folder
+(`agent-dexterity/evidence/`).
+
+| § | Finding | Result | Correction | Regression test |
+| --- | --- | --- | --- | --- |
+| 2 | Git tools read outside a nested Library | confirmed | `GitWorktrees::Scope`: every Git read, commit and review report is limited to the Library's folder | `core-execution-test` gitToolsSeeOnlyTheLibrarysFolder, `core-task-runner-test` aSubfolderTaskKeepsItsGitToItsFolder |
+| 3–7 | The model's `network` flag decided the network; no consent for running without a sandbox; home folder and other Libraries readable; children outlived cancel | confirmed | `CommandSandbox::decide`: requested vs authorized vs effective, recorded as `policy`; permissions `code.network`, `code.unsandboxed`; hidden roots (home, profile, every Library, the original checkout); Windows job object | `core-execution-test` theNetworkOpensOnlyWithThePersonsPermission, withoutASandboxCommandsNeedConsent, theSandboxHidesThePersonsOtherFiles, stoppingACommandStopsItsChildren |
+| 8–10 | Toolsmith evaluation existed only in tests | confirmed | `Toolsmith::startEvaluation` creates a Lab run; `reconcile` reads the Lab's records into the request; Toolbox Evaluate / Open in Lab | `core-improvement-test` aCandidateSkillIsEvaluatedAndOnlyAPersonPromotesIt, `toolbox-store-test` anEvaluationReachesTheCardThroughTheLab |
+| 11–12 | Promotion ignored completeness and verdict | confirmed | `Toolsmith::eligibility`: blockers and person-only decisions, enforced by `promote` | `core-improvement-test` promotionNeedsACompleteValidComparison (17 rows) |
+| 13 | Job registry unbounded; limit check racy | confirmed | slot taken under the registry lock; finished jobs evicted | `core-execution-test` theJobRegistryStaysBounded |
+| 14 | A task's commands wrote its work folder outside its own worktree (reviewer, delegate, before `worktree_start`) | confirmed | work folder read-only there (bwrap `--ro-bind`, Seatbelt write deny); `workWritable` in the policy | `core-execution-test` aTaskWritesOnlyInItsOwnWorktree |
+| 14 | Reviewer can't tell committed, uncommitted and failed work apart | disproved | the report already separates commits, uncommitted files and job statuses; now asserted | `core-task-runner-test` aTaskFixesABugOnItsOwnBranch |
+| 15 | A Library skill could show another Library's files through links | confirmed | skills folder must resolve inside the Library; linked package folder or `SKILL.md` invalid; Lab copies regular files only | `core-skills-test` aLibrarySkillHoldsOnlyItsLibrarysFiles |
+| 15 | A later MCP refresh widened access; a server turned off kept answering | confirmed | `trustedReadOnly` fixed at the first refresh; each call re-reads the file | `core-mcp-test` aServerCantWidenWhatThePersonTrusted |
+| 17 | Migration 41 on a populated schema-40 profile | verified | rows, keys, permission levels, indexes, integrity and foreign keys kept; restart applies nothing | `core-database-test` aPopulatedV40DatabaseKeepsEveryRecordThroughTheAgentTables |
+| 17 | Development databases at an early draft of 41 | confirmed | migration 42 repairs them; the runner no longer runs half a skipped statement | `core-database-test` aDevelopmentDatabaseFromAnEarlyDraftOf41IsRepaired |
+| 19 | No visible evidence of how a command ran | added | the chat work line says "with network" or "without a sandbox" | `scripts/test-chat-workspace.mjs`, `core-ai-runtime-test` aChatRunsACommandAndRecordsIt |
+
+Model-facing impact (§16): the recorded Qwen3-4B results stand
+(dev 0.714/0.714 correctness and tool selection; held-out 0.200 vs 0.400,
+tool selection 0.600/0.600, five cases, run once, inconclusive). No
+recorded trial asked for the network, so none would now be refused on
+Linux or macOS. Without a sandbox, `tools-skills-local.yaml` would need
+`code.unsandboxed` for its `run_command` cases.
 
 ## Current architecture (verified against source at a536dfd)
 
@@ -391,5 +418,10 @@ budget violations or leaks in either run. Latency is CPU-bound (about
   still run them again.
 - Skills listed automatically showed no quality gain with Qwen3-4B; only one
   repetition per case, so small effects are invisible.
-- Windows has no command sandbox (allowlist only, reported as
-  `isolation: none`).
+- Windows has no command sandbox: commands run only for an Agent allowed
+  "Run without a sandbox", with the build-and-test allowlist, reported as
+  `isolation: none` and network `not-blocked`. A read-only work folder for
+  tasks outside their worktree is recorded there but not enforced.
+- A hidden folder's files can still be checked for existence under macOS
+  Seatbelt; only their contents are unreadable.
+- A Git worktree separates sources; it is not a security sandbox.
