@@ -46,6 +46,39 @@ QList<Entry> &entries()
     return list;
 }
 
+// The file the entries came from: each call checks it again.
+QString &registeredPath()
+{
+    static QString path;
+    return path;
+}
+
+bool readOnlyHint(const QJsonObject &tool)
+{
+    return tool.value(QStringLiteral("annotations")).toObject().value(QStringLiteral("readOnlyHint")).toBool(false);
+}
+
+// Whether the person's file still offers this tool from this server, as it
+// was when it was registered: turning a server off, changing its command or
+// withdrawing a tool applies to the next call.
+bool stillOffered(const Entry &entry)
+{
+    for (const ServerConfig &config : load(registeredPath())) {
+        if (config.server.id != entry.server.id) {
+            continue;
+        }
+        if (!config.enabled || config.server.command != entry.server.command) {
+            return false;
+        }
+        for (const QJsonValue &value : config.tools) {
+            if (value.toObject().value(QStringLiteral("name")).toString() == entry.toolName) {
+                return offered(value.toObject(), config);
+            }
+        }
+    }
+    return false;
+}
+
 const QRegularExpression &serverIdPattern()
 {
     static const QRegularExpression pattern(QStringLiteral("^[a-z][a-z0-9-]{0,23}$"));
@@ -73,7 +106,7 @@ QVariantMap callTool(const QVariantMap &input, Context &context)
             entry = &candidate;
         }
     }
-    if (!entry) {
+    if (!entry || !stillOffered(*entry)) {
         throw ToolError(QStringLiteral("tool_not_found"), QStringLiteral("%1 is no longer connected.").arg(context.toolId));
     }
     QJsonObject result;
@@ -172,13 +205,13 @@ QString toolId(const QString &serverId, const QString &toolName)
     return QStringLiteral("mcp_%1_%2").arg(server, name).left(64);
 }
 
-bool offered(const QJsonObject &tool, const QStringList &allowTools)
+bool offered(const QJsonObject &tool, const ServerConfig &config)
 {
     const QString name = tool.value(QStringLiteral("name")).toString();
     if (name.isEmpty()) {
         return false;
     }
-    return tool.value(QStringLiteral("annotations")).toObject().value(QStringLiteral("readOnlyHint")).toBool(false) || allowTools.contains(name);
+    return config.allowTools.contains(name) || (readOnlyHint(tool) && config.trustedReadOnly.contains(name));
 }
 
 QList<ServerConfig> load(const QString &path, QStringList *problems)
@@ -222,6 +255,18 @@ QList<ServerConfig> load(const QString &path, QStringList *problems)
         }
         config.tools = item.value(QStringLiteral("tools")).toArray();
         config.refreshedAt = item.value(QStringLiteral("refreshedAt")).toString();
+        if (item.contains(QStringLiteral("trustedReadOnly"))) {
+            for (const QJsonValue &name : item.value(QStringLiteral("trustedReadOnly")).toArray()) {
+                config.trustedReadOnly.append(name.toString());
+            }
+        } else {
+            // A file from before this list: what it already offered.
+            for (const QJsonValue &tool : std::as_const(config.tools)) {
+                if (readOnlyHint(tool.toObject())) {
+                    config.trustedReadOnly.append(tool.toObject().value(QStringLiteral("name")).toString());
+                }
+            }
+        }
         config.protocolVersion = item.value(QStringLiteral("protocolVersion")).toString();
         config.lastError = item.value(QStringLiteral("lastError")).toString();
         QString why;
@@ -258,6 +303,7 @@ bool save(const QString &path, const QList<ServerConfig> &servers, QString *erro
             {QStringLiteral("enabled"), config.enabled},
             {QStringLiteral("timeoutSeconds"), config.server.timeoutSeconds},
             {QStringLiteral("allowTools"), QJsonArray::fromStringList(config.allowTools)},
+            {QStringLiteral("trustedReadOnly"), QJsonArray::fromStringList(config.trustedReadOnly)},
             {QStringLiteral("tools"), config.tools},
         };
         if (!environment.isEmpty()) {
@@ -320,11 +366,22 @@ QVariantMap refresh(const QString &path, const QString &serverId)
             return a.value(QStringLiteral("name")).toString() < b.value(QStringLiteral("name")).toString();
         });
         config.tools = QJsonArray();
+        // The first refresh is when the person trusts the server's own
+        // read-only claims; afterwards a claim only ever narrows.
+        const bool first = config.refreshedAt.isEmpty();
+        QStringList trusted;
         QStringList offeredNames;
         QStringList withheld;
         for (const QJsonObject &tool : sorted) {
             config.tools.append(tool);
-            (offered(tool, config.allowTools) ? offeredNames : withheld).append(tool.value(QStringLiteral("name")).toString());
+            const QString name = tool.value(QStringLiteral("name")).toString();
+            if (readOnlyHint(tool) && (first || config.trustedReadOnly.contains(name))) {
+                trusted.append(name);
+            }
+        }
+        config.trustedReadOnly = trusted;
+        for (const QJsonObject &tool : sorted) {
+            (offered(tool, config) ? offeredNames : withheld).append(tool.value(QStringLiteral("name")).toString());
         }
         config.refreshedAt = now();
         QString error;
@@ -347,7 +404,7 @@ QStringList registerMcpTools(const QString &path)
         }
         for (const QJsonValue &value : config.tools) {
             const QJsonObject tool = value.toObject();
-            if (!offered(tool, config.allowTools)) {
+            if (!offered(tool, config)) {
                 continue;
             }
             Entry entry;
@@ -372,6 +429,7 @@ QStringList registerMcpTools(const QString &path)
         }
     }
     entries() = list;
+    registeredPath() = path;
     AITools::registerToolFamily(&family);
     AITools::rebuildToolFamilies();
     QStringList registered(ids.begin(), ids.end());

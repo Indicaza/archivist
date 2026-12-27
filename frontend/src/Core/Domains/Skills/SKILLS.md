@@ -25,7 +25,12 @@ permission, never runs on its own, and never changes what an Agent may touch.
 | candidate | `ARCHIVIST_SKILL_CANDIDATES` (a Lab run's copy of a Toolsmith candidate) | no | assigned or asked for by name; searched last, so it never shadows another skill |
 
 Earlier sources win on names: a Library can't shadow a built-in skill or the
-person's own. Untrusted text reaches the model inside a frame that says
+person's own. A Library's skills folder counts only when its real path is
+inside the Library, and an untrusted skill whose folder or `SKILL.md` is a
+link (or that holds a link) is invalid, so a Library's skill can't show
+another Library's or the home folder's files. A Lab run copies a candidate's
+regular files only. `allowed-tools` in a skill's front matter is recorded
+and shown, never used: no skill changes the toolset or a permission. Untrusted text reaches the model inside a frame that says
 where it came from and that it grants nothing (`framedInstructions`).
 
 ## How a run chooses skills

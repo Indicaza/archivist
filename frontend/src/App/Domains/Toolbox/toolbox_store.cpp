@@ -246,7 +246,7 @@ void ToolboxStore::reload()
             QStringList offered;
             QStringList withheld;
             for (const QJsonValue &tool : config.tools) {
-                (McpTools::offered(tool.toObject(), config.allowTools) ? offered : withheld).append(tool.toObject().value(QStringLiteral("name")).toString());
+                (McpTools::offered(tool.toObject(), config) ? offered : withheld).append(tool.toObject().value(QStringLiteral("name")).toString());
             }
             servers.append(QVariantMap{
                 {QStringLiteral("id"), config.server.id},

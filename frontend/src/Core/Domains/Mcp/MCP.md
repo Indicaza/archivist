@@ -52,11 +52,25 @@ The person lists servers in `<profile data>/mcp-servers.json`
   server, lists its tools and caches the list in the file. At startup the
   registry reads only that cache, so no server runs until a tool is called.
   New tools are offered from the next start.
-- A tool becomes an Archivist tool only when the server marks it
-  `readOnlyHint: true`, or the person names it in `allowTools`. Hints come
-  from the server and are not proof; they only narrow what is offered. A
-  named tool may change things (`sideEffects: external`); naming it is the
-  person's standing approval for that tool.
+- A tool becomes an Archivist tool only when the person names it in
+  `allowTools`, or the server marks it `readOnlyHint: true` **and** it was
+  among the read-only tools at the server's first refresh
+  (`trustedReadOnly`). `readOnlyHint` is the server's own claim, not proof:
+  adding a server and refreshing it is the person trusting that claim, and
+  the Toolbox says "read-only on the server's word". A named tool may
+  change things (`sideEffects: external`); naming it is the person's
+  standing approval for that tool.
+- A server can't widen that trust. A later refresh never adds to
+  `trustedReadOnly`: a new tool, or one whose hint turned read-only, is
+  withheld until the person names it. A hint that turns false drops the
+  tool. A file written before this list counts what it already offered.
+- Every call reads the file again: a server turned off, a changed
+  `command` or a withdrawn tool is refused at once (`tool_not_found`), not
+  after a restart.
+- Descriptions, titles and results are the server's text. A description is
+  cut to 800 characters and labelled with the server's id; a result is
+  marked untrusted text. Neither can grant a permission: what runs is
+  decided by `integrations.use` and the file above.
 - Ids are `mcp_<server>_<tool>` (64 characters at most), family
   `integration`, provenance `mcp:<server>`, recorded risk
   `external-provider-action`. They are deferred, so `tools_find` reaches
@@ -90,6 +104,18 @@ folder the person chooses, and nothing else:
   `id_rsa*`, `.npmrc`, `.netrc`, `credentials*`, `secrets*`) are never
   listed, read or searched. Text only, 1 MB a file.
 
+## Not supported, and what that leaves
+
+- Streamable HTTP and other remote transports: only stdio servers the
+  person lists. A remote server would need its own authentication design.
+- Resources and prompts: not listed or read; only tools.
+- Tool behaviour behind a name can change between calls. Archivist pins
+  which tools are offered, not what a server does when called.
+- The file is outside every AI edit path (edits go to Libraries; commands
+  can't read Archivist's profile in a sandbox). Without a sandbox (Windows,
+  or a Linux machine without bubblewrap), a command the person allowed to
+  run unsandboxed could still write it.
+
 ## Code Mode
 
 Cloudflare's Code Mode (the model writes code against a typed API, run in
@@ -105,5 +131,7 @@ and private files, the client against the real `archivist-mcp` binary
 (refresh, registration, permission gate, untrusted marking, resolver
 deferral, disabling), an older Python server (handshake fallback, a
 non-read-only tool withheld until allowed, the environment a server sees,
-timeouts), and configuration errors. `toolbox-store-test` covers Refresh
+timeouts), a server that adds tools or flips its hints after the first
+refresh (nothing new offered until named; a server turned off refused at
+once), and configuration errors. `toolbox-store-test` covers Refresh
 from the view.

@@ -1173,7 +1173,8 @@ bool Engine::start(QString *error)
         const QString copy = QDir(m_directory).filePath(QStringLiteral("skill-candidates"));
         QDir(copy).removeRecursively();
         QVariantList recorded;
-        QDirIterator files(source, QDir::Files, QDirIterator::Subdirectories);
+        // Regular files only: a link in the candidate folder is not copied.
+        QDirIterator files(source, QDir::Files | QDir::NoSymLinks, QDirIterator::Subdirectories);
         while (files.hasNext()) {
             const QString file = files.next();
             const QString target = QDir(copy).filePath(QDir(source).relativeFilePath(file));

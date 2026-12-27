@@ -153,8 +153,15 @@ QList<SkillPackage::Package> discover(const Roots &roots)
     add(scan(roots.builtIn, SkillPackage::builtIn));
     add(scan(roots.user.isEmpty() ? userDirectory() : roots.user, SkillPackage::user));
     if (!roots.libraryRoot.isEmpty()) {
-        add(scan(QDir(roots.libraryRoot).filePath(QStringLiteral(".agents/skills")), SkillPackage::library));
-        add(scan(QDir(roots.libraryRoot).filePath(QStringLiteral(".archivist/skills")), SkillPackage::library));
+        // Only folders that really are inside the Library: a linked
+        // .agents or .archivist could hold another Library's files.
+        const QString library = QFileInfo(roots.libraryRoot).canonicalFilePath();
+        for (const QString &relative : {QStringLiteral(".agents/skills"), QStringLiteral(".archivist/skills")}) {
+            const QString folder = QFileInfo(QDir(roots.libraryRoot).filePath(relative)).canonicalFilePath();
+            if (!library.isEmpty() && !folder.isEmpty() && folder.startsWith(library + QLatin1Char('/'))) {
+                add(scan(folder, SkillPackage::library));
+            }
+        }
     }
     if (const QString candidates = roots.candidates.isEmpty() ? qEnvironmentVariable("ARCHIVIST_SKILL_CANDIDATES") : roots.candidates; !candidates.isEmpty()) {
         add(scan(candidates, SkillPackage::candidate));

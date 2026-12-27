@@ -105,6 +105,18 @@ Package load(const QString &directory, const QString &source)
     package.directory = isResource(directory) ? directory : QFileInfo(directory).absoluteFilePath();
     const QString folderName = QFileInfo(directory).fileName();
 
+    // Someone else's package holds its own files only: a linked folder or
+    // SKILL.md could show another Library's or the home folder's text.
+    if (source != builtIn && source != user) {
+        const QFileInfo folder(directory);
+        const QFileInfo instructions(QDir(directory).filePath(QStringLiteral("SKILL.md")));
+        if (folder.isSymLink() || folder.isJunction() || folder.isShortcut() || instructions.isSymLink() || instructions.isShortcut()) {
+            package.name = folderName;
+            package.problems.append(QStringLiteral("The skill's folder or SKILL.md is a link; a skill may only hold its own files."));
+            return package;
+        }
+    }
+
     bool ok = false;
     const QString skillMd = readAll(QDir(directory).filePath(QStringLiteral("SKILL.md")), maximumSkillMdBytes, &ok);
     if (!ok) {

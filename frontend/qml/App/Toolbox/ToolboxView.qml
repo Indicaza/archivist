@@ -364,7 +364,7 @@ Item {
                                 wrapMode: Text.WordWrap
                                 text: String(serverRow.modelData.lastError || "").length > 0 ? "Last refresh failed: " + serverRow.modelData.lastError
                                     : String(serverRow.modelData.refreshedAt || "").length === 0 ? "Not refreshed yet."
-                                    : [serverRow.modelData.offered.length + " read-only tools offered",
+                                    : [serverRow.modelData.offered.length + " offered (read-only on the server's word, or allowed by you)",
                                         serverRow.modelData.withheld.length > 0 ? serverRow.modelData.withheld.length + " withheld until you allow them by name ("
                                             + serverRow.modelData.withheld.join(", ") + ")" : "",
                                         "protocol " + serverRow.modelData.protocolVersion].filter(function(part) { return part.length > 0 }).join(" · ")
@@ -382,7 +382,7 @@ Item {
                             theme: root.theme
                             iconName: "refresh"
                             label: "Refresh"
-                            tip: "Asks the server for its tools. New tools are offered after Archivist restarts"
+                            tip: "Asks the server for its tools. Tools it adds later wait until you allow them by name"
                             busy: Toolbox.busy
                             enabled: !Toolbox.busy
                             onClicked: Toolbox.refreshServer(String(serverRow.modelData.id))

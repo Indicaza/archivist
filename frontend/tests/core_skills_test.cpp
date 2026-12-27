@@ -249,6 +249,53 @@ private slots:
         QCOMPARE(SkillPackage::load(exported, SkillPackage::imported).hash, imported.hash);
     }
 
+    // Audit §15. A Library's skill holds only that Library's own files: a
+    // skill folder, a SKILL.md or a skills folder that links elsewhere
+    // (another Library, the home folder) is refused, so skills_load and
+    // skills_read never show another Library's material.
+    void aLibrarySkillHoldsOnlyItsLibrarysFiles()
+    {
+        QTemporaryDir other;
+        writeFile(other.filePath(QStringLiteral("secret-skill/SKILL.md")),
+                  skillMd(QStringLiteral("borrowed"), QStringLiteral("Read the other project's plan."), QStringLiteral("See [plan](references/plan.md).\n")));
+        writeFile(other.filePath(QStringLiteral("secret-skill/references/plan.md")), "OTHERSECRET plan\n");
+        writeFile(other.filePath(QStringLiteral("loose.md")), skillMd(QStringLiteral("own"), QStringLiteral("Looks like this Library's own skill.")));
+        writeFile(other.filePath(QStringLiteral(".archivist/skills/mirrored/SKILL.md")), skillMd(QStringLiteral("mirrored"), QStringLiteral("From another Library.")));
+
+        QTemporaryDir library;
+        const auto link = [](const QString &target, const QString &at) {
+            QDir().mkpath(QFileInfo(at).absolutePath());
+            std::error_code error;
+            if (QFileInfo(target).isDir()) {
+                std::filesystem::create_directory_symlink(target.toStdWString(), at.toStdWString(), error);
+            } else {
+                std::filesystem::create_symlink(target.toStdWString(), at.toStdWString(), error);
+            }
+            return !error;
+        };
+        if (!link(other.filePath(QStringLiteral("secret-skill")), library.filePath(QStringLiteral(".agents/skills/borrowed")))) {
+            QSKIP("This system doesn't allow symbolic links here (Windows needs Developer Mode)");
+        }
+        QVERIFY(link(other.filePath(QStringLiteral("loose.md")), library.filePath(QStringLiteral(".agents/skills/own/SKILL.md"))));
+        QVERIFY(link(other.filePath(QStringLiteral(".archivist")), library.filePath(QStringLiteral(".archivist"))));
+
+        SkillRegistry::Roots roots = this->roots();
+        roots.libraryRoot = library.path();
+        const QList<SkillPackage::Package> all = SkillRegistry::discover(roots);
+        for (const QString &name : {QStringLiteral("borrowed"), QStringLiteral("own"), QStringLiteral("mirrored")}) {
+            const SkillPackage::Package *package = SkillRegistry::find(all, name);
+            QVERIFY2(!package || !package->valid(), qPrintable(name));
+        }
+        // Even assigned by name, nothing from the other folder is offered.
+        SkillRegistry::SelectRequest request;
+        request.message = QStringLiteral("/borrowed");
+        request.libraryReadable = true;
+        request.config.assigned = {QStringLiteral("borrowed"), QStringLiteral("own"), QStringLiteral("mirrored")};
+        const SkillRegistry::Selection selection = SkillRegistry::select(all, request);
+        QVERIFY2(selection.listed().isEmpty(), qPrintable(selection.catalogText));
+        QVERIFY(!selection.loadedText.contains(QStringLiteral("OTHERSECRET")) && !selection.loadedText.contains(QStringLiteral("other project's plan")));
+    }
+
     void theToolsOpenOnlyWhatWasOffered()
     {
         const QList<SkillPackage::Package> all = SkillRegistry::discover(roots());
