@@ -309,11 +309,14 @@ private slots:
             QJsonObject entry = stats(samples, cold);
             entry.insert(QStringLiteral("outputBytes"), outputBytes);
             results.insert(tool, entry);
+            // In the report before the check, so a failure shows the numbers
+            // (Windows ctest hides QtTest's own message).
+            m_report.insert(QStringLiteral("executor"), results);
             // An order of magnitude over what this sprint measured.
-            QVERIFY2(percentile(samples, 0.95) < 500, qPrintable(tool));
+            const double p95 = percentile(samples, 0.95);
+            QVERIFY2(p95 < 500, qPrintable(QStringLiteral("%1 p95 %2 ms").arg(tool).arg(p95)));
             AIRunRepository::completeRun(database, runId, QStringLiteral("done"), {});
         }
-        m_report.insert(QStringLiteral("executor"), results);
     }
 
     // What typical messages are offered, and Archivist's time per round

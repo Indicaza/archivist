@@ -1448,6 +1448,8 @@ if(ARCHIVIST_BUILD_TESTS)
     target_link_libraries(core-tool-bench-test PRIVATE archivist-core Qt6::Network Qt6::Test)
     set_target_properties(core-tool-bench-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-tool-bench-test COMMAND core-tool-bench-test)
+    # Latency budgets: measured alone, not while every other test starts.
+    set_tests_properties(core-tool-bench-test PROPERTIES RUN_SERIAL TRUE)
 
     # Scans, saves, moves, renames and AI edits each update derived state once (M1 10d).
     qt_add_executable(library-updates-test
