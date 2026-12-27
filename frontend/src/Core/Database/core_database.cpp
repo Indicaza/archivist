@@ -78,6 +78,18 @@ void execMigration(sqlite3 *database, const QString &sql)
         sqlite3_stmt *statement = nullptr;
         const char *tail = nullptr;
         int code = sqlite3_prepare_v2(database, cursor, -1, &statement, &tail);
+        if (code != SQLITE_OK) {
+            // A failed prepare leaves tail where parsing stopped, which can
+            // be inside the statement ("... TEXT NOT" of a column that
+            // exists). Skip to the statement's real end, so a skipped
+            // statement never leaves its rest to run as the next one.
+            for (const char *end = cursor; *end; ++end) {
+                if (*end == ';' && sqlite3_complete(QByteArray(cursor, int(end - cursor) + 1).constData())) {
+                    tail = end + 1;
+                    break;
+                }
+            }
+        }
         const QString text = QString::fromUtf8(cursor, tail ? int(tail - cursor) : -1).trimmed();
         cursor = tail;
         if (code == SQLITE_OK && statement) {
