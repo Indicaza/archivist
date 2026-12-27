@@ -6,6 +6,8 @@
 #include "Core/Domains/Improvement/improvement_store.h"
 #include "Core/Domains/Improvement/quartermaster.h"
 #include "Core/Domains/Improvement/toolsmith.h"
+#include "Core/Domains/Lab/lab_records.h"
+#include "Core/Domains/Lab/lab_tools.h"
 #include "Core/Domains/Mcp/mcp_tools.h"
 #include "Core/Domains/Skills/skill_registry.h"
 #include "Core/core_error.h"
@@ -61,6 +63,45 @@ QString requestKindFor(const QString &findingKind)
 ToolboxStore::ToolboxStore(QObject *parent)
     : QObject(parent)
 {
+    // Evaluations finish in the Lab runner's own process; their records are
+    // files, read here like the Lab panel reads them.
+    m_sync.setInterval(30000);
+    connect(&m_sync, &QTimer::timeout, this, &ToolboxStore::sync);
+    m_sync.start();
+}
+
+void ToolboxStore::sync()
+{
+    CoreRuntime *core = CoreRuntime::active();
+    if (!core || m_syncing) {
+        return;
+    }
+    m_syncing = true;
+    const QString root = LabTools::labRoot();
+    core->write([root](CoreDatabase &database) { return QVariant(Toolsmith::reconcile(database, root)); }, this,
+                [this](const CoreResult &result) {
+                    m_syncing = false;
+                    if (result.ok && !result.value.toStringList().isEmpty()) {
+                        reload();
+                    }
+                }, "capability-evaluation-sync");
+}
+
+void ToolboxStore::evaluate(const QString &requestId)
+{
+    const QString root = LabTools::labRoot();
+    mutate([requestId, root](CoreDatabase &database) { return QVariant(Toolsmith::startEvaluation(database, root, requestId)); }, "capability-evaluation-start",
+           [this, root](const QVariant &runId) {
+               const LabTools::Launcher launch = LabTools::launcher();
+               QString error;
+               if (!launch) {
+                   setError(QStringLiteral("This build can't start Lab runs."));
+               } else if (!launch(root, runId.toString(), &error)) {
+                   setError(error);
+               }
+               m_sync.setInterval(3000);
+               sync();
+           });
 }
 
 void ToolboxStore::reload()
@@ -68,6 +109,12 @@ void ToolboxStore::reload()
     CoreRuntime *core = CoreRuntime::active();
     if (!core) {
         return;
+    }
+    // The first look after a start (or a restart mid-evaluation) catches up
+    // with runs that finished meanwhile.
+    if (!m_synced) {
+        m_synced = true;
+        sync();
     }
     try {
         CoreDatabase &database = core->reader();
@@ -165,12 +212,21 @@ void ToolboxStore::reload()
                 builtIn.insert(value.toMap().value(QStringLiteral("name")).toString());
             }
         }
+        const QString labRoot = LabTools::labRoot();
+        bool evaluating = false;
         for (QVariant &value : requests) {
             QVariantMap request = value.toMap();
             request.insert(QStringLiteral("needsExport"),
                            builtIn.contains(request.value(QStringLiteral("candidate")).toMap().value(QStringLiteral("replaces")).toString()));
+            const QString status = request.value(QStringLiteral("status")).toString();
+            if (status == QStringLiteral("candidate") || status == QStringLiteral("evaluated")) {
+                request.insert(QStringLiteral("eligibility"), Toolsmith::eligibility(database, labRoot, request.value(QStringLiteral("id")).toString()).toMap());
+            }
+            evaluating = evaluating || Lab::Records::isActive(request.value(QStringLiteral("evaluation")).toMap().value(QStringLiteral("state")).toString());
             value = request;
         }
+        // Check the Lab's records often while an evaluation runs.
+        m_sync.setInterval(evaluating ? 3000 : 30000);
         std::stable_sort(requests.begin(), requests.end(), [](const QVariant &a, const QVariant &b) { return requestRank(a.toMap()) < requestRank(b.toMap()); });
         m_requests = requests;
 
@@ -266,11 +322,14 @@ void ToolboxStore::decide(const QString &requestId, const QString &decision)
     mutate([requestId, decision](CoreDatabase &database) { return QVariant(ImprovementStore::decide(database, requestId, decision)); }, "capability-request-decide");
 }
 
-void ToolboxStore::promote(const QString &requestId, const QString &exportFolder)
+void ToolboxStore::promote(const QString &requestId, const QString &exportFolder, bool acceptLimits, const QString &note)
 {
     const QUrl url(exportFolder);
     const QString folder = url.isLocalFile() ? url.toLocalFile() : exportFolder;
-    mutate([requestId, folder](CoreDatabase &database) { return QVariant(Toolsmith::promote(database, requestId, folder)); }, "capability-request-promote");
+    const QString root = LabTools::labRoot();
+    const QVariantMap decision{{QStringLiteral("accept"), acceptLimits}, {QStringLiteral("note"), note}};
+    mutate([requestId, folder, root, decision](CoreDatabase &database) { return QVariant(Toolsmith::promote(database, root, requestId, folder, decision)); },
+           "capability-request-promote");
 }
 
 QString ToolboxStore::serversFileUrl() const

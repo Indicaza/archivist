@@ -258,15 +258,26 @@ QVariantMap attachCandidate(CoreDatabase &database, const QString &id, const QVa
     const QVariantMap current = requireRequest(database, id);
     const QString status = current.value(QStringLiteral("status")).toString();
     // A candidate is made only for what a person approved; a new candidate
-    // replaces the last one and its evaluation.
+    // replaces the last one. Its evaluations stay as history, never as the
+    // new candidate's evidence.
     if (status != QStringLiteral("approved") && status != QStringLiteral("candidate") && status != QStringLiteral("evaluated")) {
         throw CoreError(QStringLiteral("A candidate needs an approved request; this one is %1.").arg(status));
     }
-    setRequest(database, id, QStringLiteral("status = 'candidate', candidate = ?, evaluation = '{}'"), {JsonValues::toJsonString(candidate)});
+    const QVariantMap previous = current.value(QStringLiteral("evaluation")).toMap();
+    QVariantList history = previous.value(QStringLiteral("history")).toList();
+    if (previous.contains(QStringLiteral("runId"))) {
+        QVariantMap superseded = previous;
+        superseded.remove(QStringLiteral("history"));
+        superseded.insert(QStringLiteral("superseded"), true);
+        history.prepend(superseded);
+    }
+    const QVariantMap evaluation = history.isEmpty() ? QVariantMap{} : QVariantMap{{QStringLiteral("state"), QStringLiteral("none")}, {QStringLiteral("history"), history}};
+    setRequest(database, id, QStringLiteral("status = 'candidate', candidate = ?, evaluation = ?"),
+               {JsonValues::toJsonString(candidate), JsonValues::toJsonString(evaluation)});
     return requireRequest(database, id);
 }
 
-QVariantMap recordEvaluation(CoreDatabase &database, const QString &id, const QVariantMap &evaluation)
+QVariantMap updateEvaluation(CoreDatabase &database, const QString &id, const QVariantMap &evaluation, bool evaluated)
 {
     const QVariantMap current = requireRequest(database, id);
     const QString status = current.value(QStringLiteral("status")).toString();
@@ -275,10 +286,12 @@ QVariantMap recordEvaluation(CoreDatabase &database, const QString &id, const QV
     }
     // The evaluation must be of the candidate that's attached now.
     const QString hash = current.value(QStringLiteral("candidate")).toMap().value(QStringLiteral("hash")).toString();
-    if (!evaluation.value(QStringLiteral("candidateHash")).toString().isEmpty() && evaluation.value(QStringLiteral("candidateHash")).toString() != hash) {
+    const QString evaluatedHash = evaluation.value(QStringLiteral("candidate")).toMap().value(QStringLiteral("hash")).toString();
+    if (!evaluatedHash.isEmpty() && evaluatedHash != hash) {
         throw CoreError(QStringLiteral("That evaluation is of another version of the candidate."));
     }
-    setRequest(database, id, QStringLiteral("status = 'evaluated', evaluation = ?"), {JsonValues::toJsonString(evaluation)});
+    setRequest(database, id, QStringLiteral("status = ?, evaluation = ?"),
+               {evaluated ? QStringLiteral("evaluated") : QStringLiteral("candidate"), JsonValues::toJsonString(evaluation)});
     return requireRequest(database, id);
 }
 

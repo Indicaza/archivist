@@ -4167,11 +4167,33 @@ Module {
             name: "promote"
             Parameter { name: "requestId"; type: "QString" }
             Parameter { name: "exportFolder"; type: "QString" }
+            Parameter { name: "acceptLimits"; type: "bool" }
+            Parameter { name: "note"; type: "QString" }
         }
         Method {
             name: "promote"
             isCloned: true
             Parameter { name: "requestId"; type: "QString" }
+            Parameter { name: "exportFolder"; type: "QString" }
+            Parameter { name: "acceptLimits"; type: "bool" }
+        }
+        Method {
+            name: "promote"
+            isCloned: true
+            Parameter { name: "requestId"; type: "QString" }
+            Parameter { name: "exportFolder"; type: "QString" }
+        }
+        Method {
+            name: "promote"
+            isCloned: true
+            Parameter { name: "requestId"; type: "QString" }
+        }
+        Method {
+            name: "evaluate"
+            Parameter { name: "requestId"; type: "QString" }
+        }
+        Method {
+            name: "sync"
         }
         Method {
             name: "refreshServer"

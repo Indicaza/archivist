@@ -6,16 +6,23 @@
 #include "App/Domains/Toolbox/toolbox_store.h"
 #include "Core/Database/core_database.h"
 #include "Core/Domains/Execution/execution_tools.h"
+#include "Core/Domains/Improvement/improvement_store.h"
 #include "Core/Domains/Improvement/improvement_tools.h"
+#include "Core/Domains/Improvement/toolsmith.h"
+#include "Core/Domains/Lab/lab_engine.h"
+#include "Core/Domains/Lab/lab_records.h"
+#include "Core/Domains/Lab/lab_tools.h"
 #include "Core/Domains/Mcp/mcp_tools.h"
 #include "Core/Domains/Skills/skill_tools.h"
 #include "Core/core_runtime.h"
 
 #include <QDir>
+#include <QJsonDocument>
 #include <QTemporaryDir>
 #include <QtTest>
 
 #include <memory>
+#include <vector>
 
 class ToolboxStoreTest final : public QObject
 {
@@ -23,6 +30,7 @@ class ToolboxStoreTest final : public QObject
 
     QTemporaryDir m_root;
     std::unique_ptr<CoreRuntime> m_core;
+    std::vector<std::unique_ptr<Lab::Engine>> m_engines;
 
     static QVariantMap byKey(const QVariantList &list, const QString &key, const QString &value)
     {
@@ -39,6 +47,16 @@ private slots:
     {
         QVERIFY(m_root.isValid());
         qputenv("ARCHIVIST_PROFILE_DIR", QFile::encodeName(m_root.filePath(QStringLiteral("profile"))));
+        qputenv("ARCHIVIST_LAB_DIR", QFile::encodeName(m_root.filePath(QStringLiteral("lab"))));
+        // The one way runs start (the app spawns archivist-lab execute); here
+        // the same engine runs in this process.
+        LabTools::registerLabTools([this](const QString &labRoot, const QString &runId, QString *) {
+            Lab::EngineOptions options;
+            options.mockLatencyScale = 0;
+            m_engines.push_back(std::make_unique<Lab::Engine>(labRoot, runId, options));
+            QString error;
+            return m_engines.back()->start(&error);
+        });
         ExecutionTools::registerExecutionTools();
         SkillTools::registerSkillTools();
         ImprovementTools::registerImprovementTools();
@@ -73,6 +91,7 @@ private slots:
 
     void cleanupTestCase()
     {
+        m_engines.clear();
         m_core.reset();
     }
 
@@ -182,6 +201,59 @@ private slots:
         QVERIFY(!store.errorMessage().isEmpty());
         QVERIFY(!store.servers().first().toMap().value(QStringLiteral("lastError")).toString().isEmpty());
         qunsetenv("ARCHIVIST_MCP_CONFIG");
+    }
+
+    // Audit §8-10 through the view's store: Evaluate starts a Lab run the
+    // way every run starts, the card learns the result from the Lab's
+    // records on its own, and Promote follows the core's eligibility.
+    void anEvaluationReachesTheCardThroughTheLab()
+    {
+        QString id;
+        {
+            CoreDatabase database;
+            database.open(m_root.filePath(QStringLiteral("toolbox.db")));
+            id = ImprovementStore::fileRequest(database, {{QStringLiteral("kind"), QStringLiteral("new-skill")},
+                                                          {QStringLiteral("subject"), QStringLiteral("run_command")},
+                                                          {QStringLiteral("title"), QStringLiteral("Teach running a project's tests")},
+                                                          {QStringLiteral("outcome"), QStringLiteral("Tests run on the first try.")},
+                                                          {QStringLiteral("limitation"), QStringLiteral("argv passed as a string.")}})
+                     .value(QStringLiteral("request")).toMap().value(QStringLiteral("id")).toString();
+        }
+        ToolboxStore store;
+        store.decide(id, QStringLiteral("approve"));
+        QTRY_VERIFY(!store.busy());
+        {
+            CoreDatabase database;
+            database.open(m_root.filePath(QStringLiteral("toolbox.db")));
+            Toolsmith::proposeSkill(database, LabTools::labRoot(), id, QStringLiteral("store-run-tests"),
+                                    QStringLiteral("Run a project's own tests and name what fails. Use when asked to run tests."),
+                                    QStringLiteral("1. project_commands.\n2. run_command with argv as a list.\n3. Name the failing test."));
+        }
+        store.reload();
+        QCOMPARE(byKey(store.requests(), QStringLiteral("id"), id).value(QStringLiteral("eligibility")).toMap().value(QStringLiteral("blockers")).toList().first().toMap()
+                     .value(QStringLiteral("code")).toString(), QStringLiteral("NOT_EVALUATED"));
+
+        store.evaluate(id);
+        QTRY_VERIFY(!store.busy());
+        QVERIFY2(store.errorMessage().isEmpty(), qPrintable(store.errorMessage()));
+        // Nobody calls anything: the store's timer reads the Lab's records.
+        QTRY_COMPARE_WITH_TIMEOUT(byKey(store.requests(), QStringLiteral("id"), id).value(QStringLiteral("status")).toString(), QStringLiteral("evaluated"), 120000);
+        const QVariantMap request = byKey(store.requests(), QStringLiteral("id"), id);
+        QCOMPARE(request.value(QStringLiteral("evaluation")).toMap().value(QStringLiteral("state")).toString(), Lab::Records::completed);
+        const QVariantMap eligibility = request.value(QStringLiteral("eligibility")).toMap();
+        QVERIFY2(eligibility.value(QStringLiteral("eligible")).toBool(), qPrintable(QString::fromUtf8(QJsonDocument::fromVariant(eligibility).toJson())));
+        QVERIFY(eligibility.value(QStringLiteral("needsDecision")).toBool());
+
+        // Scripted evidence: refused until the person accepts its limits.
+        store.promote(id);
+        QTRY_VERIFY(!store.busy());
+        QVERIFY(!store.errorMessage().isEmpty());
+        QCOMPARE(byKey(store.requests(), QStringLiteral("id"), id).value(QStringLiteral("status")).toString(), QStringLiteral("evaluated"));
+        store.promote(id, QString(), true, QStringLiteral("checked the wiring"));
+        QTRY_VERIFY(!store.busy());
+        QVERIFY2(store.errorMessage().isEmpty(), qPrintable(store.errorMessage()));
+        QCOMPARE(byKey(store.requests(), QStringLiteral("id"), id).value(QStringLiteral("status")).toString(), QStringLiteral("promoted"));
+        QVERIFY(!byKey(store.skills(), QStringLiteral("name"), QStringLiteral("store-run-tests")).isEmpty());
     }
 };
 

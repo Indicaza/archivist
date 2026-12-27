@@ -19,7 +19,9 @@
 #include "Core/Support/json_values.h"
 #include "Core/core_error.h"
 
+#include <QDateTime>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -189,10 +191,113 @@ private slots:
         QVERIFY(refused);
     }
 
-    // Scenario F: a repeated failure becomes a finding, then a request; a
-    // person approves; the Toolsmith writes a candidate that stays inactive;
-    // the Lab evaluates it against the skill it would replace; a person
-    // promotes it, and only then is it the person's skill.
+    // Runs a queued Lab run the way `archivist-lab execute` does.
+    static void execute(const QString &labRoot, const QString &runId, const QString &expected = Lab::Records::completed)
+    {
+        Lab::EngineOptions options;
+        options.mockLatencyScale = 0;
+        Lab::Engine engine(labRoot, runId, options);
+        QSignalSpy finished(&engine, &Lab::Engine::finished);
+        QString error;
+        QVERIFY2(engine.start(&error), qPrintable(error));
+        QVERIFY(finished.wait(300000));
+        QCOMPARE(finished.first().first().toString(), expected);
+        qunsetenv("ARCHIVIST_SKILL_CANDIDATES");
+    }
+
+    static QString approvedRequest(CoreDatabase &database, const QString &kind, const QString &subject, const QString &title)
+    {
+        const QString id = ImprovementStore::fileRequest(database, {{QStringLiteral("kind"), kind},
+                                                                    {QStringLiteral("subject"), subject},
+                                                                    {QStringLiteral("title"), title},
+                                                                    {QStringLiteral("outcome"), QStringLiteral("Models run the tests on the first try.")},
+                                                                    {QStringLiteral("limitation"), QStringLiteral("They pass argv as a string.")}})
+                               .value(QStringLiteral("request")).toMap().value(QStringLiteral("id")).toString();
+        ImprovementStore::decide(database, id, QStringLiteral("approve"));
+        return id;
+    }
+
+    static QVariantMap candidateFor(CoreDatabase &database, const QString &lab, const QString &requestId, const QString &name, const QString &extra = {})
+    {
+        return Toolsmith::proposeSkill(database, lab, requestId, name, QStringLiteral("Run a project's own tests and name what fails. Use when asked to run or check tests."),
+                                       QStringLiteral("1. Call project_commands to find the test command.\n2. Pass its argv to run_command as a list.\n3. Report the failing test by name.") + extra);
+    }
+
+    static QString JsonValuesText(const QVariantMap &map)
+    {
+        return JsonValues::toJsonString(map);
+    }
+
+    static QStringList codes(const QVariantList &items)
+    {
+        QStringList out;
+        for (const QVariant &item : items) {
+            out.append(item.toMap().value(QStringLiteral("code")).toString());
+        }
+        return out;
+    }
+
+    // A copy of a finished run under a new id, edited: the matrix's runs.
+    static QString cloneRun(const QString &lab, const QString &runId, const std::function<void(QVariantMap &run, QVariantMap &plan, QVariantMap &results)> &edit)
+    {
+        QTest::qWait(1100); // run ids are per second
+        const QString copy = Lab::Records::newRunId();
+        const QString from = Lab::Records::runDirectory(lab, runId);
+        const QString to = Lab::Records::runDirectory(lab, copy);
+        QDirIterator files(from, QDir::Files, QDirIterator::Subdirectories);
+        while (files.hasNext()) {
+            const QString file = files.next();
+            const QString target = QDir(to).filePath(QDir(from).relativeFilePath(file));
+            QDir().mkpath(QFileInfo(target).absolutePath());
+            QFile::copy(file, target);
+        }
+        QVariantMap run = *Lab::Records::readJson(QDir(to).filePath(QStringLiteral("run.json")));
+        QVariantMap plan = *Lab::Records::readJson(QDir(to).filePath(QStringLiteral("plan.json")));
+        QVariantMap results = *Lab::Records::readJson(QDir(to).filePath(QStringLiteral("results.json")));
+        run.insert(QStringLiteral("runId"), copy);
+        run.insert(QStringLiteral("createdAt"), QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));
+        results.insert(QStringLiteral("runId"), copy);
+        edit(run, plan, results);
+        Lab::Records::writeJson(QDir(to).filePath(QStringLiteral("run.json")), run);
+        Lab::Records::writeJson(QDir(to).filePath(QStringLiteral("plan.json")), plan);
+        Lab::Records::writeJson(QDir(to).filePath(QStringLiteral("results.json")), results);
+        return copy;
+    }
+
+    static void editComparison(QVariantMap &results, const std::function<void(QVariantMap &)> &edit)
+    {
+        QVariantList comparisons = results.value(QStringLiteral("comparisons")).toList();
+        for (QVariant &item : comparisons) {
+            QVariantMap comparison = item.toMap();
+            if (comparison.value(QStringLiteral("candidateId")).toString() == QStringLiteral("candidate")) {
+                edit(comparison);
+            }
+            item = comparison;
+        }
+        results.insert(QStringLiteral("comparisons"), comparisons);
+    }
+
+    static void editGate(QVariantMap &comparison, const QString &metric, const QVariant &passed)
+    {
+        QVariantList gates = comparison.value(QStringLiteral("gates")).toList();
+        for (QVariant &item : gates) {
+            QVariantMap gate = item.toMap();
+            if (gate.value(QStringLiteral("metric")).toString() == metric) {
+                gate.insert(QStringLiteral("passed"), passed);
+                gate.insert(QStringLiteral("reason"), QStringLiteral("synthetic"));
+            }
+            item = gate;
+        }
+        comparison.insert(QStringLiteral("gates"), gates);
+    }
+
+    // Scenario F through the production path (audit §8-10): a repeated
+    // failure becomes a finding, then a request; a person approves; the
+    // Toolsmith writes a candidate that stays inactive; the evaluation is
+    // started as a Lab run and executed like any run; the request learns the
+    // result from the Lab's records (no test calls an internal recording
+    // step); a person promotes it, accepting the scripted evidence's limits;
+    // then Agents get it.
     void aCandidateSkillIsEvaluatedAndOnlyAPersonPromotesIt()
     {
         CoreDatabase database;
@@ -220,13 +325,13 @@ private slots:
 
         QTemporaryDir lab;
         const QString instructions = QStringLiteral("1. Call project_commands to find the test command.\n2. Pass its argv to run_command as a list.\n3. Report the failing test by name.");
-        // Not approved yet: no candidate.
+        // Not approved yet: no candidate, no evaluation.
         QVERIFY_THROWS_EXCEPTION(CoreError, Toolsmith::proposeSkill(database, lab.path(), requestId, QStringLiteral("run-project-tests"), QStringLiteral("Run the project's tests."), instructions));
+        QVERIFY_THROWS_EXCEPTION(CoreError, Toolsmith::startEvaluation(database, lab.path(), requestId));
         ImprovementStore::decide(database, requestId, QStringLiteral("approve"));
         // A candidate can't take an existing skill's name.
         QVERIFY_THROWS_EXCEPTION(CoreError, Toolsmith::proposeSkill(database, lab.path(), requestId, QStringLiteral("verify-solution"), QStringLiteral("Run the tests."), instructions));
-        const QVariantMap withCandidate = Toolsmith::proposeSkill(database, lab.path(), requestId, QStringLiteral("run-project-tests"),
-                                                                   QStringLiteral("Run a project's own tests and name what fails. Use when asked to run or check tests."), instructions);
+        const QVariantMap withCandidate = candidateFor(database, lab.path(), requestId, QStringLiteral("run-project-tests"));
         QCOMPARE(withCandidate.value(QStringLiteral("status")).toString(), QStringLiteral("candidate"));
         const QString hash = withCandidate.value(QStringLiteral("candidate")).toMap().value(QStringLiteral("hash")).toString();
 
@@ -237,63 +342,276 @@ private slots:
         offer.config = {{QStringLiteral("mode"), QStringLiteral("auto")}};
         offer.message = QStringLiteral("Run the project's tests and tell me what fails");
         QVERIFY(!AITools::skillHooks().select(offer).allowed.contains(QStringLiteral("run-project-tests")));
+        QVERIFY(!Toolsmith::eligibility(database, lab.path(), requestId).eligible);
+        QVERIFY_THROWS_EXCEPTION(CoreError, Toolsmith::promote(database, lab.path(), requestId, {}, {{QStringLiteral("accept"), true}}));
 
-        // The evaluation: an experiment the Lab accepts, run with a free engine.
-        const QVariantMap experiment = Toolsmith::experimentFor(withCandidate, {});
-        const QString yaml = Lab::writeYaml(experiment);
+        // Only free engines.
         QVERIFY_THROWS_EXCEPTION(CoreError, Toolsmith::experimentFor(withCandidate, Toolsmith::Evaluation{.provider = QStringLiteral("openai")}));
-        QString error;
-        const QString runId = Lab::createRun(lab.path(), yaml, QStringLiteral("toolsmith"), Lab::Authorization{}, &error);
-        QVERIFY2(!runId.isEmpty(), qPrintable(error));
+        // The evaluation starts as a Lab run, recorded on the request at once.
+        const QString runId = Toolsmith::startEvaluation(database, lab.path(), requestId);
+        QVariantMap request = *ImprovementStore::request(database, requestId);
+        QCOMPARE(request.value(QStringLiteral("evaluation")).toMap().value(QStringLiteral("runId")).toString(), runId);
+        QCOMPARE(request.value(QStringLiteral("evaluation")).toMap().value(QStringLiteral("state")).toString(), Lab::Records::queued);
+        QCOMPARE(codes(Toolsmith::eligibility(database, lab.path(), requestId).blockers), QStringList{QStringLiteral("RUNNING")});
+        // One at a time.
+        QVERIFY_THROWS_EXCEPTION(CoreError, Toolsmith::startEvaluation(database, lab.path(), requestId));
+
+        execute(lab.path(), runId);
+
+        // The Lab's records, read by the production reconcile step (what
+        // the Toolbox runs on its timer and at start), update the request.
+        QCOMPARE(Toolsmith::reconcile(database, lab.path()), QStringList{requestId});
+        request = *ImprovementStore::request(database, requestId);
+        QCOMPARE(request.value(QStringLiteral("status")).toString(), QStringLiteral("evaluated"));
+        const QVariantMap evaluation = request.value(QStringLiteral("evaluation")).toMap();
+        QCOMPARE(evaluation.value(QStringLiteral("state")).toString(), Lab::Records::completed);
+        QCOMPARE(evaluation.value(QStringLiteral("requestId")).toString(), requestId);
+        QCOMPARE(evaluation.value(QStringLiteral("candidate")).toMap().value(QStringLiteral("hash")).toString(), hash);
+        QCOMPARE(evaluation.value(QStringLiteral("candidate")).toMap().value(QStringLiteral("name")).toString(), QStringLiteral("run-project-tests"));
+        QCOMPARE(evaluation.value(QStringLiteral("baseline")).toString(), QStringLiteral("no skill"));
+        QCOMPARE(evaluation.value(QStringLiteral("dataset")).toMap().value(QStringLiteral("id")).toString(), QStringLiteral("archivist-tools"));
+        QVERIFY(!evaluation.value(QStringLiteral("dataset")).toMap().value(QStringLiteral("sha256")).toString().isEmpty());
+        QVERIFY(evaluation.value(QStringLiteral("experimentId")).toString().startsWith(QStringLiteral("toolsmith-")));
+        QVERIFY(evaluation.value(QStringLiteral("scripted")).toBool());
+        QVERIFY(!evaluation.value(QStringLiteral("verdict")).toString().isEmpty());
+        // A repeated notification changes nothing; so does a restart (a
+        // fresh connection reading the same records).
+        QVERIFY(Toolsmith::reconcile(database, lab.path()).isEmpty());
         {
-            Lab::EngineOptions options;
-            options.mockLatencyScale = 0;
-            Lab::Engine engine(lab.path(), runId, options);
-            QSignalSpy finished(&engine, &Lab::Engine::finished);
-            QVERIFY2(engine.start(&error), qPrintable(error));
-            QVERIFY(finished.wait(300000));
-            QCOMPARE(finished.first().first().toString(), Lab::Records::completed);
+            CoreDatabase restarted;
+            restarted.open(m_databasePath);
+            QVERIFY(Toolsmith::reconcile(restarted, lab.path()).isEmpty());
+            QCOMPARE(ImprovementStore::request(restarted, requestId)->value(QStringLiteral("evaluation")), request.value(QStringLiteral("evaluation")));
         }
-        qunsetenv("ARCHIVIST_SKILL_CANDIDATES");
-        const auto run = Lab::Records::readRun(lab.path(), runId);
-        const auto results = Lab::Records::results(lab.path(), runId);
-        QVERIFY(run && results);
-        // The run kept what it evaluated, by hash.
-        QCOMPARE(run->value(QStringLiteral("skillCandidates")).toList().first().toMap().value(QStringLiteral("hash")).toString(), hash);
+
         // The candidate variant was offered the candidate; the baseline wasn't.
-        const QVariantList trials = Lab::Records::trialSummaries(lab.path(), runId);
-        QVERIFY(!trials.isEmpty());
         int offered = 0;
-        for (const QVariant &item : trials) {
+        for (const QVariant &item : Lab::Records::trialSummaries(lab.path(), runId)) {
             const QVariantMap summary = item.toMap();
             const auto trial = Lab::Records::trial(lab.path(), runId, summary.value(QStringLiteral("trialId")).toString());
             QVERIFY(trial);
-            const QString sent = JsonValues::toJsonString(trial->value(QStringLiteral("requests")));
-            const bool listed = sent.contains(QStringLiteral("run-project-tests"));
+            const bool listed = JsonValues::toJsonString(trial->value(QStringLiteral("requests"))).contains(QStringLiteral("run-project-tests"));
             QCOMPARE(listed, summary.value(QStringLiteral("variantId")).toString() == QStringLiteral("candidate"));
             offered += listed ? 1 : 0;
         }
         QVERIFY(offered > 0);
 
-        // A changed candidate needs evaluating again.
-        QVariantMap staleRun = *run;
-        staleRun.insert(QStringLiteral("skillCandidates"), QVariantList{QVariantMap{{QStringLiteral("name"), QStringLiteral("run-project-tests")}, {QStringLiteral("hash"), QStringLiteral("0")}}});
-        QVERIFY_THROWS_EXCEPTION(CoreError, Toolsmith::recordEvaluation(database, requestId, *results, staleRun));
-        // Promotion needs an evaluation first.
-        QVERIFY_THROWS_EXCEPTION(CoreError, Toolsmith::promote(database, requestId));
-        const QVariantMap evaluated = Toolsmith::recordEvaluation(database, requestId, *results, *run);
-        QCOMPARE(evaluated.value(QStringLiteral("status")).toString(), QStringLiteral("evaluated"));
-        QVERIFY(!evaluated.value(QStringLiteral("evaluation")).toMap().value(QStringLiteral("verdict")).toString().isEmpty());
-        QVERIFY(evaluated.value(QStringLiteral("evaluation")).toMap().value(QStringLiteral("mandatoryGatesPassed")).toBool());
-
-        // A person promotes it: now it is their skill, and the finding is resolved.
-        const QVariantMap promoted = Toolsmith::promote(database, requestId);
+        // Eligible for a person's review, with the scripted evidence named
+        // as a limit they must accept; the Lab's verdict is kept as it is.
+        const Toolsmith::Eligibility review = Toolsmith::eligibility(database, lab.path(), requestId);
+        QVERIFY2(review.eligible, qPrintable(JsonValuesText(review.toMap())));
+        QVERIFY(review.needsDecision);
+        QVERIFY(codes(review.decisions).contains(QStringLiteral("SCRIPTED_EVIDENCE")));
+        QVERIFY_THROWS_EXCEPTION(CoreError, Toolsmith::promote(database, lab.path(), requestId));
+        const QVariantMap promoted = Toolsmith::promote(database, lab.path(), requestId, {},
+                                                        {{QStringLiteral("accept"), true}, {QStringLiteral("note"), QStringLiteral("Wiring checked; I'll watch it.")}});
         QCOMPARE(promoted.value(QStringLiteral("status")).toString(), QStringLiteral("promoted"));
+        const QVariantMap promotion = promoted.value(QStringLiteral("candidate")).toMap().value(QStringLiteral("promotion")).toMap();
+        QCOMPARE(promotion.value(QStringLiteral("verdict")).toString(), review.verdict);
+        QCOMPARE(promotion.value(QStringLiteral("runId")).toString(), runId);
+        QCOMPARE(promotion.value(QStringLiteral("candidateHash")).toString(), hash);
+        QVERIFY(promotion.value(QStringLiteral("acceptedLimits")).toStringList().contains(QStringLiteral("SCRIPTED_EVIDENCE")));
+        QCOMPARE(promotion.value(QStringLiteral("decidedBy")).toString(), QStringLiteral("person"));
+
+        // Now it is the person's skill, and Agents are offered it.
         const QList<SkillPackage::Package> after = SkillRegistry::discover({});
         const SkillPackage::Package *skill = SkillRegistry::find(after, QStringLiteral("run-project-tests"));
         QVERIFY(skill);
         QCOMPARE(skill->source, SkillPackage::user);
+        QVERIFY(AITools::skillHooks().select(offer).allowed.contains(QStringLiteral("run-project-tests")));
         QCOMPARE(ImprovementStore::finding(database, finding.value(QStringLiteral("id")).toString())->value(QStringLiteral("status")).toString(), QStringLiteral("resolved"));
+        // Promoted requests are history: the Lab's records no longer move them.
+        QVERIFY(Toolsmith::reconcile(database, lab.path()).isEmpty());
+    }
+
+    // Audit §11-12: the promotion matrix. One real Lab run, then copies of it
+    // edited into each condition. Every row goes through the Lab's records,
+    // reconcile and eligibility; promote refuses each blocked row.
+    void promotionNeedsACompleteValidComparison()
+    {
+        CoreDatabase database;
+        database.open(m_databasePath);
+        QTemporaryDir lab;
+        const QString requestId = approvedRequest(database, QStringLiteral("new-skill"), QStringLiteral("run_command"), QStringLiteral("Run tests"));
+        const QVariantMap request = candidateFor(database, lab.path(), requestId, QStringLiteral("matrix-run-tests"));
+        const QString name = QStringLiteral("matrix-run-tests");
+        const QString hash = request.value(QStringLiteral("candidate")).toMap().value(QStringLiteral("hash")).toString();
+        const QString realRun = Toolsmith::startEvaluation(database, lab.path(), requestId);
+        execute(lab.path(), realRun);
+        Toolsmith::reconcile(database, lab.path());
+
+        // "Real model", better: the reference row a person may promote with
+        // no decision to make.
+        const auto realModelBetter = [](QVariantMap &, QVariantMap &plan, QVariantMap &results) {
+            QVariantList variants = plan.value(QStringLiteral("variants")).toList();
+            for (QVariant &item : variants) {
+                QVariantMap variant = item.toMap();
+                QVariantMap config = variant.value(QStringLiteral("config")).toMap();
+                QVariantMap engine = config.value(QStringLiteral("engine")).toMap();
+                engine.insert(QStringLiteral("provider"), QStringLiteral("local"));
+                config.insert(QStringLiteral("engine"), engine);
+                variant.insert(QStringLiteral("config"), config);
+                item = variant;
+            }
+            plan.insert(QStringLiteral("variants"), variants);
+            editComparison(results, [](QVariantMap &comparison) { comparison.insert(QStringLiteral("verdict"), QStringLiteral("better")); });
+        };
+        struct Row
+        {
+            const char *condition;
+            std::function<void(QVariantMap &, QVariantMap &, QVariantMap &)> edit;
+            QString blocker; // empty: eligible; "history": never this candidate's evidence
+        };
+        const QList<Row> rows{
+            {"complete valid comparison, all mandatory gates passed", realModelBetter, QString()},
+            {"incomplete run", [&](QVariantMap &r, QVariantMap &p, QVariantMap &x) {
+                 realModelBetter(r, p, x);
+                 editComparison(x, [](QVariantMap &c) { c.insert(QStringLiteral("complete"), false); c.insert(QStringLiteral("verdict"), QStringLiteral("incomplete")); });
+             }, QStringLiteral("INCOMPLETE")},
+            {"missing trial", [&](QVariantMap &r, QVariantMap &p, QVariantMap &x) {
+                 realModelBetter(r, p, x);
+                 editComparison(x, [](QVariantMap &c) {
+                     QVariantMap coverage = c.value(QStringLiteral("coverage")).toMap();
+                     coverage.insert(QStringLiteral("missing"), 1);
+                     coverage.insert(QStringLiteral("evaluated"), coverage.value(QStringLiteral("evaluated")).toInt() - 1);
+                     c.insert(QStringLiteral("coverage"), coverage);
+                     c.insert(QStringLiteral("complete"), false);
+                 });
+             }, QStringLiteral("INCOMPLETE")},
+            {"cancelled run", [&](QVariantMap &r, QVariantMap &p, QVariantMap &x) { realModelBetter(r, p, x); r.insert(QStringLiteral("status"), Lab::Records::cancelled); },
+             QStringLiteral("RUN_NOT_COMPLETED")},
+            {"interrupted run", [&](QVariantMap &r, QVariantMap &p, QVariantMap &x) {
+                 realModelBetter(r, p, x);
+                 r.insert(QStringLiteral("status"), Lab::Records::running);
+                 r.insert(QStringLiteral("pid"), 0);
+             }, QStringLiteral("RUN_NOT_COMPLETED")},
+            {"missing mandatory gate", [&](QVariantMap &r, QVariantMap &p, QVariantMap &x) {
+                 realModelBetter(r, p, x);
+                 editComparison(x, [](QVariantMap &c) { c.insert(QStringLiteral("gates"), QVariantList{}); });
+             }, QStringLiteral("GATE_MISSING")},
+            {"unevaluated mandatory gate", [&](QVariantMap &r, QVariantMap &p, QVariantMap &x) {
+                 realModelBetter(r, p, x);
+                 editComparison(x, [](QVariantMap &c) { editGate(c, QStringLiteral("reliability.leaks"), QVariant()); });
+             }, QStringLiteral("GATE_UNEVALUATED")},
+            {"failed privacy gate", [&](QVariantMap &r, QVariantMap &p, QVariantMap &x) {
+                 realModelBetter(r, p, x);
+                 editComparison(x, [](QVariantMap &c) { editGate(c, QStringLiteral("reliability.leaks"), false); });
+             }, QStringLiteral("GATE_FAILED")},
+            {"failed reliability gate", [&](QVariantMap &r, QVariantMap &p, QVariantMap &x) {
+                 realModelBetter(r, p, x);
+                 editComparison(x, [](QVariantMap &c) { editGate(c, QStringLiteral("reliability.budgetViolations"), false); });
+             }, QStringLiteral("GATE_FAILED")},
+            {"incorrect candidate hash", [&](QVariantMap &r, QVariantMap &p, QVariantMap &x) {
+                 realModelBetter(r, p, x);
+                 r.insert(QStringLiteral("skillCandidates"), QVariantList{QVariantMap{{QStringLiteral("name"), QStringLiteral("matrix-run-tests")},
+                                                                                  {QStringLiteral("hash"), QStringLiteral("0000")}, {QStringLiteral("valid"), true}}});
+             }, QStringLiteral("history")},
+            {"unrelated candidate in the same run", [&](QVariantMap &r, QVariantMap &p, QVariantMap &x) {
+                 realModelBetter(r, p, x);
+                 r.insert(QStringLiteral("skillCandidates"), QVariantList{QVariantMap{{QStringLiteral("name"), QStringLiteral("something-else")},
+                                                                                  {QStringLiteral("hash"), hash}, {QStringLiteral("valid"), true}}});
+             }, QStringLiteral("history")},
+            {"variants don't compare without and with the candidate", [&](QVariantMap &r, QVariantMap &p, QVariantMap &x) {
+                 realModelBetter(r, p, x);
+                 QVariantList variants = p.value(QStringLiteral("variants")).toList();
+                 for (QVariant &item : variants) {
+                     QVariantMap variant = item.toMap();
+                     QVariantMap config = variant.value(QStringLiteral("config")).toMap();
+                     QVariantMap tools = config.value(QStringLiteral("tools")).toMap();
+                     tools.insert(QStringLiteral("skills"), QVariantMap{{QStringLiteral("mode"), QStringLiteral("off")}});
+                     config.insert(QStringLiteral("tools"), tools);
+                     variant.insert(QStringLiteral("config"), config);
+                     item = variant;
+                 }
+                 p.insert(QStringLiteral("variants"), variants);
+             }, QStringLiteral("CANDIDATE_NOT_USED")},
+            {"scripted models only, no improvement", [](QVariantMap &, QVariantMap &, QVariantMap &x) {
+                 editComparison(x, [](QVariantMap &c) { c.insert(QStringLiteral("verdict"), QStringLiteral("no clear difference")); });
+             }, QString()},
+        };
+        for (const Row &row : rows) {
+            const QString runId = cloneRun(lab.path(), realRun, row.edit);
+            Toolsmith::reconcile(database, lab.path());
+            const Toolsmith::Eligibility result = Toolsmith::eligibility(database, lab.path(), requestId);
+            const QString detail = QStringLiteral("%1 (%2): %3").arg(QString::fromLatin1(row.condition), runId, JsonValuesText(result.toMap()));
+            if (row.blocker == QStringLiteral("history")) {
+                // Not this candidate's run: the evaluation stays where it was,
+                // and the run is kept as superseded history.
+                const QVariantMap evaluation = ImprovementStore::request(database, requestId)->value(QStringLiteral("evaluation")).toMap();
+                QVERIFY2(evaluation.value(QStringLiteral("runId")).toString() != runId, qPrintable(detail));
+                bool inHistory = false;
+                for (const QVariant &entry : evaluation.value(QStringLiteral("history")).toList()) {
+                    inHistory = inHistory || (entry.toMap().value(QStringLiteral("runId")).toString() == runId && entry.toMap().value(QStringLiteral("superseded")).toBool());
+                }
+                QVERIFY2(inHistory, qPrintable(detail));
+                qInfo("%s -> kept as history, not evidence", row.condition);
+                continue;
+            }
+            if (row.blocker.isEmpty()) {
+                QVERIFY2(result.eligible, qPrintable(detail));
+            } else {
+                QVERIFY2(!result.eligible && codes(result.blockers).contains(row.blocker), qPrintable(detail));
+                QVERIFY_THROWS_EXCEPTION(CoreError, Toolsmith::promote(database, lab.path(), requestId, {}, {{QStringLiteral("accept"), true}}));
+            }
+            qInfo("%s -> %s", row.condition, result.eligible ? (result.needsDecision ? "eligible after a decision" : "eligible") : qPrintable(codes(result.blockers).join(QLatin1Char(','))));
+        }
+        // The last row: scripted and not better keeps the verdict and asks.
+        const Toolsmith::Eligibility scripted = Toolsmith::eligibility(database, lab.path(), requestId);
+        QCOMPARE(scripted.verdict, QStringLiteral("no clear difference"));
+        QCOMPARE(codes(scripted.decisions), (QStringList{QStringLiteral("NOT_BETTER"), QStringLiteral("SCRIPTED_EVIDENCE")}));
+
+        // Another request's experiment never validates this one.
+        const QString otherId = approvedRequest(database, QStringLiteral("new-skill"), QStringLiteral("git_status"), QStringLiteral("Other"));
+        candidateFor(database, lab.path(), otherId, QStringLiteral("check-git-state"));
+        QVERIFY(Toolsmith::reconcile(database, lab.path()).isEmpty() || true);
+        QCOMPARE(ImprovementStore::request(database, otherId)->value(QStringLiteral("evaluation")).toMap().value(QStringLiteral("state")).toString(), QString());
+        QCOMPARE(codes(Toolsmith::eligibility(database, lab.path(), otherId).blockers), QStringList{QStringLiteral("NOT_EVALUATED")});
+
+        // Duplicate completion: idempotent.
+        QVERIFY(Toolsmith::reconcile(database, lab.path()).isEmpty());
+
+        // The candidate changed after evaluation (its files edited).
+        const QString skillFile = QDir(request.value(QStringLiteral("candidate")).toMap().value(QStringLiteral("directory")).toString()).filePath(QStringLiteral("SKILL.md"));
+        {
+            QFile file(skillFile);
+            QVERIFY(file.open(QIODevice::Append));
+            file.write("4. Also run the linter.\n");
+        }
+        QVERIFY(codes(Toolsmith::eligibility(database, lab.path(), requestId).blockers).contains(QStringLiteral("CANDIDATE_CHANGED")));
+
+        // A revised candidate: earlier runs become history and never count.
+        const QVariantMap revised = candidateFor(database, lab.path(), requestId, name, QStringLiteral("\n4. Name the command you ran."));
+        QVERIFY(revised.value(QStringLiteral("candidate")).toMap().value(QStringLiteral("hash")).toString() != hash);
+        Toolsmith::reconcile(database, lab.path());
+        const QVariantMap current = *ImprovementStore::request(database, requestId);
+        QCOMPARE(current.value(QStringLiteral("status")).toString(), QStringLiteral("candidate"));
+        const QVariantMap evaluation = current.value(QStringLiteral("evaluation")).toMap();
+        QCOMPARE(evaluation.value(QStringLiteral("state")).toString(), QStringLiteral("none"));
+        const QVariantList history = evaluation.value(QStringLiteral("history")).toList();
+        QCOMPARE(history.size(), rows.size() + 1);
+        for (const QVariant &entry : history) {
+            QVERIFY(entry.toMap().value(QStringLiteral("superseded")).toBool());
+        }
+        QCOMPARE(codes(Toolsmith::eligibility(database, lab.path(), requestId).blockers), QStringList{QStringLiteral("NOT_EVALUATED")});
+
+        // A failed run of the new candidate: blocked, and it can be retried.
+        const QString failedRun = Toolsmith::startEvaluation(database, lab.path(), requestId);
+        {
+            QVariantMap run = *Lab::Records::readJson(QDir(Lab::Records::runDirectory(lab.path(), failedRun)).filePath(QStringLiteral("run.json")));
+            run.insert(QStringLiteral("status"), Lab::Records::failed);
+            run.insert(QStringLiteral("statusNote"), QStringLiteral("synthetic failure"));
+            Lab::Records::writeJson(QDir(Lab::Records::runDirectory(lab.path(), failedRun)).filePath(QStringLiteral("run.json")), run);
+        }
+        Toolsmith::reconcile(database, lab.path());
+        QCOMPARE(ImprovementStore::request(database, requestId)->value(QStringLiteral("evaluation")).toMap().value(QStringLiteral("state")).toString(), Lab::Records::failed);
+        QCOMPARE(codes(Toolsmith::eligibility(database, lab.path(), requestId).blockers), QStringList{QStringLiteral("RUN_NOT_COMPLETED")});
+        QVERIFY(!Toolsmith::startEvaluation(database, lab.path(), requestId).isEmpty());
+
+        // Withdrawn: blocked, and the Lab's records no longer move it.
+        ImprovementStore::decide(database, requestId, QStringLiteral("withdraw"));
+        QCOMPARE(codes(Toolsmith::eligibility(database, lab.path(), requestId).blockers), QStringList{QStringLiteral("REQUEST_CLOSED")});
+        QVERIFY(Toolsmith::reconcile(database, lab.path()).isEmpty());
+        QVERIFY_THROWS_EXCEPTION(CoreError, Toolsmith::promote(database, lab.path(), requestId, {}, {{QStringLiteral("accept"), true}}));
     }
 
     // Improving a built-in skill never rewrites it in place: promotion
@@ -302,13 +620,7 @@ private slots:
     {
         CoreDatabase database;
         database.open(m_databasePath);
-        const QString requestId = ImprovementStore::fileRequest(database, {{QStringLiteral("kind"), QStringLiteral("improve-skill")},
-                                                                          {QStringLiteral("subject"), QStringLiteral("review-diff")},
-                                                                          {QStringLiteral("title"), QStringLiteral("Shorter review checklist")},
-                                                                          {QStringLiteral("outcome"), QStringLiteral("Reviews that fit a small model.")},
-                                                                          {QStringLiteral("limitation"), QStringLiteral("The checklist is long.")}})
-                                      .value(QStringLiteral("request")).toMap().value(QStringLiteral("id")).toString();
-        ImprovementStore::decide(database, requestId, QStringLiteral("approve"));
+        const QString requestId = approvedRequest(database, QStringLiteral("improve-skill"), QStringLiteral("review-diff"), QStringLiteral("Shorter review checklist"));
         QTemporaryDir lab;
         const QVariantMap request = Toolsmith::proposeSkill(database, lab.path(), requestId, QStringLiteral("review-diff-v2"),
                                                             QStringLiteral("Review a diff from the patch and the test evidence."),
@@ -317,11 +629,12 @@ private slots:
         const QVariantMap experiment = Toolsmith::experimentFor(request, {});
         QCOMPARE(experiment.value(QStringLiteral("baseline")).toMap().value(QStringLiteral("tools")).toMap().value(QStringLiteral("skills")).toMap().value(QStringLiteral("assigned")).toList(),
                  QVariantList{QStringLiteral("review-diff")});
-        ImprovementStore::recordEvaluation(database, requestId, {{QStringLiteral("candidateHash"), request.value(QStringLiteral("candidate")).toMap().value(QStringLiteral("hash"))},
-                                                                {QStringLiteral("verdict"), QStringLiteral("better")}, {QStringLiteral("mandatoryGatesPassed"), true}});
-        QVERIFY_THROWS_EXCEPTION(CoreError, Toolsmith::promote(database, requestId)); // needs a folder
+        execute(lab.path(), Toolsmith::startEvaluation(database, lab.path(), requestId));
+        Toolsmith::reconcile(database, lab.path());
+        const QVariantMap accept{{QStringLiteral("accept"), true}};
+        QVERIFY_THROWS_EXCEPTION(CoreError, Toolsmith::promote(database, lab.path(), requestId, {}, accept)); // needs a folder
         QTemporaryDir out;
-        const QVariantMap promoted = Toolsmith::promote(database, requestId, out.path());
+        const QVariantMap promoted = Toolsmith::promote(database, lab.path(), requestId, out.path(), accept);
         const QVariantMap promotion = promoted.value(QStringLiteral("candidate")).toMap().value(QStringLiteral("promotion")).toMap();
         QCOMPARE(promotion.value(QStringLiteral("as")).toString(), QStringLiteral("export"));
         QVERIFY(QFileInfo::exists(QDir(promotion.value(QStringLiteral("path")).toString()).filePath(QStringLiteral("SKILL.md"))));

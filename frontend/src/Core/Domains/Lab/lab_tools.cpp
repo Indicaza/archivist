@@ -551,4 +551,14 @@ void registerLabTools(Launcher launcher, const QString &labRoot)
     installed() = {std::move(launcher), labRoot};
     AITools::registerToolFamily(labTools);
 }
+
+Launcher launcher()
+{
+    return installed().launcher;
+}
+
+QString labRoot()
+{
+    return root();
+}
 }

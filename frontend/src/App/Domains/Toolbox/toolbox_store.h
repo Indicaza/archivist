@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <QTimer>
 #include <QString>
 #include <QVariantList>
 #include <QVariantMap>
@@ -30,7 +31,13 @@ class ToolboxStore final : public QObject
     Q_PROPERTY(QVariantList findings READ findings NOTIFY changed)
     // Requests still in play first: [{id, kind, subject, status, title,
     //   outcome, limitation, suggestion, benefit, occurrences, requestedBy,
-    //   candidate, evaluation, updatedAt}]
+    //   candidate, evaluation, eligibility, needsExport, updatedAt}].
+    //   evaluation is the Lab's record of the current candidate's run
+    //   (Toolsmith::reconcile): state (queued | preparing | running |
+    //   evaluating | completed | failed | cancelled | stopped | interrupted |
+    //   none), runId, verdict, summary, evidence, improved, regressed, gates,
+    //   scripted, history. eligibility is Toolsmith::eligibility:
+    //   {eligible, needsDecision, blockers, decisions, verdict, evidence}.
     Q_PROPERTY(QVariantList requests READ requests NOTIFY changed)
     // {tools, skills, findings (open), requests (waiting on a person)}
     Q_PROPERTY(QVariantMap counts READ counts NOTIFY changed)
@@ -74,7 +81,17 @@ public:
     Q_INVOKABLE void decide(const QString &requestId, const QString &decision);
     // Makes an evaluated candidate the person's skill. An improved built-in
     // skill needs exportFolder (a file: URL or path) to write it to.
-    Q_INVOKABLE void promote(const QString &requestId, const QString &exportFolder = {});
+    // Promotion follows Toolsmith::eligibility: refused with blockers; with
+    // decisions (no improvement shown, scripted evidence only) it needs
+    // acceptLimits, which is recorded with the Lab's verdict unchanged.
+    Q_INVOKABLE void promote(const QString &requestId, const QString &exportFolder = {}, bool acceptLimits = false, const QString &note = {});
+    // Starts (or retries) the Lab evaluation of a request's candidate with
+    // free scripted models, launched like every Lab run. Results arrive
+    // through the Lab's records (sync()).
+    Q_INVOKABLE void evaluate(const QString &requestId);
+    // Brings requests up to date with the Lab's records (Toolsmith::reconcile);
+    // runs on a timer, faster while an evaluation is running.
+    Q_INVOKABLE void sync();
     // Starts the server, lists its tools and caches them in the file, off
     // the UI thread. New tools are offered from the next start of Archivist.
     Q_INVOKABLE void refreshServer(const QString &serverId);
@@ -100,5 +117,8 @@ private:
     QStringList m_serverProblems;
     QString m_reviewedAt;
     bool m_busy = false;
+    bool m_syncing = false;
+    bool m_synced = false;
     QString m_errorMessage;
+    QTimer m_sync;
 };

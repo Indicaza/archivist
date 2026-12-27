@@ -6,8 +6,10 @@ import "../Workbench/Studio"
 
 // One improvement request: what an agent or a finding asked for, and where
 // it stands (open → approved → candidate → evaluated → promoted). Approving,
-// declining and promoting are the person's; an evaluated candidate shows
-// the Lab's verdict and any gate it broke before it can be promoted.
+// declining, evaluating and promoting are the person's. The candidate's
+// evaluation is the Lab's own record of its run; whether it may be promoted
+// is Toolsmith::eligibility, shown here with its reasons and enforced by the
+// core, not by this card.
 Rectangle {
     id: card
 
@@ -17,7 +19,13 @@ Rectangle {
     readonly property string status: String(modelData.status || "open")
     readonly property var candidate: modelData.candidate || ({})
     readonly property var evaluation: modelData.evaluation || ({})
-    readonly property bool gatesPassed: evaluation.mandatoryGatesPassed === true
+    readonly property var eligibility: modelData.eligibility || ({})
+    readonly property string runState: String(evaluation.state || "none")
+    readonly property bool running: ["queued", "preparing", "running", "evaluating"].indexOf(runState) >= 0
+    readonly property bool ended: ["failed", "cancelled", "stopped", "interrupted"].indexOf(runState) >= 0
+    readonly property var blockers: eligibility.blockers || []
+    readonly property var decisions: eligibility.decisions || []
+    property bool limitsAccepted: false
     readonly property color statusColor: status === "evaluated" ? theme.accentBright
         : status === "promoted" ? theme.success
         : status === "declined" || status === "withdrawn" ? theme.mutedText
@@ -34,8 +42,8 @@ Rectangle {
         switch (status) {
         case "open": return "Waiting for you"
         case "approved": return "Approved"
-        case "candidate": return "Candidate written"
-        case "evaluated": return gatesPassed ? "Evaluated" : "Evaluated, a gate failed"
+        case "candidate": return running ? "Evaluating" : ended ? "Evaluation " + runState : "Candidate written"
+        case "evaluated": return eligibility.eligible ? (eligibility.needsDecision ? "Evaluated, limits to review" : "Ready to promote") : "Evaluated, can't promote"
         case "promoted": return "Promoted"
         case "declined": return "Declined"
         case "withdrawn": return "Withdrawn"
@@ -132,15 +140,83 @@ Rectangle {
             wrapMode: Text.WordWrap
             textFormat: Text.PlainText
             text: "Candidate skill " + String(card.candidate.name || "")
-                + (String(card.candidate.replaces || "").length > 0 ? ", replacing " + card.candidate.replaces : "")
-                + (card.status === "evaluated" || card.status === "promoted"
-                    ? ". Lab verdict: " + String(card.evaluation.verdict || "unknown")
+                + (String(card.candidate.version || "").length > 0 ? " " + card.candidate.version : "")
+                + ", compared with " + (String(card.candidate.replaces || "").length > 0 ? card.candidate.replaces : "no skill")
+                + (card.running ? ". Evaluating in the Lab" + (card.evaluation.progress && card.evaluation.progress.total !== undefined
+                        ? " (" + card.evaluation.progress.done + " of " + card.evaluation.progress.total + " trials)" : "") + "…"
+                    : card.ended ? ". The evaluation run was " + card.runState + (String(card.evaluation.note || "").length > 0 ? ": " + card.evaluation.note : "") + "."
+                    : card.runState === "completed" ? ". Lab verdict: " + String(card.evaluation.verdict || "unknown")
                         + (String(card.evaluation.summary || "").length > 0 ? " (" + card.evaluation.summary + ")" : "")
-                        + (card.gatesPassed ? "" : ". Broken gates: " + (card.evaluation.brokenGates || []).join(", "))
                     : ". Not evaluated yet.")
             color: card.theme.mutedText
             font.family: card.theme.bodyFontFamily
             font.pixelSize: card.theme.typeMicro
+        }
+
+        // What changed, and the limits of the evidence.
+        Text {
+            width: parent.width
+            visible: card.runState === "completed" && text.length > 0
+            wrapMode: Text.WordWrap
+            textFormat: Text.PlainText
+            text: [
+                (card.evaluation.improved || []).length > 0 ? "Better: " + card.evaluation.improved.join(", ") : "",
+                (card.evaluation.regressed || []).length > 0 ? "Worse: " + card.evaluation.regressed.join(", ") : "",
+                card.evaluation.scripted ? "Scripted models only: checks that the skill loads and routes, not that it helps a real model" : "",
+                String(card.evaluation.evidence || "") === "exploratory" ? "Exploratory (development cases)" : "",
+            ].filter(function(part) { return part.length > 0 }).join(" · ")
+            color: card.theme.mutedText
+            font.family: card.theme.bodyFontFamily
+            font.pixelSize: card.theme.typeMicro
+        }
+
+        // Why it can't be promoted, in the core's words.
+        Repeater {
+            model: card.status === "evaluated" || card.ended ? card.blockers.slice(0, 3) : []
+
+            delegate: Text {
+                required property var modelData
+
+                width: column.width
+                wrapMode: Text.WordWrap
+                textFormat: Text.PlainText
+                text: "Can't promote: " + String(modelData.message || "")
+                color: card.theme.warning
+                font.family: card.theme.bodyFontFamily
+                font.pixelSize: card.theme.typeMicro
+            }
+        }
+
+        // Limits a person may accept; the Lab's verdict stays as it is.
+        Column {
+            width: parent.width
+            spacing: card.theme.px(2)
+            visible: card.status === "evaluated" && card.eligibility.needsDecision === true
+
+            Repeater {
+                model: card.decisions
+
+                delegate: Text {
+                    required property var modelData
+
+                    width: column.width
+                    wrapMode: Text.WordWrap
+                    textFormat: Text.PlainText
+                    text: String(modelData.message || "")
+                    color: card.theme.appText
+                    opacity: 0.8
+                    font.family: card.theme.bodyFontFamily
+                    font.pixelSize: card.theme.typeMicro
+                }
+            }
+            StudioToggleRow {
+                width: parent.width
+                theme: card.theme
+                title: "Promote it anyway, as my decision"
+                summary: "Recorded with the promotion, beside the Lab's verdict"
+                checked: card.limitsAccepted
+                onToggled: function(checked) { card.limitsAccepted = checked }
+            }
         }
 
         Row {
@@ -165,13 +241,33 @@ Rectangle {
             }
             StudioButton {
                 theme: card.theme
-                visible: card.status === "evaluated" && card.gatesPassed
+                visible: (card.status === "candidate" || card.status === "evaluated") && !card.running
+                tone: card.status === "candidate" && !card.ended ? "accent" : "plain"
+                label: card.runState === "none" ? "Evaluate" : "Evaluate again"
+                tip: "Runs the Lab without and with the candidate, on scripted models. Nothing becomes active"
+                enabled: !Toolbox.busy
+                onClicked: Toolbox.evaluate(String(card.modelData.id))
+            }
+            StudioButton {
+                theme: card.theme
+                visible: String(card.evaluation.runId || "").length > 0
+                label: "Open in Lab"
+                tip: "The run's trials, answers and checks"
+                onClicked: {
+                    Docking.openView("archivist.lab", { kind: "lab", id: "lab" }, "Intelligence Lab", { anchorId: "", reveal: true })
+                    Lab.selectRun(String(card.evaluation.runId))
+                }
+            }
+            StudioButton {
+                theme: card.theme
+                visible: card.status === "evaluated" && card.eligibility.eligible === true
                 tone: "accent"
                 label: card.modelData.needsExport ? "Export for review…" : "Promote"
-                tip: card.modelData.needsExport ? "Built-in skills are code: writes the improved skill to a folder for a pull request"
+                tip: card.eligibility.needsDecision && !card.limitsAccepted ? "Accept the limits above first"
+                    : card.modelData.needsExport ? "Built-in skills are code: writes the improved skill to a folder for a pull request"
                     : "Makes the candidate one of your skills"
-                enabled: !Toolbox.busy
-                onClicked: card.modelData.needsExport ? exportDialog.open() : Toolbox.promote(String(card.modelData.id), "")
+                enabled: !Toolbox.busy && (!card.eligibility.needsDecision || card.limitsAccepted)
+                onClicked: card.modelData.needsExport ? exportDialog.open() : Toolbox.promote(String(card.modelData.id), "", card.limitsAccepted, "")
             }
             StudioButton {
                 theme: card.theme
@@ -188,6 +284,6 @@ Rectangle {
 
         title: "Export the improved skill"
         acceptLabel: "Export Here"
-        onAccepted: Toolbox.promote(String(card.modelData.id), String(selectedFolder))
+        onAccepted: Toolbox.promote(String(card.modelData.id), String(selectedFolder), card.limitsAccepted, "")
     }
 }

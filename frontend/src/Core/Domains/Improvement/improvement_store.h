@@ -57,6 +57,9 @@ QVariantMap fileRequest(CoreDatabase &database, const QVariantMap &input);
 QVariantMap decide(CoreDatabase &database, const QString &id, const QString &decision);
 // Toolsmith steps; each checks the request's current status.
 QVariantMap attachCandidate(CoreDatabase &database, const QString &id, const QVariantMap &candidate);
-QVariantMap recordEvaluation(CoreDatabase &database, const QString &id, const QVariantMap &evaluation);
+// The evaluation as the Lab's records show it (Toolsmith::reconcile writes
+// it): status evaluated when `evaluated` (a completed run with results),
+// else candidate. Refuses an evaluation of another candidate hash.
+QVariantMap updateEvaluation(CoreDatabase &database, const QString &id, const QVariantMap &evaluation, bool evaluated);
 QVariantMap markPromoted(CoreDatabase &database, const QString &id, const QVariantMap &promotion);
 }

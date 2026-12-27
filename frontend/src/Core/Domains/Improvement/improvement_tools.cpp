@@ -158,7 +158,7 @@ QVariantMap writeCandidate(const QVariantMap &input, Context &context)
                 {QStringLiteral("candidate"), QVariantMap{{QStringLiteral("name"), candidate.value(QStringLiteral("name"))}, {QStringLiteral("version"), candidate.value(QStringLiteral("version"))},
                                                           {QStringLiteral("hash"), candidate.value(QStringLiteral("hash"))}, {QStringLiteral("warnings"), candidate.value(QStringLiteral("warnings"))}}},
                 {QStringLiteral("experiment"), experiment},
-                {QStringLiteral("next"), QStringLiteral("The candidate isn't active. Evaluate it with this experiment; a person promotes it.")}};
+                {QStringLiteral("next"), QStringLiteral("The candidate isn't active. A person evaluates it from Tools and Skills (or an Agent with lab.experiment starts this experiment with lab_start); the result reaches the request from the Lab's records, and only a person promotes it.")}};
     } catch (const CoreError &error) {
         throw ToolError(QStringLiteral("invalid_input"), error.message());
     }
