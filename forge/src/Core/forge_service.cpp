@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include <QDir>
+#include <QtNumeric>
 #include <QDirIterator>
 #include <QFileInfo>
 #include <QLockFile>
@@ -143,6 +144,11 @@ QJsonObject Service::describe(const Installation &i, bool detailed)
     const QString protection = protectedReason(i);
     o.insert(QStringLiteral("protected"), !protection.isEmpty());
     o.insert(QStringLiteral("protectedReason"), protection);
+    if (i.channel == channelStable) {
+        const Result<Registry::Channels> channels = Registry(m_home).channels();
+        const bool current = channels.ok() && channels.value->stable == i.id;
+        o.insert(QStringLiteral("stableRole"), current ? QStringLiteral("current") : stableHistory().contains(i.id) ? QStringLiteral("rollback") : QStringLiteral("retired"));
+    }
     if (detailed) {
         const Result<QJsonObject> manifest = readJson(QDir(i.root(m_home)).filePath(manifestFileName));
         o.insert(QStringLiteral("manifest"), manifest.ok() ? *manifest.value : QJsonObject());
@@ -404,15 +410,17 @@ QJsonObject Service::compare(const QString &candidateId, const QString &baseline
         differences.append(QStringLiteral("built with different Qt versions"));
     }
     QJsonArray rows;
-    auto row = [&](const QString &metric, const QString &key, const QString &unit, bool lowerIsBetter) {
+    // Timings come from one run each, so only a large change is flagged; build
+    // time depends on how much was already compiled and is never judged.
+    auto row = [&](const QString &metric, const QString &key, const QString &unit, bool lowerIsBetter, double threshold = 0.25) {
         const QJsonValue x = left.value(key);
         const QJsonValue y = right.value(key);
         QJsonObject r{{QStringLiteral("metric"), metric}, {QStringLiteral("unit"), unit}, {QStringLiteral("candidate"), x}, {QStringLiteral("baseline"), y}};
         if (x.isDouble() && y.isDouble() && y.toDouble() != 0) {
             const double delta = (x.toDouble() - y.toDouble()) / y.toDouble();
             r.insert(QStringLiteral("change"), delta);
-            r.insert(QStringLiteral("better"), lowerIsBetter ? delta < -0.05 : delta > 0.05);
-            r.insert(QStringLiteral("worse"), lowerIsBetter ? delta > 0.05 : delta < -0.05);
+            r.insert(QStringLiteral("better"), lowerIsBetter ? delta < -threshold : delta > threshold);
+            r.insert(QStringLiteral("worse"), lowerIsBetter ? delta > threshold : delta < -threshold);
         }
         rows.append(r);
     };
@@ -420,9 +428,9 @@ QJsonObject Service::compare(const QString &candidateId, const QString &baseline
     row(QStringLiteral("Smoke check"), QStringLiteral("smokeOk"), QString(), false);
     row(QStringLiteral("Smoke duration"), QStringLiteral("smokeMs"), QStringLiteral("ms"), true);
     row(QStringLiteral("Intelligence fixture"), QStringLiteral("labOk"), QString(), false);
-    row(QStringLiteral("Fixture correctness"), QStringLiteral("labCorrectness"), QStringLiteral("score"), false);
+    row(QStringLiteral("Fixture correctness"), QStringLiteral("labCorrectness"), QStringLiteral("score"), false, 0.005);
     row(QStringLiteral("Fixture duration"), QStringLiteral("labMs"), QStringLiteral("ms"), true);
-    row(QStringLiteral("Build time"), QStringLiteral("buildMs"), QStringLiteral("ms"), true);
+    row(QStringLiteral("Build time"), QStringLiteral("buildMs"), QStringLiteral("ms"), true, qInf());
     row(QStringLiteral("Artifact size"), QStringLiteral("artifactBytes"), QStringLiteral("bytes"), true);
     row(QStringLiteral("Schema"), QStringLiteral("schema"), QString(), false);
     return ok(QJsonObject{{QStringLiteral("candidate"), left}, {QStringLiteral("baseline"), right}, {QStringLiteral("rows"), rows},
@@ -585,8 +593,8 @@ QJsonObject Service::cleanupPlan()
             const QString path = QDir(m_home.verificationDir()).filePath(name);
             items.append(QJsonObject{{QStringLiteral("id"), QStringLiteral("evidence:") + name}, {QStringLiteral("kind"), QStringLiteral("evidence")},
                                      {QStringLiteral("area"), QStringLiteral("verification")}, {QStringLiteral("path"), path},
-                                     {QStringLiteral("bytes"), directorySize(path)}, {QStringLiteral("label"), name},
-                                     {QStringLiteral("reason"), QStringLiteral("evidence of a removed installation")}});
+                                     {QStringLiteral("bytes"), directorySize(path)}, {QStringLiteral("label"), QStringLiteral("Check results for %1").arg(installation)},
+                                     {QStringLiteral("reason"), QStringLiteral("its installation was removed")}});
         }
     }
     qint64 total = 0;

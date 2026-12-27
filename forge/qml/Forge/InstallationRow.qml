@@ -66,8 +66,11 @@ AbstractButton {
                 Layout.fillWidth: true
                 spacing: 6
                 Text {
-                    text: Theme.channelName(row.installation.channel)
-                    color: Theme.channelColor(row.installation.channel)
+                    text: row.installation.stableRole === "current" ? "Current Stable"
+                        : row.installation.stableRole === "rollback" ? "Earlier Stable"
+                        : row.installation.stableRole === "retired" ? "Retired Stable"
+                        : Theme.channelName(row.installation.channel)
+                    color: row.installation.stableRole !== undefined && row.installation.stableRole !== "current" ? Theme.textTertiary : Theme.channelColor(row.installation.channel)
                     font.pixelSize: Theme.fontXs
                     font.weight: Font.DemiBold
                 }

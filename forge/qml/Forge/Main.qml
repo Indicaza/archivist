@@ -38,6 +38,20 @@ ApplicationWindow {
         if (startupLayout.length > 0) preferences.layout = startupLayout
         if (startupPage.length > 0) go(startupPage)
         if (startupSelect.length > 0) forge.selectedId = startupSelect
+        if (startupDialog.length > 0) dialogTimer.start()
+    }
+    // FORGE_DIALOG opens a dialog for the selected installation once it has
+    // loaded, for screenshots (see FORGE.md#screenshots).
+    Timer {
+        id: dialogTimer
+        interval: 1200
+        onTriggered: {
+            const selected = forge.selected
+            if (!selected || selected.id === undefined) return
+            if (startupDialog === "promote") confirmPromote(selected)
+            else if (startupDialog === "rollback") confirmRollback(selected)
+            else if (startupDialog === "remove") confirmRemove(selected)
+        }
     }
 
     // A faint warm light from the upper left: the only decoration.

@@ -205,7 +205,7 @@ Item {
         ColumnLayout {
             Layout.fillWidth: true
             spacing: 1
-            TextLabel { text: r.label }
+            TextLabel { Layout.fillWidth: true; text: r.label }
             TextLabel { Layout.fillWidth: true; visible: r.detail.length > 0; role: "caption"; font.letterSpacing: 0; text: r.detail; wrapMode: Text.WordWrap }
         }
         RowLayout { id: slot }

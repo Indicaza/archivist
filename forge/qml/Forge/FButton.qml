@@ -17,7 +17,9 @@ Button {
     font.pixelSize: Theme.fontMd
     font.weight: kind === "primary" ? Font.DemiBold : Font.Medium
 
-    readonly property color foreground: !enabled ? Theme.textDisabled
+    // A disabled primary keeps a faint copper wash with readable muted text,
+    // instead of dimmed copper with dark text on it.
+    readonly property color foreground: !enabled ? (kind === "primary" ? Qt.rgba(0.93, 0.78, 0.66, 0.45) : Theme.textDisabled)
         : kind === "primary" ? Theme.onAccent
         : kind === "danger" ? Theme.bad
         : hovered ? Theme.text : (kind === "quiet" ? Theme.textSecondary : Theme.text)
@@ -55,7 +57,7 @@ Button {
     background: Rectangle {
         radius: Theme.radiusSm + 1
         color: control.kind === "primary"
-            ? (!control.enabled ? Theme.copperDim : control.down ? Theme.copper : control.hovered ? Theme.ember : Theme.copper)
+            ? (!control.enabled ? Qt.rgba(0.80, 0.47, 0.25, 0.16) : control.down ? Theme.copper : control.hovered ? Theme.ember : Theme.copper)
             : control.kind === "quiet"
               ? (control.down ? Theme.pressed : control.hovered ? Theme.hover : "transparent")
               : control.kind === "danger"

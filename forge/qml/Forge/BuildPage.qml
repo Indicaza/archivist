@@ -158,7 +158,7 @@ Item {
         Panel {
             Layout.preferredWidth: 360
             Layout.fillHeight: true
-            ColumnLayout { 
+            ColumnLayout {
                 anchors { left: parent.left; right: parent.right; top: parent.top; margins: Theme.s5 }
                 spacing: Theme.s4
 
