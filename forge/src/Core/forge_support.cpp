@@ -597,6 +597,9 @@ bool credentialVariable(const QString &name)
                                          QStringLiteral("_SECRET_KEY"), QStringLiteral("_SECRET"), QStringLiteral("_PASSWORD"),
                                          QStringLiteral("_TOKEN")};
     const QString upper = name.toUpper();
+    if (upper == QLatin1String("OPENAI_BASE_URL") || upper == QLatin1String("OLLAMA_HOST")) {
+        return false; // configuration, not a credential
+    }
     for (const QString &prefix : prefixes) {
         if (upper.startsWith(prefix)) {
             return true;

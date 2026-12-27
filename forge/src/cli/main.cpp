@@ -155,8 +155,11 @@ QJsonObject runAgentRequest(Forge::Service &service, const QJsonObject &request)
     if (op == QLatin1String("recover")) return service.recover(request.value(QStringLiteral("operation")).toString());
     if (op == QLatin1String("cleanup-plan")) return service.cleanupPlan();
     if (op == QLatin1String("cleanup")) return service.cleanup(request.value(QStringLiteral("items")).toArray());
-    if (op == QLatin1String("approve") || op == QLatin1String("settings") || op == QLatin1String("import")) {
-        return Forge::Service::failure({Forge::Errors::unauthorized, QStringLiteral("Agents can't %1.").arg(op)});
+    if (op == QLatin1String("approve") || op == QLatin1String("reject")) {
+        return Forge::Service::failure({Forge::Errors::unauthorized, QStringLiteral("Agents can't approve or reject requests; a person does, in Forge.")});
+    }
+    if (op == QLatin1String("settings") || op == QLatin1String("import")) {
+        return Forge::Service::failure({Forge::Errors::unauthorized, QStringLiteral("Agents can't change Forge's settings or import data.")});
     }
     return Forge::Service::failure({Forge::Errors::invalidArgument, QStringLiteral("Unknown operation \"%1\". Ask for \"capabilities\".").arg(op)});
 }

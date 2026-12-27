@@ -188,7 +188,7 @@ Item {
                                 }
                             }
                             TextLabel {
-                                Layout.preferredWidth: 160
+                                Layout.preferredWidth: 220
                                 text: modelData.label
                                 color: modelData.state === "pending" || modelData.state === "skipped" ? Theme.textTertiary : Theme.text
                                 font.weight: modelData.state === "running" ? Font.DemiBold : Font.Normal

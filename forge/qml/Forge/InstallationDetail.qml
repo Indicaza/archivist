@@ -24,10 +24,16 @@ Item {
         : check.tone !== "good" ? "Verify this build first. Forge only promotes a build whose exact files passed its checks."
         : ""
 
-    onInstallationChanged: {
-        if (exists && !isStable && forge.stable && forge.stable.id !== undefined && forge.comparison.ok === undefined)
+    // Compare once both the selection and Stable are known, whichever
+    // arrives last.
+    readonly property string stableId: forge.stable && forge.stable.id !== undefined ? forge.stable.id : ""
+    function compareIfNeeded() {
+        if (exists && !isStable && stableId !== "" && forge.comparison.ok === undefined)
             forge.loadComparison(installation.id)
     }
+    onInstallationChanged: Qt.callLater(compareIfNeeded)
+    onExistsChanged: Qt.callLater(compareIfNeeded)
+    onStableIdChanged: Qt.callLater(compareIfNeeded)
 
     TextLabel {
         anchors.centerIn: parent
@@ -180,7 +186,7 @@ Item {
             // Verification
             Section {
                 title: "Verification"
-                caption: detail.result.completedAt ? "Ran " + forge.relativeTime(detail.result.completedAt) + (detail.result.platform ? " on " + detail.result.platform : "") : "Not run yet"
+                caption: detail.result.completedAt ? "Ran " + forge.relativeTime(detail.result.completedAt) + (detail.result.platform ? " on " + F.platformName(detail.result.platform) : "") : "Not run yet"
                 Layout.fillWidth: true
                 ColumnLayout {
                     Layout.fillWidth: true

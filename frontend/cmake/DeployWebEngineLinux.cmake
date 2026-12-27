@@ -100,3 +100,13 @@ if(patchelf_program)
 else()
     message(WARNING "patchelf not found: QtWebEngineProcess keeps its original RPATH and may load Qt from the build machine. Install patchelf (apt install patchelf).")
 endif()
+
+# Fonts come from the system. A bundled fontconfig reads its configuration
+# from the build machine's Qt prefix, which isn't there on another computer,
+# so text falls back to a default serif; and a bundled freetype next to the
+# system's fontconfig would load two copies. Every Linux desktop has both
+# (the same rule AppImage's exclude list follows).
+file(GLOB system_font_libraries "${prefix}/lib/libfontconfig.so*" "${prefix}/lib/libfreetype.so*")
+if(system_font_libraries)
+    file(REMOVE ${system_font_libraries})
+endif()

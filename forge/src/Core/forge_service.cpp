@@ -1,5 +1,7 @@
 #include "forge_service.h"
 
+#include <algorithm>
+
 #include <QDir>
 #include <QDirIterator>
 #include <QFileInfo>
@@ -498,32 +500,43 @@ QJsonObject Service::cleanupPlan()
     const Settings settings = loadSettingsOrDefault();
     QJsonArray items;
     int keptExperimental = 0;
+    int keptPreview = 0;
     QSet<QString> known;
-    for (const Installation &i : registry.installations()) {
+    QList<Installation> all = registry.installations();
+    std::sort(all.begin(), all.end(), [](const Installation &a, const Installation &b) { return a.createdAt > b.createdAt; }); // newest first
+    for (const Installation &i : all) {
         known.insert(i.id);
-        const QString reason = protectedReason(i);
-        if (!reason.isEmpty() || i.channel == channelStable) {
-            continue;
+        if (!protectedReason(i).isEmpty()) {
+            continue; // current Stable, rollback history, running, pinned, busy
         }
-        const bool broken = i.state != QLatin1String("ready");
-        if (i.channel == channelExperimental && !broken && keptExperimental < settings.keepExperimental) {
-            keptExperimental += 1;
-            continue;
+        QString why;
+        if (i.state != QLatin1String("ready")) {
+            why = QStringLiteral("damaged");
+        } else if (i.verificationStatus == QLatin1String("failed")) {
+            why = QStringLiteral("failed its checks");
+        } else if (i.channel == channelStable) {
+            why = QStringLiteral("a Stable copy outside the rollback history");
+        } else if (i.channel == channelExperimental) {
+            if (keptExperimental++ < settings.keepExperimental) {
+                continue;
+            }
+            why = QStringLiteral("older Experimental build");
+        } else {
+            if (keptPreview++ < settings.keepExperimental) {
+                continue;
+            }
+            why = QStringLiteral("older Preview build");
         }
-        if (i.channel == channelPreview && !broken) {
-            continue; // never suggested automatically
-        }
+        // Its disposable profile goes with it; Stable's profile is never
+        // inside Forge's profiles folder, so it is never included.
+        const bool ownProfile = i.profileMode == QLatin1String("directory") && m_home.manages(m_home.profilesDir(), i.profilePath);
+        const qint64 profileBytes = ownProfile ? directorySize(i.profilePath) : 0;
         items.append(QJsonObject{{QStringLiteral("id"), QStringLiteral("install:") + i.id}, {QStringLiteral("kind"), QStringLiteral("installation")},
                                  {QStringLiteral("area"), QStringLiteral("installs")}, {QStringLiteral("path"), i.root(m_home)},
-                                 {QStringLiteral("installation"), i.id}, {QStringLiteral("bytes"), i.artifactBytes},
+                                 {QStringLiteral("installation"), i.id}, {QStringLiteral("bytes"), i.artifactBytes + profileBytes},
                                  {QStringLiteral("label"), i.label},
-                                 {QStringLiteral("reason"), broken ? QStringLiteral("broken") : QStringLiteral("older Experimental build")}});
-        if (i.profileMode == QLatin1String("directory") && m_home.manages(m_home.profilesDir(), i.profilePath)) {
-            items.append(QJsonObject{{QStringLiteral("id"), QStringLiteral("profile:") + i.id}, {QStringLiteral("kind"), QStringLiteral("profile")},
-                                     {QStringLiteral("area"), QStringLiteral("profiles")}, {QStringLiteral("path"), i.profilePath},
-                                     {QStringLiteral("bytes"), directorySize(i.profilePath)}, {QStringLiteral("label"), i.label},
-                                     {QStringLiteral("reason"), QStringLiteral("its disposable profile")}});
-        }
+                                 {QStringLiteral("reason"), why},
+                                 {QStringLiteral("profile"), ownProfile ? i.profilePath : QString()}});
     }
     // Profiles and packages whose installation is gone.
     for (const QString &name : QDir(m_home.profilesDir()).entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {

@@ -65,3 +65,11 @@ function runningStage(op) {
         if (stages[i].state === "running") return stages[i]
     return null
 }
+
+// "ubuntu 24.04 (xcb)" from a verification's platform description.
+function platformName(platform) {
+    if (!platform) return ""
+    if (typeof platform === "string") return platform
+    const os = platform.os === "macos" ? "macOS" : platform.os === "windows" ? "Windows" : (platform.os || "")
+    return (os + " " + (platform.osVersion || "")).trim() + (platform.display ? " (" + platform.display + ")" : "")
+}

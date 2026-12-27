@@ -35,13 +35,15 @@ bool credentialVariable(const QString &name)
     static const QStringList prefixes = {
         QStringLiteral("OPENAI_"), QStringLiteral("ANTHROPIC_"), QStringLiteral("AZURE_OPENAI_"), QStringLiteral("GEMINI_"),
         QStringLiteral("GOOGLE_API_"), QStringLiteral("MISTRAL_"), QStringLiteral("GROQ_"), QStringLiteral("OPENROUTER_"),
-        QStringLiteral("HF_"),
+        QStringLiteral("OLLAMA_"), QStringLiteral("HF_"), QStringLiteral("AWS_"), QStringLiteral("AUTH0_"),
     };
+    // The same list as Forge's (forge/src/Core/forge_support.cpp), so a
+    // candidate started by hand loses what Forge would have removed.
     static const QStringList suffixes = {
-        QStringLiteral("_API_KEY"), QStringLiteral("_ACCESS_TOKEN"), QStringLiteral("_AUTH_TOKEN"), QStringLiteral("_SECRET_KEY"),
+        QStringLiteral("_API_KEY"), QStringLiteral("_SECRET_KEY"), QStringLiteral("_SECRET"), QStringLiteral("_PASSWORD"), QStringLiteral("_TOKEN"),
     };
     const QString upper = name.toUpper();
-    if (upper == QLatin1String("OPENAI_BASE_URL")) {
+    if (upper == QLatin1String("OPENAI_BASE_URL") || upper == QLatin1String("OLLAMA_HOST")) {
         return false; // configuration, not a credential
     }
     for (const QString &prefix : prefixes) {

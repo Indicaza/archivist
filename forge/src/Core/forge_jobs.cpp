@@ -1,6 +1,7 @@
 #include "forge_jobs.h"
 
 #include "forge_install.h"
+#include "forge_service.h"
 #include "forge_sources.h"
 
 #include <QCoreApplication>
@@ -956,18 +957,13 @@ int Worker::runCleanup()
         // pinned and running installations are never removed.
         const QString owner = item.value(QStringLiteral("installation")).toString();
         if (!owner.isEmpty()) {
+            // The same rule as the plan, checked again now: Stable, the
+            // installations kept for rolling back, pinned, running or busy
+            // ones are never removed.
             const Result<Installation> found = Registry(m_home).installation(owner);
-            const Result<Registry::Channels> channels = Registry(m_home).channels();
-            bool inHistory = false;
-            if (channels.ok()) {
-                inHistory = channels.value->stable == owner || channels.value->lastKnownGood == owner;
-                for (const auto &entry : channels.value->history) {
-                    inHistory = inHistory || entry.installation == owner;
-                }
-            }
-            if (!found.ok() || found.value->channel == channelStable || found.value->pinned || inHistory
-                || runtimeState(m_home, *found.value).running()) {
-                refused.append(QStringLiteral("%1 is protected now (Stable, pinned, running or kept for rollback).").arg(owner));
+            const QString reason = found.ok() ? Service(m_home, m_operation.actor).protectedReason(*found.value) : QStringLiteral("it is no longer registered");
+            if (!reason.isEmpty()) {
+                refused.append(QStringLiteral("%1 was kept: %2.").arg(owner, reason));
                 continue;
             }
         }
@@ -980,6 +976,13 @@ int Worker::runCleanup()
             const QString installation = item.value(QStringLiteral("installation")).toString();
             if (!installation.isEmpty()) {
                 Registry(m_home).forget(installation);
+            }
+            const QString profile = item.value(QStringLiteral("profile")).toString();
+            if (!profile.isEmpty() && QFileInfo::exists(profile)) {
+                if (!removeManaged(m_home, m_home.profilesDir(), profile, &error)) {
+                    refused.append(error);
+                    log(error);
+                }
             }
         } else {
             refused.append(error);

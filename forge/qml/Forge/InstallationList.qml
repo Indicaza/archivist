@@ -12,13 +12,25 @@ ListView {
     clip: true
     spacing: 2
     focus: true
-    keyNavigationEnabled: true
+    // The selection lives in the store. The list follows it, and only arrow
+    // keys or clicks change it: a list that is filled or refreshed never
+    // moves the selection by itself.
+    keyNavigationEnabled: false
     boundsBehavior: Flickable.StopAtBounds
-    currentIndex: {
+    readonly property int selectedIndex: {
         for (let i = 0; i < count; ++i) if (model[i] && model[i].id === forge.selectedId) return i
         return -1
     }
-    onCurrentIndexChanged: if (currentIndex >= 0 && model[currentIndex] && model[currentIndex].id !== forge.selectedId) forge.selectedId = model[currentIndex].id
+    function follow() { if (currentIndex !== selectedIndex) currentIndex = selectedIndex }
+    onSelectedIndexChanged: follow()
+    onCountChanged: follow()
+    Component.onCompleted: follow()
+    function step(delta) {
+        const next = Math.max(0, Math.min(count - 1, (selectedIndex < 0 ? 0 : selectedIndex + delta)))
+        if (model[next]) forge.selectedId = model[next].id
+    }
+    Keys.onUpPressed: step(-1)
+    Keys.onDownPressed: step(1)
 
     delegate: Column {
         id: entry

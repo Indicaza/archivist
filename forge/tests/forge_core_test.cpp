@@ -536,6 +536,28 @@ private slots:
         QVERIFY(!human.cleanup(QJsonArray{QStringLiteral("path:") + m_system}).value(QStringLiteral("ok")).toBool());
         // An agent can't remove Stable through cleanup either.
         QVERIFY(!Service(home(), agent()).cleanup(QJsonArray{QStringLiteral("installation:") + stable.id}).value(QStringLiteral("ok")).toBool());
+
+        // Removing an offered build takes its disposable profile with it and
+        // leaves Stable's files and profile alone.
+        QJsonObject offered;
+        for (const QJsonValue &v : items) {
+            if (v.toObject().value(QStringLiteral("kind")).toString() == QLatin1String("installation")) {
+                offered = v.toObject();
+            }
+        }
+        QVERIFY(!offered.isEmpty());
+        const Installation doomed = *Registry(home()).installation(offered.value(QStringLiteral("installation")).toString()).value;
+        QCOMPARE(offered.value(QStringLiteral("profile")).toString(), doomed.profilePath);
+        QVERIFY(QFileInfo::exists(doomed.profilePath));
+        human.setInlineWorkers(true);
+        const Operation op = operationOf(human.cleanup(QJsonArray{offered.value(QStringLiteral("id"))}));
+        QCOMPARE(op.state, QStringLiteral("succeeded"));
+        QVERIFY(!QFileInfo::exists(doomed.root(home())));
+        QVERIFY(!QFileInfo::exists(doomed.profilePath));
+        QVERIFY(!Registry(home()).installation(doomed.id).ok());
+        QVERIFY(QFileInfo::exists(stable.root(home())));
+        QVERIFY(QFileInfo::exists(QDir(m_system).filePath(QStringLiteral("archivist.db"))));
+        QVERIFY(QFileInfo::exists(pinned.root(home())));
     }
 };
 
