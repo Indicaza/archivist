@@ -212,7 +212,9 @@ void runJob(std::shared_ptr<State> state, Spec spec, CommandSandbox::Launch laun
             QString jobId, QString logPath, QVariantMap policy)
 {
     QFile log(logPath);
-    log.open(QIODevice::WriteOnly | QIODevice::Truncate);
+    if (!log.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        qWarning("Archivist could not open the log of job %s", qPrintable(jobId));
+    }
     QCryptographicHash hash(QCryptographicHash::Sha256);
     CommandDiagnostics::Collector collector;
     qint64 bytes = 0;

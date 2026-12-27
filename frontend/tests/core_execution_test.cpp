@@ -767,7 +767,7 @@ private slots:
         if (QStandardPaths::findExecutable(QStringLiteral("git")).isEmpty()) {
             QSKIP("git is needed");
         }
-        const QString repo = m_directory.filePath(QString::fromUtf8("scoped repo \xc3\xbcn\xc3\xafcode"));
+        const QString repo = m_directory.filePath(QString::fromUtf8("scoped repo \xc3\xbcn\xc3\xaf" "code"));
         QDir().mkpath(repo);
         const auto git = [&](const QStringList &arguments) { QVERIFY2(GitWorktrees::run(repo, arguments).ok(), qPrintable(arguments.join(' '))); };
         const auto put = [&](const QString &path, const QByteArray &text) { writeFile(QDir(repo).filePath(path), text); };
