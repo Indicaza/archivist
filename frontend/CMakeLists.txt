@@ -433,6 +433,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Support/app_profile.cpp
     src/Core/Support/app_profile.h
     src/Core/Support/database_location.cpp
+    src/Core/Support/installation_identity.cpp
+    src/Core/Support/installation_identity.h
     src/Core/Support/database_location.h
 )
 
@@ -528,6 +530,16 @@ if(ARCHIVIST_USE_REPOSITORY_PATHS)
     target_compile_definitions(archivist-core PRIVATE
         ARCHIVIST_REPOSITORY_ROOT="${ARCHIVIST_REPOSITORY_ROOT}"
     )
+endif()
+
+# Builds made by Archivist Forge (forge/FORGE.md): the app refuses to start
+# without an installation identity beside it unless it was given a
+# disposable test profile, so a candidate launched from its build folder or
+# copied elsewhere can't open the person's own profile
+# (src/Core/Support/installation_identity.h). Off for ordinary builds.
+option(ARCHIVIST_INSTALLATION_GUARD "Refuse to start without a Forge installation identity or a test profile" OFF)
+if(ARCHIVIST_INSTALLATION_GUARD)
+    set_property(SOURCE src/Core/Support/installation_identity.cpp APPEND PROPERTY COMPILE_DEFINITIONS ARCHIVIST_INSTALLATION_GUARD)
 endif()
 
 # Developer identities and tools (synthetic users, simulated sign-in; see
@@ -1030,6 +1042,38 @@ else()
 endif()
 install(DIRECTORY "${ARCHIVIST_IDE_DIST_DIR}/" DESTINATION "${archivist_install_assets}/ide" OPTIONAL)
 install(DIRECTORY "${ARCHIVIST_OBSERVATORY_PAGE_DIR}/" DESTINATION "${archivist_install_assets}/observatory" OPTIONAL)
+
+# A self-contained installation (Forge's packages, forge/FORGE.md#packaging):
+# `cmake --install` also copies the Lab runner and MCP server beside the app
+# and deploys the Qt runtime the app needs (libraries, QML imports, plugins
+# and, on Windows and macOS, WebEngine) with Qt's own deployment script
+# (windeployqt or macdeployqt underneath). Linux gets WebEngine's helper,
+# resources and locales explicitly (cmake/DeployWebEngineLinux.cmake). Off
+# by default, so `cmake --install` of an ordinary build is unchanged.
+option(ARCHIVIST_DEPLOY_RUNTIME "Make cmake --install produce a self-contained installation" OFF)
+if(ARCHIVIST_DEPLOY_RUNTIME)
+    if(APPLE)
+        set(archivist_helper_destination "archivist-qt.app/Contents/MacOS")
+    elseif(WIN32)
+        set(archivist_helper_destination ".")
+    else()
+        set(archivist_helper_destination "${CMAKE_INSTALL_BINDIR}")
+    endif()
+    install(TARGETS archivist-lab archivist-mcp RUNTIME DESTINATION "${archivist_helper_destination}")
+    qt_generate_deploy_qml_app_script(
+        TARGET archivist-qt
+        OUTPUT_SCRIPT archivist_deploy_script
+        NO_TRANSLATIONS
+    )
+    install(SCRIPT "${archivist_deploy_script}")
+    if(UNIX AND NOT APPLE)
+        install(CODE "set(ARCHIVIST_QT_PREFIX_DIR \"${QT6_INSTALL_PREFIX}\")
+set(ARCHIVIST_QT_LIBEXECS \"${QT6_INSTALL_LIBEXECS}\")
+set(ARCHIVIST_QT_DATA \"${QT6_INSTALL_DATA}\")
+set(ARCHIVIST_QT_TRANSLATIONS \"${QT6_INSTALL_TRANSLATIONS}\")")
+        install(SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/cmake/DeployWebEngineLinux.cmake")
+    endif()
+endif()
 
 option(ARCHIVIST_BUILD_TESTS "Build native unit tests" OFF)
 

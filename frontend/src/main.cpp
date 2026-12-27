@@ -1,5 +1,6 @@
 #include <QCoreApplication>
 #include <QDebug>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QFileInfo>
@@ -13,6 +14,7 @@
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QSettings>
 #include <QStringList>
 #include <QStandardPaths>
 #include <QVariantMap>
@@ -54,6 +56,9 @@
 #include "App/Domains/Workspace/workspace_agent_bridge.h"
 #include "App/Domains/Workspace/workspace_store.h"
 #include "App/Services/qml_services.h"
+#include "Core/Support/installation_identity.h"
+#include "Core/Database/core_database.h"
+#include "Core/core_error.h"
 #include "App/Services/runtime_trace_store.h"
 #include "App/Services/workspace_state_store.h"
 #include "App/Services/interface_scale.h"
@@ -169,6 +174,114 @@ static bool databaseLocationRequested(int argc, char *argv[])
     return false;
 }
 
+// Prints a refusal from the installation identity and, when there is a
+// display, shows it in a small window so a person who double-clicked the
+// app sees why it didn't open. Returns the exit code.
+static int reportInstallationRefusal(const InstallationIdentity::Decision &decision, bool showWindow)
+{
+    const QByteArray text = ("[Installation] " + decision.message + "\n").toUtf8();
+    fputs(text.constData(), stderr);
+    if (!showWindow || qEnvironmentVariable("QT_QPA_PLATFORM") == QLatin1String("offscreen")) {
+        return 78;
+    }
+    QQmlApplicationEngine engine;
+    engine.rootContext()->setContextProperty(QStringLiteral("refusalMessage"), decision.message);
+    engine.loadData(R"QML(
+import QtQuick
+import QtQuick.Controls.Basic
+Window {
+    width: 520; height: 200; visible: true; color: "#1b1c1f"
+    title: "Archivist can't open this profile"
+    Column {
+        anchors.fill: parent; anchors.margins: 24; spacing: 16
+        Text { width: parent.width; wrapMode: Text.Wrap; color: "#ecebe8"; font.pixelSize: 15; font.weight: Font.DemiBold
+               text: "Archivist didn't start" }
+        Text { width: parent.width; wrapMode: Text.Wrap; color: "#b9b7b2"; font.pixelSize: 13; text: refusalMessage }
+        Button { text: "Close"; onClicked: Qt.quit() }
+    }
+}
+)QML");
+    if (engine.rootObjects().isEmpty()) {
+        return 78;
+    }
+    QGuiApplication::exec();
+    return 78;
+}
+
+// `archivist-qt --installation-info` prints, as JSON, this build's schema
+// version and how its installation identity resolved, then exits without
+// opening a database. Forge records it as launch evidence.
+static int printInstallationInfo(const InstallationIdentity::Decision &decision)
+{
+    QJsonObject object;
+    object.insert(QStringLiteral("version"), QCoreApplication::applicationVersion());
+    object.insert(QStringLiteral("latestSchema"), CoreDatabase::latestBundledVersion());
+    object.insert(QStringLiteral("executable"), QCoreApplication::applicationFilePath());
+    object.insert(QStringLiteral("identity"), decision.toJson());
+    if (decision.outcome != InstallationIdentity::Outcome::Refused) {
+        LocalProfiles::selectActiveAtStartup();
+        object.insert(QStringLiteral("database"), QJsonObject::fromVariantMap(DatabaseLocations::resolve(DatabaseLocations::current()).toMap()));
+        // Where this run keeps its data and settings, for Forge's backups.
+        object.insert(QStringLiteral("dataDirectory"), AppProfile::dataLocation());
+        object.insert(QStringLiteral("profilesRoot"), AppProfile::profilesRoot());
+        if (AppProfile::isolateSettings()) {
+            object.insert(QStringLiteral("settingsFile"), QSettings().fileName());
+        }
+    }
+    fputs(QJsonDocument(object).toJson(QJsonDocument::Indented).constData(), stdout);
+    return decision.outcome == InstallationIdentity::Outcome::Refused ? 78 : 0;
+}
+
+// `archivist-qt --upgrade-database` migrates every database of the profile
+// this run would open (the default one and each local profile's) to this
+// build's schema, prints the result as JSON and exits. Forge runs it on an
+// isolated copy before a promotion, then on the profile itself while Stable
+// is stopped. Each migration is its own transaction (CoreDatabase).
+static int upgradeDatabases()
+{
+    QJsonArray results;
+    bool ok = true;
+    QStringList paths;
+    {
+        AppProfile::selectLocalProfile(QString(), QString());
+        paths.append(DatabaseLocations::resolve(DatabaseLocations::current()).path);
+        LocalProfiles registry(AppProfile::profilesRoot());
+        registry.load();
+        for (const LocalProfile &profile : registry.profiles()) {
+            const QString directory = registry.directoryFor(profile.id);
+            const QString path = directory.isEmpty() ? QString() : QDir(directory).filePath(QStringLiteral("archivist.db"));
+            if (!path.isEmpty() && QFileInfo::exists(path) && !paths.contains(path)) {
+                paths.append(path);
+            }
+        }
+    }
+    for (const QString &path : paths) {
+        QJsonObject entry;
+        entry.insert(QStringLiteral("path"), path);
+        entry.insert(QStringLiteral("existed"), QFileInfo::exists(path));
+        try {
+            CoreDatabase database;
+            database.open(path);
+            entry.insert(QStringLiteral("from"), database.userVersion());
+            const int applied = database.runMigrations();
+            entry.insert(QStringLiteral("applied"), applied);
+            entry.insert(QStringLiteral("to"), database.userVersion());
+            entry.insert(QStringLiteral("ok"), true);
+        } catch (const CoreError &error) {
+            entry.insert(QStringLiteral("ok"), false);
+            entry.insert(QStringLiteral("error"), error.message());
+            ok = false;
+        }
+        results.append(entry);
+    }
+    QJsonObject object;
+    object.insert(QStringLiteral("ok"), ok);
+    object.insert(QStringLiteral("latestSchema"), CoreDatabase::latestBundledVersion());
+    object.insert(QStringLiteral("databases"), results);
+    fputs(QJsonDocument(object).toJson(QJsonDocument::Indented).constData(), stdout);
+    return ok ? 0 : 1;
+}
+
 int main(int argc, char *argv[])
 {
     if (argumentPresent(argc, argv, "--qml-types")) {
@@ -177,9 +290,28 @@ int main(int argc, char *argv[])
         return 0;
     }
 
+    if (argumentPresent(argc, argv, "--installation-info") || argumentPresent(argc, argv, "--upgrade-database")) {
+        QCoreApplication app(argc, argv);
+        setApplicationIdentity();
+        const InstallationIdentity::Decision decision = InstallationIdentity::applyAtStartup();
+        if (argumentPresent(argc, argv, "--installation-info")) {
+            return printInstallationInfo(decision);
+        }
+        if (decision.outcome == InstallationIdentity::Outcome::Refused) {
+            return reportInstallationRefusal(decision, false);
+        }
+        return upgradeDatabases();
+    }
+
     if (databaseLocationRequested(argc, argv)) {
         QCoreApplication app(argc, argv);
         setApplicationIdentity();
+        {
+            const InstallationIdentity::Decision decision = InstallationIdentity::applyAtStartup();
+            if (decision.outcome == InstallationIdentity::Outcome::Refused) {
+                return reportInstallationRefusal(decision, false);
+            }
+        }
         LocalProfiles::selectActiveAtStartup();
         const DatabaseLocation location = DatabaseLocations::resolve(DatabaseLocations::current());
         const QByteArray json = QJsonDocument(QJsonObject::fromVariantMap(location.toMap())).toJson(QJsonDocument::Indented);
@@ -201,6 +333,19 @@ int main(int argc, char *argv[])
     const qint64 appNs = LiveEvents::nowNs();
 
     setApplicationIdentity();
+
+    // Which profile a Forge-managed installation may open, before anything
+    // reads a profile, database or runtime folder (installation_identity.h).
+    {
+        const InstallationIdentity::Decision decision = InstallationIdentity::applyAtStartup();
+        if (decision.outcome == InstallationIdentity::Outcome::Refused) {
+            return reportInstallationRefusal(decision, true);
+        }
+        if (decision.outcome == InstallationIdentity::Outcome::Applied) {
+            qInfo().noquote() << "[Installation]" << decision.channel << decision.installationId << "· profile" << decision.profileMode
+                              << decision.profileDirectory;
+        }
+    }
 
     QQuickStyle::setStyle("Basic");
     // Dark native title bars and borders on Windows, in the app's colours.

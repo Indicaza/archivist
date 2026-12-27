@@ -2,8 +2,8 @@
 // configured, so every entry point (qt-build, qt-test, package-mac,
 // Observatory) configures the same way on macOS, Linux and Windows.
 //
-//   node scripts/native-config.mjs configure <debug|test|release> [--if-needed] [--fresh]
-//   node scripts/native-config.mjs build <debug|test|release> [target ...]
+//   node scripts/native-config.mjs configure <debug|test|release|package|forge> [--if-needed] [--fresh]
+//   node scripts/native-config.mjs build <debug|test|release|package|forge> [target ...]
 //   node scripts/native-config.mjs cache-valid <source-dir> <build-dir> [Debug|Release]
 //   node scripts/native-config.mjs describe <debug|test|release>
 //
@@ -42,6 +42,16 @@ export const presets = {
   // Repository paths off: the shipped app must not read this checkout's
   // database, IDE build or node_modules.
   release: { directory: "frontend-release", buildType: "Release", definitions: { ARCHIVIST_USE_REPOSITORY_PATHS: "OFF" } },
+  // What Archivist Forge packages (forge/FORGE.md#packaging): a release
+  // build whose `cmake --install` is a self-contained installation, and
+  // which refuses to start without a Forge installation identity.
+  package: {
+    directory: "frontend-package",
+    buildType: "Release",
+    definitions: { ARCHIVIST_USE_REPOSITORY_PATHS: "OFF", ARCHIVIST_INSTALLATION_GUARD: "ON", ARCHIVIST_DEPLOY_RUNTIME: "ON" },
+  },
+  // Archivist Forge itself (forge/CMakeLists.txt), built from this checkout.
+  forge: { directory: "forge-release", buildType: "Release", source: "forge", definitions: {} },
 };
 
 const isMultiConfig = (generator) => /Visual Studio|Xcode|Multi-Config/i.test(generator);
@@ -96,7 +106,7 @@ export function resolveConfiguration(presetName, { root = defaultRoot, source, q
 
   const generator = env.ARCHIVIST_CMAKE_GENERATOR || "Ninja";
   const compiler = env.CXX ? realPath(env.CXX) : "";
-  const sourceDirectory = path.resolve(source ?? path.join(root, "frontend"));
+  const sourceDirectory = path.resolve(source ?? path.join(root, preset.source ?? "frontend"));
   return {
     name: presetName,
     sourceDirectory,
