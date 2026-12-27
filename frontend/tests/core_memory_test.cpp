@@ -1440,9 +1440,19 @@ private slots:
 
         // Forget the fact and the episode; read the conversation again
         // (as a re-index would) and add to it: neither comes back.
-        for (const QVariant &value : Memory::list(database)) {
+        // The summary card first: forgetting it is what keeps this
+        // conversation from being summarised again. (Forgetting only the
+        // fact also removes the summary, but a later summary of new
+        // messages may form, without the fact; the single-card tests below
+        // cover that.) Then the rest, one at a time from a fresh list,
+        // since forgetting one can take others with it.
+        for (const QVariant &value : Memory::list(database, {{QStringLiteral("kind"), QStringLiteral("episodic")}})) {
             Memory::forget(database, value.toMap().value(QStringLiteral("id")).toString());
         }
+        for (int guard = 0; guard < 20 && !Memory::list(database).isEmpty(); ++guard) {
+            Memory::forget(database, Memory::list(database).constFirst().toMap().value(QStringLiteral("id")).toString());
+        }
+        QVERIFY(Memory::list(database).isEmpty());
         database.prepare(QStringLiteral("UPDATE messages SET memory_read_at = NULL")).run();
         insertMessage(database, chat, QStringLiteral("user"), QStringLiteral("The tide turns at noon."), QStringLiteral("agent-a"), QStringLiteral("hat-1"),
                       QStringLiteral("2026-12-01T11:00:00.000Z"));
