@@ -732,7 +732,9 @@ Item {
                 }
             }
             // What the reply did, from the executor's records.
-            Text {
+            // The Item holds the height: a Text whose own height follows its
+            // implicitHeight lays out again while the binding is evaluated.
+            Item {
                 id: workLine
 
                 y: messageColumn.below(surfaceFrame, surfaceFrame.y) - messageColumn.spacing + 2
@@ -740,13 +742,19 @@ Item {
                     && !root.diagnosticPlainContent
                 x: ChatViewportPolicy.messageTextInset(root.role)
                 width: Math.min(parent.width - x, root.theme.chatReadingMeasure)
-                height: visible ? implicitHeight + messageColumn.spacing - 2 : 0
-                text: root.workLabel
-                color: RunWork.troubled(root.work) ? root.theme.warning : root.theme.mutedText
-                opacity: 0.78
-                font.family: root.theme.chatFontFamily
-                font.pixelSize: root.theme.textMetadataSize
-                elide: Text.ElideRight
+                height: visible ? workText.implicitHeight + messageColumn.spacing - 2 : 0
+
+                Text {
+                    id: workText
+
+                    width: parent.width
+                    text: root.workLabel
+                    color: RunWork.troubled(root.work) ? root.theme.warning : root.theme.mutedText
+                    opacity: 0.78
+                    font.family: root.theme.chatFontFamily
+                    font.pixelSize: root.theme.textMetadataSize
+                    elide: Text.ElideRight
+                }
             }
 
             Loader {
