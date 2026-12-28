@@ -17,7 +17,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT DEFINED QT_DEPLOY_USE_PATCHELF)
     endif()
 endif()
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Network Pdf Quick QuickControls2 QuickDialogs2 WebChannel WebEngineQuick)
+# Svg: the icons are SVG files. Linking it is how Qt's deploy tools know to
+# ship the qsvg image plugin with a package (forge/CMakeLists.txt does too).
+find_package(Qt6 6.8 REQUIRED COMPONENTS Network Pdf Quick QuickControls2 QuickDialogs2 Svg WebChannel WebEngineQuick)
 
 qt_standard_project_setup(REQUIRES 6.8)
 qt_policy(SET QTP0004 NEW)
@@ -959,6 +961,7 @@ target_link_libraries(archivist-qt
         Qt6::Quick
         Qt6::QuickControls2
         Qt6::QuickDialogs2
+        Qt6::Svg
         Qt6::WebChannel
         Qt6::WebEngineQuick
 )

@@ -149,6 +149,16 @@ test("an install without Qt on the loader path says so", async (t) => {
   assert.match(formatResult(result), /libQt6WebEngineQuick\.so\.6/);
 });
 
+test("icons that fail to decode fail the run", async (t) => {
+  const box = sandbox(t);
+  const result = await runSmoke({ ...box.options, env: environment({ FAKE_SMOKE_MODE: "no-svg" }) });
+  assert.equal(result.ok, false);
+  const checks = byName(result);
+  assert.equal(checks["Images decode"].ok, false);
+  assert.match(checks["Images decode"].detail, /file\.svg/);
+  assert.match(formatResult(result), /Hint: Qt's image plugins are missing/);
+});
+
 test("a start that hangs is stopped within the ready timeout", async (t) => {
   const box = sandbox(t);
   const started = Date.now();
