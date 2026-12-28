@@ -1096,6 +1096,14 @@ archivist_sign_bundle(\"\${QT_DEPLOY_PREFIX}/archivist-qt.app\" \"${CMAKE_CURREN
     endif()
     if(WIN32)
         install(CODE "set(QT_DEPLOY_BIN_DIR .)")
+        # windeployqt copies Qt only; SQLite's DLL comes from beside the
+        # built app (forge/CMakeLists.txt does the same).
+        install(CODE "
+file(GLOB archivist_sqlite_dlls \"$<TARGET_FILE_DIR:archivist-qt>/sqlite3*.dll\")
+if(archivist_sqlite_dlls)
+    file(INSTALL \${archivist_sqlite_dlls} DESTINATION \"\${CMAKE_INSTALL_PREFIX}\")
+endif()
+")
     endif()
     install(SCRIPT "${archivist_deploy_script}")
     if(UNIX AND NOT APPLE)

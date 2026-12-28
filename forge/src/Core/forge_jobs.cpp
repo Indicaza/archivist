@@ -510,6 +510,13 @@ int Worker::runBuild()
     }
 
     // Dependencies: npm ci only when package-lock.json changed.
+#if defined(Q_OS_WIN)
+    // Fail now, with the reason, rather than an hour into compiling.
+    if (const QString tooDeep = buildPathProblem(slotDir); !tooDeep.isEmpty()) {
+        fail({Errors::unavailable, QStringLiteral("This Forge home is too deep to build in."), tooDeep});
+        return finish();
+    }
+#endif
     startStage(QStringLiteral("dependencies"));
     const QString lockHash = fileSha(QDir(slotDir).filePath(QStringLiteral("package-lock.json")));
     const QString marker = QDir(slotDir).filePath(QStringLiteral("node_modules/.forge-lock-sha256"));

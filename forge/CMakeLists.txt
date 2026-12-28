@@ -129,6 +129,15 @@ else()
 endif()
 if(WIN32)
     install(CODE "set(QT_DEPLOY_BIN_DIR .)")
+    # windeployqt copies Qt only. SQLite's DLL sits beside the built
+    # programs (vcpkg puts it there); without it the installed programs
+    # load whichever sqlite3.dll is on PATH, or none.
+    install(CODE "
+file(GLOB forge_sqlite_dlls \"$<TARGET_FILE_DIR:archivist-forge-cli>/sqlite3*.dll\")
+if(forge_sqlite_dlls)
+    file(INSTALL \${forge_sqlite_dlls} DESTINATION \"\${CMAKE_INSTALL_PREFIX}\")
+endif()
+")
 endif()
 install(SCRIPT "${forge_deploy_script}")
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

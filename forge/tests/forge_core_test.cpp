@@ -85,6 +85,26 @@ QString errorCategory(const QJsonObject &response)
 }
 } // namespace
 
+// A real filesystem link. On Windows QFile::link writes a .lnk shortcut,
+// which is not a link to the filesystem, so directories get a junction and
+// files a symbolic link (which needs Developer Mode or elevation).
+static bool makeLink(const QString &target, const QString &link, bool directory)
+{
+#if defined(Q_OS_WIN)
+    QStringList arguments{QStringLiteral("/c"), QStringLiteral("mklink")};
+    if (directory) {
+        arguments.append(QStringLiteral("/J"));
+    }
+    arguments << QDir::toNativeSeparators(link) << QDir::toNativeSeparators(target);
+    QProcess mklink;
+    mklink.start(QStringLiteral("cmd"), arguments);
+    return mklink.waitForFinished(15000) && mklink.exitStatus() == QProcess::NormalExit && mklink.exitCode() == 0;
+#else
+    Q_UNUSED(directory);
+    return QFile::link(target, link);
+#endif
+}
+
 class ForgeCoreTest : public QObject
 {
     Q_OBJECT
@@ -109,6 +129,14 @@ private:
             qFatal("couldn't copy the fake app");
         }
         QFile::setPermissions(exe, QFile::permissions(exe) | QFileDevice::ExeOwner);
+#if defined(Q_OS_WIN)
+        // The fake app's SQLite DLL travels with it, as a packaged app's
+        // does; otherwise Windows loads whichever sqlite3.dll is on PATH.
+        const QDir built = QFileInfo(QStringLiteral(FORGE_FAKE_APP)).absoluteDir();
+        for (const QString &dll : built.entryList({QStringLiteral("sqlite3*.dll")}, QDir::Files)) {
+            QFile::copy(built.filePath(dll), QDir(QFileInfo(exe).absolutePath()).filePath(dll));
+        }
+#endif
         auto writeBeside = [&](const QString &name, const QByteArray &content) {
             QFile f(QDir(QFileInfo(exe).absolutePath()).filePath(name));
             if (!f.open(QIODevice::WriteOnly)) qFatal("cannot write fixture");
@@ -222,7 +250,13 @@ private slots:
         QVERIFY(QDir().mkpath(m_system));
         const QString target = external.filePath(QStringLiteral("real.db"));
         exec(target, QStringLiteral("PRAGMA user_version = 42; CREATE TABLE notes(text TEXT);"));
-        QVERIFY(QFile::link(target, database()));
+        if (!makeLink(target, database(), false)) {
+#if defined(Q_OS_WIN)
+            QSKIP("Creating a file symbolic link needs Developer Mode or elevation on this Windows account.");
+#else
+            QFAIL("could not create the link");
+#endif
+        }
         Service human(home(), person());
         human.setInlineWorkers(true);
         const auto candidate = installFake(channelPreview, 43, {QStringLiteral("fake-crash")});
@@ -239,7 +273,7 @@ private slots:
         const auto old = makeStable();
         QTemporaryDir external;
         QVERIFY(external.isValid());
-        QVERIFY(QFile::link(external.path(), QDir(m_system).filePath(QStringLiteral("profiles"))));
+        QVERIFY(makeLink(external.path(), QDir(m_system).filePath(QStringLiteral("profiles")), true));
         Service human(home(), person());
         human.setInlineWorkers(true);
         const auto result = operationOf(human.promote(installFake(channelPreview, 43).id, false, false));
@@ -471,6 +505,22 @@ private slots:
 
     // ---- containment ----------------------------------------------------
 
+    void deepBuildFoldersAreRefusedBeforeBuilding()
+    {
+        // The real failure: ninja stopped at 263 characters in a 63-character Forge home.
+        const QString source = m_root.filePath(QStringLiteral("slot"));
+        const QString qml = QStringLiteral("frontend/qml/App/Workbench/Section.qml");
+        QVERIFY(QDir().mkpath(QFileInfo(QDir(source).filePath(qml)).absolutePath()));
+        QFile file(QDir(source).filePath(qml));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.close();
+        const int deepest = int(source.size()) + int(qstrlen("/build/frontend-package/.rcc/qmlcache/archivist-qt_qml/App/Workbench/Section_qml.cpp.aotstats"));
+        QCOMPARE(buildPathProblem(source, deepest), QString());
+        const QString problem = buildPathProblem(source, deepest - 3);
+        QVERIFY2(problem.contains(QStringLiteral("3 characters too deep")), qPrintable(problem));
+        QCOMPARE(buildPathProblem(m_root.filePath(QStringLiteral("no-sources"))), QString());
+    }
+
     void managesOnlyItsOwnFolders()
     {
         const Home h = home();
@@ -486,11 +536,19 @@ private slots:
         QVERIFY(marker.open(QIODevice::WriteOnly));
         marker.close();
         const QString link = QDir(h.installsDir()).filePath(QStringLiteral("escape"));
-        QVERIFY(QFile::link(outside, link));
+        QVERIFY(makeLink(outside, link, true));
         QVERIFY(!h.manages(h.installsDir(), QDir(link).filePath(QStringLiteral("precious"))));
         QString error;
         removeManaged(h, h.installsDir(), link, &error);
-        QVERIFY(!QFileInfo(link).exists() || QFileInfo(link).isSymLink());
+        QVERIFY(!QFileInfo(link).exists() || QFileInfo(link).isSymLink() || QFileInfo(link).isJunction());
+        QVERIFY(QFileInfo::exists(QDir(outside).filePath(QStringLiteral("precious"))));
+        // Removing one of Forge's folders removes a link inside it as a
+        // link: what it points to stays.
+        const QString victim = QDir(h.installsDir()).filePath(QStringLiteral("victim"));
+        QVERIFY(QDir().mkpath(victim + QStringLiteral("/nested")));
+        QVERIFY(makeLink(outside, victim + QStringLiteral("/nested/inner"), true));
+        QVERIFY2(removeManaged(h, h.installsDir(), victim, &error), qPrintable(error));
+        QVERIFY(!QFileInfo::exists(victim));
         QVERIFY(QFileInfo::exists(QDir(outside).filePath(QStringLiteral("precious"))));
     }
 

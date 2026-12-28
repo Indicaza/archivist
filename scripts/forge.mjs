@@ -49,7 +49,20 @@ if (test) {
       if (outside.length) throw new Error(file + " links libraries outside the bundle: " + outside.join(", "));
     }
   }
-  run(cli, ["--help"]);
+  if (process.platform === "win32") {
+    // With only Windows' own folders on PATH: every DLL the programs need
+    // must be beside them, not borrowed from the build machine.
+    const system = process.env.SystemRoot || "C:\\Windows";
+    const env = { ...process.env, PATH: [path.join(system, "System32"), system].join(";") };
+    delete env.Path;
+    const help = spawnSync(cli, ["--help"], { stdio: "inherit", env });
+    if (help.error) throw help.error;
+    if (help.status !== 0) {
+      throw new Error("The installed archivist-forge-cli does not start without the build machine's PATH (exit " + help.status + "): a DLL is missing beside it.");
+    }
+  } else {
+    run(cli, ["--help"]);
+  }
   if (process.platform === "linux" && !args.length) {
     const applications = path.join(data, "applications");
     fs.mkdirSync(applications, { recursive: true });

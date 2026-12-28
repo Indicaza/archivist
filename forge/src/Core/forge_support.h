@@ -126,6 +126,12 @@ bool removeManaged(const Home &home, const QString &area, const QString &target,
 
 // Size of a folder in bytes (symlinks counted, not followed).
 [[nodiscard]] qint64 directorySize(const QString &path);
+
+// Windows without long paths refuses file names past 260 characters, and
+// the deepest file of a build is a generated one under the QML tree. Says
+// what to do when a build in `sourceDirectory` would cross `limit`; empty
+// when it fits.
+[[nodiscard]] QString buildPathProblem(const QString &sourceDirectory, int limit = 259);
 [[nodiscard]] qint64 freeBytes(const QString &path);
 
 // ---- Artifacts --------------------------------------------------------

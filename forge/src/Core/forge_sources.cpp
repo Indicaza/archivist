@@ -296,12 +296,22 @@ Result<Source> Git::resolve(const QString &spec, bool allowDirty) const
         }
         const QString ref = kind == QLatin1String("branch") ? QStringLiteral("refs/heads/") + value
                                                              : QStringLiteral("refs/remotes/%1/%2").arg(m_remote, value);
-        const Run r = revParse(ref);
+        Run r = revParse(ref);
+        bool remote = kind == QLatin1String("remote");
+        if (!r.ok() && !remote) {
+            // A branch that was never checked out here (a fresh clone has
+            // only main) still exists as the remote's branch.
+            r = revParse(QStringLiteral("refs/remotes/%1/%2").arg(m_remote, value));
+            remote = r.ok();
+        }
         if (!r.ok()) {
             return Result<Source>::fail(Errors::notFound, QStringLiteral("There is no branch %1.").arg(value),
-                                        kind == QLatin1String("remote") ? QStringLiteral("Fetch to see new remote branches.") : QString());
+                                        QStringLiteral("Fetch to see new remote branches."));
         }
-        s.label = kind == QLatin1String("remote") ? m_remote + QLatin1Char('/') + value : value;
+        if (remote) {
+            s.kind = QStringLiteral("remote");
+        }
+        s.label = remote ? m_remote + QLatin1Char('/') + value : value;
         return Result<Source>::ok(describe(QString::fromUtf8(r.out).trimmed(), s));
     }
     if (kind == QLatin1String("pr")) {

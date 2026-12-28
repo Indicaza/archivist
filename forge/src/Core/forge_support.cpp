@@ -260,6 +260,43 @@ QByteArray tail(const QString &path, qint64 maxBytes)
     return file.readAll();
 }
 
+namespace {
+// Removes a link itself, never what it points to. A Windows junction or
+// directory symlink is a directory entry, removed with rmdir.
+bool removeLink(const QString &path)
+{
+    return QFile::remove(path) || QDir().rmdir(path);
+}
+
+// Deletes `path` and what is inside it without ever descending into a
+// symbolic link or a junction: those are removed as links. Qt's
+// removeRecursively isn't relied on for junctions.
+bool removeTree(const QString &path)
+{
+    const QFileInfo info(path);
+    if (info.isSymLink() || info.isJunction()) {
+        return removeLink(path);
+    }
+    if (!info.exists()) {
+        return true;
+    }
+    if (!info.isDir()) {
+        if (QFile::remove(path)) {
+            return true;
+        }
+        // Read-only files (Git objects, on Windows) need the bit cleared.
+        QFile::setPermissions(path, QFile::permissions(path) | QFileDevice::WriteOwner | QFileDevice::WriteUser);
+        return QFile::remove(path);
+    }
+    bool ok = true;
+    const QFileInfoList entries = QDir(path).entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
+    for (const QFileInfo &entry : entries) {
+        ok = removeTree(entry.absoluteFilePath()) && ok;
+    }
+    return QDir().rmdir(path) && ok;
+}
+} // namespace
+
 bool removeManaged(const Home &home, const QString &area, const QString &target, QString *error)
 {
     if (!home.manages(area, target)) {
@@ -268,25 +305,36 @@ bool removeManaged(const Home &home, const QString &area, const QString &target,
         }
         return false;
     }
-    const QFileInfo info(target);
-    if (info.isSymLink()) {
-        // Remove the link only, never what it points to.
-        return QFile::remove(target);
-    }
-    if (!info.exists()) {
-        return true;
-    }
-    if (info.isDir()) {
-        // QDir::removeRecursively doesn't follow symlinked folders inside.
-        if (!QDir(target).removeRecursively()) {
-            if (error) {
-                *error = QStringLiteral("Some files in %1 could not be removed (in use or read-only).").arg(target);
-            }
-            return false;
+    if (!removeTree(target)) {
+        if (error) {
+            *error = QStringLiteral("Some files in %1 could not be removed (in use or read-only).").arg(target);
         }
-        return true;
+        return false;
     }
-    return QFile::remove(target);
+    return true;
+}
+
+QString buildPathProblem(const QString &sourceDirectory, int limit)
+{
+    // Qt's QML cache mirrors frontend/qml under the build folder:
+    // build/frontend-package/.rcc/qmlcache/archivist-qt_qml/<path>_qml.cpp.aotstats
+    const QString qmlRoot = QDir(sourceDirectory).filePath(QStringLiteral("frontend/qml"));
+    int longest = 0;
+    QDirIterator files(qmlRoot, {QStringLiteral("*.qml")}, QDir::Files, QDirIterator::Subdirectories);
+    while (files.hasNext()) {
+        longest = qMax(longest, int(QDir(qmlRoot).relativeFilePath(files.next()).size()));
+    }
+    if (longest == 0) {
+        return {};
+    }
+    const int deepest = int(QDir::cleanPath(sourceDirectory).size())
+        + int(qstrlen("/build/frontend-package/.rcc/qmlcache/archivist-qt_qml/")) + longest + int(qstrlen("_qml.cpp.aotstats")) - int(qstrlen(".qml"));
+    if (deepest <= limit) {
+        return {};
+    }
+    return QStringLiteral("Forge's folder is %1 characters too deep for Windows' %2-character file name limit: the build would fail part-way. "
+                          "Move Forge's home to a shorter path (ARCHIVIST_FORGE_HOME or --home), for example C:\\Forge.")
+        .arg(deepest - limit).arg(limit + 1);
 }
 
 qint64 directorySize(const QString &path)
