@@ -5,7 +5,7 @@
 //   node scripts/native-config.mjs configure <debug|test|release|package|forge> [--if-needed] [--fresh]
 //   node scripts/native-config.mjs build <debug|test|release|package|forge> [target ...]
 //   node scripts/native-config.mjs cache-valid <source-dir> <build-dir> [Debug|Release]
-//   node scripts/native-config.mjs describe <debug|test|release>
+//   node scripts/native-config.mjs describe <debug|test|release|package|forge>
 //
 // Each configuration has its own build directory under build/, outside the
 // source tree. Inputs, all optional:
@@ -51,7 +51,7 @@ export const presets = {
     definitions: { ARCHIVIST_USE_REPOSITORY_PATHS: "OFF", ARCHIVIST_INSTALLATION_GUARD: "ON", ARCHIVIST_DEPLOY_RUNTIME: "ON" },
   },
   // Archivist Forge itself (forge/CMakeLists.txt), built from this checkout.
-  forge: { directory: "forge-release", buildType: "Release", source: "forge", definitions: {} },
+  forge: { directory: "forge-release", buildType: "Release", source: "forge", definitions: { FORGE_BUILD_TESTS: "ON" } },
 };
 
 const isMultiConfig = (generator) => /Visual Studio|Xcode|Multi-Config/i.test(generator);
@@ -419,7 +419,7 @@ function main(argv) {
       return cacheState(config, { structuralOnly: true }).state === "valid" ? 0 : 1;
     }
     default:
-      console.error("Usage: native-config.mjs <configure|build|describe|cache-valid> <debug|test|release> [options]");
+      console.error("Usage: native-config.mjs <configure|build|describe|cache-valid> <debug|test|release|package|forge> [options]");
       return 2;
   }
 }

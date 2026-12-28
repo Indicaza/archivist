@@ -1,0 +1,28 @@
+# First run
+
+1. Follow [Packaging](FORGE.md#packaging) to install Forge. Start Archivist Forge from the install location in [Platforms](../docs/platforms.md#forge).
+2. In Settings choose your local Archivist checkout and save. If the desktop environment lacks your development tools, run the installed CLI from a configured developer terminal with `init --repository <checkout>`.
+3. Choose **New build**, select a trusted revision containing Forge packaging and use **Experimental** with verification on. Activity shows progress. Check any failed stage's log before retrying.
+4. Launch the verified candidate. Try ordinary work with disposable data. Compare it with Stable if available. Pin any build you want to keep.
+
+## Test promotion safely
+
+A first promotion normally adopts the existing system profile. For a rehearsal use a fresh Forge home and a **different**, empty Stable profile. Use two dedicated directories outside the checkout. In a POSIX shell with both programs on PATH, run
+
+```sh
+root="$(mktemp -d)"
+export ARCHIVIST_FORGE_HOME="$root/forge"
+archivist-forge-cli settings --set stableProfile.mode=directory --set stableProfile.path="$root/profile" --set desktopShortcut=false
+archivist-forge-cli settings --json
+archivist-forge
+```
+
+Confirm the directory in the returned settings before continuing. Keep the same environment for every command. On Windows use the equivalent environment variable and absolute paths in a developer shell. Keep real profiles closed and outside this rehearsal.
+
+## Switch builds
+
+Quit Stable and any other process using its data. Choose **Promote** on the verified candidate. Read the confirmation and choose whether to launch. Check Activity for completion. To go back, select an earlier Stable and choose rollback. If its schema cannot open today's database, Forge needs a compatible backup. Work created since that backup remains in the newer snapshot and will not appear in the older profile.
+
+## If something fails
+
+Keep Stable closed. Preserve the Forge home, the profile and the operation ID. Resolve the reported cause, such as insufficient space or a blocked file, then use **Recover Stable** when offered. Check the result in Activity before launching. Do not delete maintenance markers or manually combine database files with a different vault key. If recovery still fails, retain the logs and backups for diagnosis. Share only redacted diagnostics.

@@ -10,6 +10,13 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT DEFINED QT_DEPLOY_USE_PATCHELF)
+    find_program(QT_DEPLOY_PATCHELF_EXECUTABLE patchelf)
+    if(QT_DEPLOY_PATCHELF_EXECUTABLE)
+        set(QT_DEPLOY_USE_PATCHELF ON)
+    endif()
+endif()
+
 find_package(Qt6 6.8 REQUIRED COMPONENTS Network Pdf Quick QuickControls2 QuickDialogs2 WebChannel WebEngineQuick)
 
 qt_standard_project_setup(REQUIRES 6.8)
@@ -1065,6 +1072,9 @@ if(ARCHIVIST_DEPLOY_RUNTIME)
         OUTPUT_SCRIPT archivist_deploy_script
         NO_TRANSLATIONS
     )
+    if(WIN32)
+        install(CODE "set(QT_DEPLOY_BIN_DIR .)")
+    endif()
     install(SCRIPT "${archivist_deploy_script}")
     if(UNIX AND NOT APPLE)
         install(CODE "set(ARCHIVIST_QT_PREFIX_DIR \"${QT6_INSTALL_PREFIX}\")

@@ -91,7 +91,7 @@ Item {
                         Layout.fillWidth: true
                         role: "secondary"
                         wrapMode: Text.WordWrap
-                        text: "Copies a development database and its credential vault into Stable's empty profile, then upgrades it. The original isn't changed. Only possible before Stable has data of its own."
+                        text: "Upgrades a private copy before importing the database and vault into Stable. The original stays unchanged. Only possible before Stable has data of its own."
                     }
                     RowLayout {
                         Layout.fillWidth: true

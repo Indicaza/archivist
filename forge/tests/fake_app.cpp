@@ -178,6 +178,11 @@ int main(int argc, char *argv[])
         return 78;
     }
     if (QFileInfo::exists(beside(QStringLiteral("fake-crash")))) {
+        if (QFileInfo::exists(beside(QStringLiteral("fake-block-restore")))) {
+            const QString key = QDir(r.profile).filePath(QStringLiteral("credential-vault.key"));
+            QFile::remove(key);
+            QDir().mkdir(key);
+        }
         return 3;
     }
     QFile log(QDir(r.profile).filePath(QStringLiteral("launches.log")));

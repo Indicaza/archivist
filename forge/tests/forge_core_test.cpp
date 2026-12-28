@@ -107,7 +107,7 @@ private:
         QFile::setPermissions(exe, QFile::permissions(exe) | QFileDevice::ExeOwner);
         auto writeBeside = [&](const QString &name, const QByteArray &content) {
             QFile f(QDir(QFileInfo(exe).absolutePath()).filePath(name));
-            f.open(QIODevice::WriteOnly);
+            if (!f.open(QIODevice::WriteOnly)) qFatal("cannot write fixture");
             f.write(content);
         };
         writeBeside(QStringLiteral("fake-schema.txt"), QByteArray::number(schema));
@@ -166,7 +166,7 @@ private:
         QDir().mkpath(m_system);
         exec(database(), QStringLiteral("PRAGMA user_version = 42; CREATE TABLE notes(text TEXT); INSERT INTO notes VALUES ('kept');"));
         QFile key(QDir(m_system).filePath(QStringLiteral("credential-vault.key")));
-        key.open(QIODevice::WriteOnly);
+        if (!key.open(QIODevice::WriteOnly)) qFatal("cannot write fixture key");
         key.write("synthetic-key-material");
         return *Registry(home()).installation(Registry(home()).channels().value->stable).value;
     }
@@ -203,7 +203,7 @@ private slots:
         const QString outside = m_root.filePath(QStringLiteral("outside"));
         QDir().mkpath(outside);
         QFile marker(QDir(outside).filePath(QStringLiteral("precious")));
-        marker.open(QIODevice::WriteOnly);
+        QVERIFY(marker.open(QIODevice::WriteOnly));
         marker.close();
         const QString link = QDir(h.installsDir()).filePath(QStringLiteral("escape"));
         QVERIFY(QFile::link(outside, link));
@@ -231,7 +231,7 @@ private slots:
         QCOMPARE(info.value->value(QStringLiteral("identity")).toObject().value(QStringLiteral("profileDirectory")).toString(), exp.profilePath);
         // Any change to the artifact is caught.
         QFile extra(QFileInfo(exp.executablePath(home())).absolutePath() + QStringLiteral("/tampered"));
-        extra.open(QIODevice::WriteOnly);
+        QVERIFY(extra.open(QIODevice::WriteOnly));
         extra.close();
         QVERIFY(!checkIntegrity(home(), exp).isEmpty());
     }
@@ -302,7 +302,7 @@ private slots:
 
         const Installation tampered = installFake(channelPreview, 43);
         QFile extra(QFileInfo(tampered.executablePath(home())).absolutePath() + QStringLiteral("/tampered"));
-        extra.open(QIODevice::WriteOnly);
+        QVERIFY(extra.open(QIODevice::WriteOnly));
         extra.close();
         const Operation op = operationOf(human.promote(tampered.id, false, false));
         QCOMPARE(op.state, opFailed);
@@ -312,6 +312,67 @@ private slots:
     }
 
     // ---- promotion -------------------------------------------------------
+
+    void firstPromotionProtectsExistingSystemProfile()
+    {
+        QVERIFY(QDir().mkpath(m_system));
+        exec(database(), QStringLiteral("PRAGMA user_version = 42; CREATE TABLE notes(text TEXT);"));
+        Service human(home(), person());
+        human.setInlineWorkers(true);
+        const Installation broken = installFake(channelPreview, 43, {QStringLiteral("fake-fail-migration")});
+        const Operation failed = operationOf(human.promote(broken.id, false, false));
+        QCOMPARE(failed.state, opFailed);
+        QVERIFY(Registry(home()).channels().value->stable.isEmpty());
+        QCOMPARE(userVersion(database()), 42);
+        const Operation ok = operationOf(human.promote(installFake(channelPreview, 43).id, false, false));
+        QCOMPARE(ok.state, opSucceeded);
+        QVERIFY(!ok.result.value(QStringLiteral("backup")).toString().isEmpty());
+        QCOMPARE(userVersion(database()), 43);
+    }
+
+    void failedFirstLaunchRestoresExistingData()
+    {
+        QVERIFY(QDir().mkpath(m_system));
+        exec(database(), QStringLiteral("PRAGMA user_version = 42; CREATE TABLE notes(text TEXT); INSERT INTO notes VALUES ('kept');"));
+        Service human(home(), person());
+        human.setInlineWorkers(true);
+        const auto candidate = installFake(channelPreview, 43, {QStringLiteral("fake-crash")});
+        const Operation result = operationOf(human.promote(candidate.id, false, true));
+        QCOMPARE(result.state, opFailed);
+        QVERIFY(result.result.value(QStringLiteral("rolledBack")).toBool());
+        QVERIFY(Registry(home()).channels().value->stable.isEmpty());
+        QCOMPARE(userVersion(database()), 42);
+        QCOMPARE(count(database(), QStringLiteral("notes")), 1);
+    }
+
+    void failedMarkerStopsPromotion()
+    {
+        const Installation stable = makeStable();
+        QVERIFY(QDir().mkpath(QDir(m_system).filePath(QStringLiteral("forge-maintenance.json"))));
+        Service human(home(), person());
+        human.setInlineWorkers(true);
+        QCOMPARE(operationOf(human.promote(installFake(channelPreview, 43).id, false, false)).state, opFailed);
+        QCOMPARE(Registry(home()).channels().value->stable, stable.id);
+        QCOMPARE(userVersion(database()), 42);
+    }
+
+    void restoreFailureRequiresRecovery()
+    {
+        const Installation stable = makeStable();
+        const Installation crashing = installFake(channelPreview, 43, {QStringLiteral("fake-crash"), QStringLiteral("fake-block-restore")});
+        Service human(home(), person());
+        human.setInlineWorkers(true);
+        const Operation op = operationOf(human.promote(crashing.id, false, true));
+        QVERIFY(!op.result.value(QStringLiteral("rolledBack")).toBool());
+        QCOMPARE(op.state, opInterrupted);
+        QVERIFY(QFileInfo::exists(QDir(m_system).filePath(QStringLiteral("forge-maintenance.json"))));
+        QVERIFY(QDir(m_system).rmdir(QStringLiteral("credential-vault.key")));
+        QCOMPARE(operationOf(human.recover(op.id)).state, opSucceeded);
+        QCOMPARE(Registry(home()).channels().value->stable, stable.id);
+        QCOMPARE(userVersion(database()), 42);
+        QVERIFY(QFileInfo(QDir(m_system).filePath(QStringLiteral("credential-vault.key"))).isFile());
+        QCOMPARE(operationOf(human.recover(op.id)).state, opFailed);
+    }
 
     void promotesWithBackupAndMigration()
     {
@@ -348,7 +409,7 @@ private slots:
     void failedTrialMigrationLeavesStableAlone()
     {
         const Installation stable = makeStable();
-        const QByteArray before = [&] { QFile f(database()); f.open(QIODevice::ReadOnly); return f.readAll(); }();
+        const QByteArray before = [&] { QFile f(database()); if (!f.open(QIODevice::ReadOnly)) qFatal("cannot read fixture"); return f.readAll(); }();
         const Installation broken = installFake(channelPreview, 43, {QStringLiteral("fake-fail-migration")});
         Service human(home(), person());
         human.setInlineWorkers(true);
@@ -362,7 +423,7 @@ private slots:
         QCOMPARE(Registry(home()).channels().value->stable, stable.id);
         QCOMPARE(userVersion(database()), 42);
         QFile after(database());
-        after.open(QIODevice::ReadOnly);
+        QVERIFY(after.open(QIODevice::ReadOnly));
         QCOMPARE(after.readAll(), before);
         QVERIFY(!QFileInfo::exists(QDir(m_system).filePath(QStringLiteral("forge-maintenance.json"))));
     }
@@ -415,6 +476,54 @@ private slots:
             }
         }
         QVERIFY(kept);
+    }
+
+    void failedRollbackCanRestoreTheNewerProfile()
+    {
+        const auto old = makeStable();
+        Service human(home(), person());
+        human.setInlineWorkers(true);
+        QCOMPARE(operationOf(human.promote(installFake(channelPreview, 43).id, false, false)).state, opSucceeded);
+        const QString current = Registry(home()).channels().value->stable;
+        const QString key = QDir(m_system).filePath(QStringLiteral("credential-vault.key"));
+        QVERIFY(QFile::remove(key));
+        QVERIFY(QDir().mkdir(key));
+        const auto op = operationOf(human.rollback(old.id, false, false));
+        QCOMPARE(op.state, opInterrupted);
+        QVERIFY(QDir().rmdir(key));
+        QCOMPARE(operationOf(human.recover(op.id)).state, opSucceeded);
+        QCOMPARE(Registry(home()).channels().value->stable, current);
+        QCOMPARE(userVersion(database()), 43);
+    }
+
+    void importMigratesACopyAndRejectsSelfImport()
+    {
+        makeStable();
+        Service human(home(), person());
+        human.setInlineWorkers(true);
+        QCOMPARE(operationOf(human.importDevelopmentData(database(), true)).state, opFailed);
+        QCOMPARE(count(database(), QStringLiteral("notes")), 1);
+        const QString source = m_root.filePath(QStringLiteral("dev.db"));
+        exec(source, QStringLiteral("PRAGMA user_version = 41; CREATE TABLE notes(text TEXT); INSERT INTO notes VALUES ('a'),('b');"));
+        QCOMPARE(operationOf(human.importDevelopmentData(source, false)).state, opFailed);
+        QCOMPARE(operationOf(human.importDevelopmentData(source, true)).state, opSucceeded);
+        QCOMPARE(userVersion(source), 41);
+        QCOMPARE(userVersion(database()), 42);
+        QCOMPARE(count(database(), QStringLiteral("notes")), 2);
+    }
+
+    void failedImportLeavesStableIntact()
+    {
+        Service human(home(), person());
+        human.setInlineWorkers(true);
+        const auto broken = installFake(channelPreview, 42, {QStringLiteral("fake-fail-migration")});
+        QCOMPARE(operationOf(human.promote(broken.id, false, false)).state, opSucceeded);
+        exec(database(), QStringLiteral("PRAGMA user_version = 42; CREATE TABLE notes(text TEXT); INSERT INTO notes VALUES ('kept');"));
+        const QString source = m_root.filePath(QStringLiteral("dev.db"));
+        exec(source, QStringLiteral("PRAGMA user_version = 41;"));
+        QCOMPARE(operationOf(human.importDevelopmentData(source, true)).state, opFailed);
+        QCOMPARE(userVersion(database()), 42);
+        QCOMPARE(count(database(), QStringLiteral("notes")), 1);
     }
 
     void interruptedPromotionIsRecovered()

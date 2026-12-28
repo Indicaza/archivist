@@ -196,9 +196,10 @@ QJsonObject Service::status()
         } else if (recent.size() < 12) {
             recent.append(operationJson(op));
         }
-        if (op.kind == QLatin1String("promote") && op.state == opInterrupted && !recovered.contains(op.id)) {
+        if ((op.kind == QLatin1String("promote") || op.result.value(QStringLiteral("recoveryArmed")).toBool())
+            && op.state == opInterrupted && !op.result.contains(QStringLiteral("recoveredBy")) && !recovered.contains(op.id)) {
             recovery.append(QJsonObject{{QStringLiteral("operation"), op.id}, {QStringLiteral("summary"), op.summary},
-                                        {QStringLiteral("message"), QStringLiteral("A promotion was interrupted. Forge can finish or undo it.")}});
+                                        {QStringLiteral("message"), QStringLiteral("A Stable change was interrupted. Forge can finish or undo it.")}});
         }
     }
     QJsonArray pending;
@@ -651,7 +652,7 @@ QJsonObject Service::capabilities()
         op(QStringLiteral("diagnostics"), QStringLiteral("Compact text for a report"), QStringLiteral("anyone"), {{QStringLiteral("id"), QStringLiteral("installation id")}}),
         op(QStringLiteral("promote"), QStringLiteral("Make a verified candidate Stable"), QStringLiteral("agents: request only; a person approves"), {{QStringLiteral("id"), QStringLiteral("installation id")}, {QStringLiteral("reason"), QStringLiteral("string")}}),
         op(QStringLiteral("rollback"), QStringLiteral("Return Stable to a previous installation"), QStringLiteral("agents: request only"), {{QStringLiteral("id"), QStringLiteral("installation id")}}),
-        op(QStringLiteral("recover"), QStringLiteral("Finish or undo an interrupted promotion"), QStringLiteral("agents: request only"), {{QStringLiteral("operation"), QStringLiteral("operation id")}}),
+        op(QStringLiteral("recover"), QStringLiteral("Finish or undo an interrupted Stable change"), QStringLiteral("agents: request only"), {{QStringLiteral("operation"), QStringLiteral("operation id")}}),
         op(QStringLiteral("cleanup-plan"), QStringLiteral("What can be removed safely, with sizes"), QStringLiteral("anyone"), none),
         op(QStringLiteral("cleanup"), QStringLiteral("Remove planned items"), QStringLiteral("agents: Experimental items only"), {{QStringLiteral("items"), QStringLiteral("item ids from cleanup-plan")}}),
     };
@@ -818,10 +819,10 @@ QJsonObject Service::approveAndStart(const QString &kind, const QJsonObject &req
     if (kind == QLatin1String("promote")) {
         return startOperation(kind, withApproval,
                               {{QStringLiteral("validate"), QStringLiteral("Checking the verified artifact")},
+                               {QStringLiteral("install"), QStringLiteral("Installing the verified artifact")},
                                {QStringLiteral("quiesce"), QStringLiteral("Stopping Stable")},
                                {QStringLiteral("backup"), QStringLiteral("Backing up your data")},
                                {QStringLiteral("trial"), QStringLiteral("Trying the migration on a copy")},
-                               {QStringLiteral("install"), QStringLiteral("Installing the verified artifact")},
                                {QStringLiteral("migrate"), QStringLiteral("Migrating your data")},
                                {QStringLiteral("activate"), QStringLiteral("Switching Stable")},
                                {QStringLiteral("confirm"), QStringLiteral("Confirming it starts")}},
@@ -839,9 +840,9 @@ QJsonObject Service::approveAndStart(const QString &kind, const QJsonObject &req
     }
     if (kind == QLatin1String("recover")) {
         return startOperation(kind, withApproval,
-                              {{QStringLiteral("validate"), QStringLiteral("Reading the interrupted promotion")},
+                              {{QStringLiteral("validate"), QStringLiteral("Reading the interrupted Stable change")},
                                {QStringLiteral("restore"), QStringLiteral("Finishing or undoing it")}},
-                              QString(), QStringLiteral("Recover an interrupted promotion"));
+                              QString(), QStringLiteral("Recover an interrupted Stable change"));
     }
     return startOperation(kind, withApproval,
                           {{QStringLiteral("validate"), QStringLiteral("Checking the database")},
@@ -890,9 +891,9 @@ QJsonObject Service::recover(const QString &operationId)
 {
     const QJsonObject request{{QStringLiteral("operation"), operationId}};
     if (m_actor.agent()) {
-        return requestApproval(QStringLiteral("recover"), request, QStringLiteral("Interrupted promotion"));
+        return requestApproval(QStringLiteral("recover"), request, QStringLiteral("Interrupted Stable change"));
     }
-    return approveAndStart(QStringLiteral("recover"), request, QStringLiteral("Interrupted promotion"));
+    return approveAndStart(QStringLiteral("recover"), request, QStringLiteral("Interrupted Stable change"));
 }
 
 QJsonObject Service::importDevelopmentData(const QString &database, bool replace)

@@ -23,7 +23,9 @@ Item {
         .filter(s => search.text.length === 0 || (s.label + " " + s.summary + " " + s.sha + " " + (s.author || "")).toLowerCase().indexOf(search.text.toLowerCase()) >= 0)
     readonly property var resolved: forge.resolvedSource.ok ? forge.resolvedSource.result : null
 
-    onActiveChanged: if (active && forge.sources.length === 0) forge.loadSources()
+    readonly property string repository: (forge.status.environment || {}).repository || ""
+    onActiveChanged: if (active && repository && !forge.sourcesLoading) forge.loadSources()
+    onRepositoryChanged: if (active && repository && !forge.sourcesLoading) forge.loadSources()
     function choose(spec) { chosenSpec = spec; forge.resolve(spec) }
 
     RowLayout {
@@ -49,6 +51,7 @@ Item {
                     kind: "quiet"
                     iconName: "refresh"
                     text: "Fetch"
+                    enabled: page.repository.length > 0
                     busy: forge.sourcesLoading
                     tip: "Fetch branches and pull requests from GitHub (read-only)"
                     onClicked: forge.fetchSources()
@@ -128,7 +131,8 @@ Item {
                         anchors.centerIn: parent
                         visible: sourceList.count === 0
                         role: "secondary"
-                        text: forge.sourcesLoading ? "Reading the checkout…"
+                        text: !page.repository ? "Choose a checkout in Settings to see build sources."
+                            : forge.sourcesLoading ? "Reading the checkout…"
                             : page.tab === "prs" ? "No pull requests fetched yet. Fetch reads them from GitHub."
                             : page.tab === "worktrees" ? "No other worktrees of this checkout."
                             : "Nothing matches."
@@ -233,7 +237,7 @@ Item {
                     role: "caption"
                     font.letterSpacing: 0
                     wrapMode: Text.WordWrap
-                    text: "Builds run in Forge's own folders at low priority, using " + ((forge.settings.effectiveParallelism) || "most") + " cores. Your checkout isn't touched."
+                    text: "Build only trusted revisions. Build scripts run as your user, using " + ((forge.settings.effectiveParallelism) || "most") + " cores. Your checkout isn't touched."
                 }
             }
         }

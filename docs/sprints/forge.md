@@ -1,6 +1,15 @@
 # Archivist Forge: sprint progress
 
-Paused on 2026-12-27 (out of credits). Branch `claude/forge`. No PR yet.
+Branch `claude/forge`. See [the guide](../../forge/GUIDE.md) and [Forge internals](../../forge/FORGE.md).
+
+## Integration pass, December 28
+
+- First adoption resolves the actual Stable profile before migration. Blocked maintenance markers abort the change. A failed start can undo the first activation.
+- Restoration checks each file replacement and keeps incomplete operations available for recovery. Replaying a completed recovery is refused. Imports migrate a temporary copy.
+- Added build, test and install commands, desktop registration, package fixes, preset coverage, confirmation copy and regression tests.
+- Debian 13 with Qt 6.8.2 and disposable profiles. Forge Qt Test 22 passed, identity Qt Test 11 passed, native configuration and runner 29 passed. No failures or skips. The first-adoption, marker and failed-restore tests failed against the original implementation.
+- Installed Linux release, ran CLI status and settings, rendered all six empty-state pages offscreen. System Qt libraries are present on this machine. Standalone operation on a clean machine remains unverified.
+- The Ubuntu results below describe the earlier implementation. The current integration pass did not repeat the real Archivist build and full application rehearsal.
 
 ## Works (verified on Linux, Ubuntu 24.04 container, Qt 6.12.1)
 
@@ -24,22 +33,11 @@ Paused on 2026-12-27 (out of credits). Branch `claude/forge`. No PR yet.
   - Cleanup reclaimed 3.7 GB.
 - Screenshots: /mnt/project-files/forge/screens/ (project files).
 
-## Not done
+## Remaining verification
 
-- `npm run check:fast`: every check passed except diff hygiene, which caught
-  trailing whitespace that is now fixed. Run it again.
-- scripts/test-native-config.mjs may need the new presets.
-- Unused-result warnings in forge/src/cli/main.cpp and in the tests.
-- Docs:
-  - forge/FORGE.md and a user guide. Code comments point to sections
-    #command-line, #the-window, #layout-directions, #visual-language,
-    #screenshots, #packaging and #installations.
-  - docs/development.md and docs/platforms.md.
-- Bootstrap scripts `npm run forge:build` and `forge:install`, a desktop entry
-  and a check of macOS packaging.
-- Mac and Windows: awaiting OS verification (`npm run verify` through Remote
-  Control).
-- Independent review, then the integration PR. Don't merge it.
+- Run `npm run check:fast` in a full checkout. The integration environment had a partial GitHub source snapshot and stopped at the missing `scripts/observatory/test` directory during check discovery.
+- Mac and Windows awaiting OS verification. Run `npm run verify -- <head> --full`, then the separate Forge suite, installation and disposable promotion rehearsal. Verify Windows interruption recovery manually.
+- Independent review before merging. Keep real profiles out of testing.
 
 ## Found and left alone (outside Forge)
 
@@ -48,7 +46,3 @@ Paused on 2026-12-27 (out of credits). Branch `claude/forge`. No PR yet.
   happens with a plain build-tree binary on main's code (Qt 6.12, Linux),
   not only in packages. The IDE bridge may be broken there. Check it on the
   Mac (Qt 6.11).
-
-## Next step
-
-Rerun check:fast, write FORGE.md, run Mac and PC verify, review, then open the PR.

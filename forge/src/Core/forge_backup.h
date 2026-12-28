@@ -17,6 +17,8 @@
 
 namespace Forge
 {
+Error replaceProfileFile(const QString &source, const QString &destination, bool database = false);
+
 namespace Sqlite
 {
 // Consistent copy of a live database with sqlite3_backup_*. Retries while

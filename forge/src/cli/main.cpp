@@ -221,7 +221,11 @@ int main(int argc, char *argv[])
 
     if (command == QLatin1String("agent")) {
         QFile input;
-        input.open(stdin, QIODevice::ReadOnly);
+        if (!input.open(stdin, QIODevice::ReadOnly)) {
+            response = Forge::Service::failure({Forge::Errors::invalidArgument, QStringLiteral("Cannot read agent request.")});
+            print(response, true);
+            return exitCode(response);
+        }
         const QJsonDocument request = QJsonDocument::fromJson(input.readAll());
         response = request.isObject() ? runAgentRequest(service, request.object())
                                       : Forge::Service::failure({Forge::Errors::invalidArgument, QStringLiteral("Send one JSON object on stdin.")});

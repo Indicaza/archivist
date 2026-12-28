@@ -8,6 +8,7 @@
 #include <QFileInfo>
 #include <QProcess>
 #include <QThread>
+#include <QSaveFile>
 
 #include <sqlite3.h>
 
@@ -357,6 +358,36 @@ Error Backups::materialize(const BackupManifest &m, const QString &destination) 
     return {};
 }
 
+Error replaceProfileFile(const QString &source, const QString &destination, bool database)
+{
+    QFile input(source);
+    QSaveFile output(destination);
+    if (!input.open(QIODevice::ReadOnly) || !QDir().mkpath(QFileInfo(destination).absolutePath())
+        || !output.open(QIODevice::WriteOnly) || !output.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
+        return {Errors::storage, QStringLiteral("Cannot stage %1.").arg(destination)};
+    }
+    QByteArray buffer(1024 * 1024, Qt::Uninitialized);
+    for (;;) {
+        const qint64 n = input.read(buffer.data(), buffer.size());
+        if (n < 0 || output.write(buffer.constData(), n) != n) {
+            return {Errors::storage, QStringLiteral("Cannot copy %1.").arg(destination)};
+        }
+        if (!n) break;
+    }
+    if (database) {
+        for (const QString &suffix : {QStringLiteral("-wal"), QStringLiteral("-shm"), QStringLiteral("-journal")}) {
+            const QString path = destination + suffix;
+            if (QFileInfo::exists(path) && !QFile::remove(path)) {
+                return {Errors::storage, QStringLiteral("Cannot clear %1.").arg(path)};
+            }
+        }
+    }
+    if (!output.commit()) {
+        return {Errors::storage, QStringLiteral("Cannot replace %1: %2").arg(destination, output.errorString())};
+    }
+    return {};
+}
+
 Error Backups::restore(const BackupManifest &m, const ProfileLocation &profile) const
 {
     const QString damaged = verify(m);
@@ -377,21 +408,9 @@ Error Backups::restore(const BackupManifest &m, const ProfileLocation &profile) 
         const QString relative = entry.value(QStringLiteral("path")).toString();
         kept.insert(relative);
         const QString destination = QDir(target).filePath(relative);
-        const QString staged = destination + QStringLiteral(".forge-restore");
-        QDir().mkpath(QFileInfo(destination).absolutePath());
-        QFile::remove(staged);
-        if (!QFile::copy(QDir(data).filePath(relative), staged)) {
-            return {Errors::storage, QStringLiteral("Can't restore %1.").arg(relative)};
-        }
-        QFile::setPermissions(staged, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-        if (entry.value(QStringLiteral("kind")).toString() == QLatin1String("database")) {
-            QFile::remove(destination + QStringLiteral("-wal"));
-            QFile::remove(destination + QStringLiteral("-shm"));
-        }
-        QFile::remove(destination);
-        if (!QFile::rename(staged, destination)) {
-            return {Errors::storage, QStringLiteral("Can't put %1 in place.").arg(relative)};
-        }
+        const Error result = replaceProfileFile(QDir(data).filePath(relative), destination,
+                                                entry.value(QStringLiteral("kind")).toString() == QLatin1String("database"));
+        if (result.isError()) return result;
     }
     // Files that appeared after the backup (they are in the backup of the
     // newer state the caller took first).
@@ -406,17 +425,20 @@ Error Backups::restore(const BackupManifest &m, const ProfileLocation &profile) 
         }
     }
     for (const QString &file : extra) {
-        QFile::remove(file);
+        if (!QFile::remove(file)) {
+            return {Errors::storage, QStringLiteral("Cannot remove %1 during restore.").arg(file)};
+        }
     }
     if (m.settingsKind == QLatin1String("file") && !profile.settingsFile.isEmpty()) {
-        QFile::remove(profile.settingsFile);
-        QFile::copy(folder(m.id) + QStringLiteral("/settings.file"), profile.settingsFile);
+        return replaceProfileFile(folder(m.id) + QStringLiteral("/settings.file"), profile.settingsFile);
     }
 #ifdef Q_OS_WIN
     if (m.settingsKind == QLatin1String("registry")) {
         QProcess reg;
         reg.start(QStringLiteral("reg"), {QStringLiteral("import"), QDir::toNativeSeparators(folder(m.id) + QStringLiteral("/settings.reg"))});
-        reg.waitForFinished(30000);
+        if (!reg.waitForFinished(30000) || reg.exitStatus() != QProcess::NormalExit || reg.exitCode() != 0) {
+            return {Errors::storage, QStringLiteral("Cannot restore Windows settings.")};
+        }
     }
 #endif
     return {};

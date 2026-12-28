@@ -2,6 +2,10 @@
 
 Run commands from the repository root. [Platforms](platforms.md) has the tested systems, per-OS packages and CI status; [Known gaps](tech-debt.md) lists the manual checks CI can't do and the debt left on purpose.
 
+## Archivist Forge
+
+Use [Forge](../forge/GUIDE.md) to build isolated candidates and manage Stable. Run `npm run forge:build` for the window and CLI, `npm run forge:test` for the synthetic-profile suite and `npm run forge:install` for a local installation. The Forge project builds in `build/forge-release`. The guarded Archivist package uses `build/frontend-package`. These are separate from normal development and test builds.
+
 ## Quick start
 
 Every platform uses the same three commands once the prerequisites are installed: `npm ci`, `npm run doctor`, `npm run dev`. `doctor` is read-only and names anything missing with a fix.

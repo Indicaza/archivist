@@ -41,14 +41,18 @@ FDialog {
         Layout.fillWidth: true
         spacing: 6
         Repeater {
-            model: [
-                dialog.hasCurrent ? "Back up your Stable data and credential vault, using SQLite's backup API" : "Set up Stable to use your real Archivist profile",
-                dialog.mode === "rollback" && dialog.toSchema < dialog.fromSchema
-                    ? "Your data is newer than this build (schema " + dialog.fromSchema + " → " + dialog.toSchema + "). Forge restores the backup taken before that upgrade and keeps today's data in a backup"
-                    : "Test the migration on a copy first" + (dialog.toSchema > dialog.fromSchema && dialog.hasCurrent ? " (schema " + dialog.fromSchema + " → " + dialog.toSchema + ")" : ""),
-                "Install a copy of these exact verified files (" + F.shortSha((dialog.candidate.artifact || {}).sha256) + "…)",
-                "Migrate your profile and switch Stable",
-                "Check that it opens. If not, switch back automatically"
+            model: dialog.mode === "rollback" ? [
+                "Check the installed files and quit Stable before switching",
+                "Back up the current profile, including the vault",
+                "Keep compatible data or restore a matching backup for this version",
+                "Switch Stable and check its installation identity",
+                openAfter.checked ? "Launch Stable and check that it stays open" : "Leave Stable closed"
+            ] : [
+                "Copy the verified build (" + F.shortSha((dialog.candidate.artifact || {}).sha256) + "…) and check its identity",
+                "Back up existing Stable databases and vault keys, including on first installation",
+                "Try the migration on a copy before changing existing data",
+                "Migrate the profile and switch Stable",
+                openAfter.checked ? "Launch Stable and try to undo the switch if startup fails" : "Check the installation identity and leave Stable closed"
             ]
             delegate: RowLayout {
                 required property string modelData

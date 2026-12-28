@@ -10,6 +10,13 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT DEFINED QT_DEPLOY_USE_PATCHELF)
+    find_program(QT_DEPLOY_PATCHELF_EXECUTABLE patchelf)
+    if(QT_DEPLOY_PATCHELF_EXECUTABLE)
+        set(QT_DEPLOY_USE_PATCHELF ON)
+    endif()
+endif()
+
 find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Quick QuickControls2 Svg)
 find_package(SQLite3 REQUIRED)
 qt_standard_project_setup(REQUIRES 6.8)
@@ -63,7 +70,7 @@ qt_add_qml_module(archivist-forge
 add_dependencies(archivist-forge archivist-forge-cli)
 
 set_target_properties(archivist-forge PROPERTIES
-    OUTPUT_NAME "Archivist Forge"
+    OUTPUT_NAME "archivist-forge"
     MACOSX_BUNDLE TRUE
     MACOSX_BUNDLE_BUNDLE_NAME "Archivist Forge"
     MACOSX_BUNDLE_GUI_IDENTIFIER com.archivist.forge
@@ -72,6 +79,7 @@ set_target_properties(archivist-forge PROPERTIES
     WIN32_EXECUTABLE TRUE
 )
 if(APPLE)
+    set_target_properties(archivist-forge-cli PROPERTIES INSTALL_RPATH "@executable_path/../Frameworks")
     set(FORGE_ICNS "${CMAKE_CURRENT_SOURCE_DIR}/assets/forge.icns")
     if(EXISTS "${FORGE_ICNS}")
         set_target_properties(archivist-forge PROPERTIES MACOSX_BUNDLE_ICON_FILE forge.icns)
@@ -91,15 +99,30 @@ endif()
 include(GNUInstallDirs)
 if(APPLE)
     install(TARGETS archivist-forge BUNDLE DESTINATION .)
-    install(TARGETS archivist-forge-cli RUNTIME DESTINATION "Archivist Forge.app/Contents/MacOS")
+    install(TARGETS archivist-forge-cli RUNTIME DESTINATION "archivist-forge.app/Contents/MacOS")
 elseif(WIN32)
     install(TARGETS archivist-forge archivist-forge-cli RUNTIME DESTINATION .)
 else()
     install(TARGETS archivist-forge archivist-forge-cli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-    install(FILES assets/forge-icon-256.png DESTINATION ${CMAKE_INSTALL_DATADIR}/archivist-forge OPTIONAL)
+    install(FILES assets/forge-icon.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/archivist-forge)
 endif()
 qt_generate_deploy_qml_app_script(TARGET archivist-forge OUTPUT_SCRIPT forge_deploy_script NO_TRANSLATIONS)
+if(WIN32)
+    install(CODE "set(QT_DEPLOY_BIN_DIR .)")
+endif()
 install(SCRIPT "${forge_deploy_script}")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(forge_plugins "${QT6_INSTALL_PLUGINS}")
+    if(NOT IS_ABSOLUTE "${forge_plugins}")
+        set(forge_plugins "${QT6_INSTALL_PREFIX}/${forge_plugins}")
+    endif()
+    install(FILES "${forge_plugins}/platforms/libqoffscreen.so" DESTINATION plugins/platforms)
+    install(FILES "${forge_plugins}/imageformats/libqsvg.so" DESTINATION plugins/imageformats)
+    foreach(group platforms xcbglintegrations wayland-shell-integration wayland-decoration-client wayland-graphics-integration-client)
+        install(DIRECTORY "${forge_plugins}/${group}" DESTINATION plugins OPTIONAL
+                FILES_MATCHING PATTERN "libqxcb*.so" PATTERN "*wayland*.so")
+    endforeach()
+endif()
 
 option(FORGE_BUILD_TESTS "Build Forge's tests" OFF)
 if(FORGE_BUILD_TESTS)

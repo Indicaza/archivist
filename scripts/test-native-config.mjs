@@ -232,3 +232,18 @@ test("a compiler cache on PATH is used on macOS and Linux, and only when named o
   assert.ok(configureArguments(config).includes("-DCMAKE_CXX_COMPILER_LAUNCHER=/usr/bin/ccache"));
   assert.ok(configureArguments(config).includes("-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>"));
 });
+
+test("Forge uses its own project and keeps deployment guards confined to packages", () => {
+  const checkout = makeCheckout();
+  const forge = resolveConfiguration("forge", { root: checkout.root });
+  const app = resolveConfiguration("package", { root: checkout.root });
+  assert.equal(forge.sourceDirectory, path.join(checkout.root, "forge"));
+  assert.equal(forge.buildDirectory, buildDirectory(checkout, "forge-release"));
+  assert.equal(forge.definitions.FORGE_BUILD_TESTS, "ON");
+  assert.equal(app.sourceDirectory, checkout.source);
+  assert.equal(app.buildDirectory, buildDirectory(checkout, "frontend-package"));
+  assert.equal(app.definitions.ARCHIVIST_INSTALLATION_GUARD, "ON");
+  assert.equal(app.definitions.ARCHIVIST_DEPLOY_RUNTIME, "ON");
+  assert.equal(app.definitions.ARCHIVIST_USE_REPOSITORY_PATHS, "OFF");
+  assert.equal(resolveConfiguration("release").definitions.ARCHIVIST_INSTALLATION_GUARD, undefined);
+});

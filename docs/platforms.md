@@ -4,6 +4,18 @@ Archivist is developed on macOS. CI checks Ubuntu on every pull request, and mac
 
 These are initial test targets, not a list of supported systems. Other versions may work, but nobody has checked them yet.
 
+## Forge
+
+Forge uses the same compiler and SQLite setup plus Qt Core, Gui, Quick, Quick Controls, Quick Dialogs, Shapes, SVG and Test. Install the Qt runtime plugins including SVG and offscreen. Linux distribution builds with no existing plugin RUNPATH may need `patchelf` on PATH at configure time. Use the Qt SDK for portable deployment. System Qt builds can retain system library dependencies.
+
+| Platform | Default Forge install | Verification |
+| --- | --- | --- |
+| Linux | `~/.local/opt/archivist-forge/bin` and an XDG application entry | Debian 13, Qt 6.8.2, offscreen window and CLI |
+| macOS | `~/Applications/archivist-forge.app`, CLI in Contents/MacOS | Local ad hoc signature, awaiting OS verification |
+| Windows | `%LOCALAPPDATA%/Programs/Archivist Forge` | Awaiting OS verification |
+
+For a release check, run [the installation and rehearsal](../forge/GUIDE.md) with disposable profiles, verify both launchers and confirm the package opens away from the development checkout. Check a failed migration and a rollback. The POSIX process-interruption test requires a separate Windows exercise.
+
 ## Test targets
 
 | | macOS | Ubuntu | Windows |

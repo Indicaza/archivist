@@ -18,6 +18,9 @@
 #include <QLockFile>
 #include <QProcess>
 #include <QThread>
+#include <QScopeGuard>
+#include <QTemporaryDir>
+#include <QDirIterator>
 
 #include <memory>
 
@@ -44,7 +47,7 @@ Result<ProfileLocation> profileOf(const Home &home, const Installation &installa
         return Result<ProfileLocation>::fail(info.error);
     }
     const QJsonObject identity = info.value->value(QStringLiteral("identity")).toObject();
-    if (identity.value(QStringLiteral("outcome")).toString() == QLatin1String("refused")) {
+    if (identity.value(QStringLiteral("outcome")).toString() != QLatin1String("applied")) {
         return Result<ProfileLocation>::fail(Errors::conflict, identity.value(QStringLiteral("message")).toString());
     }
     ProfileLocation location;
@@ -57,17 +60,17 @@ Result<ProfileLocation> profileOf(const Home &home, const Installation &installa
     if (!settings.isEmpty() && !QDir::cleanPath(settings).startsWith(QDir::cleanPath(location.dataDirectory) + QLatin1Char('/'))) {
         location.settingsFile = settings;
     }
-    if (location.dataDirectory.isEmpty()) {
+    if (!QDir::isAbsolutePath(location.dataDirectory) || QDir(location.dataDirectory).isRoot()) {
         return Result<ProfileLocation>::fail(Errors::integrity, QStringLiteral("The app didn't say where its profile is."));
     }
     return Result<ProfileLocation>::ok(location);
 }
 
-bool writeMarker(const QString &profile, const QString &operation, const QString &what)
+bool writeMarker(const QString &profile, const QString &operation, const QString &what, bool persistent = false)
 {
     QDir().mkpath(profile);
     return writeJson(QDir(profile).filePath(QStringLiteral("forge-maintenance.json")),
-                     {{QStringLiteral("pid"), QCoreApplication::applicationPid()}, {QStringLiteral("operation"), what},
+                     {{QStringLiteral("pid"), persistent ? qint64(0) : QCoreApplication::applicationPid()}, {QStringLiteral("operation"), what},
                       {QStringLiteral("forgeOperation"), operation}, {QStringLiteral("startedAt"), nowIso()}});
 }
 
@@ -102,7 +105,7 @@ Result<QJsonObject> upgradeDatabases(const Home &home, const Installation &insta
         *output = out + process.readAllStandardError();
     }
     const QJsonObject result = QJsonDocument::fromJson(out).object();
-    if (result.isEmpty()) {
+    if (result.isEmpty() || (result.value(QStringLiteral("ok")).toBool() && (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0))) {
         return Result<QJsonObject>::fail(Errors::integrity, QStringLiteral("The app gave no migration report (exit %1).").arg(process.exitCode()));
     }
     return Result<QJsonObject>::ok(result);
@@ -119,9 +122,12 @@ QString migrationProblem(const QJsonObject &report, int expected)
         }
         return QStringLiteral("the migration failed");
     }
+    if (report.value(QStringLiteral("databases")).toArray().isEmpty()) {
+        return QStringLiteral("No databases were reported.");
+    }
     for (const QJsonValue &v : report.value(QStringLiteral("databases")).toArray()) {
         const QJsonObject db = v.toObject();
-        if (db.value(QStringLiteral("to")).toInt() != expected) {
+        if (!db.value(QStringLiteral("ok")).toBool() || db.value(QStringLiteral("to")).toInt() != expected) {
             return QStringLiteral("%1 ended at schema %2, not %3").arg(db.value(QStringLiteral("path")).toString()).arg(db.value(QStringLiteral("to")).toInt()).arg(expected);
         }
         const QString health = Sqlite::check(db.value(QStringLiteral("path")).toString());
@@ -146,7 +152,10 @@ Error consumeApproval(const Home &home, const QString &approvalId, const QString
     }
     approval.value->state = QStringLiteral("used");
     approval.value->operation = operation;
-    approvals.save(*approval.value);
+    QString error;
+    if (!approvals.save(*approval.value, &error)) {
+        return {Errors::storage, error};
+    }
     return {};
 }
 
@@ -229,12 +238,70 @@ int Worker::runPromote()
     std::optional<Installation> previous;
     if (!state.stable.isEmpty()) {
         Result<Installation> current = registry.installation(state.stable);
-        if (current.ok()) {
-            previous = *current.value;
+        if (!current.ok()) {
+            fail(current.error);
+            return finish();
         }
+        previous = *current.value;
     }
     m_operation.result.insert(QStringLiteral("previousStable"), previous ? previous->id : QString());
     finishStage(QStringLiteral("validate"), QStringLiteral("done"), candidate.value->artifactSha256.left(12));
+
+    // Install: the verified artifact, copied byte for byte and re-hashed.
+    startStage(QStringLiteral("install"));
+    const QString staging = QDir(m_home.installsDir()).filePath(QStringLiteral(".staging-") + m_operation.id);
+    removeManaged(m_home, m_home.installsDir(), staging);
+    QString copyError;
+    if (!copyTree(QDir(candidate.value->root(m_home)).filePath(QStringLiteral("app")), QDir(staging).filePath(QStringLiteral("app")), &copyError)
+        || !copyTree(QDir(candidate.value->root(m_home)).filePath(QStringLiteral("kit")), QDir(staging).filePath(QStringLiteral("kit")), &copyError)) {
+        removeManaged(m_home, m_home.installsDir(), staging);
+        fail({Errors::storage, QStringLiteral("Copying the artifact failed: %1").arg(copyError), QStringLiteral("Free some space and retry.")});
+        return finish();
+    }
+    const Result<QJsonObject> candidateManifest = readJson(QDir(candidate.value->root(m_home)).filePath(manifestFileName));
+    QJsonObject manifest = candidateManifest.ok() ? *candidateManifest.value : QJsonObject();
+    manifest.insert(QStringLiteral("promotedFrom"), QJsonObject{{QStringLiteral("installation"), candidate.value->id},
+                                                                {QStringLiteral("verification"), candidate.value->latestVerification},
+                                                                {QStringLiteral("operation"), m_operation.id}});
+    InstallRequest request;
+    request.stagingDirectory = staging;
+    request.channel = channelStable;
+    request.label = candidate.value->label;
+    request.buildOperation = candidate.value->buildOperation;
+    request.promotedFrom = candidate.value->id;
+    request.manifest = manifest;
+    if (previous) {
+        request.profileMode = previous->profileMode;
+        request.profilePath = previous->profileMode == QLatin1String("directory") ? previous->profilePath : QString();
+    }
+    Result<Installation> promoted = install(m_home, request, m_settings);
+    if (!promoted.ok() || promoted.value->artifactSha256 != candidate.value->artifactSha256) {
+        if (promoted.ok()) {
+            removeManaged(m_home, m_home.installsDir(), promoted.value->root(m_home));
+            registry.forget(promoted.value->id);
+        }
+        removeManaged(m_home, m_home.installsDir(), staging);
+        fail(promoted.ok() ? Error{Errors::integrity, QStringLiteral("The copied artifact doesn't match the verified one; not promoting.")} : promoted.error);
+        return finish();
+    }
+    // The verification belongs to the artifact, which is unchanged.
+    promoted.value->verificationStatus = QStringLiteral("passed");
+    promoted.value->latestVerification = candidate.value->latestVerification;
+    promoted.value->verifiedArtifactSha256 = candidate.value->artifactSha256;
+    auto discard = qScopeGuard([&] {
+        if (registry.forget(promoted.value->id)) {
+            removeManaged(m_home, m_home.installsDir(), promoted.value->root(m_home));
+        }
+    });
+    QString saveError;
+    if (!registry.save(*promoted.value, &saveError)) {
+        fail({Errors::storage, saveError});
+        return finish();
+    }
+    m_operation.installation = promoted.value->id;
+    m_operation.result.insert(QStringLiteral("newStable"), promoted.value->id);
+    save();
+    finishStage(QStringLiteral("install"), QStringLiteral("done"), promoted.value->id);
 
     // Quiesce: Stable stopped, its profile marked as being upgraded.
     startStage(QStringLiteral("quiesce"));
@@ -251,19 +318,31 @@ int Worker::runPromote()
                 return finish();
             }
         }
-        const Result<ProfileLocation> location = profileOf(m_home, *previous);
-        if (!location.ok()) {
-            fail(location.error);
+    }
+    // Resolve the proposed Stable identity even on first adoption. Preview
+    // runs with a different profile and cannot tell us the system path.
+    const auto location = profileOf(m_home, *promoted.value);
+    if (!location.ok()) {
+        fail(location.error);
+        return finish();
+    }
+    profile = *location.value;
+    if (previous) {
+        const auto old = profileOf(m_home, *previous);
+        if (!old.ok() || old.value->dataDirectory != profile.dataDirectory) {
+            fail({Errors::conflict, QStringLiteral("Stable's profile could not be matched to the new installation.")});
             return finish();
         }
-        profile = *location.value;
-    } else if (m_settings.stableProfileMode == QLatin1String("directory")) {
-        profile.dataDirectory = m_settings.stableProfilePath;
-    }
-    if (!profile.dataDirectory.isEmpty()) {
-        writeMarker(profile.dataDirectory, m_operation.id, QStringLiteral("upgrading"));
     }
     m_operation.result.insert(QStringLiteral("profile"), profile.dataDirectory);
+    if (!m_operations.save(m_operation)) {
+        fail({Errors::storage, QStringLiteral("Cannot journal the profile before promotion.")});
+        return finish();
+    }
+    if (!writeMarker(profile.dataDirectory, m_operation.id, QStringLiteral("upgrading"), true)) {
+        fail({Errors::storage, QStringLiteral("Cannot lock the Stable profile for maintenance.")});
+        return finish();
+    }
     finishStage(QStringLiteral("quiesce"));
 
     auto releaseMarker = [&]() {
@@ -275,7 +354,8 @@ int Worker::runPromote()
     // Backup: a recoverable, consistent copy of everything in the profile.
     startStage(QStringLiteral("backup"));
     std::optional<BackupManifest> backup;
-    const bool hasData = !profile.dataDirectory.isEmpty() && QFileInfo::exists(QDir(profile.dataDirectory).filePath(QStringLiteral("archivist.db")));
+    QDirIterator databases(profile.dataDirectory, {QStringLiteral("archivist.db")}, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+    const bool hasData = databases.hasNext();
     if (hasData) {
         const Result<BackupManifest> made = backups.create(profile, QStringLiteral("Before promoting %1").arg(candidate.value->label), previous ? previous->id : QString());
         if (!made.ok()) {
@@ -315,86 +395,43 @@ int Worker::runPromote()
         finishStage(QStringLiteral("trial"), QStringLiteral("skipped"), QStringLiteral("nothing to migrate"));
     }
 
-    // Install: the verified artifact, copied byte for byte and re-hashed.
-    startStage(QStringLiteral("install"));
-    const QString staging = QDir(m_home.installsDir()).filePath(QStringLiteral(".staging-") + m_operation.id);
-    removeManaged(m_home, m_home.installsDir(), staging);
-    QString copyError;
-    if (!copyTree(QDir(candidate.value->root(m_home)).filePath(QStringLiteral("app")), QDir(staging).filePath(QStringLiteral("app")), &copyError)
-        || !copyTree(QDir(candidate.value->root(m_home)).filePath(QStringLiteral("kit")), QDir(staging).filePath(QStringLiteral("kit")), &copyError)) {
-        removeManaged(m_home, m_home.installsDir(), staging);
-        releaseMarker();
-        fail({Errors::storage, QStringLiteral("Copying the artifact failed: %1").arg(copyError), QStringLiteral("Free some space and retry.")});
+    auto recoveryRequired = [&](const Error &error) {
+        discard.dismiss();
+        fail({error.category, QStringLiteral("Stable recovery incomplete: %1").arg(error.message),
+              QStringLiteral("Keep Stable closed. Resolve the error and retry recovery in Forge.")});
+        m_operation.state = opInterrupted;
+        m_operation.result.insert(QStringLiteral("rolledBack"), false);
         return finish();
-    }
-    const Result<QJsonObject> candidateManifest = readJson(QDir(candidate.value->root(m_home)).filePath(manifestFileName));
-    QJsonObject manifest = candidateManifest.ok() ? *candidateManifest.value : QJsonObject();
-    manifest.insert(QStringLiteral("promotedFrom"), QJsonObject{{QStringLiteral("installation"), candidate.value->id},
-                                                                {QStringLiteral("verification"), candidate.value->latestVerification},
-                                                                {QStringLiteral("operation"), m_operation.id}});
-    InstallRequest request;
-    request.stagingDirectory = staging;
-    request.channel = channelStable;
-    request.label = candidate.value->label;
-    request.buildOperation = candidate.value->buildOperation;
-    request.promotedFrom = candidate.value->id;
-    request.manifest = manifest;
-    if (previous) {
-        request.profileMode = previous->profileMode;
-        request.profilePath = previous->profileMode == QLatin1String("directory") ? previous->profilePath : QString();
-    }
-    Result<Installation> promoted = install(m_home, request, m_settings);
-    if (!promoted.ok() || promoted.value->artifactSha256 != candidate.value->artifactSha256) {
-        if (promoted.ok()) {
-            removeManaged(m_home, m_home.installsDir(), promoted.value->root(m_home));
-            registry.forget(promoted.value->id);
-        }
-        removeManaged(m_home, m_home.installsDir(), staging);
-        releaseMarker();
-        fail(promoted.ok() ? Error{Errors::integrity, QStringLiteral("The copied artifact doesn't match the verified one; not promoting.")} : promoted.error);
-        return finish();
-    }
-    // The verification belongs to the artifact, which is unchanged.
-    promoted.value->verificationStatus = QStringLiteral("passed");
-    promoted.value->latestVerification = candidate.value->latestVerification;
-    promoted.value->verifiedArtifactSha256 = candidate.value->artifactSha256;
-    registry.save(*promoted.value);
-    m_operation.installation = promoted.value->id;
-    m_operation.result.insert(QStringLiteral("newStable"), promoted.value->id);
-    save();
-    finishStage(QStringLiteral("install"), QStringLiteral("done"), promoted.value->id);
-
-    auto restorePrevious = [&](const QString &why) {
-        log(QStringLiteral("Restoring Stable's data from %1: %2").arg(backup ? backup->id : QStringLiteral("(none)"), why));
+    };
+    auto restorePrevious = [&]() -> Error {
         if (backup) {
-            const Result<BackupManifest> partial = backups.create(profile, QStringLiteral("State left by a failed promotion of %1").arg(candidate.value->label),
-                                                                  promoted.value->id);
-            const Error restored = backups.restore(*backup, profile);
-            if (restored.isError()) {
-                log(QStringLiteral("!! restore failed: %1").arg(restored.message));
+            log(QStringLiteral("Restoring Stable's data from %1").arg(backup->id));
+            const auto partial = backups.create(profile, QStringLiteral("State left by a failed promotion"), promoted.value->id);
+            if (!partial.ok()) {
+                return partial.error;
             }
-            Q_UNUSED(partial);
+            return backups.restore(*backup, profile);
         }
-        // The copy never became Stable: take it away so it isn't mistaken
-        // for one (the candidate it was copied from stays).
-        QString removeError;
-        if (registry.forget(promoted.value->id, &removeError)) {
-            removeManaged(m_home, m_home.installsDir(), promoted.value->root(m_home), &removeError);
-        }
-        if (!removeError.isEmpty()) {
-            log(QStringLiteral("!! couldn't remove the unused Stable copy %1: %2").arg(promoted.value->id, removeError));
-        }
+        return {};
     };
 
     // Migrate the real profile while nothing else can open it.
     startStage(QStringLiteral("migrate"));
     if (hasData) {
+        if (!m_operations.save(m_operation)) {
+            releaseMarker();
+            fail({Errors::storage, QStringLiteral("Cannot journal the backup before migration.")});
+            return finish();
+        }
         QByteArray output;
         const Result<QJsonObject> report = upgradeDatabases(m_home, *promoted.value, {}, &output, m_operation.id);
         log(QString::fromUtf8(output));
         const QString problem = report.ok() ? migrationProblem(*report.value, promoted.value->latestSchema) : report.error.message;
         if (!problem.isEmpty()) {
-            restorePrevious(problem);
+            const Error restored = restorePrevious();
+            if (restored.isError()) {
+                return recoveryRequired(restored);
+            }
             releaseMarker();
             fail({Errors::verificationFailed, QStringLiteral("Migrating Stable's data failed: %1").arg(problem),
                   QStringLiteral("Stable's data was restored from the backup; the previous build is still Stable.")});
@@ -407,6 +444,7 @@ int Worker::runPromote()
 
     // Activate: one atomic write of the channel record.
     startStage(QStringLiteral("activate"));
+    const auto original = state;
     state.history.prepend({promoted.value->id, nowIso(), m_operation.id, backup ? backup->id : QString()});
     if (previous) {
         state.lastKnownGood = previous->id;
@@ -414,7 +452,10 @@ int Worker::runPromote()
     state.stable = promoted.value->id;
     QString error;
     if (!registry.saveChannels(state, &error)) {
-        restorePrevious(error);
+        const Error restored = restorePrevious();
+        if (restored.isError()) {
+            return recoveryRequired(restored);
+        }
         releaseMarker();
         fail({Errors::storage, error});
         return finish();
@@ -433,20 +474,33 @@ int Worker::runPromote()
     const Error started = confirmStarts(m_home, *promoted.value, m_operation.request.value(QStringLiteral("launch")).toBool(false), registry);
     if (started.isError()) {
         // Roll back automatically: the previous Stable with its data.
-        stop(m_home, *promoted.value, 3000);
-        if (previous) {
-            writeMarker(profile.dataDirectory, m_operation.id, QStringLiteral("rolling back"));
-            restorePrevious(started.message);
-            state.history.prepend({previous->id, nowIso(), m_operation.id, QString()});
-            state.stable = previous->id;
-            registry.saveChannels(state);
-            updateStableShortcut(m_home, &*previous);
-            releaseMarker();
+        m_operation.result.insert(QStringLiteral("undoActivation"), true);
+        save();
+        const Error stopped = stop(m_home, *promoted.value, 3000);
+        if (stopped.isError()) {
+            return recoveryRequired(stopped);
         }
-        fail({started.category, started.message, previous ? QStringLiteral("Forge restored the previous Stable and its data.") : started.hint});
-        m_operation.result.insert(QStringLiteral("rolledBack"), previous.has_value());
+        if (!writeMarker(profile.dataDirectory, m_operation.id, QStringLiteral("rolling back"), true)) {
+            return recoveryRequired({Errors::storage, QStringLiteral("Cannot lock the profile for rollback.")});
+        }
+        if (!registry.saveChannels(original, &error)) {
+            return recoveryRequired({Errors::storage, error});
+        }
+        const Error restored = restorePrevious();
+        if (restored.isError()) {
+            return recoveryRequired(restored);
+        }
+        if (m_settings.desktopShortcut) {
+            const Error shortcut = updateStableShortcut(m_home, previous ? &*previous : nullptr);
+            if (shortcut.isError()) log(shortcut.message);
+        }
+        releaseMarker();
+        fail({started.category, started.message, previous ? QStringLiteral("Forge restored the previous Stable and its data.")
+                                                          : QStringLiteral("Forge undid the first activation.")});
+        m_operation.result.insert(QStringLiteral("rolledBack"), true);
         return finish();
     }
+    discard.dismiss();
     finishStage(QStringLiteral("confirm"));
     m_operation.summary = QStringLiteral("Promoted %1 to Stable").arg(candidate.value->label);
     return finish();
@@ -474,45 +528,97 @@ int Worker::runRollback()
     Registry::Channels state = *channels.value;
 
     if (recovery) {
-        // An interrupted promotion: find how far it got from its journal.
+        const Error approval = consumeApproval(m_home, m_operation.request.value(QStringLiteral("approval")).toString(),
+                                               QStringLiteral("recover"), QStringLiteral("operation"),
+                                               m_operation.request.value(QStringLiteral("operation")).toString(), m_operation.id);
+        if (approval.isError()) {
+            fail(approval);
+            return finish();
+        }
         Operations operations(m_home);
         Result<Operation> interrupted = operations.load(m_operation.request.value(QStringLiteral("operation")).toString());
-        if (!interrupted.ok() || interrupted.value->kind != QLatin1String("promote")) {
-            fail({Errors::notFound, QStringLiteral("There is no interrupted promotion to recover.")});
+        if (!interrupted.ok() || (interrupted.value->kind != QLatin1String("promote")
+                                  && !interrupted.value->result.value(QStringLiteral("recoveryArmed")).toBool())) {
+            fail({Errors::notFound, QStringLiteral("There is no interrupted change to recover.")});
             return finish();
         }
         operations.settleIfStale(*interrupted.value);
+        if (interrupted.value->state != opInterrupted || interrupted.value->result.contains(QStringLiteral("recoveredBy"))) {
+            fail({Errors::conflict, QStringLiteral("This operation does not need recovery.")});
+            return finish();
+        }
         const QString profile = interrupted.value->result.value(QStringLiteral("profile")).toString();
         const QString backupId = interrupted.value->result.value(QStringLiteral("backup")).toString();
         const QString newStable = interrupted.value->result.value(QStringLiteral("newStable")).toString();
-        const Stage *activate = interrupted.value->stage(QStringLiteral("activate"));
+        const QString oldId = interrupted.value->result.value(QStringLiteral("previousStable")).toString();
+        const bool undo = interrupted.value->result.value(QStringLiteral("undoActivation")).toBool();
+        if (!profile.isEmpty() && state.stable != oldId && state.stable != newStable) {
+            fail({Errors::conflict, QStringLiteral("Stable has changed since the interruption.")});
+            return finish();
+        }
+        for (const QString &id : {oldId, newStable}) {
+            if (id.isEmpty()) continue;
+            const auto build = registry.installation(id);
+            if (build.ok() && runtimeState(m_home, *build.value).running()) {
+                fail({Errors::conflict, QStringLiteral("Quit Stable before recovery.")});
+                return finish();
+            }
+        }
         const Stage *migrate = interrupted.value->stage(QStringLiteral("migrate"));
-        const bool activated = activate && activate->state == QLatin1String("done");
-        const bool migrationStarted = migrate && migrate->state != QLatin1String("pending");
+        const bool activated = !undo && !newStable.isEmpty() && state.stable == newStable;
+        const bool migrationStarted = interrupted.value->result.value(QStringLiteral("recoveryArmed")).toBool()
+                                      || (migrate && migrate->state != QLatin1String("pending"));
         finishStage(QStringLiteral("validate"), QStringLiteral("done"),
                     activated ? QStringLiteral("it had activated the new Stable") : QStringLiteral("it stopped before activation"));
         startStage(QStringLiteral("restore"));
         QString outcome;
-        if (activated || state.stable == newStable) {
+        if (!profile.isEmpty()) {
+            const QString path = QDir(profile).filePath(QStringLiteral("forge-maintenance.json"));
+            if (QFileInfo::exists(path)) {
+                const auto marker = readJson(path);
+                if (!marker.ok() || marker.value->value(QStringLiteral("forgeOperation")).toString() != interrupted.value->id) {
+                    fail({Errors::conflict, QStringLiteral("Another operation owns this profile.")});
+                    return finish();
+                }
+            }
+            if (!writeMarker(profile, interrupted.value->id, QStringLiteral("recovering"), true)) {
+                fail({Errors::storage, QStringLiteral("Cannot lock the profile for recovery.")});
+                return finish();
+            }
+        }
+        if (undo && state.stable == newStable) {
+            state.stable = oldId;
+            state.lastKnownGood = oldId;
+            QString error;
+            if (!registry.saveChannels(state, &error)) {
+                fail({Errors::storage, error});
+                return finish();
+            }
+        }
+        if (activated) {
             outcome = QStringLiteral("The new Stable was already active; the profile was released.");
         } else if (migrationStarted && !backupId.isEmpty()) {
             const Result<BackupManifest> backup = backups.load(backupId);
             if (!backup.ok()) {
-                fail({Errors::integrity, QStringLiteral("The promotion's backup %1 is missing; Stable's data was not changed by Forge.").arg(backupId)});
+                fail({Errors::integrity, QStringLiteral("Cannot load backup %1. Keep Stable closed.").arg(backupId)});
                 return finish();
             }
             ProfileLocation location{profile, backup.value->settingsKind == QLatin1String("file") ? backup.value->settingsFile : QString()};
-            backups.create(location, QStringLiteral("State left by an interrupted promotion"), newStable);
+            const auto kept = backups.create(location, QStringLiteral("State left by an interrupted change"), newStable);
+            if (!kept.ok()) {
+                fail(kept.error);
+                return finish();
+            }
             const Error restored = backups.restore(*backup.value, location);
             if (restored.isError()) {
                 fail(restored);
                 return finish();
             }
-            outcome = QStringLiteral("Stable's data was restored from %1, taken just before the promotion.").arg(backupId);
+            outcome = QStringLiteral("Stable's data was restored from %1, taken before this change.").arg(backupId);
         } else {
-            outcome = QStringLiteral("The promotion stopped before it changed Stable's data.");
+            outcome = QStringLiteral("The operation stopped before it changed Stable's data.");
         }
-        if (!newStable.isEmpty() && state.stable != newStable) {
+        if (interrupted.value->kind == QLatin1String("promote") && !newStable.isEmpty() && state.stable != newStable) {
             // The half-installed copy is not Stable; keep it out of the way.
             Result<Installation> orphan = registry.installation(newStable);
             if (orphan.ok()) {
@@ -520,6 +626,15 @@ int Worker::runRollback()
                 orphan.value->brokenReason = QStringLiteral("Left by an interrupted promotion.");
                 registry.save(*orphan.value);
             }
+        }
+        if (undo && m_settings.desktopShortcut) {
+            const auto old = registry.installation(oldId);
+            updateStableShortcut(m_home, old.ok() ? &*old.value : nullptr);
+        }
+        interrupted.value->result.insert(QStringLiteral("recoveredBy"), m_operation.id);
+        if (!operations.save(*interrupted.value)) {
+            fail({Errors::storage, QStringLiteral("Could not record recovery.")});
+            return finish();
         }
         if (!profile.isEmpty()) {
             removeMarker(profile);
@@ -554,9 +669,11 @@ int Worker::runRollback()
     std::optional<Installation> current;
     if (!state.stable.isEmpty()) {
         Result<Installation> found = registry.installation(state.stable);
-        if (found.ok()) {
-            current = *found.value;
+        if (!found.ok()) {
+            fail(found.error);
+            return finish();
         }
+        current = *found.value;
     }
     finishStage(QStringLiteral("validate"));
 
@@ -578,13 +695,16 @@ int Worker::runRollback()
         return finish();
     }
     const ProfileLocation profile = *location.value;
-    writeMarker(profile.dataDirectory, m_operation.id, QStringLiteral("rolling back"));
+    if (!writeMarker(profile.dataDirectory, m_operation.id, QStringLiteral("rolling back"))) {
+        fail({Errors::storage, QStringLiteral("Cannot lock the profile for rollback.")});
+        return finish();
+    }
     finishStage(QStringLiteral("quiesce"));
 
     // Is today's data usable by the older build?
     const QString database = QDir(profile.dataDirectory).filePath(QStringLiteral("archivist.db"));
     const int schemaNow = QFileInfo::exists(database) ? Sqlite::userVersion(database) : 0;
-    const bool compatible = schemaNow <= target.value->latestSchema;
+    const bool compatible = schemaNow >= 0 && schemaNow <= target.value->latestSchema;
 
     // Keep the newer state, always, before anything is restored.
     startStage(QStringLiteral("preserve"));
@@ -621,7 +741,7 @@ int Worker::runRollback()
                 break;
             }
         }
-        if (!match || match->schema > target.value->latestSchema) {
+        if (!newer || !match || match->schema < 0 || match->schema > target.value->latestSchema) {
             removeMarker(profile.dataDirectory);
             fail({Errors::conflict,
                   QStringLiteral("Today's data is schema %1, newer than %2 can open (%3), and there is no backup from its time.")
@@ -629,10 +749,20 @@ int Worker::runRollback()
                   QStringLiteral("Nothing was changed. Keep the current Stable, or promote a build that can open this data.")});
             return finish();
         }
+        m_operation.result.insert(QStringLiteral("previousStable"), state.stable);
+        m_operation.result.insert(QStringLiteral("newStable"), targetId);
+        m_operation.result.insert(QStringLiteral("backup"), newer->id);
+        m_operation.result.insert(QStringLiteral("profile"), profile.dataDirectory);
+        m_operation.result.insert(QStringLiteral("recoveryArmed"), true);
+        if (!m_operations.save(m_operation) || !writeMarker(profile.dataDirectory, m_operation.id, QStringLiteral("rolling back"), true)) {
+            removeMarker(profile.dataDirectory);
+            fail({Errors::storage, QStringLiteral("Cannot journal rollback.")});
+            return finish();
+        }
         const Error restored = backups.restore(*match, profile);
         if (restored.isError()) {
-            removeMarker(profile.dataDirectory);
             fail(restored);
+            m_operation.state = opInterrupted;
             return finish();
         }
         m_operation.result.insert(QStringLiteral("dataRestored"), true);
@@ -647,8 +777,12 @@ int Worker::runRollback()
     state.lastKnownGood = target.value->id;
     QString error;
     if (!registry.saveChannels(state, &error)) {
-        removeMarker(profile.dataDirectory);
         fail({Errors::storage, error});
+        if (compatible) {
+            removeMarker(profile.dataDirectory);
+        } else {
+            m_operation.state = opInterrupted;
+        }
         return finish();
     }
     if (m_settings.desktopShortcut) {
@@ -684,8 +818,12 @@ int Worker::runImport()
         return finish();
     }
     StableLock stableLock;
+    if (!stableLock.acquire(m_home)) {
+        fail({Errors::conflict, QStringLiteral("Stable is busy.")});
+        return finish();
+    }
     const Result<Registry::Channels> channels = registry.channels();
-    if (!stableLock.acquire(m_home) || !channels.ok() || channels.value->stable.isEmpty()) {
+    if (!channels.ok() || channels.value->stable.isEmpty()) {
         fail({Errors::conflict, QStringLiteral("Install Stable first (and make sure no promotion is running).")});
         return finish();
     }
@@ -710,55 +848,88 @@ int Worker::runImport()
         return finish();
     }
     const QString target = QDir(location.value->dataDirectory).filePath(QStringLiteral("archivist.db"));
-    finishStage(QStringLiteral("validate"));
-
-    startStage(QStringLiteral("preserve"));
-    if (QFileInfo::exists(target)) {
-        if (!m_operation.request.value(QStringLiteral("replace")).toBool()) {
-            fail({Errors::conflict, QStringLiteral("Stable already has data."), QStringLiteral("Import only goes into an empty Stable profile unless you choose to replace it (its data is backed up first).")});
-            return finish();
-        }
-        const Result<BackupManifest> kept = Backups(m_home).create(*location.value, QStringLiteral("Stable data kept before importing %1").arg(source), stable.value->id);
-        if (!kept.ok()) {
-            fail(kept.error);
-            return finish();
-        }
-        m_operation.result.insert(QStringLiteral("preservedBackup"), kept.value->id);
-        finishStage(QStringLiteral("preserve"), QStringLiteral("done"), kept.value->id);
-    } else {
-        finishStage(QStringLiteral("preserve"), QStringLiteral("skipped"), QStringLiteral("Stable had no data"));
+    if (QFileInfo(source) == QFileInfo(target) || sourceSchema < 0) {
+        fail({Errors::invalidArgument, QStringLiteral("Choose a separate, readable development database.")});
+        return finish();
     }
+    const QString profile = location.value->dataDirectory;
+    if (!writeMarker(profile, m_operation.id, QStringLiteral("importing into"))) {
+        fail({Errors::storage, QStringLiteral("Cannot lock the profile for import.")});
+        return finish();
+    }
+    auto unlock = qScopeGuard([&] { removeMarker(profile); });
+    finishStage(QStringLiteral("validate"));
+    startStage(QStringLiteral("preserve"));
+    if (QFileInfo::exists(target) && !m_operation.request.value(QStringLiteral("replace")).toBool()) {
+        fail({Errors::conflict, QStringLiteral("Stable already has data. Confirm replacement first.")});
+        return finish();
+    }
+    Backups backups(m_home);
+    const auto kept = backups.create(*location.value, QStringLiteral("Before importing %1").arg(source), stable.value->id);
+    if (!kept.ok()) {
+        fail(kept.error);
+        return finish();
+    }
+    m_operation.result.insert(QStringLiteral("preservedBackup"), kept.value->id);
+    finishStage(QStringLiteral("preserve"), QStringLiteral("done"), kept.value->id);
 
     startStage(QStringLiteral("copy"));
-    writeMarker(location.value->dataDirectory, m_operation.id, QStringLiteral("importing into"));
-    QFile::remove(target + QStringLiteral("-wal"));
-    QFile::remove(target + QStringLiteral("-shm"));
-    const Error copied = Sqlite::backup(source, target);
+    QTemporaryDir trial(QDir(m_home.backupsDir()).filePath(QStringLiteral("import-XXXXXX")));
+    if (!trial.isValid()) {
+        fail({Errors::storage, trial.errorString()});
+        return finish();
+    }
+    const QString db = trial.filePath(QStringLiteral("archivist.db"));
+    const Error copied = Sqlite::backup(source, db);
     if (copied.isError()) {
-        removeMarker(location.value->dataDirectory);
         fail(copied);
         return finish();
     }
-    QFile::setPermissions(target, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-    // The vault key beside the database: without it saved API keys can't be
-    // read (they are sealed with it).
-    const QString key = QDir(QFileInfo(source).absolutePath()).filePath(QStringLiteral("credential-vault.key"));
-    const QString targetKey = QDir(location.value->dataDirectory).filePath(QStringLiteral("credential-vault.key"));
-    if (QFileInfo::exists(key)) {
-        QFile::remove(targetKey);
-        QFile::copy(key, targetKey);
-        QFile::setPermissions(targetKey, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    const QString key = QFileInfo(source).dir().filePath(QStringLiteral("credential-vault.key"));
+    const QString stagedKey = trial.filePath(QStringLiteral("credential-vault.key"));
+    const bool hasKey = QFileInfo::exists(key);
+    if (hasKey) {
+        const Error staged = replaceProfileFile(key, stagedKey);
+        if (staged.isError()) {
+            fail(staged);
+            return finish();
+        }
     }
-    finishStage(QStringLiteral("copy"), QStringLiteral("done"), QFileInfo::exists(key) ? QStringLiteral("database and vault key") : QStringLiteral("database"));
-
+    finishStage(QStringLiteral("copy"));
     startStage(QStringLiteral("migrate"));
     QByteArray output;
-    const Result<QJsonObject> report = upgradeDatabases(m_home, *stable.value, {}, &output, m_operation.id);
+    const auto report = upgradeDatabases(m_home, *stable.value, trial.path(), &output, m_operation.id);
     log(QString::fromUtf8(output));
-    removeMarker(location.value->dataDirectory);
     const QString problem = report.ok() ? migrationProblem(*report.value, stable.value->latestSchema) : report.error.message;
     if (!problem.isEmpty()) {
-        fail({Errors::verificationFailed, QStringLiteral("The imported data didn't migrate: %1").arg(problem)});
+        fail({Errors::verificationFailed, QStringLiteral("The imported copy failed migration: %1").arg(problem)});
+        return finish();
+    }
+    const QString snapshot = trial.filePath(QStringLiteral("ready.db"));
+    Error result = Sqlite::backup(db, snapshot);
+    if (result.isError()) {
+        fail(result);
+        return finish();
+    }
+    m_operation.result.insert(QStringLiteral("profile"), profile);
+    m_operation.result.insert(QStringLiteral("previousStable"), stable.value->id);
+    m_operation.result.insert(QStringLiteral("backup"), kept.value->id);
+    m_operation.result.insert(QStringLiteral("recoveryArmed"), true);
+    if (!m_operations.save(m_operation) || !writeMarker(profile, m_operation.id, QStringLiteral("importing into"), true)) {
+        fail({Errors::storage, QStringLiteral("Cannot journal import.")});
+        return finish();
+    }
+    result = replaceProfileFile(snapshot, target, true);
+    if (!result.isError() && hasKey) {
+        result = replaceProfileFile(stagedKey, QDir(profile).filePath(QStringLiteral("credential-vault.key")));
+    }
+    if (result.isError()) {
+        const Error restored = backups.restore(*kept.value, *location.value);
+        fail(restored.isError() ? restored : result);
+        if (restored.isError()) {
+            unlock.dismiss();
+            m_operation.state = opInterrupted;
+        }
         return finish();
     }
     finishStage(QStringLiteral("migrate"));

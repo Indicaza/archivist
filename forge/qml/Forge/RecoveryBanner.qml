@@ -19,7 +19,7 @@ Panel {
             Layout.fillWidth: true
             spacing: 2
             TextLabel { text: "A change to Stable was interrupted"; font.weight: Font.DemiBold }
-            TextLabel { Layout.fillWidth: true; role: "secondary"; text: (banner.item.summary || "") + ". Forge kept a backup and a journal; recovery finishes it or puts Stable back exactly as it was." }
+            TextLabel { Layout.fillWidth: true; role: "secondary"; text: (banner.item.summary || "") + ". Quit Stable, then recover the interrupted operation from its journal." }
         }
         FButton { kind: "primary"; text: "Recover Stable"; onClicked: forge.recover(banner.item.operation) }
     }
