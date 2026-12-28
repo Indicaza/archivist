@@ -75,7 +75,7 @@ Item {
 
             Group {
                 title: "Stable"
-                caption: page.hasStable ? "Stable uses " + ((page.s.stableProfile || {}).mode === "directory" ? (page.s.stableProfile || {}).path : "Archivist's normal profile location") + "." : "Where your first Stable keeps its data."
+                caption: (page.hasStable ? "Stable uses " : "Your first Stable will use ") + ((page.s.stableProfile || {}).mode === "directory" ? (page.s.stableProfile || {}).path : "Archivist's normal profile location") + "." + (page.hasStable ? "" : " Set another with archivist-forge-cli settings before promoting.")
                 FCheckBox {
                     text: "Keep an Archivist shortcut pointing at Stable"
                     detail: Qt.platform.os === "osx" ? "~/Applications/Archivist.app" : Qt.platform.os === "windows" ? "Start menu: Archivist" : "Applications menu: Archivist"
