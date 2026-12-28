@@ -110,14 +110,19 @@ if(APPLE)
     # Qt's own QML app script, with Homebrew's linked QML files replaced
     # by real files before macdeployqt reads them. The qt6_ function, not
     # the qt_ macro, so the escaped variables reach the script unexpanded.
-    # The worker beside the window gets the bundled frameworks too.
+    # The worker beside the window gets the bundled frameworks too, the
+    # offscreen platform is added for headless runs, and the bundle is
+    # signed ad hoc (packaging/macos/DeployBundle.cmake).
     set(forge_qml_root "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_QML}")
+    set(forge_plugins_root "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_PLUGINS}")
     qt6_generate_deploy_script(TARGET archivist-forge OUTPUT_SCRIPT forge_deploy_script CONTENT "
-include(\"${CMAKE_CURRENT_SOURCE_DIR}/../packaging/macos/ResolveQmlLinks.cmake\")
+include(\"${CMAKE_CURRENT_SOURCE_DIR}/../packaging/macos/DeployBundle.cmake\")
 qt6_deploy_qml_imports(TARGET archivist-forge PLUGINS_FOUND plugins_found)
 archivist_resolve_qml_links(\"\${QT_DEPLOY_PREFIX}/archivist-forge.app\" \"${forge_qml_root}\")
+archivist_add_offscreen_platform(\"\${QT_DEPLOY_PREFIX}/archivist-forge.app\" \"${forge_plugins_root}\")
 qt6_deploy_runtime_dependencies(EXECUTABLE \"archivist-forge.app\"
-    ADDITIONAL_EXECUTABLES \"archivist-forge.app/Contents/MacOS/archivist-forge-cli\" ADDITIONAL_MODULES \${plugins_found} NO_TRANSLATIONS)
+    ADDITIONAL_EXECUTABLES \"archivist-forge.app/Contents/PlugIns/platforms/libqoffscreen.dylib\" \"archivist-forge.app/Contents/MacOS/archivist-forge-cli\" ADDITIONAL_MODULES \${plugins_found} NO_TRANSLATIONS)
+archivist_sign_bundle(\"\${QT_DEPLOY_PREFIX}/archivist-forge.app\" \"\" Contents/MacOS/archivist-forge-cli)
 ")
 else()
     qt_generate_deploy_qml_app_script(TARGET archivist-forge OUTPUT_SCRIPT forge_deploy_script NO_TRANSLATIONS)

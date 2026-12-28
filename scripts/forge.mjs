@@ -38,8 +38,7 @@ if (test) {
   for (const file of [gui, cli]) fs.accessSync(file, fs.constants.X_OK);
   if (process.platform === "darwin") {
     const bundle = path.join(prefix, "archivist-forge.app");
-    run("codesign", ["--force", "--sign", "-", cli]);
-    run("codesign", ["--force", "--sign", "-", bundle]);
+    // cmake --install signed it (packaging/macos/DeployBundle.cmake).
     run("codesign", ["--verify", "--deep", "--strict", bundle]);
     // Both programs must load Qt from the bundle, not from the build machine.
     for (const file of [gui, cli]) {

@@ -1069,17 +1069,23 @@ if(ARCHIVIST_DEPLOY_RUNTIME)
     install(TARGETS archivist-lab archivist-mcp RUNTIME DESTINATION "${archivist_helper_destination}")
     if(APPLE)
         # Qt's own QML app script, with Homebrew's linked QML files replaced
-        # by real files before macdeployqt reads them, and the helpers beside
-        # the app given the bundled frameworks (forge/CMakeLists.txt does
-        # the same). The qt6_ function keeps the escaped variables unexpanded.
+        # by real files before macdeployqt reads them, the helpers beside the
+        # app given the bundled frameworks, the offscreen platform added for
+        # headless checks, and the result signed ad hoc
+        # (packaging/macos/DeployBundle.cmake; forge/CMakeLists.txt does the
+        # same). The qt6_ function keeps the escaped variables unexpanded.
         set(archivist_qml_root "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_QML}")
+        set(archivist_plugins_root "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_PLUGINS}")
         qt6_generate_deploy_script(TARGET archivist-qt OUTPUT_SCRIPT archivist_deploy_script CONTENT "
-include(\"${CMAKE_CURRENT_SOURCE_DIR}/../packaging/macos/ResolveQmlLinks.cmake\")
+include(\"${CMAKE_CURRENT_SOURCE_DIR}/../packaging/macos/DeployBundle.cmake\")
 qt6_deploy_qml_imports(TARGET archivist-qt PLUGINS_FOUND plugins_found)
 archivist_resolve_qml_links(\"\${QT_DEPLOY_PREFIX}/archivist-qt.app\" \"${archivist_qml_root}\")
+archivist_add_offscreen_platform(\"\${QT_DEPLOY_PREFIX}/archivist-qt.app\" \"${archivist_plugins_root}\")
 qt6_deploy_runtime_dependencies(EXECUTABLE \"archivist-qt.app\"
-    ADDITIONAL_EXECUTABLES \"archivist-qt.app/Contents/MacOS/archivist-lab\" \"archivist-qt.app/Contents/MacOS/archivist-mcp\"
+    ADDITIONAL_EXECUTABLES \"archivist-qt.app/Contents/PlugIns/platforms/libqoffscreen.dylib\" \"archivist-qt.app/Contents/MacOS/archivist-lab\" \"archivist-qt.app/Contents/MacOS/archivist-mcp\"
     ADDITIONAL_MODULES \${plugins_found} NO_TRANSLATIONS)
+archivist_sign_bundle(\"\${QT_DEPLOY_PREFIX}/archivist-qt.app\" \"${CMAKE_CURRENT_SOURCE_DIR}/../packaging/macos/Archivist.entitlements\"
+    Contents/MacOS/archivist-lab Contents/MacOS/archivist-mcp)
 ")
     else()
         qt_generate_deploy_qml_app_script(

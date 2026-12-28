@@ -602,20 +602,15 @@ int Worker::runBuild()
     }
 #ifdef Q_OS_MACOS
     {
-        // Ad-hoc signing for a local build: no Developer ID needed. WebEngine's
-        // helper keeps its JIT entitlements; the app is signed last.
+        // The package signs itself ad hoc as it installs
+        // (packaging/macos/DeployBundle.cmake); a bundle macOS would refuse
+        // to run is not installed.
         const QString bundle = QDir(staging).filePath(QStringLiteral("app/archivist-qt.app"));
-        const QString entitlements = QDir(slotDir).filePath(QStringLiteral("packaging/macos/Archivist.entitlements"));
-        const Step sign = runStep(QStringLiteral("/bin/sh"),
-                                  {QStringLiteral("-c"),
-                                   QStringLiteral("set -e; find \"$1/Contents/Frameworks\" -name 'QtWebEngineProcess.app' -type d -prune -exec codesign --force --sign - --entitlements \"$2\" {} \\; ; "
-                                                  "codesign --force --sign - --entitlements \"$2\" \"$1/Contents/MacOS/archivist-lab\" \"$1/Contents/MacOS/archivist-mcp\"; "
-                                                  "codesign --force --sign - --entitlements \"$2\" \"$1\"; codesign --verify --deep --strict \"$1\""),
-                                   QStringLiteral("sign"), bundle, entitlements},
-                                  slotDir, env, 10 * 60000);
-        if (!sign.ok()) {
+        const Step check = runStep(QStringLiteral("codesign"), {QStringLiteral("--verify"), QStringLiteral("--deep"), QStringLiteral("--strict"), bundle},
+                                   slotDir, env, 10 * 60000);
+        if (!check.ok()) {
             removeManaged(m_home, m_home.installsDir(), staging);
-            fail({Errors::buildFailed, QStringLiteral("Signing the app (ad hoc) failed."), QString::fromUtf8(sign.tail.right(300))});
+            fail({Errors::buildFailed, QStringLiteral("The packaged app's signature doesn't verify."), QString::fromUtf8(check.tail.right(300))});
             return finish();
         }
     }
