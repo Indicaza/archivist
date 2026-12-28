@@ -2,6 +2,16 @@
 
 Branch `claude/forge`. See [the guide](../../forge/GUIDE.md) and [Forge internals](../../forge/FORGE.md).
 
+## Final verification pass, December 28
+
+Pull request 218 records the commit, commands and counts for each platform. What this pass changed:
+
+- Linux, macOS and Windows each built real candidates through Forge and verified them. The full promotion, rollback, ownership and recovery rehearsal ran on real packaged builds with disposable data.
+- macOS: packages failed to install (dangling Homebrew plugin links, a program linked outside the bundle) and failed signing. Fixed; packages now also carry the offscreen and SVG plugins, and smoke fails when images don't decode.
+- Windows: installs lacked `sqlite3.dll`; deep homes hit the 260-character limit mid-build; packaging failed from folders with spaces; junctions fooled the own-folder check; a detached worker kept the caller's output open. All fixed with tests.
+- Everywhere: `rollback` and `recover` work without an ID; a repeated request reuses the open approval; an interrupted change tells the person to open Forge and recover, and Open Stable is disabled until then.
+- See [Platform notes and known limits](../../forge/FORGE.md#platform-notes).
+
 ## Integration pass, December 28
 
 - First adoption resolves the actual Stable profile before migration. Blocked maintenance markers abort the change. A failed start can undo the first activation.
@@ -35,9 +45,8 @@ Branch `claude/forge`. See [the guide](../../forge/GUIDE.md) and [Forge internal
 
 ## Remaining verification
 
-- Run `npm run check:fast` in a full checkout. The integration environment had a partial GitHub source snapshot and stopped at the missing `scripts/observatory/test` directory during check discovery.
-- Mac and Windows awaiting OS verification. Run `npm run verify -- <head> --full`, then the separate Forge suite, installation and disposable promotion rehearsal. Verify Windows interruption recovery manually.
-- Independent review before merging. Keep real profiles out of testing.
+- Windows: promotion and rollback of a real build need a person to approve at the PC; a remote session has no console. Interrupting a real worker there is untested.
+- Standalone operation on a machine with no Qt installed is unverified on every platform.
 
 ## Found and left alone (outside Forge)
 
@@ -46,3 +55,4 @@ Branch `claude/forge`. See [the guide](../../forge/GUIDE.md) and [Forge internal
   happens with a plain build-tree binary on main's code (Qt 6.12, Linux),
   not only in packages. The IDE bridge may be broken there. Check it on the
   Mac (Qt 6.11).
+- `core-ide-test` on macOS and `library-updates-test` on Windows each failed once under a parallel run and passed on every rerun. Neither touches Forge.
