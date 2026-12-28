@@ -276,7 +276,8 @@ private slots:
         server.server.id = QStringLiteral("old-tools");
         server.server.command = {python, script};
         server.server.environment = {{QStringLiteral("FAKE_TOKEN"), QStringLiteral("given-by-person")}};
-        server.server.timeoutSeconds = 2;
+        // The default limit (30 s) covers starting Python on a busy machine;
+        // only the call that hangs on purpose gets a short one.
         QVERIFY(McpTools::save(config, {server}));
 
         const QVariantMap refreshed = McpTools::refresh(config, QStringLiteral("old-tools"));
@@ -294,6 +295,11 @@ private slots:
         QVERIFY(!environment.contains(QStringLiteral("OPENAI_API_KEY")));
         QVERIFY2(environment.contains(QStringLiteral("FAKE_TOKEN=given-by-person")), qPrintable(environment.left(2000)));
 
+        QList<McpTools::ServerConfig> impatient = McpTools::load(config);
+        QCOMPARE(impatient.size(), 1);
+        impatient[0].server.timeoutSeconds = 2;
+        QVERIFY(McpTools::save(config, impatient));
+        QVERIFY(McpTools::registerMcpTools(config).contains(QStringLiteral("mcp_old_tools_hang")));
         const QElapsedTimer started = [] { QElapsedTimer timer; timer.start(); return timer; }();
         try {
             run(QStringLiteral("mcp_old_tools_hang"), {}, {AgentPolicy::integrationsUse});
@@ -355,7 +361,6 @@ for line in sys.stdin:
         McpTools::ServerConfig server;
         server.server.id = QStringLiteral("changing");
         server.server.command = {python, script, list};
-        server.server.timeoutSeconds = 5;
         QVERIFY(McpTools::save(config, {server}));
 
         QVariantMap refreshed = McpTools::refresh(config, QStringLiteral("changing"));
