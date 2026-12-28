@@ -55,4 +55,7 @@ Pull request 218 records the commit, commands and counts for each platform. What
   happens with a plain build-tree binary on main's code (Qt 6.12, Linux),
   not only in packages. The IDE bridge may be broken there. Check it on the
   Mac (Qt 6.11).
-- `core-ide-test` on macOS and `library-updates-test` on Windows each failed once under a parallel run and passed on every rerun. Neither touches Forge.
+- `library-updates-test` failed once on Windows under a full parallel run and
+  has passed since; cause not found. `core-ide-test` and `core-mcp-test` also
+  failed on a busy Mac: macOS holds newly built programs on their first launch,
+  longer than those tests allowed. Fixed.
