@@ -41,6 +41,14 @@ if (test) {
     run("codesign", ["--force", "--sign", "-", cli]);
     run("codesign", ["--force", "--sign", "-", bundle]);
     run("codesign", ["--verify", "--deep", "--strict", bundle]);
+    // Both programs must load Qt from the bundle, not from the build machine.
+    for (const file of [gui, cli]) {
+      const linked = spawnSync("otool", ["-L", file], { encoding: "utf8" });
+      if (linked.status !== 0) throw new Error("otool failed for " + file + ": " + linked.stderr);
+      const outside = linked.stdout.split("\n").slice(1).map((line) => line.trim().split(" (")[0])
+        .filter((library) => library.startsWith("/") && !library.startsWith("/System/") && !library.startsWith("/usr/lib/"));
+      if (outside.length) throw new Error(file + " links libraries outside the bundle: " + outside.join(", "));
+    }
   }
   run(cli, ["--help"]);
   if (process.platform === "linux" && !args.length) {

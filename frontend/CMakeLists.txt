@@ -1067,11 +1067,27 @@ if(ARCHIVIST_DEPLOY_RUNTIME)
         set(archivist_helper_destination "${CMAKE_INSTALL_BINDIR}")
     endif()
     install(TARGETS archivist-lab archivist-mcp RUNTIME DESTINATION "${archivist_helper_destination}")
-    qt_generate_deploy_qml_app_script(
-        TARGET archivist-qt
-        OUTPUT_SCRIPT archivist_deploy_script
-        NO_TRANSLATIONS
-    )
+    if(APPLE)
+        # Qt's own QML app script, with Homebrew's linked QML files replaced
+        # by real files before macdeployqt reads them, and the helpers beside
+        # the app given the bundled frameworks (forge/CMakeLists.txt does
+        # the same). The qt6_ function keeps the escaped variables unexpanded.
+        set(archivist_qml_root "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_QML}")
+        qt6_generate_deploy_script(TARGET archivist-qt OUTPUT_SCRIPT archivist_deploy_script CONTENT "
+include(\"${CMAKE_CURRENT_SOURCE_DIR}/../packaging/macos/ResolveQmlLinks.cmake\")
+qt6_deploy_qml_imports(TARGET archivist-qt PLUGINS_FOUND plugins_found)
+archivist_resolve_qml_links(\"\${QT_DEPLOY_PREFIX}/archivist-qt.app\" \"${archivist_qml_root}\")
+qt6_deploy_runtime_dependencies(EXECUTABLE \"archivist-qt.app\"
+    ADDITIONAL_EXECUTABLES \"archivist-qt.app/Contents/MacOS/archivist-lab\" \"archivist-qt.app/Contents/MacOS/archivist-mcp\"
+    ADDITIONAL_MODULES \${plugins_found} NO_TRANSLATIONS)
+")
+    else()
+        qt_generate_deploy_qml_app_script(
+            TARGET archivist-qt
+            OUTPUT_SCRIPT archivist_deploy_script
+            NO_TRANSLATIONS
+        )
+    endif()
     if(WIN32)
         install(CODE "set(QT_DEPLOY_BIN_DIR .)")
     endif()
