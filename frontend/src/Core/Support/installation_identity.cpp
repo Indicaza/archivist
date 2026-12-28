@@ -93,6 +93,18 @@ QString resolvedPath(QString path)
     return QDir(canonical.isEmpty() ? path : canonical).filePath(tail.join(QLatin1Char('/')));
 }
 
+bool ownsProfile(const Decision &decision)
+{
+    const QDir installation = QFileInfo(decision.identityFile).absoluteDir();
+    const QString home = QFileInfo(installation.filePath(QStringLiteral("../.."))).canonicalFilePath();
+    QFile owner(QDir(decision.profileDirectory).filePath(QStringLiteral("forge-owner.json")));
+    const QFileInfo file(owner);
+    if (home.isEmpty() || file.isSymLink() || file.isJunction() || !owner.open(QIODevice::ReadOnly)) return false;
+    const auto record = QJsonDocument::fromJson(owner.readAll()).object();
+    return record.value(QStringLiteral("format")).toString() == QLatin1String("forge-owner/1")
+        && record.value(QStringLiteral("home")).toString() == home;
+}
+
 bool isCurrentStable(const Decision &decision)
 {
     const QDir root = QFileInfo(decision.identityFile).absoluteDir();
@@ -267,6 +279,12 @@ Decision decide(const Inputs &inputs)
             }
             isolated = false;
         }
+    }
+    if (stable && !isolated && !inputs.inspectionOnly && !ownsProfile(decision)) {
+        return refuse(decision, QStringLiteral("This profile has no matching Forge owner. Open its original Forge home and check Stable."));
+    }
+    if ((isolated || !stable) && QFileInfo::exists(QDir(isolated ? testProfile : decision.profileDirectory).filePath(QStringLiteral("forge-owner.json")))) {
+        return refuse(decision, QStringLiteral("A managed Stable profile cannot be used as a disposable profile."));
     }
     if (stable && !isolated && !inputs.inspectionOnly && !authorizedMigration(decision, inputs) && !isCurrentStable(decision)) {
         return refuse(decision, QStringLiteral("This build is not the active Stable. Open Forge to launch Stable or roll back."));

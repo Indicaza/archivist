@@ -94,7 +94,8 @@ private:
     QString m_system; // the fake app's "system" profile, i.e. Stable's data
     int m_staged = 0;
 
-    Home home() const { return Home(m_root.filePath(QStringLiteral("forge"))); }
+    QString m_homeName = QStringLiteral("forge");
+    Home home() const { return Home(m_root.filePath(m_homeName)); }
     QString database() const { return QDir(m_system).filePath(QStringLiteral("archivist.db")); }
 
     // A packaged build, made from the fake app. `flags` are files placed
@@ -175,6 +176,79 @@ private:
     }
 
 private slots:
+    void secondHomeCannotAdoptStable()
+    {
+        const auto old = makeStable();
+        m_homeName = QStringLiteral("other");
+        QVERIFY(home().ensure());
+        Settings settings;
+        settings.desktopShortcut = false;
+        QVERIFY(saveSettings(home(), settings));
+        Service other(home(), person());
+        other.setInlineWorkers(true);
+        const auto result = operationOf(other.promote(installFake(channelPreview, 43).id, false, false));
+        QCOMPARE(result.state, opFailed);
+        QCOMPARE(result.error.category, Errors::conflict);
+        QVERIFY(Registry(home()).channels().value->stable.isEmpty());
+        QCOMPARE(userVersion(database()), 42);
+        m_homeName = QStringLiteral("forge");
+        Service first(home(), person());
+        first.setInlineWorkers(true);
+        QCOMPARE(Registry(home()).channels().value->stable, old.id);
+        QCOMPARE(operationOf(first.promote(installFake(channelPreview, 43).id, false, false)).state, opSucceeded);
+    }
+
+    void invalidOwnershipBlocksLaunchAndMaintenance()
+    {
+        const auto old = makeStable();
+        QFile owner(QDir(m_system).filePath(QStringLiteral("forge-owner.json")));
+        QVERIFY(owner.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        owner.write("{}");
+        owner.close();
+        Service human(home(), person());
+        human.setInlineWorkers(true);
+        const auto launched = human.launch(old.id);
+        if (launched.value(QStringLiteral("ok")).toBool()) human.stop(old.id);
+        QVERIFY(!launched.value(QStringLiteral("ok")).toBool());
+        QCOMPARE(operationOf(human.promote(installFake(channelPreview, 43).id, false, false)).state, opFailed);
+        QCOMPARE(userVersion(database()), 42);
+    }
+
+#ifndef Q_OS_WIN
+    void linkedDatabaseCannotEscapeRollback()
+    {
+        QTemporaryDir external;
+        QVERIFY(external.isValid());
+        QVERIFY(QDir().mkpath(m_system));
+        const QString target = external.filePath(QStringLiteral("real.db"));
+        exec(target, QStringLiteral("PRAGMA user_version = 42; CREATE TABLE notes(text TEXT);"));
+        QVERIFY(QFile::link(target, database()));
+        Service human(home(), person());
+        human.setInlineWorkers(true);
+        const auto candidate = installFake(channelPreview, 43, {QStringLiteral("fake-crash")});
+        const auto result = operationOf(human.promote(candidate.id, false, true));
+        QCOMPARE(userVersion(target), 42);
+        QCOMPARE(result.state, opFailed);
+        QCOMPARE(result.error.category, Errors::conflict);
+        QVERIFY(!result.result.contains(QStringLiteral("backup")));
+        QVERIFY(Registry(home()).channels().value->stable.isEmpty());
+    }
+
+    void linkedProfileDirectoryBlocksMaintenance()
+    {
+        const auto old = makeStable();
+        QTemporaryDir external;
+        QVERIFY(external.isValid());
+        QVERIFY(QFile::link(external.path(), QDir(m_system).filePath(QStringLiteral("profiles"))));
+        Service human(home(), person());
+        human.setInlineWorkers(true);
+        const auto result = operationOf(human.promote(installFake(channelPreview, 43).id, false, false));
+        QCOMPARE(result.state, opFailed);
+        QCOMPARE(Registry(home()).channels().value->stable, old.id);
+        QCOMPARE(userVersion(database()), 42);
+    }
+#endif
+
     void formerStableCannotLaunchBeforeOrAfterRollback()
     {
         const auto old = makeStable();
@@ -379,6 +453,7 @@ private slots:
 
     void init()
     {
+        m_homeName = QStringLiteral("forge");
         QVERIFY(m_root.isValid());
         // Everything a stray write could reach points into the temp folder.
         for (const char *name : {"HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "APPDATA", "LOCALAPPDATA"}) {
@@ -529,6 +604,7 @@ private slots:
         QCOMPARE(failed.state, opFailed);
         QVERIFY(Registry(home()).channels().value->stable.isEmpty());
         QCOMPARE(userVersion(database()), 42);
+        QVERIFY(!QFileInfo::exists(QDir(m_system).filePath(QStringLiteral("forge-owner.json"))));
         const Operation ok = operationOf(human.promote(installFake(channelPreview, 43).id, false, false));
         QCOMPARE(ok.state, opSucceeded);
         QVERIFY(!ok.result.value(QStringLiteral("backup")).toString().isEmpty());
@@ -545,6 +621,7 @@ private slots:
         const Operation result = operationOf(human.promote(candidate.id, false, true));
         QCOMPARE(result.state, opFailed);
         QVERIFY(result.result.value(QStringLiteral("rolledBack")).toBool());
+        QVERIFY(!QFileInfo::exists(QDir(m_system).filePath(QStringLiteral("forge-owner.json"))));
         QVERIFY(Registry(home()).channels().value->stable.isEmpty());
         QCOMPARE(userVersion(database()), 42);
         QCOMPARE(count(database(), QStringLiteral("notes")), 1);

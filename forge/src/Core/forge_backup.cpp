@@ -148,7 +148,7 @@ bool excludedFromBackup(const QString &relative)
     }
     return relative.endsWith(QStringLiteral("-wal")) || relative.endsWith(QStringLiteral("-shm"))
         || relative.endsWith(QStringLiteral("-journal")) || relative == QLatin1String("forge-maintenance.json")
-        || relative.endsWith(QStringLiteral(".lock"));
+        || relative == QLatin1String("forge-owner.json") || relative.endsWith(QStringLiteral(".lock"));
 }
 
 QJsonObject BackupManifest::toJson() const
@@ -178,7 +178,8 @@ Result<BackupManifest> BackupManifest::fromJson(const QJsonObject &o)
     m.installation = o.value(QStringLiteral("installation")).toString();
     for (const QJsonValue &v : m.files) {
         const QString path = v.toObject().value(QStringLiteral("path")).toString();
-        if (path.isEmpty() || QDir::isAbsolutePath(path) || path.contains(QStringLiteral(".."))) {
+        if (QDir::cleanPath(path).compare(QStringLiteral("forge-owner.json"), Qt::CaseInsensitive) == 0
+            || path.isEmpty() || QDir::isAbsolutePath(path) || path.contains(QStringLiteral(".."))) {
             return Result<BackupManifest>::fail(Errors::integrity, QStringLiteral("The backup manifest names a file outside the profile."));
         }
     }

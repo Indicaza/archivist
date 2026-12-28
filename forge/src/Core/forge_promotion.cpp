@@ -42,8 +42,9 @@ struct StableLock
 struct ProfileLock
 {
     std::unique_ptr<QLockFile> gate;
+    bool createdOwner = false;
 
-    Error acquire(const Home &home, const QString &profile)
+    Error acquire(const Home &home, const QString &profile, bool recovering = false)
     {
         if (!QDir::isAbsolutePath(profile) || !QDir().mkpath(profile)) {
             return {Errors::storage, QStringLiteral("Cannot prepare the Stable profile.")};
@@ -53,6 +54,13 @@ struct ProfileLock
         gate->setStaleLockTime(0);
         if (!gate->tryLock()) {
             return {Errors::conflict, QStringLiteral("Another process is opening or changing this profile.")};
+        }
+        if (!recovering && QFileInfo::exists(dir.filePath(QStringLiteral("forge-maintenance.json")))) {
+            const auto marker = readJson(dir.filePath(QStringLiteral("forge-maintenance.json")));
+            const qint64 pid = marker.ok() ? marker.value->value(QStringLiteral("pid")).toInteger() : 0;
+            if (pid <= 0 || Processes::alive(pid)) {
+                return {Errors::conflict, QStringLiteral("This profile is under maintenance. Check Forge for pending recovery.")};
+            }
         }
         const auto writers = dir.entryList({QStringLiteral("forge-writer-*.lock")}, QDir::Files);
         for (const QString &name : writers) {
@@ -73,7 +81,18 @@ struct ProfileLock
                 return {Errors::conflict, QStringLiteral("%1 is still using this profile. Quit it and retry.").arg(build.label)};
             }
         }
-        return {};
+        QDirIterator entries(profile, QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot,
+                             QDirIterator::Subdirectories);
+        while (entries.hasNext()) {
+            const QFileInfo entry = entries.nextFileInfo();
+            if (!entry.isSymLink() && !entry.isJunction()) continue;
+            const QString relative = dir.relativeFilePath(entry.filePath());
+            if (excludedFromBackup(relative) && entry.fileName() != QLatin1String("archivist.db")) continue;
+            return {Errors::conflict, QStringLiteral("Cannot safely back up the linked profile entry %1.").arg(relative),
+                    QStringLiteral("Use regular files and directories for Stable data before retrying.")};
+        }
+        createdOwner = !dir.exists(QStringLiteral("forge-owner.json"));
+        return checkProfileOwner(home, profile, true);
     }
 };
 
@@ -378,10 +397,17 @@ int Worker::runPromote()
         return finish();
     }
     ProfileLock access;
+    const QString ownerPath = QDir(profile.dataDirectory).filePath(QStringLiteral("forge-owner.json"));
     if (const Error busy = access.acquire(m_home, profile.dataDirectory); busy.isError()) {
         fail(busy);
         return finish();
     }
+    const bool firstClaim = !previous && access.createdOwner;
+    auto releaseUnactivated = qScopeGuard([&] {
+        if (firstClaim && !QFileInfo::exists(QDir(profile.dataDirectory).filePath(QStringLiteral("forge-maintenance.json")))) {
+            QFile::remove(ownerPath);
+        }
+    });
     if (!writeMarker(profile.dataDirectory, m_operation.id, QStringLiteral("upgrading"), true, promoted.value->id)) {
         fail({Errors::storage, QStringLiteral("Cannot lock the Stable profile for maintenance.")});
         return finish();
@@ -509,6 +535,7 @@ int Worker::runPromote()
             log(shortcut.message);
         }
     }
+    releaseUnactivated.dismiss();
     releaseMarker();
     access.gate.reset();
     finishStage(QStringLiteral("activate"));
@@ -542,6 +569,7 @@ int Worker::runPromote()
             if (shortcut.isError()) log(shortcut.message);
         }
         releaseMarker();
+        if (firstClaim) QFile::remove(ownerPath);
         fail({started.category, started.message, previous ? QStringLiteral("Forge restored the previous Stable and its data.")
                                                           : QStringLiteral("Forge undid the first activation.")});
         m_operation.result.insert(QStringLiteral("rolledBack"), true);
@@ -621,7 +649,7 @@ int Worker::runRollback()
         QString outcome;
         ProfileLock access;
         if (!profile.isEmpty()) {
-            if (const Error busy = access.acquire(m_home, profile); busy.isError()) {
+            if (const Error busy = access.acquire(m_home, profile, true); busy.isError()) {
                 fail(busy);
                 return finish();
             }

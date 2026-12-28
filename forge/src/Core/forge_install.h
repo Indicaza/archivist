@@ -10,6 +10,7 @@ namespace Forge
 {
 // Where the executable sits inside an installation folder.
 [[nodiscard]] QString executableRelativePath();
+[[nodiscard]] Error checkProfileOwner(const Home &home, const QString &profile, bool claim = false);
 // The installation identity Archivist reads at startup
 // (frontend/src/Core/Support/installation_identity.h).
 [[nodiscard]] QJsonObject identityFor(const Installation &installation);

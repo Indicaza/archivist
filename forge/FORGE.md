@@ -66,4 +66,8 @@ Forge copies the verified artifact, checks the hash and asks the proposed Stable
 
 ## Backups
 
+A Stable profile records its owning Forge home by canonical path in `forge-owner.json` (format `forge-owner/1`). Forge claims an unowned profile under the profile lock during maintenance. A clean failure of the first promotion releases the new claim. Interrupted changes retain ownership for recovery. Backup and restore exclude this record. Moving a Forge home requires a separate migration procedure that this release does not provide.
+
+Forge and guarded Stable startup both check ownership. Metadata inspection remains available before adoption. A migration before activation requires the matching operation, installation and profile owner. Maintenance rejects symlinks and junctions in data that would otherwise be omitted from the snapshot. Profiles shared by older, unguarded clients still require the user to close those clients first.
+
 SQLite's online backup API includes committed WAL changes. The backup contains profile files, vault keys and applicable settings. It excludes transient logs, caches, lock files and database sidecars. Protect backups like the original data. A restore verifies profile hashes and replaces individual files via QSaveFile. The entire profile spans multiple files, so keep Stable closed until recovery completes. Import migrates a temporary database before installing a snapshot and its supplied vault key. It does not import every local profile from another checkout.

@@ -212,6 +212,37 @@ Result<QJsonObject> installationInfo(const Installation &installation, const Hom
     return Result<QJsonObject>::ok(document.object());
 }
 
+Error checkProfileOwner(const Home &home, const QString &profile, bool claim)
+{
+    const QString root = QFileInfo(home.root()).canonicalFilePath();
+    if (root.isEmpty() || !QDir::isAbsolutePath(profile) || QDir(profile).isRoot()) {
+        return {Errors::integrity, QStringLiteral("Cannot resolve the Forge home or Stable profile.")};
+    }
+    const QString path = QDir(profile).filePath(QStringLiteral("forge-owner.json"));
+    const QFileInfo file(path);
+    if (file.isSymLink() || file.isJunction()) {
+        return {Errors::integrity, QStringLiteral("The Stable ownership record cannot be a link.")};
+    }
+    if (!file.exists()) {
+        if (!claim) {
+            return {Errors::conflict, QStringLiteral("This profile has no Forge owner. Promote a verified build from its original Forge home.")};
+        }
+        QString error;
+        if (!writeJson(path, {{QStringLiteral("format"), QStringLiteral("forge-owner/1")},
+                              {QStringLiteral("home"), root}}, &error, true)) {
+            return {Errors::storage, error};
+        }
+        return {};
+    }
+    const auto owner = readJson(path);
+    if (!owner.ok() || owner.value->value(QStringLiteral("format")).toString() != QLatin1String("forge-owner/1")
+        || owner.value->value(QStringLiteral("home")).toString() != root) {
+        return {Errors::conflict, QStringLiteral("This Stable profile belongs to another Forge home or its ownership record is damaged."),
+                QStringLiteral("Use the original Forge home or choose a separate Stable profile.")};
+    }
+    return {};
+}
+
 Result<LaunchResult> launch(const Home &home, Installation installation, const Registry &registry)
 {
     if (installation.channel == channelStable) {
@@ -240,6 +271,10 @@ Result<LaunchResult> launch(const Home &home, Installation installation, const R
         return Result<LaunchResult>::fail(Errors::integrity,
                                           QStringLiteral("The app refused its installation identity: %1")
                                               .arg(identity.value(QStringLiteral("message")).toString(QStringLiteral("it reports another installation"))));
+    }
+    if (installation.channel == channelStable) {
+        const Error owner = checkProfileOwner(home, identity.value(QStringLiteral("profileDirectory")).toString());
+        if (owner.isError()) return Result<LaunchResult>::fail(owner);
     }
     // A candidate's profile must be exactly its own.
     if (installation.channel != channelStable

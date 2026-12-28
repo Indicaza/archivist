@@ -21,6 +21,10 @@ Confirm the directory in the returned settings before continuing. Keep the same 
 
 ## Switch builds
 
+Keep each Stable profile with one Forge home. Forge records the owning home in `forge-owner.json` in the profile. Keep the home at its original path. If upgrading from a version without this record, promote a newly built, verified candidate from your original home before opening Stable. Older executables lack the direct-launch check. Do not delete or edit the ownership record to switch homes.
+
+Forge stops maintenance if it finds linked data it cannot safely back up. Keep the database, vault key and local profile directories as regular files and directories. Preserve the original data and link targets before changing their layout.
+
 Only the current Stable can open the live profile through Forge. To use a former Stable, roll back first. Rebuild older packages for the same protection when launching the executable directly. Binaries built before this check can still open the profile outside Forge.
 
 Quit Stable and any other process using its data. Choose **Promote** on the verified candidate. Read the confirmation and choose whether to launch. Check Activity for completion. To go back, select an earlier Stable and choose rollback. Forge checks the default database and every local profile. If any is too new, Forge needs a backup from that build with compatible databases throughout. Work created since that backup remains in the newer snapshot and will not appear in the older profile.

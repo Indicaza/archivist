@@ -79,7 +79,34 @@ class InstallationIdentityTest : public QObject
     }
 
 private slots:
-    void init() { setStable(QStringLiteral("stab-test-0001")); }
+    void setOwner(const QString &profile, const QString &home)
+    {
+        QVERIFY(QDir().mkpath(m_dir.filePath(profile)));
+        QFile file(m_dir.filePath(profile + QStringLiteral("/forge-owner.json")));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QJsonDocument(QJsonObject{{QStringLiteral("format"), QStringLiteral("forge-owner/1")},
+                                              {QStringLiteral("home"), home}}).toJson());
+    }
+
+    void init()
+    {
+        setStable(QStringLiteral("stab-test-0001"));
+        for (const auto &profile : {QStringLiteral("system"), QStringLiteral("migration"), QStringLiteral("shared")}) {
+            setOwner(profile, QFileInfo(m_dir.path()).canonicalFilePath());
+        }
+    }
+
+    void activeStableNeedsItsOwnProfile()
+    {
+        const auto in = inputs(identity(QStringLiteral("stable"), directory(QStringLiteral("shared"))));
+        QCOMPARE(decide(in).outcome, Outcome::Applied);
+        QTemporaryDir other;
+        QVERIFY(other.isValid());
+        setOwner(QStringLiteral("shared"), other.path());
+        QCOMPARE(decide(in).outcome, Outcome::Refused);
+        QVERIFY(QFile::remove(m_dir.filePath(QStringLiteral("shared/forge-owner.json"))));
+        QCOMPARE(decide(in).outcome, Outcome::Refused);
+    }
 
     void formerStableRefusesLiveLaunches()
     {
