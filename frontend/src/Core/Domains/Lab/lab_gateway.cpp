@@ -224,7 +224,14 @@ Gateway::Gateway(QObject *parent)
     connect(&m_server, &QTcpServer::newConnection, this, &Gateway::onConnection);
 }
 
-Gateway::~Gateway() = default;
+Gateway::~Gateway()
+{
+    // The server deletes its open sockets after m_buffers is gone, and a
+    // connected socket emits disconnected as it is deleted.
+    for (QTcpSocket *socket : m_server.findChildren<QTcpSocket *>()) {
+        socket->disconnect(this);
+    }
+}
 
 bool Gateway::start(QString *error)
 {

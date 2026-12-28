@@ -24,7 +24,9 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QElapsedTimer>
+#include <QHostAddress>
 #include <functional>
+#include <memory>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -36,6 +38,7 @@
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <vector>
 
 using namespace Lab;
 
@@ -1019,6 +1022,27 @@ private slots:
         Engine engine(m_root.path(), QStringLiteral("../../outside"), {});
         QVERIFY(!engine.start(&error));
         QVERIFY2(error.contains(QStringLiteral("isn't a run id")), qPrintable(error));
+    }
+
+    // An aborted run can leave requests half received. Destroying the gateway
+    // closes those sockets, which must not reach its buffers any more.
+    // Repeated because reading freed memory only crashes some of the time.
+    void theGatewayCanBeDestroyedWithOpenConnections()
+    {
+        for (int round = 0; round < 40; ++round) {
+            auto gateway = std::make_unique<Gateway>();
+            QVERIFY(gateway->start());
+            std::vector<std::unique_ptr<QTcpSocket>> clients;
+            for (int i = 0; i < 8; ++i) {
+                clients.push_back(std::make_unique<QTcpSocket>());
+                clients.back()->connectToHost(QHostAddress::LocalHost, gateway->port());
+                QVERIFY(clients.back()->waitForConnected(5000));
+                clients.back()->write("POST /v1/responses HTTP/1.1\r\nContent-Length: 10\r\n");
+                QVERIFY(clients.back()->waitForBytesWritten(5000));
+            }
+            QTest::qWait(25); // the gateway reads the partial requests
+            gateway.reset();
+        }
     }
 
     void theGatewayEnforcesLimitsOutsideThePrompt()
