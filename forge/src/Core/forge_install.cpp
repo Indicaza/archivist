@@ -214,6 +214,14 @@ Result<QJsonObject> installationInfo(const Installation &installation, const Hom
 
 Result<LaunchResult> launch(const Home &home, Installation installation, const Registry &registry)
 {
+    if (installation.channel == channelStable) {
+        const auto channels = registry.channels();
+        if (!channels.ok()) return Result<LaunchResult>::fail(channels.error);
+        if (channels.value->stable != installation.id) {
+            return Result<LaunchResult>::fail(Errors::conflict, QStringLiteral("Only the active Stable can open this profile."),
+                                              QStringLiteral("Use Roll back to this in Forge to switch versions."));
+        }
+    }
     if (installation.state != QLatin1String("ready")) {
         return Result<LaunchResult>::fail(Errors::conflict, QStringLiteral("%1 is marked broken: %2").arg(installation.label, installation.brokenReason));
     }

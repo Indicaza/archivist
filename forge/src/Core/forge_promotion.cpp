@@ -39,6 +39,44 @@ struct StableLock
     }
 };
 
+struct ProfileLock
+{
+    std::unique_ptr<QLockFile> gate;
+
+    Error acquire(const Home &home, const QString &profile)
+    {
+        if (!QDir::isAbsolutePath(profile) || !QDir().mkpath(profile)) {
+            return {Errors::storage, QStringLiteral("Cannot prepare the Stable profile.")};
+        }
+        const QDir dir(profile);
+        gate = std::make_unique<QLockFile>(dir.filePath(QStringLiteral("forge-profile.lock")));
+        gate->setStaleLockTime(0);
+        if (!gate->tryLock()) {
+            return {Errors::conflict, QStringLiteral("Another process is opening or changing this profile.")};
+        }
+        const auto writers = dir.entryList({QStringLiteral("forge-writer-*.lock")}, QDir::Files);
+        for (const QString &name : writers) {
+            QLockFile writer(dir.filePath(name));
+            writer.setStaleLockTime(0);
+            if (!writer.tryLock()) {
+                return {Errors::conflict, QStringLiteral("Quit all Archivist instances using this profile before continuing.")};
+            }
+        }
+        QStringList damaged;
+        const auto builds = Registry(home).installations(&damaged);
+        if (!damaged.isEmpty()) {
+            return {Errors::integrity, QStringLiteral("Repair the installation registry before changing Stable.")};
+        }
+        for (const Installation &build : builds) {
+            if ((build.profilePath.isEmpty() || Home::pathsOverlap(profile, build.profilePath))
+                && runtimeState(home, build).running()) {
+                return {Errors::conflict, QStringLiteral("%1 is still using this profile. Quit it and retry.").arg(build.label)};
+            }
+        }
+        return {};
+    }
+};
+
 // Where an installation keeps its data, from the app itself.
 Result<ProfileLocation> profileOf(const Home &home, const Installation &installation)
 {
@@ -66,12 +104,12 @@ Result<ProfileLocation> profileOf(const Home &home, const Installation &installa
     return Result<ProfileLocation>::ok(location);
 }
 
-bool writeMarker(const QString &profile, const QString &operation, const QString &what, bool persistent = false)
+bool writeMarker(const QString &profile, const QString &operation, const QString &what, bool persistent = false, const QString &migrationBuild = {})
 {
     QDir().mkpath(profile);
     return writeJson(QDir(profile).filePath(QStringLiteral("forge-maintenance.json")),
                      {{QStringLiteral("pid"), persistent ? qint64(0) : QCoreApplication::applicationPid()}, {QStringLiteral("operation"), what},
-                      {QStringLiteral("forgeOperation"), operation}, {QStringLiteral("startedAt"), nowIso()}});
+                      {QStringLiteral("forgeOperation"), operation}, {QStringLiteral("migrationBuild"), migrationBuild}, {QStringLiteral("startedAt"), nowIso()}});
 }
 
 void removeMarker(const QString &profile)
@@ -339,7 +377,12 @@ int Worker::runPromote()
         fail({Errors::storage, QStringLiteral("Cannot journal the profile before promotion.")});
         return finish();
     }
-    if (!writeMarker(profile.dataDirectory, m_operation.id, QStringLiteral("upgrading"), true)) {
+    ProfileLock access;
+    if (const Error busy = access.acquire(m_home, profile.dataDirectory); busy.isError()) {
+        fail(busy);
+        return finish();
+    }
+    if (!writeMarker(profile.dataDirectory, m_operation.id, QStringLiteral("upgrading"), true, promoted.value->id)) {
         fail({Errors::storage, QStringLiteral("Cannot lock the Stable profile for maintenance.")});
         return finish();
     }
@@ -467,6 +510,7 @@ int Worker::runPromote()
         }
     }
     releaseMarker();
+    access.gate.reset();
     finishStage(QStringLiteral("activate"));
 
     // Confirm: the new Stable resolves its identity, and starts when asked.
@@ -479,6 +523,9 @@ int Worker::runPromote()
         const Error stopped = stop(m_home, *promoted.value, 3000);
         if (stopped.isError()) {
             return recoveryRequired(stopped);
+        }
+        if (const Error busy = access.acquire(m_home, profile.dataDirectory); busy.isError()) {
+            return recoveryRequired(busy);
         }
         if (!writeMarker(profile.dataDirectory, m_operation.id, QStringLiteral("rolling back"), true)) {
             return recoveryRequired({Errors::storage, QStringLiteral("Cannot lock the profile for rollback.")});
@@ -572,7 +619,12 @@ int Worker::runRollback()
                     activated ? QStringLiteral("it had activated the new Stable") : QStringLiteral("it stopped before activation"));
         startStage(QStringLiteral("restore"));
         QString outcome;
+        ProfileLock access;
         if (!profile.isEmpty()) {
+            if (const Error busy = access.acquire(m_home, profile); busy.isError()) {
+                fail(busy);
+                return finish();
+            }
             const QString path = QDir(profile).filePath(QStringLiteral("forge-maintenance.json"));
             if (QFileInfo::exists(path)) {
                 const auto marker = readJson(path);
@@ -695,6 +747,11 @@ int Worker::runRollback()
         return finish();
     }
     const ProfileLocation profile = *location.value;
+    ProfileLock access;
+    if (const Error busy = access.acquire(m_home, profile.dataDirectory); busy.isError()) {
+        fail(busy);
+        return finish();
+    }
     if (!writeMarker(profile.dataDirectory, m_operation.id, QStringLiteral("rolling back"))) {
         fail({Errors::storage, QStringLiteral("Cannot lock the profile for rollback.")});
         return finish();
@@ -792,6 +849,7 @@ int Worker::runRollback()
         updateStableShortcut(m_home, &*target.value);
     }
     removeMarker(profile.dataDirectory);
+    access.gate.reset();
     finishStage(QStringLiteral("activate"));
 
     startStage(QStringLiteral("confirm"));
@@ -856,6 +914,11 @@ int Worker::runImport()
         return finish();
     }
     const QString profile = location.value->dataDirectory;
+    ProfileLock access;
+    if (const Error busy = access.acquire(m_home, profile); busy.isError()) {
+        fail(busy);
+        return finish();
+    }
     if (!writeMarker(profile, m_operation.id, QStringLiteral("importing into"))) {
         fail({Errors::storage, QStringLiteral("Cannot lock the profile for import.")});
         return finish();

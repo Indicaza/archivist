@@ -34,7 +34,7 @@ class InstallationIdentityTest : public QObject
     {
         Inputs in;
         in.guardCompiled = true;
-        in.identityFile = m_dir.filePath(QStringLiteral("archivist-installation.json"));
+        in.identityFile = m_dir.filePath(QStringLiteral("installs/stab-test-0001/archivist-installation.json"));
         in.identityExists = !bytes.isEmpty();
         in.identityBytes = bytes;
         in.environment = env;
@@ -68,7 +68,54 @@ class InstallationIdentityTest : public QObject
                                           {QStringLiteral("forgeOperation"), operation}}).toJson());
     }
 
+    void setStable(const QString &id)
+    {
+        QVERIFY(QDir().mkpath(m_dir.filePath(QStringLiteral("registry"))));
+        QVERIFY(QDir().mkpath(m_dir.filePath(QStringLiteral("installs/stab-test-0001"))));
+        QFile file(m_dir.filePath(QStringLiteral("registry/channels.json")));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QJsonDocument(QJsonObject{{QStringLiteral("format"), QStringLiteral("forge-channels/1")},
+                                              {QStringLiteral("stable"), id}}).toJson());
+    }
+
 private slots:
+    void init() { setStable(QStringLiteral("stab-test-0001")); }
+
+    void formerStableRefusesLiveLaunches()
+    {
+        setStable(QStringLiteral("another-build"));
+        auto in = inputs(identity(QStringLiteral("stable"), directory(QStringLiteral("shared"))));
+        QCOMPARE(decide(in).outcome, Outcome::Refused);
+        in.inspectionOnly = true;
+        QCOMPARE(decide(in).outcome, Outcome::Applied);
+        in.inspectionOnly = false;
+        in.environment.insert(QStringLiteral("ARCHIVIST_PROFILE_DIR"), m_dir.filePath(QStringLiteral("shared")));
+        QCOMPARE(decide(in).outcome, Outcome::Refused);
+        in.environment.insert(QStringLiteral("ARCHIVIST_PROFILE_DIR"), m_dir.filePath(QStringLiteral("trial")));
+        QCOMPARE(decide(in).outcome, Outcome::Applied);
+        in.environment.insert(QStringLiteral("ARCHIVIST_DB_PATH"), m_dir.filePath(QStringLiteral("shared/archivist.db")));
+        QCOMPARE(decide(in).outcome, Outcome::Refused);
+        QVERIFY(QFile::remove(m_dir.filePath(QStringLiteral("registry/channels.json"))));
+        QCOMPARE(decide(inputs(identity(QStringLiteral("stable"), directory(QStringLiteral("shared"))))).outcome, Outcome::Refused);
+    }
+
+    void preActivationRequiresMatchingMigration()
+    {
+        setStable(QStringLiteral("another-build"));
+        auto in = inputs(identity(QStringLiteral("stable"), directory(QStringLiteral("migration"))));
+        QVERIFY(QDir().mkpath(m_dir.filePath(QStringLiteral("migration"))));
+        QFile marker(m_dir.filePath(QStringLiteral("migration/forge-maintenance.json")));
+        QVERIFY(marker.open(QIODevice::WriteOnly));
+        marker.write(R"({"forgeOperation":"op-1","migrationBuild":"stab-test-0001"})");
+        marker.close();
+        in.environment.insert(QString::fromLatin1(maintenanceVariable), QStringLiteral("op-1"));
+        QCOMPARE(decide(in).outcome, Outcome::Refused);
+        in.upgradeDatabase = true;
+        QCOMPARE(decide(in).outcome, Outcome::Applied);
+        in.environment.insert(QString::fromLatin1(maintenanceVariable), QStringLiteral("op-other"));
+        QCOMPARE(decide(in).outcome, Outcome::Refused);
+    }
+
     void ordinaryBuildsAreUnchanged()
     {
         Inputs in = inputs({});

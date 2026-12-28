@@ -66,6 +66,8 @@ struct Decision
 struct Inputs
 {
     bool guardCompiled = false;
+    bool inspectionOnly = false;
+    bool upgradeDatabase = false;
     QString identityFile;      // where the file would be
     bool identityExists = false;
     QByteArray identityBytes;  // its contents when it exists

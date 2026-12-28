@@ -12,6 +12,9 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLockFile>
+#include <QProcess>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThread>
@@ -172,6 +175,74 @@ private:
     }
 
 private slots:
+    void formerStableCannotLaunchBeforeOrAfterRollback()
+    {
+        const auto old = makeStable();
+        Service human(home(), person());
+        human.setInlineWorkers(true);
+        QCOMPARE(operationOf(human.promote(installFake(channelPreview, 43).id, false, false)).state, opSucceeded);
+        const QString newer = Registry(home()).channels().value->stable;
+        const auto olderLaunch = human.launch(old.id);
+        if (olderLaunch.value(QStringLiteral("ok")).toBool()) human.stop(old.id);
+        QCOMPARE(errorCategory(olderLaunch), Errors::conflict);
+        QCOMPARE(operationOf(human.rollback(old.id, false, false)).state, opSucceeded);
+        const auto newerLaunch = human.launch(newer);
+        if (newerLaunch.value(QStringLiteral("ok")).toBool()) human.stop(newer);
+        QCOMPARE(errorCategory(newerLaunch), Errors::conflict);
+        QCOMPARE(userVersion(database()), 42);
+        const auto current = human.launch(old.id);
+        QVERIFY(current.value(QStringLiteral("ok")).toBool());
+        QVERIFY(human.stop(old.id).value(QStringLiteral("ok")).toBool());
+    }
+
+    void legacyWriterBlocksStableChanges()
+    {
+        const auto old = makeStable();
+        Service human(home(), person());
+        human.setInlineWorkers(true);
+        QCOMPARE(operationOf(human.promote(installFake(channelPreview, 42).id, false, false)).state, opSucceeded);
+        const QString current = Registry(home()).channels().value->stable;
+        QProcess legacy;
+        legacy.setProcessEnvironment(Processes::scrubbed(QProcessEnvironment::systemEnvironment()));
+        legacy.start(old.executablePath(home()), QStringList{});
+        QVERIFY(legacy.waitForStarted());
+        auto cleanup = qScopeGuard([&] { legacy.kill(); legacy.waitForFinished(); });
+        QTRY_VERIFY(runtimeState(home(), old).running());
+        auto blocked = [](const Operation &op) { return op.state == opFailed && op.error.category == Errors::conflict; };
+        QVERIFY(blocked(operationOf(human.promote(installFake(channelPreview, 43).id, true, false))));
+        QVERIFY(blocked(operationOf(human.rollback(old.id, true, false))));
+        const QString source = m_root.filePath(QStringLiteral("copy.db"));
+        exec(source, QStringLiteral("PRAGMA user_version=42;"));
+        QVERIFY(blocked(operationOf(human.importDevelopmentData(source, true))));
+        QCOMPARE(Registry(home()).channels().value->stable, current);
+        QCOMPARE(userVersion(database()), 42);
+        QCOMPARE(count(database(), QStringLiteral("notes")), 1);
+        QVERIFY(runtimeState(home(), old).running());
+    }
+
+    void profileLockBlocksChangesAcrossForgeHomes()
+    {
+        makeStable();
+        Service human(home(), person());
+        human.setInlineWorkers(true);
+        QLockFile other(QDir(m_system).filePath(QStringLiteral("forge-profile.lock")));
+        QVERIFY(other.tryLock());
+        const auto candidate = installFake(channelPreview, 43);
+        const auto blocked = operationOf(human.promote(candidate.id, false, false));
+        QCOMPARE(blocked.state, opFailed);
+        QCOMPARE(blocked.error.category, Errors::conflict);
+        QCOMPARE(userVersion(database()), 42);
+        other.unlock();
+        QLockFile writer(QDir(m_system).filePath(QStringLiteral("forge-writer-%1.lock").arg(QCoreApplication::applicationPid())));
+        QVERIFY(writer.tryLock());
+        const auto busy = operationOf(human.promote(candidate.id, false, false));
+        QCOMPARE(busy.state, opFailed);
+        QCOMPARE(busy.error.category, Errors::conflict);
+        QCOMPARE(userVersion(database()), 42);
+        writer.unlock();
+        QCOMPARE(operationOf(human.promote(candidate.id, false, false)).state, opSucceeded);
+    }
+
     void stableSettingsRejectOverlappingPaths()
     {
         Service human(home(), person());

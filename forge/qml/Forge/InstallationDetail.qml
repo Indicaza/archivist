@@ -90,7 +90,8 @@ Item {
                 Layout.fillWidth: true
                 spacing: Theme.s2
                 FButton {
-                    kind: detail.running ? "secondary" : (detail.isStable || detail.promoteBlock.length > 0 || detail.formerStable ? "primary" : "secondary")
+                    visible: !detail.formerStable || detail.running
+                    kind: detail.running ? "secondary" : (detail.isStable || detail.promoteBlock.length > 0 ? "primary" : "secondary")
                     iconName: detail.running ? "stop" : "play"
                     text: detail.running ? "Quit" : "Open"
                     enabled: detail.installation.state !== "broken"
@@ -107,7 +108,8 @@ Item {
                     onClicked: window.confirmPromote(detail.installation)
                 }
                 FButton {
-                    visible: detail.formerStable
+                    visible: detail.formerStable && !detail.running
+                    kind: "primary"
                     iconName: "rollback"
                     text: "Roll back to this…"
                     enabled: !detail.busy && detail.installation.state !== "broken"

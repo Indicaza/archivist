@@ -6,6 +6,8 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLockFile>
+#include <memory>
 #include <QRegularExpression>
 #include <QStandardPaths>
 
@@ -75,6 +77,43 @@ bool inside(const QString &path, const QString &root)
     const QString target = clean(path);
     const QString base = clean(root);
     return target.compare(base, cs) == 0 || target.startsWith(base + QLatin1Char('/'), cs);
+}
+
+QString resolvedPath(QString path)
+{
+    QStringList tail;
+    path = clean(path);
+    while (!QFileInfo::exists(path)) {
+        const QFileInfo part(path);
+        if (part.absolutePath() == path) break;
+        tail.prepend(part.fileName());
+        path = part.absolutePath();
+    }
+    const QString canonical = QFileInfo(path).canonicalFilePath();
+    return QDir(canonical.isEmpty() ? path : canonical).filePath(tail.join(QLatin1Char('/')));
+}
+
+bool isCurrentStable(const Decision &decision)
+{
+    const QDir root = QFileInfo(decision.identityFile).absoluteDir();
+    if (root.dirName() != decision.installationId) return false;
+    QFile channels(root.filePath(QStringLiteral("../../registry/channels.json")));
+    if (!channels.open(QIODevice::ReadOnly)) return false;
+    const auto record = QJsonDocument::fromJson(channels.readAll()).object();
+    return record.value(QStringLiteral("format")).toString() == QLatin1String("forge-channels/1")
+        && record.value(QStringLiteral("stable")).toString() == decision.installationId;
+}
+
+bool authorizedMigration(const Decision &decision, const Inputs &inputs)
+{
+    if (!inputs.upgradeDatabase || decision.channel != QLatin1String("stable")) return false;
+    const QString id = inputs.environment.value(QString::fromLatin1(maintenanceVariable));
+    if (id.isEmpty()) return false;
+    QFile marker(QDir(decision.profileDirectory).filePath(QString::fromLatin1(maintenanceMarker)));
+    if (!marker.open(QIODevice::ReadOnly)) return false;
+    const auto record = QJsonDocument::fromJson(marker.readAll()).object();
+    return record.value(QStringLiteral("forgeOperation")).toString() == id
+        && record.value(QStringLiteral("migrationBuild")).toString() == decision.installationId;
 }
 
 Decision refuse(Decision decision, const QString &message)
@@ -218,9 +257,21 @@ Decision decide(const Inputs &inputs)
         return refuse(decision, QStringLiteral("The installation identity %1 names no profile.").arg(inputs.identityFile));
     }
 
-    // A disposable test profile given by the caller (verification, the
-    // smoke check) is always safe: it is never the person's own profile.
-    if (!testProfile.isEmpty()) {
+    bool isolated = !testProfile.isEmpty();
+    if (stable && isolated) {
+        const QString live = resolvedPath(decision.profileDirectory);
+        const QString requested = resolvedPath(testProfile);
+        if (inside(requested, live) || inside(live, requested)) {
+            if (live != requested) {
+                return refuse(decision, QStringLiteral("Choose a test profile separate from Stable."));
+            }
+            isolated = false;
+        }
+    }
+    if (stable && !isolated && !inputs.inspectionOnly && !authorizedMigration(decision, inputs) && !isCurrentStable(decision)) {
+        return refuse(decision, QStringLiteral("This build is not the active Stable. Open Forge to launch Stable or roll back."));
+    }
+    if (isolated) {
         decision.profileMode = QStringLiteral("test-profile");
         decision.profileDirectory = clean(testProfile);
     } else if (decision.profileMode == QLatin1String("directory")) {
@@ -232,7 +283,7 @@ Decision decide(const Inputs &inputs)
         return refuse(decision, busy);
     }
 
-    if (!stable) {
+    if (!stable || isolated) {
         const QString profileRoot = decision.profileDirectory;
         // Paths that would point a candidate outside its own profile.
         for (const QString &name : {QStringLiteral("ARCHIVIST_DB_PATH"), QStringLiteral("ARCHIVIST_RUNTIME_DIR"),
@@ -307,7 +358,30 @@ Decision applyAtStartup()
     inputs.systemDataDirectory = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     inputs.processAlive = processAlive;
 
+    const auto args = QCoreApplication::arguments();
+    inputs.inspectionOnly = args.contains(QStringLiteral("--installation-info"));
+    inputs.upgradeDatabase = !inputs.inspectionOnly && args.contains(QStringLiteral("--upgrade-database"));
     Decision decision = decide(inputs);
+    if (decision.outcome == Outcome::Applied && decision.channel == QLatin1String("stable")
+        && decision.profileMode != QLatin1String("test-profile") && !inputs.inspectionOnly) {
+        const QDir dir(decision.profileDirectory);
+        QLockFile gate(dir.filePath(QStringLiteral("forge-profile.lock")));
+        gate.setStaleLockTime(0);
+        const bool migrating = authorizedMigration(decision, inputs);
+        if (!dir.mkpath(QStringLiteral(".")) || (!migrating && !gate.tryLock())) {
+            decision = refuse(decision, QStringLiteral("Cannot open the Stable profile while it is locked. Check Forge and retry."));
+        } else {
+            decision = decide(inputs);
+            if (decision.outcome == Outcome::Applied) {
+                static std::unique_ptr<QLockFile> writer;
+                writer = std::make_unique<QLockFile>(dir.filePath(QStringLiteral("forge-writer-%1.lock").arg(QCoreApplication::applicationPid())));
+                writer->setStaleLockTime(0);
+                if (!writer->tryLock()) {
+                    decision = refuse(decision, QStringLiteral("Could not register this process with the Stable profile."));
+                }
+            }
+        }
+    }
     for (const auto &[name, value] : decision.environment) {
         if (value.isEmpty()) {
             qunsetenv(name.toLocal8Bit().constData());

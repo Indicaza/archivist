@@ -21,6 +21,8 @@ Confirm the directory in the returned settings before continuing. Keep the same 
 
 ## Switch builds
 
+Only the current Stable can open the live profile through Forge. To use a former Stable, roll back first. Rebuild older packages for the same protection when launching the executable directly. Binaries built before this check can still open the profile outside Forge.
+
 Quit Stable and any other process using its data. Choose **Promote** on the verified candidate. Read the confirmation and choose whether to launch. Check Activity for completion. To go back, select an earlier Stable and choose rollback. Forge checks the default database and every local profile. If any is too new, Forge needs a backup from that build with compatible databases throughout. Work created since that backup remains in the newer snapshot and will not appear in the older profile.
 
 ## If something fails
