@@ -1088,11 +1088,14 @@ archivist_sign_bundle(\"\${QT_DEPLOY_PREFIX}/archivist-qt.app\" \"${CMAKE_CURREN
     Contents/MacOS/archivist-lab Contents/MacOS/archivist-mcp)
 ")
     else()
-        qt_generate_deploy_qml_app_script(
-            TARGET archivist-qt
-            OUTPUT_SCRIPT archivist_deploy_script
-            NO_TRANSLATIONS
-        )
+        # What qt_generate_deploy_qml_app_script writes, with the program's
+        # path quoted: Qt 6.8 leaves it bare, so packaging from a build
+        # folder with a space in it fails (forge/CMakeLists.txt does the same).
+        qt6_generate_deploy_script(TARGET archivist-qt OUTPUT_SCRIPT archivist_deploy_script CONTENT "
+qt6_deploy_qml_imports(TARGET archivist-qt PLUGINS_FOUND plugins_found)
+qt6_deploy_runtime_dependencies(EXECUTABLE \"$<TARGET_FILE:archivist-qt>\"
+    ADDITIONAL_MODULES \${plugins_found} GENERATE_QT_CONF NO_TRANSLATIONS)
+")
     endif()
     if(WIN32)
         install(CODE "set(QT_DEPLOY_BIN_DIR .)")

@@ -125,7 +125,14 @@ qt6_deploy_runtime_dependencies(EXECUTABLE \"archivist-forge.app\"
 archivist_sign_bundle(\"\${QT_DEPLOY_PREFIX}/archivist-forge.app\" \"\" Contents/MacOS/archivist-forge-cli)
 ")
 else()
-    qt_generate_deploy_qml_app_script(TARGET archivist-forge OUTPUT_SCRIPT forge_deploy_script NO_TRANSLATIONS)
+    # What qt_generate_deploy_qml_app_script writes, with the program's path
+    # quoted: Qt 6.8 leaves it bare, so a build folder with a space in it
+    # (Forge's default home on Windows is "Archivist Forge") fails to deploy.
+    qt6_generate_deploy_script(TARGET archivist-forge OUTPUT_SCRIPT forge_deploy_script CONTENT "
+qt6_deploy_qml_imports(TARGET archivist-forge PLUGINS_FOUND plugins_found)
+qt6_deploy_runtime_dependencies(EXECUTABLE \"$<TARGET_FILE:archivist-forge>\"
+    ADDITIONAL_MODULES \${plugins_found} GENERATE_QT_CONF NO_TRANSLATIONS)
+")
 endif()
 if(WIN32)
     install(CODE "set(QT_DEPLOY_BIN_DIR .)")

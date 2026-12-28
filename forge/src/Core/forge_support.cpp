@@ -124,6 +124,38 @@ bool Home::ensure(QString *error) const
     return true;
 }
 
+// Qt's canonicalFilePath resolves symbolic links but leaves Windows
+// junctions in place, so a path reached through a junction would look
+// like it is inside the folder holding the junction. This replaces every
+// junction on the way with its target. A no-op where there are none.
+static QString withoutJunctions(QString path)
+{
+    for (int hops = 0; hops < 32; ++hops) {
+        bool replaced = false;
+        int end = path.indexOf(QLatin1Char('/'), 1);
+        while (true) {
+            const QString prefix = end < 0 ? path : path.left(end);
+            const QFileInfo info(prefix);
+            if (info.isJunction()) {
+                const QString target = QDir::cleanPath(info.junctionTarget());
+                if (!target.isEmpty() && target != prefix) {
+                    path = QDir::cleanPath(target + (end < 0 ? QString() : path.mid(end)));
+                    replaced = true;
+                    break;
+                }
+            }
+            if (end < 0) {
+                break;
+            }
+            end = path.indexOf(QLatin1Char('/'), end + 1);
+        }
+        if (!replaced) {
+            break;
+        }
+    }
+    return path;
+}
+
 static QString canonicalOrClean(const QString &path)
 {
     // Resolve the nearest existing ancestor (macOS /var is /private/var).
@@ -139,7 +171,7 @@ static QString canonicalOrClean(const QString &path)
         existing = parent;
     }
     const QString canonical = QFileInfo(existing).canonicalFilePath();
-    return QDir::cleanPath((canonical.isEmpty() ? existing : canonical) + rest);
+    return withoutJunctions(QDir::cleanPath((canonical.isEmpty() ? existing : canonical) + rest));
 }
 
 static bool strictlyInside(const QString &child, const QString &parent)

@@ -79,6 +79,38 @@ bool inside(const QString &path, const QString &root)
     return target.compare(base, cs) == 0 || target.startsWith(base + QLatin1Char('/'), cs);
 }
 
+// Qt's canonicalFilePath resolves symbolic links but leaves Windows
+// junctions in place, so a path reached through a junction would look
+// like it is inside the folder holding the junction. This replaces every
+// junction on the way with its target. A no-op where there are none.
+QString withoutJunctions(QString path)
+{
+    for (int hops = 0; hops < 32; ++hops) {
+        bool replaced = false;
+        int end = path.indexOf(QLatin1Char('/'), 1);
+        while (true) {
+            const QString prefix = end < 0 ? path : path.left(end);
+            const QFileInfo info(prefix);
+            if (info.isJunction()) {
+                const QString target = QDir::cleanPath(info.junctionTarget());
+                if (!target.isEmpty() && target != prefix) {
+                    path = QDir::cleanPath(target + (end < 0 ? QString() : path.mid(end)));
+                    replaced = true;
+                    break;
+                }
+            }
+            if (end < 0) {
+                break;
+            }
+            end = path.indexOf(QLatin1Char('/'), end + 1);
+        }
+        if (!replaced) {
+            break;
+        }
+    }
+    return path;
+}
+
 QString resolvedPath(QString path)
 {
     QStringList tail;
@@ -90,7 +122,7 @@ QString resolvedPath(QString path)
         path = part.absolutePath();
     }
     const QString canonical = QFileInfo(path).canonicalFilePath();
-    return QDir(canonical.isEmpty() ? path : canonical).filePath(tail.join(QLatin1Char('/')));
+    return withoutJunctions(QDir::cleanPath(QDir(canonical.isEmpty() ? path : canonical).filePath(tail.join(QLatin1Char('/')))));
 }
 
 bool ownsProfile(const Decision &decision)
