@@ -171,7 +171,7 @@ void usage()
           "  build <spec> [--channel experimental|preview] [--label name] [--no-verify] [--clean-only]\n"
           "  ops | op <operation> [--wait [--timeout s]] | log <operation> [--bytes n] | cancel <operation>\n"
           "  launch <id> | stop <id> | verify <id> [--no-lab] | compare <id> [baseline] | diagnostics <id>\n"
-          "  promote <id> [--stop-stable] [--launch] | rollback <id> [--stop-stable] [--launch] | recover <operation>\n"
+          "  promote <id> [--stop-stable] [--launch] | rollback [id] [--stop-stable] [--launch] | recover [operation]\n"
           "  approvals | approve <request> | reject <request> | import <archivist.db> [--replace]\n"
           "  storage | cleanup-plan | cleanup <item> ... | remove <id> | pin <id> | unpin <id>\n"
           "  settings [--set key=value ...] | init --repository <checkout> | capabilities\n"
@@ -266,7 +266,11 @@ int main(int argc, char *argv[])
         // a person approves in the Forge window.
         const bool stopStable = args.contains(QStringLiteral("--stop-stable"));
         const bool launchAfter = args.contains(QStringLiteral("--launch"));
-        if (actor.agent() || !confirm(QStringLiteral("%1 %2: this changes Stable.").arg(command, first), first.section(QLatin1Char('/'), -1).left(24))) {
+        // rollback and recover need no id: Forge picks the previous Stable or
+        // the one interrupted change, and the person types the command name.
+        const QString token = first.isEmpty() ? command : first.section(QLatin1Char('/'), -1).left(24);
+        const QString subject = first.isEmpty() ? (command == QLatin1String("rollback") ? QStringLiteral("to the previous Stable") : QStringLiteral("the interrupted change")) : first;
+        if (actor.agent() || !confirm(QStringLiteral("%1 %2: this changes Stable.").arg(command, subject), token)) {
             if (command == QLatin1String("import") && !actor.agent()) {
                 response = Forge::Service::failure({Forge::Errors::approvalRequired, QStringLiteral("Import needs your confirmation at an interactive terminal or in the Forge window.")});
             } else {

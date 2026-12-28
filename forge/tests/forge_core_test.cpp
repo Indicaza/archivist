@@ -736,12 +736,16 @@ private slots:
         const Installation candidate = installFake(channelPreview, 43);
         Service human(home(), person());
         human.setInlineWorkers(true);
+        // With one Stable there is nothing to go back to, and nothing to recover.
+        QCOMPARE(human.rollback(QString(), false, false, QString()).value(QStringLiteral("error")).toObject().value(QStringLiteral("category")).toString(), Errors::notFound);
+        QCOMPARE(human.recover(QString()).value(QStringLiteral("error")).toObject().value(QStringLiteral("category")).toString(), Errors::notFound);
         QCOMPARE(operationOf(human.promote(candidate.id, false, false)).state, opSucceeded);
         // Work done on the new Stable.
         exec(database(), QStringLiteral("INSERT INTO notes VALUES ('written after the upgrade');"));
         QCOMPARE(count(database(), QStringLiteral("notes")), 2);
 
-        const Operation op = operationOf(human.rollback(old.id, false, false, QStringLiteral("regression")));
+        // No target named: the Stable before this one.
+        const Operation op = operationOf(human.rollback(QString(), false, false, QStringLiteral("regression")));
         QVERIFY2(op.state == opSucceeded, qPrintable(op.error.message));
         QCOMPARE(Registry(home()).channels().value->stable, old.id);
         // The old build can't open schema 43, so the data from before the

@@ -914,8 +914,30 @@ QJsonObject Service::promote(const QString &candidate, bool stopStable, bool lau
     return approveAndStart(QStringLiteral("promote"), request, reason);
 }
 
-QJsonObject Service::rollback(const QString &target, bool stopStable, bool launchAfter, const QString &reason)
+QJsonObject Service::rollback(const QString &requested, bool stopStable, bool launchAfter, const QString &reason)
 {
+    // No target means the Stable before this one: the last known-good, or
+    // the newest earlier Stable that is still installed.
+    QString target = requested;
+    if (target.isEmpty()) {
+        const Result<Registry::Channels> channels = Registry(m_home).channels();
+        if (channels.ok()) {
+            QStringList earlier{channels.value->lastKnownGood};
+            for (const auto &entry : channels.value->history) {
+                earlier.append(entry.installation); // newest first
+            }
+            for (const QString &id : earlier) {
+                if (!id.isEmpty() && id != channels.value->stable && Registry(m_home).installation(id).ok()) {
+                    target = id;
+                    break;
+                }
+            }
+        }
+        if (target.isEmpty()) {
+            return failure({Errors::notFound, QStringLiteral("There is no earlier Stable to roll back to."),
+                            QStringLiteral("Rollback becomes available after a second promotion.")});
+        }
+    }
     const Result<Installation> found = Registry(m_home).installation(target);
     if (!found.ok()) {
         return failure(found.error);
@@ -928,8 +950,24 @@ QJsonObject Service::rollback(const QString &target, bool stopStable, bool launc
     return approveAndStart(QStringLiteral("rollback"), request, reason);
 }
 
-QJsonObject Service::recover(const QString &operationId)
+QJsonObject Service::recover(const QString &requested)
 {
+    // No operation means the one interrupted change, when there is one.
+    QString operationId = requested;
+    if (operationId.isEmpty()) {
+        const QJsonArray pending = status().value(QStringLiteral("result")).toObject().value(QStringLiteral("recovery")).toArray();
+        if (pending.isEmpty()) {
+            return failure({Errors::notFound, QStringLiteral("Nothing needs recovery.")});
+        }
+        if (pending.size() > 1) {
+            QStringList ids;
+            for (const QJsonValue &v : pending) {
+                ids.append(v.toObject().value(QStringLiteral("operation")).toString());
+            }
+            return failure({Errors::invalidArgument, QStringLiteral("Several changes were interrupted. Name one: %1.").arg(ids.join(QStringLiteral(", ")))});
+        }
+        operationId = pending.first().toObject().value(QStringLiteral("operation")).toString();
+    }
     const QJsonObject request{{QStringLiteral("operation"), operationId}};
     if (m_actor.agent()) {
         return requestApproval(QStringLiteral("recover"), request, QStringLiteral("Interrupted Stable change"));

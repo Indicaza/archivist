@@ -521,8 +521,11 @@ int Worker::runBuild()
         const Step npm = runStep(npmProgram(), {QStringLiteral("ci"), QStringLiteral("--no-audit"), QStringLiteral("--no-fund")}, slotDir, env, 30 * 60000);
         if (!npm.ok()) {
             fail(npm.cancelled ? Error{Errors::cancelled, QStringLiteral("Cancelled.")}
-                               : Error{Errors::unavailable, QStringLiteral("Installing JavaScript dependencies failed."),
-                                       QStringLiteral("npm needs the network the first time; see the log.")});
+                               : npm.output.contains("EBADENGINE")
+                                   ? Error{Errors::unavailable, QStringLiteral("Forge's build environment has the wrong Node version for this source."),
+                                           QStringLiteral("Run `archivist-forge-cli init` again from a shell where `node --version` matches package.json's engines, or set buildEnvironment.PATH in Settings.")}
+                                   : Error{Errors::unavailable, QStringLiteral("Installing JavaScript dependencies failed."),
+                                           QStringLiteral("npm needs the network the first time; see the log.")});
             return finish();
         }
         writeText(marker, lockHash.toLatin1());
