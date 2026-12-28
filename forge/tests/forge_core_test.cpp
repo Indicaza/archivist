@@ -599,6 +599,10 @@ private slots:
         QCOMPARE(errorCategory(asked), Errors::approvalRequired);
         const QString approvalId = asked.value(QStringLiteral("approval")).toString();
         QVERIFY2(!approvalId.isEmpty(), QJsonDocument(asked).toJson().constData());
+        // Asking again for the same change reuses the open request.
+        const qsizetype requests = robot.approvals().value(QStringLiteral("result")).toArray().size();
+        QCOMPARE(robot.promote(candidate.id, false, false, QStringLiteral("faster search")).value(QStringLiteral("approval")).toString(), approvalId);
+        QCOMPARE(robot.approvals().value(QStringLiteral("result")).toArray().size(), requests);
         QCOMPARE(Registry(home()).channels().value->stable, stable.id);
 
         // An agent can't approve, even its own request, and a person must

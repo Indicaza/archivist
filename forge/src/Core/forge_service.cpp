@@ -834,7 +834,20 @@ QJsonObject Service::stop(const QString &id)
 
 QJsonObject Service::requestApproval(const QString &kind, const QJsonObject &request, const QString &reason)
 {
-    const Result<Approval> created = Approvals(m_home).create(kind, request, m_actor, reason);
+    // Asking twice for the same change is one request, not two for a
+    // person to sort out (and the asker can't withdraw its own).
+    Result<Approval> created = Result<Approval>::fail(Errors::notFound, QString());
+    const QList<Approval> existing = Approvals(m_home).list();
+    for (const Approval &open : existing) {
+        if (open.state == QLatin1String("pending") && open.kind == kind && open.request == request
+            && open.requestedBy.kind == m_actor.kind && open.requestedBy.name == m_actor.name) {
+            created = Result<Approval>::ok(open);
+            break;
+        }
+    }
+    if (!created.ok()) {
+        created = Approvals(m_home).create(kind, request, m_actor, reason);
+    }
     if (!created.ok()) {
         return failure(created.error);
     }
