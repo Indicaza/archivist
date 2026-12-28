@@ -23,7 +23,11 @@
 
 #ifndef Q_OS_WIN
 #include <csignal>
+#include <fcntl.h>
+#include <poll.h>
 #include <unistd.h>
+#else
+#include <windows.h>
 #endif
 
 using namespace Forge;
@@ -914,6 +918,73 @@ private slots:
         QVERIFY(!QFileInfo::exists(QDir(m_system).filePath(QStringLiteral("forge-maintenance.json"))));
         QCOMPARE(inlineHuman.status().value(QStringLiteral("result")).toObject().value(QStringLiteral("recovery")).toArray().size(), 0);
 #endif
+    }
+
+    // A script or agent that captures Forge's output must get control back
+    // when Forge exits, not when the detached worker finishes. So the worker
+    // may not inherit the caller's output pipe.
+    void detachedWorkerDoesNotHoldTheCallersOutput()
+    {
+        makeStable();
+        const Installation slow = installFake(channelPreview, 43, {QStringLiteral("fake-slow-migration")});
+        Service human(home(), person()); // a real detached worker
+
+        // Stand in for a caller's pipe: make it this process's stdout while
+        // the worker starts, then close our writing end. The pipe reaches
+        // its end only if nothing else (the worker) still holds it open.
+#ifdef Q_OS_WIN
+        HANDLE readEnd = nullptr;
+        HANDLE writeEnd = nullptr;
+        QVERIFY(CreatePipe(&readEnd, &writeEnd, nullptr, 0));
+        QVERIFY(SetHandleInformation(writeEnd, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT));
+        const HANDLE realOut = GetStdHandle(STD_OUTPUT_HANDLE);
+        SetStdHandle(STD_OUTPUT_HANDLE, writeEnd);
+        const QJsonObject started = human.promote(slow.id, false, false);
+        SetStdHandle(STD_OUTPUT_HANDLE, realOut);
+        CloseHandle(writeEnd);
+#else
+        int ends[2] = {-1, -1};
+        QCOMPARE(::pipe(ends), 0);
+        ::fcntl(ends[0], F_SETFD, FD_CLOEXEC);
+        ::fcntl(ends[1], F_SETFD, FD_CLOEXEC);
+        fflush(stdout);
+        const int realOut = ::fcntl(STDOUT_FILENO, F_DUPFD_CLOEXEC, 3);
+        QVERIFY(realOut >= 0);
+        ::dup2(ends[1], STDOUT_FILENO);
+        const QJsonObject started = human.promote(slow.id, false, false);
+        fflush(stdout);
+        ::dup2(realOut, STDOUT_FILENO);
+        ::close(realOut);
+        ::close(ends[1]);
+#endif
+        const QString id = started.value(QStringLiteral("result")).toObject().value(QStringLiteral("operation")).toString();
+        Operation op;
+        const bool workerStarted = started.value(QStringLiteral("ok")).toBool() && QTest::qWaitFor([&] {
+            const auto loaded = Operations(home()).load(id);
+            if (loaded.ok()) {
+                op = *loaded.value;
+            }
+            return op.workerPid > 0;
+        }, 20000);
+        const bool workerStillRunning = workerStarted && Processes::alive(op.workerPid);
+#ifdef Q_OS_WIN
+        DWORD available = 0;
+        const bool pipeEnded = !PeekNamedPipe(readEnd, nullptr, 0, nullptr, &available, nullptr) && GetLastError() == ERROR_BROKEN_PIPE;
+        CloseHandle(readEnd);
+#else
+        pollfd reading{ends[0], POLLIN, 0};
+        const bool pipeEnded = ::poll(&reading, 1, 0) == 1 && (reading.revents & POLLHUP);
+        ::close(ends[0]);
+#endif
+        if (op.workerPid > 0) {
+            Processes::killTree(op.workerPid);
+            Processes::stop(op.workerPid, 0);
+            QTRY_VERIFY_WITH_TIMEOUT(!Processes::alive(op.workerPid), 15000);
+        }
+        QVERIFY2(started.value(QStringLiteral("ok")).toBool(), QJsonDocument(started).toJson().constData());
+        QVERIFY(workerStarted);
+        QVERIFY2(workerStillRunning, "the worker finished before the check; the slow migration should keep it running");
+        QVERIFY2(pipeEnded, "the detached worker still holds the caller's output open");
     }
 
     // ---- backups ---------------------------------------------------------

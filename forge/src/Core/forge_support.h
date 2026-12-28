@@ -162,6 +162,12 @@ namespace Processes
 // Asks a process to quit (SIGTERM; WM_CLOSE on Windows), waits up to
 // `graceMs`, then kills it. Returns true when it is gone.
 bool stop(qint64 pid, int graceMs);
+// Call before starting a detached process. On Windows a child started
+// with redirected output still inherits every inheritable handle, the
+// caller's own stdout and stderr pipes included, so whoever captures
+// Forge's output (a script, an agent) would wait for the detached worker
+// to exit. This marks Forge's standard handles as not inheritable.
+void keepStandardHandlesPrivate();
 // Kills a process group started with startInGroup (POSIX) or a job
 // (Windows) and everything in it.
 void killTree(qint64 pid);

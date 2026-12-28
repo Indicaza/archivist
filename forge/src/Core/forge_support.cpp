@@ -655,6 +655,18 @@ bool stop(qint64 pid, int graceMs)
     return !alive(pid);
 }
 
+void keepStandardHandlesPrivate()
+{
+#ifdef Q_OS_WIN
+    for (const DWORD which : {STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE}) {
+        const HANDLE handle = GetStdHandle(which);
+        if (handle && handle != INVALID_HANDLE_VALUE) {
+            SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0);
+        }
+    }
+#endif
+}
+
 void killTree(qint64 pid)
 {
     if (pid <= 0) {

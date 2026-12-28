@@ -288,8 +288,10 @@ Result<LaunchResult> launch(const Home &home, Installation installation, const R
     process.setProgram(installation.executablePath(home));
     process.setProcessEnvironment(launchEnvironment(&result.removedVariables));
     process.setWorkingDirectory(installation.root(home));
+    process.setStandardInputFile(QProcess::nullDevice());
     process.setStandardOutputFile(QProcess::nullDevice());
     process.setStandardErrorFile(QProcess::nullDevice());
+    Processes::keepStandardHandlesPrivate();
     if (!process.startDetached(&result.pid)) {
         return Result<LaunchResult>::fail(Errors::unavailable, QStringLiteral("The app couldn't be started: %1").arg(process.errorString()));
     }

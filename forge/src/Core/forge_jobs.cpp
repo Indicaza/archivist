@@ -184,8 +184,12 @@ bool startWorker(const QString &operationId, const Home &home, QString *error)
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     env.insert(QStringLiteral("ARCHIVIST_FORGE_HOME"), home.root());
     process.setProcessEnvironment(env);
+    // The worker outlives this process and must not hold its output open:
+    // a caller capturing Forge's output would wait for the whole operation.
+    process.setStandardInputFile(QProcess::nullDevice());
     process.setStandardOutputFile(QProcess::nullDevice());
     process.setStandardErrorFile(Operations(home).folder(operationId) + QStringLiteral("/worker-stderr.txt"));
+    Processes::keepStandardHandlesPrivate();
 #ifdef Q_OS_WIN
     process.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *args) {
         args->flags |= CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP;
