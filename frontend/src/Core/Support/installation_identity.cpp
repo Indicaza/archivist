@@ -159,6 +159,12 @@ QString maintenanceMessage(const QString &directory, const Inputs &inputs)
         return {};
     }
     const QString operation = object.value(QStringLiteral("operation")).toString();
+    if (pid <= 0) {
+        // A journaled change (pid 0) stays marked until Forge finishes or
+        // recovers it, so it may be running or waiting for recovery.
+        return QStringLiteral("Archivist Forge is %1 this profile (%2), or that change was interrupted. Open Forge: it shows the progress, or offers Recover Stable.")
+            .arg(operation.isEmpty() ? QStringLiteral("maintaining") : operation, clean(directory));
+    }
     return QStringLiteral("Archivist Forge is %1 this profile (%2). Open Forge to see its progress; Archivist can start again when it finishes.")
         .arg(operation.isEmpty() ? QStringLiteral("maintaining") : operation, clean(directory));
 }

@@ -84,6 +84,10 @@ Panel {
                 kind: hero.running ? "secondary" : "primary"
                 iconName: hero.running ? "stop" : "play"
                 text: hero.running ? "Quit Stable" : "Open Stable"
+                // Archivist refuses to open Stable's profile until an
+                // interrupted change is recovered; say so here first.
+                enabled: hero.running || forge.recovery.length === 0
+                tip: !enabled ? "Recover Stable first (see the banner above)" : ""
                 onClicked: hero.running ? forge.stop(hero.installation.id) : forge.launch(hero.installation.id)
             }
         }

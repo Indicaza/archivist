@@ -240,6 +240,12 @@ private slots:
         // A marker left by a Forge that has exited doesn't lock the profile.
         writeMarker(QStringLiteral("busy"), 999999, QStringLiteral("op-1"));
         QCOMPARE(decide(inputs(id)).outcome, Outcome::Applied);
+        // A journaled change (pid 0) holds the profile until Forge finishes
+        // or recovers it, and says where to recover it.
+        writeMarker(QStringLiteral("busy"), 0, QStringLiteral("op-1"));
+        const Decision journaled = decide(inputs(id));
+        QCOMPARE(journaled.outcome, Outcome::Refused);
+        QVERIFY2(journaled.message.contains(QStringLiteral("Recover Stable")), qPrintable(journaled.message));
     }
 
     void identitySitsBesideTheInstallPrefix()

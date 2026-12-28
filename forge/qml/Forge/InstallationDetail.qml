@@ -94,8 +94,9 @@ Item {
                     kind: detail.running ? "secondary" : (detail.isStable || detail.promoteBlock.length > 0 ? "primary" : "secondary")
                     iconName: detail.running ? "stop" : "play"
                     text: detail.running ? "Quit" : "Open"
-                    enabled: detail.installation.state !== "broken"
-                    tip: detail.running ? "Quit this installation" : "Open with " + (detail.isStable ? "your real profile" : "its own profile")
+                    enabled: detail.installation.state !== "broken" && (detail.running || !detail.isStable || forge.recovery.length === 0)
+                    tip: !enabled && detail.isStable ? "Recover Stable first (see the banner above)"
+                        : detail.running ? "Quit this installation" : "Open with " + (detail.isStable ? "your real profile" : "its own profile")
                     onClicked: detail.running ? forge.stop(detail.installation.id) : forge.launch(detail.installation.id)
                 }
                 FButton {
