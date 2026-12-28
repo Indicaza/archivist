@@ -37,8 +37,9 @@ namespace
 // and macOS holds each newly built or copied program the first time it starts:
 // right after a rebuild a tiny one took up to 19 s to answer, then 31 ms or less.
 constexpr int patience = 60'000;
-// For a whole client thread, which makes several such waits in a row. Longer
-// than they can add up to, because leaving early would abandon the thread.
+// For a whole client thread, which makes several such waits in a row. It has to
+// outlast them, since leaving early abandons the thread, and stay under ctest's
+// 300 s limit, which still ends a run where every one of them hangs.
 constexpr int clientPatience = 240'000;
 
 struct HttpReply
