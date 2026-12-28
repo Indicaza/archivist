@@ -77,6 +77,7 @@ class Home
 public:
     explicit Home(QString root = defaultRoot());
     static QString defaultRoot();
+    static bool pathsOverlap(const QString &a, const QString &b);
 
     [[nodiscard]] const QString &root() const { return m_root; }
     [[nodiscard]] QString path(const QString &relative) const;

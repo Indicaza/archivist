@@ -172,6 +172,140 @@ private:
     }
 
 private slots:
+    void stableSettingsRejectOverlappingPaths()
+    {
+        Service human(home(), person());
+        auto choose = [&](const QString &path) {
+            return human.updateSettings({{QStringLiteral("stableProfile"),
+                                          QJsonObject{{QStringLiteral("mode"), QStringLiteral("directory")},
+                                                      {QStringLiteral("path"), path}}}});
+        };
+        QCOMPARE(errorCategory(choose(home().profilesDir() + QStringLiteral("/new"))), Errors::invalidArgument);
+        QCOMPARE(errorCategory(choose(m_root.path())), Errors::invalidArgument);
+        QVERIFY(choose(home().root() + QStringLiteral("-sibling")).value(QStringLiteral("ok")).toBool());
+    }
+
+    void cleanupWorkerRechecksQueuedPaths()
+    {
+        const QString path = QDir(home().profilesDir()).filePath(QStringLiteral("orphan"));
+        QVERIFY(QDir().mkpath(path));
+        Service human(home(), person());
+        const auto items = human.cleanupPlan().value(QStringLiteral("result")).toObject().value(QStringLiteral("items")).toArray();
+        QCOMPARE(items.size(), 1);
+        auto queued = Operations(home()).create(QStringLiteral("cleanup"), person(), {{QStringLiteral("items"), items}}, {});
+        QVERIFY(queued.ok());
+        Settings settings = *loadSettings(home()).value;
+        settings.stableProfileMode = QStringLiteral("directory");
+        settings.stableProfilePath = path;
+        QVERIFY(saveSettings(home(), settings));
+        const auto db = QDir(path).filePath(QStringLiteral("archivist.db"));
+        exec(db, QStringLiteral("PRAGMA user_version=42;"));
+        QVERIFY(Worker(home(), queued.value->id).run() != 0);
+        QCOMPARE(userVersion(db), 42);
+    }
+
+    void agentCanStillRemoveAnExperimentalBuild()
+    {
+        const auto experimental = installFake(channelExperimental, 42);
+        Service robot(home(), agent());
+        robot.setInlineWorkers(true);
+        QCOMPARE(operationOf(robot.remove(experimental.id)).state, opSucceeded);
+        QVERIFY(!QFileInfo::exists(experimental.profilePath));
+        QVERIFY(!QFileInfo::exists(experimental.root(home())));
+    }
+
+    void cleanupProtectsCustomStable()
+    {
+        m_system = QDir(home().profilesDir()).filePath(QStringLiteral("legacy/stable"));
+        Settings settings = *loadSettings(home()).value;
+        settings.stableProfileMode = QStringLiteral("directory");
+        settings.stableProfilePath = m_system;
+        QVERIFY(saveSettings(home(), settings));
+        const auto stable = makeStable();
+        Service human(home(), person());
+        Service robot(home(), agent());
+        human.setInlineWorkers(true);
+        robot.setInlineWorkers(true);
+        const QString item = QStringLiteral("orphan-profile:legacy");
+        const auto result = robot.cleanup({item});
+        QVERIFY(QFileInfo::exists(database()));
+        QVERIFY(!result.value(QStringLiteral("ok")).toBool());
+        settings.stableProfileMode = QStringLiteral("system");
+        settings.stableProfilePath.clear();
+        QVERIFY(saveSettings(home(), settings));
+        QVERIFY(!human.cleanup({item}).value(QStringLiteral("ok")).toBool());
+        QCOMPARE(count(database(), QStringLiteral("notes")), 1);
+        QCOMPARE(Registry(home()).channels().value->stable, stable.id);
+    }
+
+    void agentsCannotRemoveUnownedProfiles()
+    {
+        const QString path = QDir(home().profilesDir()).filePath(QStringLiteral("unknown"));
+        QVERIFY(QDir().mkpath(path));
+        Service robot(home(), agent());
+        robot.setInlineWorkers(true);
+        QCOMPARE(errorCategory(robot.cleanup({QStringLiteral("orphan-profile:unknown")})), Errors::unauthorized);
+        QVERIFY(QFileInfo::exists(path));
+    }
+
+    void rollbackChecksEveryProfile()
+    {
+        const auto old = makeStable();
+        Service human(home(), person());
+        human.setInlineWorkers(true);
+        QCOMPARE(operationOf(human.promote(installFake(channelPreview, 43).id, false, false)).state, opSucceeded);
+        const QString sub = QDir(m_system).filePath(QStringLiteral("profiles/second"));
+        QVERIFY(QDir().mkpath(sub));
+        const QString nested = QDir(sub).filePath(QStringLiteral("archivist.db"));
+        exec(nested, QStringLiteral("PRAGMA user_version=43; CREATE TABLE notes(text TEXT);"));
+        exec(database(), QStringLiteral("PRAGMA user_version=42;"));
+        const auto result = operationOf(human.rollback(old.id, false, false));
+        QCOMPARE(result.state, opSucceeded);
+        QVERIFY(result.result.value(QStringLiteral("dataRestored")).toBool());
+        QVERIFY(!QFileInfo::exists(nested));
+        const QString kept = Backups(home()).folder(result.result.value(QStringLiteral("preservedBackup")).toString());
+        QCOMPARE(userVersion(QDir(kept).filePath(QStringLiteral("profile/profiles/second/archivist.db"))), 43);
+    }
+
+    void rollbackRejectsIncompatibleBackup()
+    {
+        const auto old = makeStable();
+        const QString sub = QDir(m_system).filePath(QStringLiteral("profiles/second"));
+        QVERIFY(QDir().mkpath(sub));
+        exec(QDir(sub).filePath(QStringLiteral("archivist.db")), QStringLiteral("PRAGMA user_version=43;"));
+        Service human(home(), person());
+        human.setInlineWorkers(true);
+        QCOMPARE(operationOf(human.promote(installFake(channelPreview, 43).id, false, false)).state, opSucceeded);
+        const QString current = Registry(home()).channels().value->stable;
+        QCOMPARE(operationOf(human.rollback(old.id, false, false)).state, opFailed);
+        QCOMPARE(Registry(home()).channels().value->stable, current);
+        QCOMPARE(userVersion(database()), 43);
+    }
+
+    void recoveryOutlivesRecentActivity()
+    {
+        makeStable();
+        Service human(home(), person());
+        human.setInlineWorkers(true);
+        const auto c = installFake(channelPreview, 43, {QStringLiteral("fake-crash"), QStringLiteral("fake-block-restore")});
+        const auto interrupted = operationOf(human.promote(c.id, false, true));
+        QCOMPARE(interrupted.state, opInterrupted);
+        auto pending = [&] { return human.status().value(QStringLiteral("result")).toObject().value(QStringLiteral("recovery")).toArray().size(); };
+        QCOMPARE(pending(), 1);
+        QTest::qWait(1050);
+        Operations ops(home());
+        for (int i = 0; i < 61; ++i) {
+            auto op = ops.create(QStringLiteral("verify"), person(), {}, {});
+            QVERIFY(op.ok());
+            op.value->state = opSucceeded;
+            QVERIFY(ops.save(*op.value));
+        }
+        QCOMPARE(pending(), 1);
+        QVERIFY(QDir(m_system).rmdir(QStringLiteral("credential-vault.key")));
+        QCOMPARE(operationOf(human.recover(interrupted.id)).state, opSucceeded);
+        QCOMPARE(pending(), 0);
+    }
+
     void init()
     {
         QVERIFY(m_root.isValid());

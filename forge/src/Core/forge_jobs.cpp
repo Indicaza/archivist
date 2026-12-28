@@ -943,6 +943,18 @@ int Worker::runCleanup()
     // Removal of planned items runs in the worker so it can't be cut short
     // by closing the window; the plan itself is computed and validated by
     // Service::cleanupPlan (forge_service.cpp).
+    QLockFile lock(QDir(m_home.locksDir()).filePath(QStringLiteral("stable.lock")));
+    lock.setStaleLockTime(0);
+    if (!lock.tryLock(2000)) {
+        fail({Errors::conflict, QStringLiteral("Stable is busy. Retry cleanup later.")});
+        return finish();
+    }
+    Service service(m_home, m_operation.actor);
+    const auto paths = service.stableProfilePaths();
+    if (!paths.ok()) {
+        fail(paths.error);
+        return finish();
+    }
     QStringList removed;
     QStringList refused;
     qint64 reclaimed = 0;
@@ -956,12 +968,26 @@ int Worker::runCleanup()
         // Re-checked here, at removal time: Stable, its rollback history,
         // pinned and running installations are never removed.
         const QString owner = item.value(QStringLiteral("installation")).toString();
+        if (Service::touchesStable(item, *paths.value) || (owner.isEmpty() && m_operation.actor.agent())) {
+            refused.append(QStringLiteral("Protected or unowned item: %1").arg(path));
+            continue;
+        }
         if (!owner.isEmpty()) {
             // The same rule as the plan, checked again now: Stable, the
             // installations kept for rolling back, pinned, running or busy
             // ones are never removed.
             const Result<Installation> found = Registry(m_home).installation(owner);
-            const QString reason = found.ok() ? Service(m_home, m_operation.actor).protectedReason(*found.value) : QStringLiteral("it is no longer registered");
+            const QString profile = item.value(QStringLiteral("profile")).toString();
+            if (found.ok() && (path != found.value->root(m_home)
+                               || (!profile.isEmpty() && (found.value->channel == channelStable || profile != found.value->profilePath)))) {
+                refused.append(QStringLiteral("Installation paths changed since planning."));
+                continue;
+            }
+            if (found.ok() && m_operation.actor.agent() && found.value->channel != channelExperimental) {
+                refused.append(QStringLiteral("Only Experimental builds may be removed by agents."));
+                continue;
+            }
+            const QString reason = found.ok() ? service.protectedReason(*found.value, m_operation.id) : QStringLiteral("it is no longer registered");
             if (!reason.isEmpty()) {
                 refused.append(QStringLiteral("%1 was kept: %2.").arg(owner, reason));
                 continue;

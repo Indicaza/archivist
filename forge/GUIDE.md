@@ -7,7 +7,7 @@
 
 ## Test promotion safely
 
-A first promotion normally adopts the existing system profile. For a rehearsal use a fresh Forge home and a **different**, empty Stable profile. Use two dedicated directories outside the checkout. In a POSIX shell with both programs on PATH, run
+A first promotion normally adopts the existing system profile. For a rehearsal use a fresh Forge home and a **different**, empty Stable profile. Use two dedicated directories outside the checkout. Forge rejects new Stable paths that contain the Forge home or sit inside it. Cleanup also protects existing Stable paths in older configurations. In a POSIX shell with both programs on PATH, run
 
 ```sh
 root="$(mktemp -d)"
@@ -21,8 +21,8 @@ Confirm the directory in the returned settings before continuing. Keep the same 
 
 ## Switch builds
 
-Quit Stable and any other process using its data. Choose **Promote** on the verified candidate. Read the confirmation and choose whether to launch. Check Activity for completion. To go back, select an earlier Stable and choose rollback. If its schema cannot open today's database, Forge needs a compatible backup. Work created since that backup remains in the newer snapshot and will not appear in the older profile.
+Quit Stable and any other process using its data. Choose **Promote** on the verified candidate. Read the confirmation and choose whether to launch. Check Activity for completion. To go back, select an earlier Stable and choose rollback. Forge checks the default database and every local profile. If any is too new, Forge needs a backup from that build with compatible databases throughout. Work created since that backup remains in the newer snapshot and will not appear in the older profile.
 
 ## If something fails
 
-Keep Stable closed. Preserve the Forge home, the profile and the operation ID. Resolve the reported cause, such as insufficient space or a blocked file, then use **Recover Stable** when offered. Check the result in Activity before launching. Do not delete maintenance markers or manually combine database files with a different vault key. If recovery still fails, retain the logs and backups for diagnosis. Share only redacted diagnostics.
+Keep Stable closed. Preserve the Forge home, the profile and the operation ID. Resolve the reported cause, such as insufficient space or a blocked file, then use **Recover Stable** when offered. An unresolved recovery stays available even after the operation leaves recent Activity. Check the result in Activity before launching. Do not delete maintenance markers or manually combine database files with a different vault key. If recovery still fails, retain the logs and backups for diagnosis. Share only redacted diagnostics.

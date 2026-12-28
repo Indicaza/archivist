@@ -4,6 +4,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QThread>
+#include <QSet>
 
 namespace Forge
 {
@@ -420,19 +421,30 @@ bool Operations::save(const Operation &operation, QString *error) const
     return writeJson(folder(operation.id) + QStringLiteral("/operation.json"), operation.toJson(), error);
 }
 
-QList<Operation> Operations::list(int limit) const
+QList<Operation> Operations::list(int limit, bool includeUnresolved) const
 {
     QList<Operation> ops;
-    QStringList ids = QDir(m_home.operationsDir()).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name | QDir::Reversed);
+    const QStringList ids = QDir(m_home.operationsDir()).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name | QDir::Reversed);
+    // Polling needs older unfinished journals too. Only skip immutable terminal
+    // records already read by this thread. A fresh process scans once.
+    static thread_local QSet<QString> closed;
+    QSet<QString> stillClosed;
     for (const QString &id : ids) {
-        Result<Operation> op = load(id);
-        if (op.ok()) {
-            ops.append(*op.value);
-            if (limit > 0 && ops.size() >= limit) {
-                break;
-            }
+        const bool older = limit > 0 && ops.size() >= limit;
+        if (older && !includeUnresolved) break;
+        if (older && closed.contains(folder(id))) {
+            stillClosed.insert(folder(id));
+            continue;
         }
+        const auto op = load(id);
+        if (!op.ok()) continue;
+        const bool pending = !operationFinished(op.value->state)
+            || (op.value->state == opInterrupted && !op.value->result.contains(QStringLiteral("recoveredBy"))
+                && (op.value->kind == QLatin1String("promote") || op.value->result.value(QStringLiteral("recoveryArmed")).toBool()));
+        if (includeUnresolved && !pending) stillClosed.insert(folder(id));
+        if (!older || pending) ops.append(*op.value);
     }
+    if (includeUnresolved) closed.swap(stillClosed);
     return ops;
 }
 

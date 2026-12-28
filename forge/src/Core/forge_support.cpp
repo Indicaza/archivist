@@ -152,6 +152,20 @@ static bool strictlyInside(const QString &child, const QString &parent)
     return child.startsWith(parent + QLatin1Char('/'), cs) && child.size() > parent.size() + 1;
 }
 
+bool Home::pathsOverlap(const QString &a, const QString &b)
+{
+    if (a.isEmpty() || b.isEmpty()) return false;
+    QString left = canonicalOrClean(a);
+    QString right = canonicalOrClean(b);
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    left = left.toCaseFolded();
+    right = right.toCaseFolded();
+#endif
+    if (!left.endsWith(QLatin1Char('/'))) left += QLatin1Char('/');
+    if (!right.endsWith(QLatin1Char('/'))) right += QLatin1Char('/');
+    return left.startsWith(right) || right.startsWith(left);
+}
+
 bool Home::manages(const QString &area, const QString &target) const
 {
     if (area.isEmpty() || target.isEmpty() || target.contains(QStringLiteral("/../")) || target.endsWith(QStringLiteral("/.."))) {

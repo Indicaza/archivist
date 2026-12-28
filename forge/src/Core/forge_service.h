@@ -52,6 +52,8 @@ public:
     QJsonObject diagnostics(const QString &id);
     QJsonObject storage(bool measure = true);
     QJsonObject cleanupPlan();
+    Result<QStringList> stableProfilePaths() const;
+    static bool touchesStable(const QJsonObject &item, const QStringList &paths);
     QJsonObject approvals();
     QJsonObject settings();
     QJsonObject capabilities();
@@ -76,7 +78,7 @@ public:
     QJsonObject updateSettings(const QJsonObject &changes);
 
     // Why an installation must not be removed, or empty.
-    QString protectedReason(const Installation &installation);
+    QString protectedReason(const Installation &installation, const QString &removalId = {});
 
     static QJsonObject ok(const QJsonValue &result);
     static QJsonObject failure(const Error &error);

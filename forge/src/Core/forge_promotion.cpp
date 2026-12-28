@@ -701,15 +701,10 @@ int Worker::runRollback()
     }
     finishStage(QStringLiteral("quiesce"));
 
-    // Is today's data usable by the older build?
-    const QString database = QDir(profile.dataDirectory).filePath(QStringLiteral("archivist.db"));
-    const int schemaNow = QFileInfo::exists(database) ? Sqlite::userVersion(database) : 0;
-    const bool compatible = schemaNow >= 0 && schemaNow <= target.value->latestSchema;
-
-    // Keep the newer state, always, before anything is restored.
     startStage(QStringLiteral("preserve"));
     std::optional<BackupManifest> newer;
-    if (QFileInfo::exists(database)) {
+    QDirIterator databases(profile.dataDirectory, {QStringLiteral("archivist.db")}, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+    if (databases.hasNext()) {
         const Result<BackupManifest> kept = backups.create(profile, QStringLiteral("Data kept before rolling back to %1").arg(target.value->label),
                                                            current ? current->id : QString());
         if (!kept.ok()) {
@@ -724,6 +719,13 @@ int Worker::runRollback()
         finishStage(QStringLiteral("preserve"), QStringLiteral("skipped"), QStringLiteral("no data"));
     }
 
+    const int schemaNow = newer ? newer->highestProfileSchema() : 0;
+    if (schemaNow < 0) {
+        removeMarker(profile.dataDirectory);
+        fail({Errors::integrity, QStringLiteral("Could not determine the schema of every profile database. Stable was left unchanged.")});
+        return finish();
+    }
+    const bool compatible = schemaNow <= target.value->latestSchema;
     startStage(QStringLiteral("restore"));
     if (compatible) {
         finishStage(QStringLiteral("restore"), QStringLiteral("skipped"),
@@ -735,13 +737,14 @@ int Worker::runRollback()
         QString wanted = m_operation.request.value(QStringLiteral("backup")).toString();
         std::optional<BackupManifest> match;
         for (const BackupManifest &candidate : backups.list()) {
-            const bool fits = candidate.schema <= target.value->latestSchema && candidate.schema >= 0;
-            if ((wanted.isEmpty() && fits && candidate.installation == targetId) || candidate.id == wanted) {
+            if (candidate.installation != targetId || (!wanted.isEmpty() && candidate.id != wanted)) continue;
+            const int highest = candidate.highestProfileSchema();
+            if (highest >= 0 && highest <= target.value->latestSchema) {
                 match = candidate;
                 break;
             }
         }
-        if (!newer || !match || match->schema < 0 || match->schema > target.value->latestSchema) {
+        if (!newer || !match) {
             removeMarker(profile.dataDirectory);
             fail({Errors::conflict,
                   QStringLiteral("Today's data is schema %1, newer than %2 can open (%3), and there is no backup from its time.")
@@ -768,7 +771,7 @@ int Worker::runRollback()
         m_operation.result.insert(QStringLiteral("dataRestored"), true);
         m_operation.result.insert(QStringLiteral("restoredBackup"), match->id);
         finishStage(QStringLiteral("restore"), QStringLiteral("done"),
-                    QStringLiteral("restored %1 (schema %2); newer data kept in %3").arg(match->id).arg(match->schema).arg(newer ? newer->id : QStringLiteral("-")));
+                    QStringLiteral("restored %1 (schema %2); newer data kept in %3").arg(match->id).arg(match->highestProfileSchema()).arg(newer ? newer->id : QStringLiteral("-")));
     }
 
     startStage(QStringLiteral("activate"));

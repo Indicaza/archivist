@@ -108,7 +108,7 @@ QSet<QString> Service::stableHistory()
     return ids;
 }
 
-QString Service::protectedReason(const Installation &installation)
+QString Service::protectedReason(const Installation &installation, const QString &removalId)
 {
     const Result<Registry::Channels> channels = Registry(m_home).channels();
     if (channels.ok() && channels.value->stable == installation.id) {
@@ -127,7 +127,7 @@ QString Service::protectedReason(const Installation &installation)
         return QStringLiteral("you pinned it");
     }
     for (const Operation &op : Operations(m_home).list(40)) {
-        if (!operationFinished(op.state) && op.installation == installation.id) {
+        if (op.id != removalId && !operationFinished(op.state) && op.installation == installation.id) {
             return QStringLiteral("an operation is using it");
         }
     }
@@ -183,7 +183,7 @@ QJsonObject Service::status()
     QJsonArray recent;
     QJsonArray recovery;
     QSet<QString> recovered;
-    const QList<Operation> history = ops.list(60);
+    const QList<Operation> history = ops.list(60, true);
     for (const Operation &op : history) {
         if (op.kind == QLatin1String("recover") && op.state == opSucceeded) {
             recovered.insert(op.request.value(QStringLiteral("operation")).toString());
@@ -503,11 +503,51 @@ QJsonObject Service::storage(bool measure)
     return ok(QJsonObject{{QStringLiteral("areas"), areas}, {QStringLiteral("freeBytes"), freeBytes(m_home.root())}});
 }
 
+Result<QStringList> Service::stableProfilePaths() const
+{
+    const auto settings = loadSettings(m_home);
+    if (!settings.ok()) return Result<QStringList>::fail(settings.error);
+    QStringList paths;
+    if (settings.value->stableProfileMode == QLatin1String("directory")) {
+        paths.append(settings.value->stableProfilePath);
+    }
+    Registry registry(m_home);
+    const auto channels = registry.channels();
+    if (!channels.ok()) return Result<QStringList>::fail(channels.error);
+    bool found = channels.value->stable.isEmpty();
+    QStringList damaged;
+    const auto installations = registry.installations(&damaged);
+    for (const auto &build : installations) {
+        if (build.channel != channelStable) continue;
+        if (build.id == channels.value->stable) found = true;
+        if (build.profilePath.isEmpty()) {
+            return Result<QStringList>::fail(Errors::integrity, QStringLiteral("Stable's profile location is unknown."));
+        }
+        paths.append(build.profilePath);
+    }
+    if (!found || !damaged.isEmpty()) {
+        return Result<QStringList>::fail(Errors::integrity, QStringLiteral("Repair the installation registry before cleanup."));
+    }
+    paths.removeDuplicates();
+    return Result<QStringList>::ok(paths);
+}
+
+bool Service::touchesStable(const QJsonObject &item, const QStringList &paths)
+{
+    for (const QString &path : paths) {
+        if (Home::pathsOverlap(item.value(QStringLiteral("path")).toString(), path)
+            || Home::pathsOverlap(item.value(QStringLiteral("profile")).toString(), path)) return true;
+    }
+    return false;
+}
+
 QJsonObject Service::cleanupPlan()
 {
     Registry registry(m_home);
     const Settings settings = loadSettingsOrDefault();
     QJsonArray items;
+    const auto protectedPaths = stableProfilePaths();
+    if (!protectedPaths.ok()) return failure(protectedPaths.error);
     int keptExperimental = 0;
     int keptPreview = 0;
     QSet<QString> known;
@@ -536,9 +576,7 @@ QJsonObject Service::cleanupPlan()
             }
             why = QStringLiteral("older Preview build");
         }
-        // Its disposable profile goes with it; Stable's profile is never
-        // inside Forge's profiles folder, so it is never included.
-        const bool ownProfile = i.profileMode == QLatin1String("directory") && m_home.manages(m_home.profilesDir(), i.profilePath);
+        const bool ownProfile = i.channel != channelStable && i.profileMode == QLatin1String("directory") && m_home.manages(m_home.profilesDir(), i.profilePath);
         const qint64 profileBytes = ownProfile ? directorySize(i.profilePath) : 0;
         items.append(QJsonObject{{QStringLiteral("id"), QStringLiteral("install:") + i.id}, {QStringLiteral("kind"), QStringLiteral("installation")},
                                  {QStringLiteral("area"), QStringLiteral("installs")}, {QStringLiteral("path"), i.root(m_home)},
@@ -599,10 +637,13 @@ QJsonObject Service::cleanupPlan()
         }
     }
     qint64 total = 0;
+    QJsonArray safe;
     for (const QJsonValue &v : items) {
+        if (touchesStable(v.toObject(), *protectedPaths.value)) continue;
+        safe.append(v);
         total += v.toObject().value(QStringLiteral("bytes")).toInteger();
     }
-    return ok(QJsonObject{{QStringLiteral("items"), items}, {QStringLiteral("reclaimableBytes"), total},
+    return ok(QJsonObject{{QStringLiteral("items"), safe}, {QStringLiteral("reclaimableBytes"), total},
                           {QStringLiteral("neverRemoved"), QJsonArray{QStringLiteral("Stable and its rollback history"), QStringLiteral("running installations"),
                                                                       QStringLiteral("pinned installations"), QStringLiteral("recovery backups"),
                                                                       QStringLiteral("your own checkout and worktrees")}}});
@@ -948,6 +989,7 @@ QJsonObject Service::decide(const QString &approvalId, bool approve, bool confir
 QJsonObject Service::cleanup(const QJsonArray &itemIds)
 {
     const QJsonObject plan = cleanupPlan();
+    if (!plan.value(QStringLiteral("ok")).toBool()) return plan;
     const QJsonArray items = plan.value(QStringLiteral("result")).toObject().value(QStringLiteral("items")).toArray();
     QJsonArray chosen;
     QSet<QString> wanted;
@@ -959,7 +1001,7 @@ QJsonObject Service::cleanup(const QJsonArray &itemIds)
         if (!wanted.contains(item.value(QStringLiteral("id")).toString())) {
             continue;
         }
-        if (m_actor.agent() && item.value(QStringLiteral("kind")).toString() == QLatin1String("installation")) {
+        if (m_actor.agent()) {
             const Result<Installation> i = Registry(m_home).installation(item.value(QStringLiteral("installation")).toString());
             if (!i.ok() || i.value->channel != channelExperimental) {
                 return failure({Errors::unauthorized, QStringLiteral("Agents can remove Experimental builds only.")});
@@ -991,14 +1033,18 @@ QJsonObject Service::remove(const QString &id)
     if (!reason.isEmpty() || found.value->channel == channelStable) {
         return failure({Errors::conflict, QStringLiteral("%1 can't be removed: %2.").arg(found.value->label, reason.isEmpty() ? QStringLiteral("it is a Stable installation") : reason)});
     }
-    QJsonArray items{QJsonObject{{QStringLiteral("id"), QStringLiteral("install:") + id}, {QStringLiteral("kind"), QStringLiteral("installation")},
-                                 {QStringLiteral("area"), QStringLiteral("installs")}, {QStringLiteral("path"), found.value->root(m_home)},
-                                 {QStringLiteral("installation"), id}, {QStringLiteral("bytes"), found.value->artifactBytes}}};
+    QJsonObject item{{QStringLiteral("id"), QStringLiteral("install:") + id}, {QStringLiteral("kind"), QStringLiteral("installation")},
+                     {QStringLiteral("area"), QStringLiteral("installs")}, {QStringLiteral("path"), found.value->root(m_home)},
+                     {QStringLiteral("installation"), id}, {QStringLiteral("bytes"), found.value->artifactBytes}};
     if (found.value->profileMode == QLatin1String("directory") && m_home.manages(m_home.profilesDir(), found.value->profilePath)) {
-        items.append(QJsonObject{{QStringLiteral("id"), QStringLiteral("profile:") + id}, {QStringLiteral("kind"), QStringLiteral("profile")},
-                                 {QStringLiteral("area"), QStringLiteral("profiles")}, {QStringLiteral("path"), found.value->profilePath},
-                                 {QStringLiteral("bytes"), 0}});
+        item.insert(QStringLiteral("profile"), found.value->profilePath);
     }
+    const auto paths = stableProfilePaths();
+    if (!paths.ok()) return failure(paths.error);
+    if (touchesStable(item, *paths.value)) {
+        return failure({Errors::conflict, QStringLiteral("This installation overlaps Stable's profile.")});
+    }
+    const QJsonArray items{item};
     return startOperation(QStringLiteral("cleanup"), {{QStringLiteral("items"), items}}, {{QStringLiteral("remove"), QStringLiteral("Removing")}}, id,
                           QStringLiteral("Remove %1").arg(found.value->label));
 }
@@ -1023,7 +1069,12 @@ QJsonObject Service::updateSettings(const QJsonObject &changes)
     if (m_actor.agent()) {
         return failure({Errors::unauthorized, QStringLiteral("Only a person can change Forge's settings.")});
     }
-    QJsonObject current = loadSettingsOrDefault().toJson();
+    QLockFile lock(QDir(m_home.locksDir()).filePath(QStringLiteral("stable.lock")));
+    lock.setStaleLockTime(0);
+    if (!lock.tryLock(2000)) return failure({Errors::conflict, QStringLiteral("Stable is busy.")});
+    const auto existing = loadSettings(m_home);
+    if (!existing.ok()) return failure(existing.error);
+    QJsonObject current = existing.value->toJson();
     for (auto it = changes.begin(); it != changes.end(); ++it) {
         if (it.key() == QLatin1String("limits") || it.key() == QLatin1String("stableProfile") || it.key() == QLatin1String("buildEnvironment")) {
             QJsonObject merged = current.value(it.key()).toObject();
@@ -1039,6 +1090,11 @@ QJsonObject Service::updateSettings(const QJsonObject &changes)
         }
     }
     Settings next = Settings::fromJson(current);
+    if (changes.contains(QStringLiteral("stableProfile")) && next.stableProfileMode == QLatin1String("directory")) {
+        if (!QDir::isAbsolutePath(next.stableProfilePath) || Home::pathsOverlap(next.stableProfilePath, m_home.root())) {
+            return failure({Errors::invalidArgument, QStringLiteral("Choose a dedicated absolute Stable profile directory outside the Forge home.")});
+        }
+    }
     if (!next.repository.isEmpty()) {
         next.repository = QDir::cleanPath(QDir(next.repository).absolutePath());
     }

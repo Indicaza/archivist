@@ -171,7 +171,7 @@ public:
     Result<Operation> load(const QString &id) const;
     bool save(const Operation &operation, QString *error = nullptr) const;
     // Newest first; `limit` 0 = all.
-    QList<Operation> list(int limit = 0) const;
+    QList<Operation> list(int limit = 0, bool includeUnresolved = false) const;
 
     // Cancellation is a file the worker polls, so any process can ask.
     bool requestCancel(const QString &id) const;

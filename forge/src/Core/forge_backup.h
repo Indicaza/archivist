@@ -46,6 +46,7 @@ struct BackupManifest
 
     [[nodiscard]] QJsonObject toJson() const;
     static Result<BackupManifest> fromJson(const QJsonObject &object);
+    [[nodiscard]] int highestProfileSchema() const;
     [[nodiscard]] qint64 bytes() const;
 };
 

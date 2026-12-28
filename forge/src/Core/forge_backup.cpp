@@ -90,7 +90,8 @@ static QString singleValue(const QString &path, const char *sql, bool *ok = null
     QStringList rows;
     sqlite3_stmt *statement = nullptr;
     if (sqlite3_prepare_v2(db, sql, -1, &statement, nullptr) == SQLITE_OK) {
-        while (sqlite3_step(statement) == SQLITE_ROW) {
+        int rc;
+        while ((rc = sqlite3_step(statement)) == SQLITE_ROW) {
             QStringList columns;
             for (int c = 0; c < sqlite3_column_count(statement); ++c) {
                 columns.append(QString::fromUtf8(reinterpret_cast<const char *>(sqlite3_column_text(statement, c))));
@@ -98,7 +99,7 @@ static QString singleValue(const QString &path, const char *sql, bool *ok = null
             rows.append(columns.join(QLatin1Char(' ')));
         }
         if (ok) {
-            *ok = true;
+            *ok = rc == SQLITE_DONE;
         }
     }
     sqlite3_finalize(statement);
@@ -110,7 +111,9 @@ int userVersion(const QString &path)
 {
     bool ok = false;
     const QString value = singleValue(path, "PRAGMA user_version", &ok);
-    return ok ? value.toInt() : -1;
+    bool numeric = false;
+    const int version = value.toInt(&numeric);
+    return ok && numeric ? version : -1;
 }
 
 QString check(const QString &path)
@@ -180,6 +183,20 @@ Result<BackupManifest> BackupManifest::fromJson(const QJsonObject &o)
         }
     }
     return Result<BackupManifest>::ok(m);
+}
+
+int BackupManifest::highestProfileSchema() const
+{
+    int highest = -1;
+    for (const auto &file : files) {
+        const auto entry = file.toObject();
+        const QString path = entry.value(QStringLiteral("path")).toString();
+        if (QFileInfo(path).fileName() != QLatin1String("archivist.db")) continue;
+        const int version = entry.value(QStringLiteral("userVersion")).toInt(-1);
+        if (entry.value(QStringLiteral("kind")).toString() != QLatin1String("database") || version < 0) return -1;
+        highest = qMax(highest, version);
+    }
+    return highest;
 }
 
 qint64 BackupManifest::bytes() const
