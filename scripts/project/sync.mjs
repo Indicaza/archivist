@@ -26,7 +26,7 @@ const issues = pages("issues", `id number state updatedAt parent{number}
   closedByPullRequestsReferences(first:50,includeClosedPrs:false){nodes{id} pageInfo{hasNextPage}}
   projectItems(first:50,includeArchived:true){pageInfo{hasNextPage} nodes{id isArchived project{id}
     fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}`);
-const prs = pages("pullRequests", `id number body headRefName state isDraft reviewDecision
+const prs = pages("pullRequests", `id number body headRefName state isDraft reviewDecision latestOpinionatedReviews(first:50){nodes{state}}
   commits(last:1){nodes{commit{statusCheckRollup{state}}}}`);
 
 function update(issue, item, next) {

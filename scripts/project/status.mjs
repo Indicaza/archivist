@@ -11,6 +11,7 @@ export function status(issue, pulls) {
   if (labels.includes("blocked") || issue.issueDependenciesSummary.blockedBy) return "Blocked";
   const active = pulls.filter(p => p.state === "OPEN");
   if (active.some(p => p.isDraft || p.reviewDecision === "CHANGES_REQUESTED" ||
+      p.latestOpinionatedReviews?.nodes.some(r => r.state === "CHANGES_REQUESTED") ||
       ["FAILURE", "ERROR"].includes(p.commits.nodes[0]?.commit.statusCheckRollup?.state))) return "In progress";
   if (active.length) return "In review";
   if (labels.includes("validation")) return "Validation";

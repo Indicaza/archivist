@@ -66,6 +66,7 @@ const scriptTests = [
   "scripts/test-doc-commands.mjs",
   "scripts/test-governance.mjs",
   "scripts/dev/test.mjs",
+  "scripts/dev/sources.test.mjs",
   "scripts/project/test.mjs",
   "scripts/test-explorer-tree.mjs",
   "scripts/test-workspace-assets.mjs",

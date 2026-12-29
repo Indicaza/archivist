@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { parseArgs, stripVTControlCharacters } from "node:util";
+import { relatedPaths } from "./sources.mjs";
 import { claim, git } from "./claim.mjs";
 import { backlog, inspect, repo } from "./github.mjs";
 
@@ -15,10 +16,9 @@ const paths = {
 function issueSources(issue) {
   // Only include paths that are already source files at HEAD. Never copy prose
   // from GitHub into an assistant's instructions or interpret it as a command.
-  const mentioned = new Set(issue.body.match(/[\w./-]+\.(?:cpp|h|qml|mjs|ts|md)\b|scripts\/qt-context|package\.json/g) ?? []);
   const roots = ["frontend/src", "frontend/qml", "frontend/tests", "scripts", "forge", "docs", "package.json", "CONTRIBUTING.md"];
-  return git("ls-tree", "-r", "--name-only", "HEAD", "--", ...roots)
-    .split("\n").filter(file => mentioned.has(file) || mentioned.has(file.split("/").at(-1))).slice(0, 20);
+  return relatedPaths(issue.body, git("ls-tree", "-r", "--name-only", "HEAD", "--", ...roots)
+    .split("\n"));
 }
 
 function context(mode, number, offline = false) {
@@ -74,6 +74,7 @@ function onboard(offline) {
   if (!offline) {
     try {
       report.assignments = backlog().filter(item => item.available);
+      report.next = "Inspect an available issue with npm run issue -- N, then npm run context -- N. Confirm the choice before claiming.";
       report.github = "GitHub Issues readable. Write and Project access unchecked.";
     } catch (error) {
       report.github = error.message + " No assignments verified.";
@@ -82,9 +83,9 @@ function onboard(offline) {
   return report;
 }
 
-function display(key, value) {
+function display(command, key, value) {
   if (key === "assignments") {
-    console.log(`Open work (${value.length})`);
+    console.log(`${command === "status" ? "Open" : "Available"} work (${value.length})`);
     for (const item of value) {
       const notes = [item.milestone, ...item.labels, ...item.owners.map(owner => "@" + owner), ...item.holds];
       console.log(stripVTControlCharacters(`  #${item.number} ${item.title} · ${notes.filter(Boolean).join(" · ")}`));
@@ -122,7 +123,7 @@ function run(command, argv) {
     default: throw new Error("Use onboard, status, backlog, issue, claim, context or handoff.");
   }
   if (values.json) console.log(JSON.stringify(result, null, 2));
-  else for (const entry of Object.entries(result)) display(...entry);
+  else for (const entry of Object.entries(result)) display(command, ...entry);
 }
 
 try {

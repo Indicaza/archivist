@@ -19,9 +19,9 @@ test("recompute from live facts on reopen, retry or competing events", () => {
   assert.equal(status({ ...issue, issueDependenciesSummary: { blockedBy: 1 } }, [pr]), "Blocked");
   assert.equal(status({ ...issue, assignees: { totalCount: 1 } }, []), "In progress");
   assert.equal(status(issue, [pr, pr]), "In review");
-  for (const change of [{ isDraft: true }, { reviewDecision: "CHANGES_REQUESTED" },
+  for (const change of [{ isDraft: true }, { latestOpinionatedReviews: { nodes: [{ state: "CHANGES_REQUESTED" }] } }, { reviewDecision: "CHANGES_REQUESTED" },
     { commits: { nodes: [{ commit: { statusCheckRollup: { state: "FAILURE" } } }] } }])
     assert.equal(status(issue, [pr, { ...pr, ...change }]), "In progress");
   assert.equal(status(labeled("validation"), []), "Validation");
   assert.equal(status({ ...issue, state: "CLOSED" }, [pr]), "Done");
-})
+});

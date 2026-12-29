@@ -24,7 +24,7 @@
     "issue:claim": "node scripts/dev/cli.mjs claim",
     "context": "node scripts/dev/cli.mjs context",
     "handoff": "node scripts/dev/cli.mjs handoff",
-    "test:dev": "node --test scripts/dev/test.mjs",
+    "test:dev": "node --test scripts/dev/test.mjs scripts/dev/sources.test.mjs",
     "test:doctor": "node --test scripts/test-doctor.mjs",
     "test:launcher": "node --test scripts/test-app-launcher.mjs",
     "test:smoke": "node --test scripts/test-smoke.mjs",
