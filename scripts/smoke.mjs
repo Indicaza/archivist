@@ -483,6 +483,7 @@ const HINTS = [
   [/Running as root without --no-sandbox/i, "WebEngine refuses to run as root with its sandbox on (containers). In a throwaway container, set QTWEBENGINE_DISABLE_SANDBOX=1."],
   [/error while loading shared libraries|Library not loaded|was not found\. Reinstalling the program/i, "A shared library the app needs was not found. A build installed with cmake --install does not include Qt: put Qt's lib folder on the loader path (LD_LIBRARY_PATH, DYLD_FRAMEWORK_PATH or PATH) or deploy Qt next to the app."],
   [/QQmlApplicationEngine failed to load|module ".*" is not installed/i, "QML failed to load. A Qt module is missing or the QML import path is wrong."],
+  [/Unsupported image format/, "Qt's image plugins are missing (SVG icons need the qsvg plugin, which deployment adds when the app links Qt Svg)."],
 ];
 
 export function diagnose(logText, result) {
@@ -673,6 +674,10 @@ export async function runSmoke({
     changes.length === 0,
     changes.length ? `${changes.slice(0, 5).join("; ")}${changes.length > 5 ? ` (+${changes.length - 5} more)` : ""}. If another Archivist was open, close it and run again.` : `${watched.length} locations unchanged`,
   );
+
+  // A package without Qt's image plugins starts fine but draws no icons.
+  const undecoded = [...new Set([...logText.matchAll(/Error decoding: (\S+): Unsupported image format/g)].map((match) => match[1]))];
+  check("Images decode", undecoded.length === 0, undecoded.length ? `${undecoded.length} images failed, e.g. ${undecoded.slice(0, 2).join(", ")}` : "no decoding errors");
 
   result.ok = checks.every((entry) => entry.ok);
   result.hints = result.ok ? [] : diagnose(logText, result);

@@ -187,7 +187,9 @@ private slots:
 
         store.refreshServer(QStringLiteral("notes"));
         QVERIFY(store.busy());
-        QTRY_VERIFY_WITH_TIMEOUT(!store.busy(), 20000);
+        // Longer than the server's own 30 s limit, so a slow start shows as
+        // that error. macOS can hold a newly built program for many seconds.
+        QTRY_VERIFY_WITH_TIMEOUT(!store.busy(), 60000);
         QVERIFY2(store.errorMessage().isEmpty(), qPrintable(store.errorMessage()));
         const QVariantMap refreshed = store.servers().first().toMap();
         QCOMPARE(refreshed.value(QStringLiteral("offered")).toStringList().size(), 3);

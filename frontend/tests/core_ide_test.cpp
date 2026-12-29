@@ -31,6 +31,17 @@ using namespace CoreValues;
 
 namespace
 {
+// How long to wait for something that should happen. Every wait ends as soon
+// as it does, so these cost nothing when a test passes and only bound a hang.
+// They are long because the machine may be busy: ctest runs one test per core,
+// and macOS holds each newly built or copied program the first time it starts:
+// right after a rebuild a tiny one took up to 19 s to answer, then 31 ms or less.
+constexpr int patience = 60'000;
+// For a whole client thread, which makes several such waits in a row. It has to
+// outlast them, since leaving early abandons the thread, and stay under ctest's
+// 300 s limit, which still ends a run where every one of them hangs.
+constexpr int clientPatience = 240'000;
+
 struct HttpReply
 {
     int status = 0;
@@ -46,7 +57,7 @@ HttpReply request(quint16 port, const QByteArray &method, const QByteArray &targ
     QTcpSocket socket;
     socket.connectToHost(QHostAddress::LocalHost, port);
 
-    if (!socket.waitForConnected(3000)) {
+    if (!socket.waitForConnected(patience)) {
         return {};
     }
 
@@ -73,7 +84,7 @@ HttpReply request(quint16 port, const QByteArray &method, const QByteArray &targ
     socket.write(raw + "\r\n" + body);
     QByteArray response;
 
-    while (socket.state() == QAbstractSocket::ConnectedState && socket.waitForReadyRead(5000)) {
+    while (socket.state() == QAbstractSocket::ConnectedState && socket.waitForReadyRead(patience)) {
         response += socket.readAll();
     }
 
@@ -94,7 +105,7 @@ public:
     {
         m_socket.connectToHost(QHostAddress::LocalHost, port);
 
-        if (!m_socket.waitForConnected(3000)) {
+        if (!m_socket.waitForConnected(patience)) {
             return false;
         }
 
@@ -106,7 +117,7 @@ public:
             + (origin.isEmpty() ? QByteArray() : "Origin: " + origin + "\r\n") + "\r\n"
         );
 
-        while (!m_buffer.contains("\r\n\r\n") && m_socket.waitForReadyRead(5000)) {
+        while (!m_buffer.contains("\r\n\r\n") && m_socket.waitForReadyRead(patience)) {
             m_buffer += m_socket.readAll();
         }
 
@@ -149,7 +160,7 @@ public:
     }
 
     // Next text message, or a "close:<code>" marker.
-    QByteArray next(int timeout = 5000)
+    QByteArray next(int timeout = patience)
     {
         QElapsedTimer timer;
         timer.start();
@@ -194,7 +205,7 @@ public:
     }
 
     // Collects messages until `predicate` holds for their concatenation.
-    QByteArray until(const std::function<bool(const QByteArray &)> &predicate, int timeout = 8000)
+    QByteArray until(const std::function<bool(const QByteArray &)> &predicate, int timeout = patience)
     {
         QByteArray all;
         QElapsedTimer timer;
@@ -384,7 +395,7 @@ private slots:
                 reply = request(port, method, target, body, headers);
                 done = true;
             });
-            QTRY_VERIFY_WITH_TIMEOUT(done, 10000);
+            QTRY_VERIFY_WITH_TIMEOUT(done, clientPatience);
             worker.join();
         };
 
@@ -471,7 +482,7 @@ private slots:
             });
             QElapsedTimer waited;
             waited.start();
-            while (!done && waited.elapsed() < 10000) {
+            while (!done && waited.elapsed() < clientPatience) {
                 QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
             }
             worker.join();
@@ -581,7 +592,7 @@ private slots:
                 release.acquire();
             });
         }
-        QTRY_COMPARE_WITH_TIMEOUT(blocked.load(), 2, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(blocked.load(), 2, patience);
 
         const auto fetch = [&](const QByteArray &method, const QByteArray &target, const QList<QByteArray> &headers = {}, const QByteArray &body = {}) {
             HttpReply reply;
@@ -592,7 +603,7 @@ private slots:
             });
             QElapsedTimer waited;
             waited.start();
-            while (!done && waited.elapsed() < 10000) {
+            while (!done && waited.elapsed() < clientPatience) {
                 QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
             }
             worker.join();
@@ -614,7 +625,7 @@ private slots:
                 ++answered;
             });
         }
-        QTRY_COMPARE_WITH_TIMEOUT(server.observatoryRequestsInFlight(), IdeServer::kMaxObservatoryRequests, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(server.observatoryRequestsInFlight(), IdeServer::kMaxObservatoryRequests, patience);
 
         HttpReply refused = fetch("GET", "/observatory/api/runs");
         QCOMPARE(refused.status, 503);
@@ -630,14 +641,14 @@ private slots:
         }
 
         release.release(2);
-        QTRY_COMPARE_WITH_TIMEOUT(answered.load(), IdeServer::kMaxObservatoryRequests, 10000);
+        QTRY_COMPARE_WITH_TIMEOUT(answered.load(), IdeServer::kMaxObservatoryRequests, patience);
         for (std::thread &thread : queued) {
             thread.join();
         }
         for (const int status : statuses) {
             QVERIFY2(status != 503 && status != 0, "a queued Observatory request was dropped");
         }
-        QTRY_COMPARE_WITH_TIMEOUT(server.observatoryRequestsInFlight(), 0, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(server.observatoryRequestsInFlight(), 0, patience);
         server.stop();
         qunsetenv("ARCHIVIST_OBSERVATORY_DIR");
     }
@@ -677,7 +688,7 @@ private slots:
             done = true;
         });
 
-        QTRY_VERIFY_WITH_TIMEOUT(done, 30000);
+        QTRY_VERIFY_WITH_TIMEOUT(done, clientPatience);
         client.join();
 
         QVERIFY2(refused.startsWith("HTTP/1.1 403"), refused.constData());
@@ -710,7 +721,7 @@ private slots:
             QSignalSpy finished(process.get(), &TerminalProcess::finished);
             // The shell exits and its exit poll comes due while nothing runs.
             QThread::msleep(400 + 60 * attempt);
-            QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 10000);
+            QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, patience);
             QCOMPARE(finished.first().at(0).toInt(), 3);
             QCOMPARE(finished.first().at(1).toInt(), 0);
         }
@@ -762,7 +773,7 @@ private slots:
             done = true;
         });
 
-        QTRY_VERIFY_WITH_TIMEOUT(done, 30000);
+        QTRY_VERIFY_WITH_TIMEOUT(done, clientPatience);
         client.join();
 
         QVERIFY2(first.contains("17 91"), first.constData());
@@ -838,7 +849,7 @@ private slots:
             );
             done = true;
         });
-        QTRY_VERIFY_WITH_TIMEOUT(done, 30000);
+        QTRY_VERIFY_WITH_TIMEOUT(done, clientPatience);
         client.join();
         QCOMPARE(created.status, 409);
         QVERIFY2(created.body.contains("is not installed"), created.body.constData());
@@ -868,7 +879,7 @@ private slots:
 
             if (socket.open(port, target, "http://127.0.0.1:" + QByteArray::number(port))) {
                 socket.send(R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}})");
-                echoed = socket.next(8000);
+                echoed = socket.next();
             }
 
             TestWebSocket again;
@@ -876,7 +887,7 @@ private slots:
             done = true;
         });
 
-        QTRY_VERIFY_WITH_TIMEOUT(done, 30000);
+        QTRY_VERIFY_WITH_TIMEOUT(done, clientPatience);
         client.join();
 
         QCOMPARE(created.status, 201);

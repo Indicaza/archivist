@@ -35,6 +35,9 @@ const chunks = {
   "terminal-Qq77Rr88.js": "export class Terminal {}",
 };
 
+if (mode === "no-svg") {
+  console.error("qrc:/qt/qml/Archivist/qml/App/Icons/AppIcon.qml:25:5: QML QQuickImage: Error decoding: qrc:/qt/qml/Archivist/qml/App/Icons/Assets/ui/muted/file.svg: Unsupported image format");
+}
 if (mode === "missing-library") {
   console.error(`${process.argv[1]}: error while loading shared libraries: libQt6WebEngineQuick.so.6: cannot open shared object file: No such file or directory`);
   process.exit(127);
