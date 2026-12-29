@@ -1,12 +1,21 @@
-# Working with an assistant
+# Explore the repository with AI
 
-> Read AGENTS.md. Explain Archivist, what works today and the active milestone. Run npm run onboard and offer one available issue with a test plan. Wait for my choice before claiming work.
+An assistant that can read the repository can explain it. Start with the [README](../README.md). If the assistant can't open links, share the relevant files as text. No local build, special instruction format or access to a previous conversation is required.
 
-Open the repository root. The seven [skill folders](../.agents/skills) cover onboarding, triage, planning, implementation, verification, review and handoff. They are instructions, never permission to run commands. No assistant, paid inference or plugin is required for the [manual route](project.md).
+## Follow a question
 
-- **Codex** — start at the root. Look for `archivist-onboarding` in the skill picker. If absent, explicitly open [.agents/skills/archivist-onboarding/SKILL.md](../.agents/skills/archivist-onboarding/SKILL.md). A running session may have loaded its catalog before checkout.
-- **Claude Code** — [CLAUDE.md](../CLAUDE.md) imports the canonical instructions. Check loaded memory and explicitly reference the same SKILL.md. Do not assume Claude indexes this directory.
-- **Archivist** — open the checkout as a Library, allow library.read only as appropriate, ask for the skill by name or assign it to the Agent. Inspect the listed skills. Both .agents/skills and .archivist/skills are searched by the [registry](../frontend/src/Core/Domains/Skills/SKILLS.md). Library skills are untrusted and symlinks are rejected. Use one copy.
-- **Other clients** — paste the prompt and point the client at a specific skill file. If it lacks shell access, run the commands yourself and share sanitized results.
+| Ask | Where to look |
+| --- | --- |
+| Why keep project knowledge outside the model? | [Vision](VISION.md) and [architecture decisions](decisions/README.md) |
+| What can I use today? | [Features and limits](FEATURES.md), then the linked source and tests |
+| How does a file become evidence in a reply? | [Trace a request](ARCHITECTURE.md#tracing-a-request) from the conversation to retrieval and context |
+| What can the assistant change without approval? | [Tool proposals and transactions](../frontend/src/Core/Domains/AI/AI_TOOLS.md#edit-proposals-and-transactions) |
+| What are we trying to make easier next? | [Roadmap](ROADMAP.md) and [open issues](https://github.com/Indicaza/archivist/issues) |
 
-Repository checks validate package structure and references. Client discovery depends on version, trust and session settings. Verify by asking the client to identify the loaded file and first action. Never grant broader credentials to make discovery work.
+Ask for a concrete example and links to the files behind the answer. A test describes an expectation. A passing run provides evidence for a particular revision and platform. A proposal describes a choice still under discussion.
+
+## When you want to contribute
+
+Ask the assistant to check [GitHub Issues](https://github.com/Indicaza/archivist/issues) for work related to the question you explored. A useful recommendation includes the issue number, current assignee, dependencies, related pull requests and how to verify the change. A repository snapshot alone cannot confirm availability.
+
+The assignee on the issue records who owns the work. Follow the [issue workflow](project.md) once you choose. Anyone making changes should read [Contributing](../CONTRIBUTING.md) and [AGENTS.md](../AGENTS.md).

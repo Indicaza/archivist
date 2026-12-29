@@ -2,11 +2,13 @@
 
 Run commands from the repository root. [Platforms](platforms.md) has the tested systems, per-OS packages and CI status; [Known gaps](tech-debt.md) lists the manual checks CI can't do and the debt left on purpose.
 
-## Orientation and assignments
+## Optional contributor commands
+
+Start with [GitHub Issues](https://github.com/Indicaza/archivist/issues) for assignments. The [team workflow](project.md) works entirely through GitHub. These commands are shortcuts for a local checkout.
 
 For board maintenance, see [setup and reconciliation](project.md#maintainer-setup). Use `npm run docs:check` after editing guides or skills and `npm run test:dev` for contributor tooling.
 
-With Git and Node 24 installed, run `npm run onboard` before installing dependencies. It checks basic prerequisites using `doctor --no-native`, reports the checkout and milestone and lists available work. Use `npm run onboard -- --offline` to skip GitHub entirely. Run the full doctor before building. Use a [disposable profile](#isolated-profiles) for testing.
+With Git and Node 24 installed, you can run `npm run onboard` before installing dependencies. It checks basic prerequisites using `doctor --no-native`, reports the checkout and milestone and lists available work. Use `npm run onboard -- --offline` to skip GitHub entirely. Run the full doctor before building. Use a [disposable profile](#isolated-profiles) for testing.
 
 For live data, install GitHub CLI and verify your identity with `gh auth status` for github.com. Use `gh auth login` if needed. If access is read-only, ask a maintainer to assign your chosen issue. The [project guide](project.md) covers state changes and recovery. Replace `N` with an issue number.
 

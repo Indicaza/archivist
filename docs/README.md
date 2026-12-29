@@ -4,9 +4,10 @@ Start with the [product introduction](../README.md), then choose a path.
 
 | I'm here to… | Read in order |
 | --- | --- |
-| Make my first change | [Setup by OS](development.md#quick-start) → [Contributing](../CONTRIBUTING.md) → [Find and claim work](project.md) |
+| Understand the project | [Vision](VISION.md) → [What works today](FEATURES.md) → [Where we’re going](ROADMAP.md) |
+| Make my first change | [GitHub Issues](https://github.com/Indicaza/archivist/issues) → [Team workflow](project.md) → [Contributing](../CONTRIBUTING.md) → [Setup by OS](development.md#quick-start) |
 | Change an existing feature | [Inventory](FEATURES.md) → [Domain map](development.md#where-to-make-a-change) → [Engineering standards](engineering/README.md) → [Verification platforms](platforms.md) |
-| Assist as an AI developer | [Canonical instructions](../AGENTS.md) → [Skills and discovery](assistants.md) → [Active milestone](ROADMAP.md) → [Issue workflow](project.md) → the owning domain's guide and tests |
+| Explore with AI | [Questions to ask](assistants.md) → [Trace a request](ARCHITECTURE.md#tracing-a-request) → [Guidance for making changes](../AGENTS.md) |
 | Design an interaction | [Glossary](GLOSSARY.md) → [Workspace behaviour](workspace-behaviour.md) → [Standards](engineering/README.md) → [Observatory and UI Lab](../scripts/observatory/README.md) |
 | Change a boundary | [Architecture and domain guides](ARCHITECTURE.md) → [Decisions](decisions/README.md) → [Known debt](tech-debt.md) |
 | Explore extensions | [Vision](VISION.md) → [Skills](../frontend/src/Core/Domains/Skills/SKILLS.md) → [MCP](../frontend/src/Core/Domains/Mcp/MCP.md) → [Agent authoring](../agents/README.md). These examples do not promise a stable plugin SDK. |

@@ -2,11 +2,11 @@
 
 Thanks for helping. This page says how a change gets in; [docs/development.md](docs/development.md) says how to build, run and test, and [AGENTS.md](AGENTS.md) adds the rules for coding agents. People and agents follow the same rules.
 
-Archivist has no open-source license yet; that choice is Zach's. Until there is one, ask before reusing the code elsewhere.
+Archivist has no open-source license yet. Ask the repository owner before reusing code elsewhere.
 
 ## Your first change
 
-Run `npm run onboard` and follow the [issue workflow](docs/project.md). Read the [engineering guide](docs/engineering/README.md) and, optionally, [assistant setup](docs/assistants.md). People own intent, product taste, architectural judgment, experiments, hands-on testing and acceptance. Assistants can research, plan, implement, test, review, document and help with coordination within the permissions you grant. Keep every diff understandable and debuggable by a person. Describe friction in the issue with a concrete improvement.
+Choose or propose a [GitHub issue](https://github.com/Indicaza/archivist/issues). Agree on the outcome and confirm the assignee before starting. Follow the [team workflow](docs/project.md) and [engineering guide](docs/engineering/README.md). People own intent, product taste, architectural judgment, experiments, hands-on testing and acceptance. Assistants can research, plan, implement, test, review, document and help with coordination within the permissions you grant. Keep every diff understandable and debuggable by a person. Describe friction in the issue with a concrete improvement.
 
 ## Small pull requests
 

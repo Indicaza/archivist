@@ -4,18 +4,16 @@ Where Archivist stands after M1 (architecture and contributor readiness, closed 
 
 ## Decisions for the owner
 
-These need Zach, not code.
-
 | Decision | Why it matters | Options |
 | --- | --- | --- |
 | License | The repository is public with no `LICENSE`, so nobody has a clear right to use or contribute to it ([CONTRIBUTING](../CONTRIBUTING.md) says to ask first) | MIT or Apache-2.0 to make it open source; a "source-available, all rights reserved" notice; or make the repository private and invite contributors |
-| Branch protection on `main` | `main` is unprotected, so a red check doesn't block a merge | Apply the rule in [Platforms › Branch protection](platforms.md#branch-protection) once the six required checks are green on a PR |
-| Stale branches | `feature/magnets-resize-tab-accuracy`, `feature/observatory-baselines` and `feature/observatory-build-capture` are merged. `feature/magnets-tab-dock-priority` (PR 64, closed unmerged) has 4 commits that exist nowhere else | Delete the three merged branches; tag or review the fourth before deleting it |
+| Branch protection on `main` | `main` is unprotected, so a red check doesn't block a merge | Apply the rule in [Platforms › Branch protection](platforms.md#branch-protection) after the combined CI result has proved reliable |
+| Branches without open PRs | An unlinked branch can contain unfinished work | Check the related issue, compare against main and contact the contributor before considering cleanup |
 | GitHub wiki | Enabled but unused, so docs could split across two places | Turn it off in Settings › General |
 
 ## Manual acceptance checks
 
-CI builds, tests and smoke-tests the app on all three systems, but it can't use it. A person checks these, and records the result in the PR or in [Platforms › Recorded runs](platforms.md#recorded-runs).
+The manual CI run builds and smoke-tests the app on three systems. Usability still needs hands-on review. A person checks these, and records the result in the PR or in [Platforms › Recorded runs](platforms.md#recorded-runs).
 
 | Check | Where | Why CI can't |
 | --- | --- | --- |
