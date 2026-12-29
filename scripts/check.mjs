@@ -149,7 +149,7 @@ function globTests(directory) {
 }
 
 function git(args) {
-  return spawnSync("git", args, { cwd: root, encoding: "utf8" });
+  return spawnSync("git", args, { windowsHide: true, cwd: root, encoding: "utf8" });
 }
 
 let cachedBase;
@@ -207,6 +207,7 @@ function runCommand(command, args, env, follow, log) {
   // A check started from inside node --test must still get plain TAP.
   delete childEnv.NODE_TEST_CONTEXT;
   const result = spawnSync(command, args, {
+    windowsHide: true,
     cwd: root,
     env: childEnv,
     encoding: "utf8",

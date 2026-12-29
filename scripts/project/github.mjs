@@ -3,13 +3,13 @@ import { execFileSync } from "node:child_process";
 export const repo = "Indicaza/archivist";
 export const project = 'user(login:"Indicaza"){projectV2(number:2)';
 export function gh(...args) {
-  const result = execFileSync("gh", args, { encoding: "utf8", maxBuffer: 16_000_000, timeout: 45000 });
+  const result = execFileSync("gh", args, { encoding: "utf8", windowsHide: true, maxBuffer: 16_000_000, timeout: 45000 });
   return result.trim() && JSON.parse(result);
 }
 
 export function api(path, body) {
   return JSON.parse(execFileSync("gh", ["api", "-H", "X-GitHub-Api-Version: 2026-03-10", path, "--input", "-"],
-    { input: JSON.stringify(body), encoding: "utf8", maxBuffer: 16_000_000, timeout: 45000 }));
+    { input: JSON.stringify(body), encoding: "utf8", windowsHide: true, maxBuffer: 16_000_000, timeout: 45000 }));
 }
 
 export function graph(query, variables = {}) {
