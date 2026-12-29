@@ -14,7 +14,7 @@
 // its own trusted runtime instructions and tool contracts (ai_runtime.cpp,
 // task_prompt.cpp); those are not repeated here.
 //
-// Sections, in order (AGENTS.md, "How behaviour is compiled"):
+// Sections, in order (AGENT_MODEL.md, "How behaviour is compiled"):
 //
 //   identity      "You are <name>." and the role         authored
 //   personality   the person's personality text          authored

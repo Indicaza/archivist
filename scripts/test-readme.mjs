@@ -36,7 +36,13 @@ for (const heading of ["Where it runs", "Run it on macOS", "Learn more"]) {
 }
 // The product description comes before any setup.
 const firstSection = readme.indexOf("\n## ");
-assert.match(readme.slice(0, firstSection), /Archivist is a desktop workspace/);
+const introduction = readme.slice(0, firstSection);
+assert.match(introduction, /Archivist is [^.!?\n]*\bworkspace\b/i);
+for (const term of [/\blocal-first\b/i, /\bAI\b/, /\bdesktop\b/i]) {
+  assert.match(introduction, term, "Describe the product and where it runs before setup");
+}
+assert.match(introduction, /src="\.\/assets\/Mnemosyne\.png"/);
+assert.ok(fs.existsSync(path.join(root, "assets/Mnemosyne.png")));
 
 for (const system of ["macOS", "Ubuntu", "Windows"]) {
   assert.match(readme, new RegExp(`^\\| ${system}[^|]*\\| .+ \\|$`, "m"), `the platform table has a ${system} row`);
@@ -44,7 +50,7 @@ for (const system of ["macOS", "Ubuntu", "Windows"]) {
 for (const command of ["npm ci", "npm run doctor", "npm run dev", "npm run check:fast", "npm run test:native"]) {
   assert.ok(readme.includes(command), `README.md shows \`${command}\``);
 }
-for (const target of ["docs/ARCHITECTURE.md", "CONTRIBUTING.md", "AGENTS.md", "docs/development.md#troubleshooting", "docs/platforms.md"]) {
+for (const target of ["docs/README.md", "docs/FEATURES.md", "docs/ROADMAP.md", "docs/ARCHITECTURE.md", "CONTRIBUTING.md", "AGENTS.md", "docs/development.md#troubleshooting", "docs/platforms.md"]) {
   assert.ok(readme.includes(`](${target})`), `README.md links to ${target}`);
 }
 // The retired Express backend and its commands stay out.

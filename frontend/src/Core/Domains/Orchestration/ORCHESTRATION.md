@@ -10,7 +10,7 @@ The direction, in one line: **a durable, typed, observable task runtime first; b
 
 | Area | Where | What it gives us | Gap for agents and swarms |
 | --- | --- | --- | --- |
-| Agent definitions | `Agents/agent_repository`, `agent_schemas`, `qml/.../AgentEditor` | (At the start of this plan.) Identity, profession, doctrine, output contract, system instructions, generation, context compiler; archive, duplicate. Now format 2: [AGENTS.md](../Agents/AGENTS.md) | No permissions, spending limits, delegation rules or versions; editing changes every future run immediately; nothing portable |
+| Agent definitions | `Agents/agent_repository`, `agent_schemas`, `qml/.../AgentEditor` | (At the start of this plan.) Identity, profession, doctrine, output contract, system instructions, generation, context compiler; archive, duplicate. Now format 2: [AGENT_MODEL.md](../Agents/AGENT_MODEL.md) | No permissions, spending limits, delegation rules or versions; editing changes every future run immediately; nothing portable |
 | Runs | `AI/ai_runtime`, `ai_run_repository` (`ai_runs`, `ai_run_events`) | One model tool loop per Chat on the `ArchivistAI` thread; append-only events; crash recovery settles interrupted runs | A run *is* a Chat reply: `chat_id` is required and one run per Chat may be active. No parent/child runs, no assignment or result contract, no queue |
 | Providers | `AI/ai_provider`, `Models/model_catalog_cache` | OpenAI Responses and a local OpenAI-compatible server; token counts when the provider reports them | List prices are kept by hand (`Models/model_prices`); no GPU scheduling |
 | Tools and permissions | `AI/ai_tools*` (`ai_tool_executions`) | Typed tools, two permission levels (`read-only`, `safe-local-mutation`), proposal-only file edits a person approves | Permissions are per tool, not per Agent or task; nothing bounds what a delegated task may do |
@@ -166,14 +166,14 @@ the link    opens the Agent editor filled in (AgentDraftStore.openProposal), fro
 creating    the person reviews, edits and clicks Create agent; closing the editor discards it
 permissions the model may propose them; the person sees each one ticked or not before anything exists
 refining    while the editor is open beside the chat, agents_edit changes that draft by draft id and revision;
-            permission, approval and budget commands are refused (AGENTS.md)
+            permission, approval and budget commands are refused (AGENT_MODEL.md)
 ```
 
 The proposal is format 2: name, role, personality, instructions, optional `tuning` for the registered personality extensions, and permissions.
 
 ### Trying an Agent (1e, replaced)
 
-The 1e playground (a saved Agent on a sample task, read-only, from the old editor) is gone. **Try agent** in the Agent editor now talks to the draft as it is, saved or not, in the Studio lab's disposable profile, under a spending limit the person allows. See [AGENTS.md](../Agents/AGENTS.md#trying-an-agent).
+The 1e playground (a saved Agent on a sample task, read-only, from the old editor) is gone. **Try agent** in the Agent editor now talks to the draft as it is, saved or not, in the Studio lab's disposable profile, under a spending limit the person allows. See [AGENT_MODEL.md](../Agents/AGENT_MODEL.md#trying-an-agent).
 
 ## Phased plan
 

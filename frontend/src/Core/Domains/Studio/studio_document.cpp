@@ -457,7 +457,7 @@ QPointF freePlace(const Map &document)
     return {snapped(right + kColumnGap), snapped(bottom)};
 }
 
-// A new agent's behaviour: neutral unless given (AGENTS.md, "Defaults").
+// A new agent's behaviour: neutral unless given (AGENT_MODEL.md, "Defaults").
 Map personalityFor(const QString &name, const QString &role, const QString &summary, const QString &text, const QString &instructions)
 {
     Map personality{

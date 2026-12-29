@@ -9,7 +9,7 @@
 #include <optional>
 
 // Optional personality modules: structured, continuous settings that refine
-// an Agent's personality text (see AGENTS.md, "Personality extensions").
+// an Agent's personality text (see AGENT_MODEL.md, "Personality extensions").
 //
 // An Agent stores them under personality.extensions, keyed by extension id:
 //

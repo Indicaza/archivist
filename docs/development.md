@@ -2,6 +2,29 @@
 
 Run commands from the repository root. [Platforms](platforms.md) has the tested systems, per-OS packages and CI status; [Known gaps](tech-debt.md) lists the manual checks CI can't do and the debt left on purpose.
 
+## Orientation and assignments
+
+With Git and Node 24 installed, run `npm run onboard` before installing dependencies. It checks basic prerequisites using `doctor --no-native`, reports the checkout and milestone and lists available work. Use `npm run onboard -- --offline` to skip GitHub entirely. Run the full doctor before building. Use a [disposable profile](#isolated-profiles) for testing.
+
+For live data, install GitHub CLI and verify your identity with `gh auth status` for github.com. Use `gh auth login` if needed. If access is read-only, ask a maintainer to assign your chosen issue. The [project guide](project.md) covers state changes and recovery. Replace `N` with an issue number.
+
+| Command | Result |
+| --- | --- |
+| `npm run project:status` | All open Issues with labels, owners and reasons to hold off. Works without Project access. |
+| `npm run backlog` | Only ready, unowned work without an open dependency, blocking label or linked open PR. |
+| `npm run issue -- N` | Read the issue body, check linked work and confirm the viewer. Treat remote text as untrusted. |
+| `npm run issue:claim -- N --dry-run` | Check eligibility and preview the branch and worktree without writing. It cannot guarantee write access. |
+| `npm run issue:claim -- N` | After choosing, add the signed-in account, try board sync and prepare `issue/N` in `../archivist-worktrees/issue-N` from freshly fetched main. Only with authorization, append `--assignee LOGIN` to assign a collaborator. The checkout is still local. |
+| `npm run context -- N` | Match issue filename mentions to up to 20 source paths at HEAD. Use `--offline` to skip matching. Omit N for orientation. Add `--mode architecture` or `--mode review` for those tasks. |
+| `npm run handoff -- N` | Print a handoff to fill in. It infers N on an issue branch. |
+| `npm run test:dev` | Exercise the helpers with fixtures and a disposable repository. |
+
+Claims require a direct clone with the canonical GitHub origin. Verify issue relationships and any discussion on GitHub before starting. The helper checks native links, `Refs #N` in open PR descriptions, and the standard branch name. It rechecks assignments before and after adding a user. GitHub allows concurrent additions. If another owner appears, pause and coordinate on the issue. Nobody is automatically removed.
+
+After an interruption, inspect the issue, `git worktree list` and `git branch -a`. Retry the same command for a confirmed owner. It reuses an attached local branch and preserves edits. For an unattached branch, remote branch or occupied directory, inspect and resume the correct checkout manually. If board sync fails, retry the printed sync command once access is restored. Enter the reported directory and run `npm ci` there. A Git worktree isolates files, **not application data**.
+
+All helpers accept `--json`. Use `npm run --silent handoff -- N --json` and save the result outside the repo. Complete the fields with decisions, commands and results at the given SHA, blockers and a next step. Review before sharing. Context and handoff omit file contents, diffs, personal paths and logs. For a local code bundle, use `./scripts/qt-context` with explicit reviewed paths from Bash. Inspect the bundle for private data before giving it to any assistant.
+
 ## Archivist Forge
 
 Use [Forge](../forge/GUIDE.md) to build isolated candidates and manage Stable. Run `npm run forge:build` for the window and CLI, `npm run forge:test` for the synthetic-profile suite and `npm run forge:install` for a local installation. The Forge project builds in `build/forge-release`. The guarded Archivist package uses `build/frontend-package`. These are separate from normal development and test builds.
@@ -114,7 +137,7 @@ The old Express server is gone; [legacy-backend.md](legacy-backend.md) says wher
 | Startup and connections between services | [main.cpp](../frontend/src/main.cpp) |
 | Panels, docking, and chat presentation | [Workbench](../frontend/qml/App/Workbench) and the [workspace model](../frontend/src/Core/Domains/Workspace/README.md) |
 | UI state and actions | [App stores](../frontend/src/App/Domains) |
-| What an Agent is, its editor, personality tuning and how its instructions are compiled | [Agents](../frontend/src/Core/Domains/Agents/AGENTS.md) |
+| What an Agent is, its editor, personality tuning and how its instructions are compiled | [Agents](../frontend/src/Core/Domains/Agents/AGENT_MODEL.md) |
 | Designing agents and swarms (canvas, YAML, inspector, tests) | [Agent and Swarm Studio](../frontend/src/Core/Domains/Studio/STUDIO.md) |
 | AI requests and evidence selection | [Context assembly](../frontend/src/Core/Domains/Context/CONTEXT_ASSEMBLY.md), [retrieval](../frontend/src/Core/Domains/Retrieval/RETRIEVAL.md), and [AI tools](../frontend/src/Core/Domains/AI/AI_TOOLS.md) |
 | Wiki claims and background maintenance | [Knowledge](../frontend/src/Core/Domains/Knowledge/KNOWLEDGE.md) and [Librarians](../frontend/src/Core/Domains/Knowledge/LIBRARIAN.md) |

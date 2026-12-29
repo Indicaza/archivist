@@ -4,6 +4,10 @@ Thanks for helping. This page says how a change gets in; [docs/development.md](d
 
 Archivist has no open-source license yet; that choice is Zach's. Until there is one, ask before reusing the code elsewhere.
 
+## Your first change
+
+Run `npm run onboard` and follow the [issue workflow](docs/project.md). Read the [engineering guide](docs/engineering/README.md) and, optionally, [assistant setup](docs/assistants.md). People own intent, product taste, architectural judgment, experiments, hands-on testing and acceptance. Assistants can research, plan, implement, test, review, document and help with coordination within the permissions you grant. Keep every diff understandable and debuggable by a person. Describe friction in the issue with a concrete improvement.
+
 ## Small pull requests
 
 - **One change per branch and PR.** A bug fix, a refactor and a feature are three PRs. Large work is split into parts that each build and pass on their own.
@@ -28,7 +32,7 @@ Never skip, disable or loosen a test to get a green run.
 
 ## What a pull request records
 
-CI doesn't run on PRs or merges; changes are verified locally with `npm run verify` and the focused tests (see [Platforms](docs/platforms.md#continuous-integration)). Each PR body says:
+PRs get portable checks. Verify locally with `npm run verify` and the focused tests (see [Platforms](docs/platforms.md#continuous-integration)). Each PR body says:
 
 - **What changed and why**, in a few sentences, and anything a reviewer should look at closely (a behaviour change, a risky spot).
 - **Evidence**: the commit, the OS you ran on, the exact commands and their pass/fail/skip counts. A platform you couldn't run is listed as "awaiting OS verification", not left out.

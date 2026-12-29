@@ -1,0 +1,28 @@
+name: Debt
+description: Remove a concrete maintenance risk
+labels: ["debt"]
+body:
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Problem and desired outcome
+      description: Identify the recurring cost or failure mode. Describe the smallest improvement and the behavior that must remain stable.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Current implementation and boundaries
+      description: Relevant source paths, existing behavior, platform, constraints and non-goals. Mark unknowns for triage.
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance and verification
+      description: List observable results, regression tests and any hands-on steps. Use a disposable profile.
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Dependencies and integration risks
+      description: Mention related issues and shared files. Add parent and blocking relationships in GitHub.

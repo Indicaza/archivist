@@ -1,0 +1,37 @@
+name: Project reconciliation
+on:
+  workflow_dispatch:
+  issues:
+    types: [opened, assigned, unassigned, labeled, unlabeled, closed, reopened, transferred]
+  pull_request_target:
+    branches: [main]
+    types: [opened, edited, reopened, closed, ready_for_review, converted_to_draft, review_requested, review_request_removed]
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  contents: read
+
+# Every run reads current state, so one pending run covers any burst.
+concurrency:
+  group: archivist-development
+  cancel-in-progress: false
+
+jobs:
+  reconcile:
+    if: github.repository == 'Indicaza/archivist' && vars.ARCHIVIST_PROJECT_SYNC == 'enabled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # No PR checkout, dependency installation, artifacts, caches or event text.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - name: Recompute issue statuses
+        env:
+          GH_TOKEN: ${{ secrets.ARCHIVIST_PROJECT_TOKEN }}
+        run: |
+          test -n "$GH_TOKEN" || { echo "::error::Missing project credential"; exit 1; }
+          node scripts/project/sync.mjs --apply

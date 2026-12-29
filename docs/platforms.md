@@ -1,6 +1,6 @@
 # Platforms
 
-Archivist is developed on macOS. CI checks Ubuntu on every pull request, and macOS and Windows on platform-sensitive pull requests, after every merge and nightly. [Development](development.md#quick-start) has the quick start for each. This page lists the systems we test on and what each one needs. Run `npm run doctor` to see what your machine has and how to fix anything that's missing. It's read-only: it installs nothing and writes only to a temporary directory.
+Archivist is developed on macOS. Pull requests get portable Ubuntu checks. Hosted native builds are manual. [Development](development.md#quick-start) has the quick start for each. This page lists the systems we test on and what each one needs. Run `npm run doctor` to see what your machine has and how to fix anything that's missing. It's read-only: it installs nothing and writes only to a temporary directory.
 
 These are initial test targets, not a list of supported systems. Other versions may work, but nobody has checked them yet.
 
@@ -11,8 +11,8 @@ Forge uses the same compiler and SQLite setup plus Qt Core, Gui, Quick, Quick Co
 | Platform | Default Forge install | Verification |
 | --- | --- | --- |
 | Linux | `~/.local/opt/archivist-forge/bin` and an XDG application entry | Debian 13, Qt 6.8.2, offscreen window and CLI |
-| macOS | `~/Applications/archivist-forge.app`, CLI in Contents/MacOS | Local ad hoc signature, awaiting OS verification |
-| Windows | `%LOCALAPPDATA%/Programs/Archivist Forge` | Awaiting OS verification |
+| macOS | `~/Applications/archivist-forge.app`, CLI in Contents/MacOS | Packaged rehearsal, local ad hoc signature ([record](sprints/forge.md)) |
+| Windows | `%LOCALAPPDATA%/Programs/Archivist Forge` | Packaged rehearsal ([record](sprints/forge.md)), worker interruption still open |
 
 For a release check, run [the installation and rehearsal](../forge/GUIDE.md) with disposable profiles, verify both launchers and confirm the package opens away from the development checkout. Check a failed migration and a rollback. The POSIX process-interruption test requires a separate Windows exercise.
 
@@ -134,13 +134,13 @@ The terminal uses `pwsh`, then `powershell`, then `%ComSpec%`. `npm run dev` and
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs only when started by hand (Actions > CI > Run workflow); nothing runs on pull requests, pushes, tags or a schedule. Changes are verified locally: `npm run verify` on the Mac and the PC (see [AGENTS.md](../AGENTS.md#verify-on-a-machine)) and the focused tests plus `check:fast` on Linux. A manual run tests all three systems and is kept for a later compatibility pass. The table describes such a run.
+`.github/workflows/ci.yml` runs portable checks on pull requests targeting main. Actions → CI → Run workflow adds all three native builds and cross-platform checks. No push or scheduled runs. Keep the local verification policy from c8c9b5e for native code. Use the [exact revision workflow](../AGENTS.md#verify-on-a-machine) and include focused test results.
 
 | Job | When | What it runs |
 | --- | --- | --- |
 | Scope | always (seconds) | `scripts/ci-scope.mjs` decides which jobs the change needs (below) |
 | Portable checks (Ubuntu) | always | `npm ci`, then `check:fast`, including whitespace on the PR's commits |
-| Native build and tests (Ubuntu) | unless the change is only docs or portable script tests | Qt 6.8.3, doctor, IDE bundle, then `native-test.mjs --with-app`: the app and every test compile once in `build/frontend-test` with ccache, CTest runs them in parallel with a 300 s per-test limit; QML type check; `smoke --repeat 2` under Xvfb |
+| Native build and tests (Ubuntu) | every manual run | Qt 6.8.3, doctor, IDE bundle, then `native-test.mjs --with-app`: the app and every test compile once in `build/frontend-test` with ccache, CTest runs them in parallel with a 300 s per-test limit; QML type check; `smoke --repeat 2` under Xvfb |
 | Portable checks and native build and tests (macOS, Windows) | every manual run | the same on macOS 15 and Windows Server 2025 (MSVC, SQLite from vcpkg). On Windows a failed build lists every compile error by file, and a failed test is rerun alone (at most a minute) to print its QtTest report |
 | CI result | always | fails when any job that ran failed or was cancelled |
 
@@ -152,7 +152,7 @@ CI pins Qt 6.8.3, the oldest version Archivist supports. Each job uploads its lo
 
 ### Required checks
 
-No check is required while CI runs only by hand. If automatic CI comes back, require one check: **`CI result`**. It depends on every other job, passes when each one succeeded or was not needed, and fails when any job that ran failed or was cancelled; no job and no step has `continue-on-error`, so nothing can fail quietly. Requiring the per-system jobs instead would leave PRs waiting for macOS and Windows checks that automatic runs never start.
+After a reliability trial, consider requiring only **`CI result`**. It depends on every other job, passes when each one succeeded or was not needed, and fails when any job that ran failed or was cancelled; no job and no step has `continue-on-error`, so nothing can fail quietly. Requiring the per-system jobs instead would leave PRs waiting for macOS and Windows checks that automatic runs never start.
 
 The jobs it sums up keep their names: `Portable checks (Ubuntu|macOS|Windows)` and `Native build and tests (Ubuntu|macOS|Windows)`.
 

@@ -11,7 +11,7 @@
 // agents_edit tool. A command either returns a new definition or changes
 // nothing and says why. A batch is all or nothing.
 //
-// `definition` is format 2 (AGENTS.md): name, role, personality {text,
+// `definition` is format 2 (AGENT_MODEL.md): name, role, personality {text,
 // extensions}, instructions, generation, context, policy.
 //
 //   agent.set            {field, value}

@@ -68,7 +68,7 @@ presentation:       # where cards sit, the camera, snapping; never part of what 
   (`agentId`): then those belong to the Agent, and the swarm only narrows
   what it may do here. A bound member is edited in the inspector, which
   edits the saved Agent itself through the Agent editor's draft
-  ([AGENTS.md](../Agents/AGENTS.md)); `agent.set` on its behaviour is
+  ([AGENT_MODEL.md](../Agents/AGENT_MODEL.md)); `agent.set` on its behaviour is
   refused with that explanation. "Open in Studio" from the Agent editor
   makes a one-member draft bound to the Agent.
 - A relationship the runtime can't execute (`informs`, or a shape the

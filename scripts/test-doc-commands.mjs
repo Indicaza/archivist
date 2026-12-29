@@ -17,6 +17,8 @@ const rootScripts = JSON.parse(fs.readFileSync(path.join(root, "package.json"), 
 const frontendScripts = JSON.parse(fs.readFileSync(path.join(root, "frontend/package.json"), "utf8")).scripts;
 
 const docs = [
+  ...["docs/engineering", "docs/decisions", ".agents/skills"].flatMap(dir =>
+    fs.readdirSync(path.join(root, dir), { recursive: true }).filter(f => f.endsWith(".md")).map(f => dir + "/" + f)),
   "README.md",
   ...["CONTRIBUTING.md", "AGENTS.md", "CLAUDE.md"].filter((file) => fs.existsSync(path.join(root, file))),
   ...fs.readdirSync(path.join(root, "docs")).filter((file) => file.endsWith(".md")).map((file) => `docs/${file}`),

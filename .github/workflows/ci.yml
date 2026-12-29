@@ -1,17 +1,14 @@
 # Archivist CI (docs/platforms.md#ci).
 #
-# No job runs automatically: changes are verified on real machines with
-# `npm run verify` (AGENTS.md). A run started by hand (workflow_dispatch)
-# tests Ubuntu, macOS and Windows, for the later compatibility pass.
-#
+# Portable PR checks. Native verification stays local or manual.
 # One job, `CI result`, sums up the run; it is the check to require. A job
 # that was not needed is skipped, never quietly passed: any job that runs
 # and fails fails the run. No secrets or AI provider keys are used.
 name: CI
 
-# Started by hand only (Actions > CI > Run workflow). Changes are verified
-# locally with `npm run verify` (AGENTS.md); nothing runs on its own.
 on:
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -44,6 +41,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # A pull request's merge commit and its base.
+          persist-credentials: false
           fetch-depth: 2
       - id: scope
         env:
@@ -62,6 +60,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -75,12 +74,13 @@ jobs:
         with:
           name: portable-logs-${{ matrix.system }}
           path: runtime/logs/
+          retention-days: 4
           if-no-files-found: ignore
 
   native:
     name: Native build and tests (${{ matrix.system }})
     needs: scope
-    if: needs.scope.outputs.native == 'true'
+    if: github.event_name == 'workflow_dispatch' && needs.scope.outputs.native == 'true'
     runs-on: ${{ matrix.system == 'macOS' && 'macos-15' || matrix.system == 'Windows' && 'windows-2025' || 'ubuntu-24.04' }}
     timeout-minutes: 45
     strategy:
@@ -248,6 +248,7 @@ jobs:
             build/frontend-test/archivist-ctest-junit.xml
             runtime/logs/
             build/compile-keep-going.log
+          retention-days: 4
           if-no-files-found: ignore
 
   # The one check to require in branch protection: it fails when any job
@@ -271,6 +272,7 @@ jobs:
               console.log(`${job}: ${result}`);
               if (!["success", "skipped"].includes(result)) ok = false;
             }
-            if (needs.scope.result !== "success") ok = false;
+            if (needs.scope.result !== "success" || needs.portable.result !== "success" ||
+                (process.env.GITHUB_EVENT_NAME === "workflow_dispatch" && needs.native.result !== "success")) ok = false;
             process.exit(ok ? 0 : 1);
           '
