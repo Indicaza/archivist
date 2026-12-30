@@ -103,13 +103,13 @@ public:
     Q_INVOKABLE void startChat(
         const QString &libraryId,
         const QString &agentId,
-        const QString &firstMessage
+        const QString &firstMessage, const QStringList &files = {}
     );
     Q_INVOKABLE void selectChat(const QString &chatId);
     Q_INVOKABLE void refreshSelectedMessages();
     Q_INVOKABLE void refreshSelectedAttachments();
     Q_INVOKABLE void loadOlderMessages();
-    Q_INVOKABLE void sendMessage(const QString &content);
+    Q_INVOKABLE void sendMessage(const QString &content, const QStringList &files = {});
     Q_INVOKABLE void cancelActiveRun();
     Q_INVOKABLE void finishMessageReveal(const QString &messageId);
     Q_INVOKABLE void assignAgentToSelectedChat(const QString &agentId);
@@ -173,7 +173,7 @@ private:
     void createChatWithMessage(
         const QString &libraryId,
         const QString &agentId,
-        const QString &firstMessage
+        const QString &firstMessage, const QStringList &files = {}
     );
     void fetchAppState();
     void resumeActiveRunForSelectedChat();

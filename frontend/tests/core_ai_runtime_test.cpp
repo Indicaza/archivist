@@ -291,7 +291,7 @@ private:
         }
     };
 
-    ProviderTurn providerTurn(const QString &message, const QList<QByteArray> &responses)
+    ProviderTurn providerTurn(const QString &message, const QList<QByteArray> &responses, const QStringList &files = {})
     {
         FakeOpenAI openai;
         [&]() { QVERIFY(openai.server.isListening()); }();
@@ -307,7 +307,7 @@ private:
             turn.payloads.append(value.value(QStringLiteral("payload")).toMap());
         });
 
-        const CoreResult started = call([&](AIRuntime::Callback done) { runtime.startChatRun(m_chatId, message, this, done); });
+        const CoreResult started = call([&](AIRuntime::Callback done) { runtime.startChatRun(m_chatId, message, this, done, files); });
         [&]() { QVERIFY2(started.ok, qPrintable(started.errorMessage)); }();
         turn.runId = started.value.toMap().value(QStringLiteral("run")).toMap().value(QStringLiteral("id")).toString();
         [&]() {
@@ -4043,6 +4043,50 @@ private slots:
 
     // M1 7b (G11): on a file-change turn the reply says what really happened,
     // whatever the model claims.
+    void temporaryFileIsEvidenceForOneTurn()
+    {
+        QTemporaryDir dir;
+        QFile file(dir.filePath(QStringLiteral("example.txt")));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("unique-turn-marker");
+        file.close();
+        const auto reply = textTurn(QStringLiteral("resp_1"), QStringLiteral("Received."));
+        auto turn = providerTurn(QStringLiteral("Read this."), {reply}, {QUrl::fromLocalFile(file.fileName()).toString()});
+        const auto body = QJsonDocument(turn.requests.value(0)).toJson();
+        QVERIFY(body.contains("unique-turn-marker"));
+        QVERIFY(!body.contains(dir.path().toUtf8()));
+        CoreDatabase db;
+        db.open(m_databasePath);
+        QCOMPARE(db.prepare(QStringLiteral("SELECT count(*) FROM messages WHERE content LIKE '%unique-turn-marker%'")).scalar().toInt(), 0);
+        turn = providerTurn(QStringLiteral("Next question."), {reply});
+        QVERIFY(!QJsonDocument(turn.requests.value(0)).toJson().contains("unique-turn-marker"));
+    }
+
+    void readOnlyRequestsKeepTheirAnswer()
+    {
+        for (const auto &prompt : {
+            QStringLiteral("I don't want you to change any files. I just want you to take a look at the structure and report back on a game plan to clean this up."),
+            QStringLiteral("Audit how we change config files."),
+            QStringLiteral("Don’t edit the files. Give me a plan."),
+            QStringLiteral("Plan how to reorganize the folders."),
+            QStringLiteral("How do I rename a file?"),
+            QStringLiteral("Read-only: explain how to edit notes.txt.")
+        }) {
+            const auto turn = providerTurn(prompt, {textTurn(QStringLiteral("resp_1"), QStringLiteral("Here is the analysis."))});
+            QCOMPARE(turn.reply, QStringLiteral("Here is the analysis."));
+            QVERIFY(!turn.tools().contains(QStringLiteral("edit_file")));
+            QVERIFY(!turn.events.contains(QStringLiteral("edit.proposed")));
+        }
+    }
+
+    void aRequestedChangeCanNeedClarification()
+    {
+        const auto turn = providerTurn(QStringLiteral("Change the config file without losing the original."),
+            {textTurn(QStringLiteral("resp_1"), QStringLiteral("Which setting should be changed?"))});
+        QVERIFY(turn.tools().contains(QStringLiteral("edit_file")));
+        QCOMPARE(turn.reply, QStringLiteral("Which setting should be changed?"));
+    }
+
     void fileChangeTurnsNeverClaimWrites()
     {
         ProviderTurn turn = providerTurn(

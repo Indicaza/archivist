@@ -37,6 +37,16 @@ Item {
     property real focusRing: composer.activeFocus ? 2 : 0
     property real squash: 0
 
+    DropArea {
+        anchors.fill: parent
+        onDropped: function(drop) {
+            if (drop.hasUrls) {
+                root.dock.attachmentsRequested(Array.from(drop.urls))
+                drop.acceptProposedAction()
+            }
+        }
+    }
+
     signal submitRequested()
     signal agentChipClicked()
 
@@ -546,65 +556,18 @@ Item {
                         }
                     }
 
-                    Repeater {
-                        model: ["☷", "☰", "</>"]
-
-                        delegate: Button {
-                            id: composerToolButton
-
-                            required property int index
-                            required property string modelData
-
-                            Layout.preferredWidth: 27
-                            Layout.preferredHeight: 27
-                            text: modelData
-                            hoverEnabled: true
-                            padding: 0
-                            onHoveredChanged: root.dock.updateHoverIndex(
-                                "composer",
-                                index,
-                                hovered
-                            )
-                            scale: root.dock.magnifierScale(
-                                index,
-                                root.dock.composerHoverIndex,
-                                down
-                            )
-
-                            Behavior on scale {
-                                enabled: !composerToolButton.down
-
-                                NumberAnimation {
-                                    duration: root.dock.composerHoverIndex >= 0
-                                        ? root.theme.motionHover
-                                        : root.theme.motionHoverExit
-                                    easing.type: Easing.OutCubic
-                                }
-                            }
-
-                            contentItem: Text {
-                                text: parent.text
-                                color: parent.hovered
-                                    ? root.theme.appText
-                                    : root.theme.mutedText
-                                font.pixelSize: modelData === "</>"
-                                    ? root.theme.textCaptionSize
-                                    : root.theme.typeBody
-                                horizontalAlignment: Text.AlignHCenter
-                                verticalAlignment: Text.AlignVCenter
-                            }
-
-                            background: Rectangle {
-                                radius: 6
-                                color: parent.hovered ? root.theme.hoverBg : "transparent"
-                                border.width: 0
-                            }
-                        }
+                    Button {
+                        flat: true
+                        text: root.dock.sourceComposer.files.length ? "Review files" : "+"
+                        Accessible.name: "Attach files or a Library"
+                        ToolTip.visible: hovered
+                        ToolTip.text: "Open chat attachments"
+                        onClicked: root.dock.attachmentsRequested([])
                     }
 
                     Text {
                         Layout.fillWidth: true
-                        text: root.statusText()
+                        text: root.dock.sourceComposer.notice || root.statusText()
                         color: root.statusColor()
                         font.pixelSize: root.theme.textCaptionSize
                         opacity: 0.78

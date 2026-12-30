@@ -965,7 +965,7 @@ Item {
             }
         }
         studioChatPending = true
-        ChatStore.createChat(String(LibraryStore.selectedLibraryId || ""), String(CollectionStore.scope.defaultAgentId || ""))
+        ChatStore.createChat("", String(CollectionStore.scope.defaultAgentId || ""))
         if (!ChatStore.mutating) {
             // Refused outright: the Studio opens without one.
             studioChatPending = false

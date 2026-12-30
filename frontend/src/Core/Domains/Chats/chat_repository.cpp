@@ -372,6 +372,44 @@ QVariantMap updateChat(CoreDatabase &database, const QString &chatId, const QVar
         throw CoreError(invalid);
     }
 
+    for (const auto &key : {QStringLiteral("projectId"), QStringLiteral("contextLibraryId")}) {
+        if (input.contains(key) && (input.size() != 1 || input.value(key).typeId() != QMetaType::QString)) {
+            throw CoreError(invalid);
+        }
+    }
+    if (input.contains(QStringLiteral("projectId"))) {
+        const QString projectId = input.value(QStringLiteral("projectId")).toString();
+        requireActiveChat(database, chatId);
+        return Transactions::join(database, [&]() {
+            if (!projectId.isEmpty() && !database.prepare(QStringLiteral(
+                    "SELECT 1 FROM collections WHERE id = ? AND archived_at IS NULL")).bind(1, projectId).scalar().toBool()) {
+                throw CoreError(QStringLiteral("Project unavailable. Refresh and try again."));
+            }
+            database.prepare(QStringLiteral(
+                "DELETE FROM collection_items WHERE item_type = 'chat' AND item_id = ? "
+                "AND collection_id IN (SELECT id FROM collections WHERE archived_at IS NULL)")).bind(1, chatId).run();
+            if (!projectId.isEmpty()) {
+                database.prepare(QStringLiteral(
+                    "INSERT INTO collection_items (id, collection_id, item_type, item_id, position) "
+                    "SELECT ?, ?, 'chat', ?, COALESCE(MAX(position), -1) + 1 FROM collection_items WHERE collection_id = ?"))
+                    .bind(1, newId()).bind(2, projectId).bind(3, chatId).bind(4, projectId).run();
+            }
+            return requireActiveChat(database, chatId);
+        });
+    }
+    if (input.contains(QStringLiteral("contextLibraryId"))) {
+        requireActiveChat(database, chatId);
+        const QString id = input.value(QStringLiteral("contextLibraryId")).toString();
+        if (!id.isEmpty()) {
+            const auto library = LibraryRepository::libraryById(database, id);
+            if (!library || !isNullish(library->value(QStringLiteral("archivedAt")))) {
+                throw CoreError(QStringLiteral("Library unavailable. Select an active Library."));
+            }
+        }
+        database.prepare(QStringLiteral("UPDATE chats SET library_id = ? WHERE id = ?"))
+            .bind(1, id.isEmpty() ? QVariant() : QVariant(id)).bind(2, chatId).run();
+        return requireActiveChat(database, chatId);
+    }
     const auto title = optionalTitle(input, invalid);
     const auto requestedAgentId = optionalUuid(input, QStringLiteral("agentId"), invalid);
     const QVariantMap chat = requireChat(database, chatId);

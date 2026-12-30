@@ -61,6 +61,8 @@ Rectangle {
         && chatComposer.input.text.trim().length > 0
 
     // Fold the dock into the compact, ChatGPT-style composer.
+    required property var sourceComposer
+    signal attachmentsRequested(var urls)
     signal compactRequested()
     signal messageSubmitted(string message)
 
@@ -217,15 +219,14 @@ Rectangle {
 
     function createChat() {
         if (
-            LibraryStore.selectedLibraryId.length === 0
-            || ChatStore.mutating
+            ChatStore.mutating
             || ChatStore.responding
         ) {
             return
         }
 
         ChatStore.createChat(
-            LibraryStore.selectedLibraryId,
+            "",
             String(
                 CollectionStore.scope.defaultAgentId || ""
             )
@@ -316,6 +317,11 @@ Rectangle {
             return
         }
 
+        if (sourceComposer.files.length > 0) {
+            root.compactRequested()
+            return
+        }
+        if (sourceComposer.manage(trimmed)) return
         root.messageSubmitted(trimmed)
         chatComposer.input.clear()
         chatComposer.input.forceActiveFocus()
@@ -1319,8 +1325,7 @@ Rectangle {
                                 text: "+"
                                 enabled:
                                     root.activePanel === "chats"
-                                        ? LibraryStore.selectedLibraryId.length > 0
-                                            && !ChatStore.mutating
+                                        ? !ChatStore.mutating
                                             && !ChatStore.responding
                                         : ChatStore.selectedChatId.length > 0
                                             && !AgentStore.mutating
@@ -1330,9 +1335,7 @@ Rectangle {
                                 ToolTip.visible: hovered
                                 ToolTip.text:
                                     root.activePanel === "chats"
-                                        ? LibraryStore.selectedLibraryId.length > 0
-                                            ? "Create Chat"
-                                            : "Select a Library first"
+                                        ? "New independent chat"
                                         : ChatStore.selectedChatId.length > 0
                                             ? "Add or create Agent"
                                             : "Select a Chat first"

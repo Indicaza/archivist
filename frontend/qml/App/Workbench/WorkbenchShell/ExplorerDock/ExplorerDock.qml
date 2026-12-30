@@ -2510,7 +2510,17 @@ Rectangle {
                     }
                 }
 
+                Button {
+                    id: knowledgeToggle
+                    Layout.fillWidth: true
+                    visible: LibraryStore.selectedLibraryId.length > 0
+                    checkable: true
+                    flat: true
+                    text: checked ? "Hide search and Wiki settings" : "Search and Wiki settings"
+                }
+
                 SemanticIndexStrip {
+                    visible: knowledgeToggle.checked
                     Layout.fillWidth: true
                     Layout.preferredHeight: implicitHeight
                     theme: root.theme
@@ -2518,6 +2528,7 @@ Rectangle {
                 }
 
                 WikiStrip {
+                    visible: knowledgeToggle.checked
                     Layout.fillWidth: true
                     Layout.preferredHeight: implicitHeight
                     theme: root.theme
@@ -2735,6 +2746,17 @@ Rectangle {
                             lineHeight: root.theme.typeLineHeightCompact
                             horizontalAlignment: Text.AlignHCenter
                             wrapMode: Text.Wrap
+                        }
+
+                        Button {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            visible: root.libraryFlowError.length > 0
+                            enabled: !LibraryStore.loadingLibraries && !LibraryStore.loadingFiles
+                            text: "Retry catalog"
+                            onClicked: {
+                                LibraryStore.refresh()
+                                if (LibraryStore.selectedLibraryId) LibraryStore.refreshSelectedFiles()
+                            }
                         }
 
                         Button {

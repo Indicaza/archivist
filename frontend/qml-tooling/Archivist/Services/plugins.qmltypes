@@ -807,6 +807,14 @@ Module {
             Parameter { name: "libraryId"; type: "QString" }
             Parameter { name: "agentId"; type: "QString" }
             Parameter { name: "firstMessage"; type: "QString" }
+            Parameter { name: "files"; type: "QStringList" }
+        }
+        Method {
+            name: "startChat"
+            isCloned: true
+            Parameter { name: "libraryId"; type: "QString" }
+            Parameter { name: "agentId"; type: "QString" }
+            Parameter { name: "firstMessage"; type: "QString" }
         }
         Method {
             name: "selectChat"
@@ -823,6 +831,12 @@ Module {
         }
         Method {
             name: "sendMessage"
+            Parameter { name: "content"; type: "QString" }
+            Parameter { name: "files"; type: "QStringList" }
+        }
+        Method {
+            name: "sendMessage"
+            isCloned: true
             Parameter { name: "content"; type: "QString" }
         }
         Method {

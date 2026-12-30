@@ -119,6 +119,22 @@ private slots:
         );
     }
 
+    void membershipAndContextAreIndependent()
+    {
+        const QString id = ChatRepository::createChat(m_database, {}).value(QStringLiteral("id")).toString();
+        const QString project = newId();
+        m_database.prepare(QStringLiteral("INSERT INTO collections (id, name, position) VALUES (?, 'Test', 0)")).bind(1, project).run();
+        const auto update = [&](const QString &key, const QString &value) {
+            return ChatRepository::updateChat(m_database, id, {{key, value}}).value(QStringLiteral("libraryId")).toString();
+        };
+        QVERIFY(update(QStringLiteral("projectId"), project).isEmpty());
+        QCOMPARE(update(QStringLiteral("contextLibraryId"), m_libraryId), m_libraryId);
+        QVERIFY(!errorFrom([&]() { update(QStringLiteral("projectId"), newId()); }).isEmpty());
+        QCOMPARE(m_database.prepare(QStringLiteral("SELECT collection_id FROM collection_items WHERE item_id = ?")).bind(1, id).scalar().toString(), project);
+        QCOMPARE(update(QStringLiteral("projectId"), {}), m_libraryId);
+        QVERIFY(update(QStringLiteral("contextLibraryId"), {}).isEmpty());
+    }
+
     void archivesRestoresAndDeletes()
     {
         const QString older = newChat(QStringLiteral("Older"));

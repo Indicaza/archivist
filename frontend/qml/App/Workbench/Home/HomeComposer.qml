@@ -1,4 +1,6 @@
 import QtQuick
+import QtQuick.Dialogs as Native
+import Qt.labs.folderlistmodel
 import QtQuick.Controls
 import QtQuick.Layouts
 import Archivist.Services 1.0
@@ -40,8 +42,6 @@ FocusScope {
     // An options button beside Expand: where the composer sits.
     property bool showOptions: false
     property string optionsToolTip: "Options"
-    // The folder chip; off where the folder is already decided.
-    property bool showLibrary: true
     // Floating over content (the workspace's compact chat): a raised,
     // slightly lighter bubble with a lit top edge. Its owner draws the
     // shadow underneath.
@@ -70,7 +70,7 @@ FocusScope {
         return agents.length > 0 ? agents[0] : null
     }
 
-    signal submitRequested(string text)
+    signal submitRequested(string text, var files)
     signal stopRequested()
     signal libraryChosen(string libraryId)
     signal agentChosen(string agentId)
@@ -83,7 +83,219 @@ FocusScope {
         if (!canSend) {
             return
         }
-        submitRequested(field.text.trim())
+        var text = field.text.trim()
+        if (!files.length && manage(text)) return
+        if (files.length) {
+            propose("Send files", "Send " + files.length + " file(s) once to " + modelLabel + "? The reply may retain excerpts.", function() {
+                root.submitRequested(text, root.files.slice())
+            })
+        } else submitRequested(text, [])
+    }
+
+    property var staged: ({})
+    readonly property var files: staged[hatChatId] || []
+    readonly property string modelLabel: String((agent && agent.generation || {}).model || "the configured model")
+    readonly property string sourceLabel: libraryName || String((libraries.find(item => String(item.id) === libraryId) || {}).name || "Library")
+    property var pendingAction: null
+    property string actionChat: ""
+    property string actionAgent: ""
+    property string notice: ""
+    onHatChatIdChanged: notice = ""
+
+    function openAttachments() {
+        plusMenu.popup(plusButton, 0, plusButton.height + 6)
+    }
+
+    function setFiles(list) {
+        var next = Object.assign({}, staged)
+        next[hatChatId] = list
+        staged = next
+    }
+
+    function clearFiles() {
+        setFiles([])
+    }
+
+    function stage(urls) {
+        var list = files.slice()
+        for (var url of urls) {
+            var path = String(url)
+            if (!path.startsWith("file:///")) {
+                notice = "Choose local files only."
+                return
+            }
+            if (list.indexOf(path) < 0) list.push(path)
+        }
+        if (list.length > 8) {
+            notice = "Choose at most eight text files."
+            return
+        }
+        notice = ""
+        setFiles(list)
+    }
+
+    function propose(title, detail, action) {
+        actionChat = hatChatId
+        actionAgent = agentId
+        pendingAction = action
+        confirm.title = title
+        explanation.text = detail
+        confirm.open()
+    }
+
+    function choose(item, command) {
+        propose("Attach Library", "Use “" + item.name + "” for this chat until removed? Relevant content may go to " + modelLabel + ". Edits still require approval.", function() {
+            root.libraryChosen(String(item.id))
+            if (command) field.clear()
+        })
+    }
+
+    function manage(text) {
+        if (/^(?:start (?:a )?new (?:conversation|chat)|new chat)[.!]?$/i.test(text)) {
+            field.clear()
+            Shell.goHome()
+            return true
+        }
+        var attach = /^(?:bring in|attach|use)\s+(?:my |the )?(.+?)\s+library[.!]?$/i.exec(text) || /^@library:(.+)$/i.exec(text)
+        var move = /^(?:save|move)\s+(?:this )?(?:chat|conversation)\s+(?:under|to|in)\s+(.+?)[.!]?$/i.exec(text)
+        var create = /^create (?:a )?(?:new )?project (?:called |named |for )?(.+?)[.!]?$/i.exec(text)
+        if (attach || move) {
+            var key = (attach || move)[1].trim().toLowerCase()
+            var matches = (attach ? libraries : CollectionStore.collections).filter(item => String(item.name).toLowerCase() === key)
+            if (matches.length !== 1 || (move && !hatChatId)) {
+                notice = move && !hatChatId ? "Start the chat before moving it." : "Use one exact, unique name."
+            } else if (attach) {
+                choose(matches[0], true)
+            } else {
+                propose("Move chat", "Move to “" + matches[0].name + "”? Sources stay unchanged.", function() {
+                    ChatStore.updateChat(root.hatChatId, {projectId: String(matches[0].id)})
+                    field.clear()
+                })
+            }
+            return true
+        }
+        if (create) {
+            propose("New project", "Create “" + create[1] + "” without adding resources?", function() {
+                CollectionStore.createCollection(create[1], "", [], [], [], "")
+                field.clear()
+            })
+            return true
+        }
+        if (/^(?:remove|detach) (?:that |the |this )?library(?: from this (?:conversation|chat))?[.!]?$/i.test(text)) {
+            if (!libraryId) notice = "No Library is attached."
+            else propose("Remove Library", "Stop using " + sourceLabel + " for future turns? Earlier messages remain.", function() {
+                root.libraryChosen("")
+                field.clear()
+            })
+            return true
+        }
+        return false
+    }
+
+    Native.FolderDialog {
+        id: directoryPicker
+        title: "Review text files in a folder"
+        onAccepted: {
+            directoryReview.open()
+        }
+    }
+
+    Loader {
+        id: folderLoader
+        active: directoryReview.visible
+        sourceComponent: FolderListModel {
+            folder: directoryPicker.selectedFolder
+            showDirs: false
+            showHidden: false
+            showOnlyReadable: true
+            nameFilters: ["*.md", "*.txt", "*.csv", "*.rst", "*.js", "*.ts", "*.cpp", "*.h", "*.qml", "*.py"]
+        }
+    }
+
+    Dialog {
+        id: directoryReview
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(440, parent.width - 32)
+        modal: true
+        title: "Review folder"
+        standardButtons: Dialog.Cancel
+        contentItem: ColumnLayout {
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: "Choose up to eight text files (32 KiB total). Subfolders, hidden files and unsupported types are omitted."
+            }
+            ListView {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 240
+                clip: true
+                model: folderLoader.item
+                delegate: CheckDelegate {
+                    required property url fileUrl
+                    required property string fileName
+                    required property int fileSize
+                    width: ListView.view.width
+                    text: fileName + "   ·   " + Math.ceil(fileSize / 1024) + " KiB"
+                    enabled: fileSize <= 32768
+                    checked: root.files.indexOf(String(fileUrl)) >= 0
+                    onClicked: {
+                        if (root.files.indexOf(String(fileUrl)) >= 0) {
+                            root.setFiles(root.files.filter(file => file !== String(fileUrl)))
+                        } else root.stage([fileUrl])
+                    }
+                }
+            }
+            Button {
+                text: "Done"
+                onClicked: directoryReview.accept()
+            }
+        }
+        property var original: []
+        property string originalChat
+        onAboutToShow: {
+            originalChat = root.hatChatId
+            original = root.files.slice()
+        }
+        onRejected: if (originalChat === root.hatChatId) root.setFiles(original)
+    }
+
+    Native.FileDialog {
+        id: picker
+        title: "Attach UTF-8 text files · 32 KiB total"
+        fileMode: Native.FileDialog.OpenFiles
+        onAccepted: root.stage(selectedFiles)
+    }
+
+    Dialog {
+        id: confirm
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(410, parent.width - 24)
+        modal: true
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        contentItem: Label {
+            id: explanation
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
+        }
+        onAccepted: {
+            if (root.actionChat === root.hatChatId && root.actionAgent === root.agentId && root.pendingAction && !root.sending && !ChatStore.mutating && !ChatStore.responding) {
+                root.notice = ""
+                root.pendingAction()
+            } else root.notice = "Chat changed or busy. Try again."
+        }
+        onClosed: root.pendingAction = null
+    }
+
+    Connections {
+        target: ChatStore
+        function onChatUpdated(chat) {
+            if (String(chat.id) === root.hatChatId) root.notice = "Chat updated"
+        }
+        function onErrorMessageChanged() {
+            if (ChatStore.errorMessage && (root.syncHomeDraft === Shell.homeActive)) root.notice = ChatStore.errorMessage
+        }
     }
 
     function focusInput() {
@@ -146,7 +358,7 @@ FocusScope {
         id: card
 
         width: parent.width
-        height: Math.round(root.fieldHeight + toolbar.height + 18)
+        height: Math.round(root.fieldHeight + toolbar.height + 18 + sources.height)
         radius: root.floating ? root.theme.compactComposerRadius : root.theme.homeComposerRadius
         color: {
             var base = root.floating ? root.theme.compactComposerBg : root.theme.homeComposerBg
@@ -197,11 +409,66 @@ FocusScope {
             onClicked: root.focusInput()
         }
 
+        DropArea {
+            anchors.fill: parent
+            onDropped: function(drop) {
+                if (drop.hasUrls) {
+                    root.stage(drop.urls)
+                    drop.acceptProposedAction()
+                }
+            }
+        }
+
+        Flickable {
+            id: sources
+            x: 12
+            y: 6
+            width: parent.width - 62
+            height: root.files.length || root.libraryId || root.notice ? 36 : 0
+            clip: true
+            contentWidth: chips.width
+            contentHeight: height
+            boundsBehavior: Flickable.StopAtBounds
+            Row {
+                id: chips
+                spacing: 4
+                HomeChip {
+                    visible: root.notice.length > 0
+                    theme: root.theme
+                    width: Math.min(implicitWidth, sources.width)
+                    label: root.notice + "  ×"
+                    toolTipText: root.notice
+                    onClicked: root.notice = ""
+                }
+                HomeChip {
+                    visible: root.libraryId.length > 0
+                    theme: root.theme
+                    iconName: "folder"
+                    label: root.sourceLabel + "  ×"
+                    enabled: !ChatStore.responding && !ChatStore.mutating
+                    toolTipText: "Library · until removed · click to detach"
+                    onClicked: root.libraryChosen("")
+                }
+                Repeater {
+                    model: root.files
+                    delegate: HomeChip {
+                        required property string modelData
+                        required property int index
+                        theme: root.theme
+                        iconName: "file-text"
+                        label: modelData.split("/").pop() + "  ×"
+                        toolTipText: modelData + "\nOnly this message · click to remove"
+                        onClicked: root.setFiles(root.files.filter((item, i) => i !== index))
+                    }
+                }
+            }
+        }
+
         ScrollView {
             id: fieldScroll
 
             x: 12
-            y: 8
+            y: 8 + sources.height
             // Leaves the Hat its corner.
             width: parent.width - 24 - (hatButton.visible ? hatButton.width + 6 : 0)
             height: root.fieldHeight
@@ -295,35 +562,15 @@ FocusScope {
                 theme: root.theme
                 iconName: "add"
                 round: true
-                toolTipText: "Add a folder or start a project"
+                toolTipText: "Attach files or a Library"
                 Accessible.name: "Add"
-                onClicked: plusMenu.popup(plusButton, 0, plusButton.height + 6)
-            }
-
-            HomeChip {
-                id: libraryButton
-
-                visible: root.showLibrary && root.libraries.length > 0
-                theme: root.theme
-                iconName: "folder"
-                label: root.libraryName.length > 0 ? root.libraryName : "Folder"
-                menu: root.libraries.length > 1
-                enabled: !root.sending
-                toolTipText: root.libraries.length > 1
-                    ? "Choose the folder this conversation starts in"
-                    : "This conversation starts in " + root.libraryName
-                Accessible.name: "Start in " + root.libraryName
-                onClicked: {
-                    if (root.libraries.length > 1) {
-                        libraryMenu.popup(libraryButton, 0, libraryButton.height + 6)
-                    }
-                }
+                onClicked: root.openAttachments()
             }
 
             HomeChip {
                 id: agentButton
 
-                visible: root.agent !== null && (root.libraries.length > 0 || !root.showLibrary)
+                visible: root.agent !== null
                 theme: root.theme
                 iconName: "agent"
                 label: root.agentLabel(root.agent)
@@ -405,12 +652,33 @@ FocusScope {
         id: plusMenu
 
         MenuItem {
+            text: "Attach text files…"
+            onTriggered: picker.open()
+        }
+        MenuItem {
+            text: "Choose from folder…"
+            onTriggered: directoryPicker.open()
+        }
+        MenuItem {
+            text: "Attach Library…"
+            enabled: root.libraries.length > 0
+            onTriggered: libraryMenu.popup()
+        }
+        MenuItem {
+            text: "Inspect sources…"
+            onTriggered: root.propose("Sources", (root.libraryId ? root.sourceLabel + " · until removed" : "No Library") +
+                "\n" + root.files.join("\n") + "\nFiles go only with this turn. Replies may keep excerpts.\nModel: " + root.modelLabel, function() {})
+        }
+
+        MenuItem {
+            visible: root.syncHomeDraft && root.projectName.length > 0
             text: root.projectName.length > 0 ? "Add a folder to " + root.projectName : "Add a folder"
             enabled: root.projectName.length > 0
             onTriggered: root.addFolderRequested()
         }
 
         MenuItem {
+            visible: root.syncHomeDraft
             text: "New project…"
             onTriggered: root.newProjectRequested()
         }
@@ -428,7 +696,7 @@ FocusScope {
                 text: String(modelData.name || "Folder")
                 checkable: true
                 checked: String(modelData.id) === root.libraryId
-                onTriggered: root.libraryChosen(String(modelData.id))
+                onTriggered: root.choose(modelData, false)
             }
         }
     }

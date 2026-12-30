@@ -39,7 +39,7 @@ Rectangle {
     // Per project: how many chats to show when open.
     property var chatLimits: ({})
     // Bands the person folded: { pinned, projects, recent }.
-    property var folded: ({})
+    property var folded: ({projects: (CollectionStore.collections || []).length === 0})
     // What the context menu acts on: { kind, id, collectionId, title, subtitle }.
     property var menuTarget: ({})
 
@@ -47,19 +47,25 @@ Rectangle {
     readonly property bool searching: query.trim().length > 0
     readonly property int projectLimit: 6
     readonly property var visibleProjects: allProjects ? home.projects : home.projects.slice(0, projectLimit)
-    readonly property var recentChats: home.allChats.slice(0, 6)
-    // Pins show here only when Home's Pinned module doesn't, so the same
-    // list never appears twice on one screen.
-    readonly property bool pinnedOnPage: {
-        var modules = HomeStore.modules || []
-        for (var index = 0; index < modules.length; index += 1) {
-            if (modules[index].typeId === "archivist.home.pinned") {
-                return modules[index].visible === true
-            }
-        }
-        return false
+    property int recentLimit: 32
+    readonly property var pins: home.livePins
+    readonly property var recentChats: home.allChats.slice(0, recentLimit)
+    readonly property bool busy: ChatStore.responding || ChatStore.mutating || ChatStore.mutatingAttachment
+    readonly property bool chatTarget: menuTarget.kind === "chat"
+
+    function period(entry) {
+        var date = new Date(entry.chat.updatedAt || entry.chat.createdAt)
+        var today = new Date()
+        if (date.toDateString() === today.toDateString()) return "Today"
+        today.setDate(today.getDate() - 1)
+        if (date.toDateString() === today.toDateString()) return "Yesterday"
+        return date.toLocaleDateString(Qt.locale(), "MMMM yyyy")
     }
-    readonly property var pins: pinnedOnPage ? [] : home.livePins.slice(0, 6)
+
+    function chatMenu(entry) {
+        openMenu({ kind: "chat", id: String(entry.chat.id), title: String(entry.chat.title || "Untitled"),
+            collectionId: entry.collectionId, libraryId: String(entry.chat.libraryId || ""), subtitle: entry.projectName })
+    }
 
     function focusSearch() {
         searchField.forceActiveFocus()
@@ -157,9 +163,85 @@ Rectangle {
         }
 
         MenuItem {
-            text: rowMenu.pinned ? "Unpin from Home" : "Pin to Home"
+            text: rowMenu.pinned ? "Unpin" : "Pin"
             onTriggered: HomeStore.togglePin(root.menuTarget)
         }
+        MenuItem {
+            text: "Rename…"
+            visible: root.chatTarget
+            enabled: !root.busy
+            onTriggered: {
+                nameField.text = root.menuTarget.title
+                renameDialog.open()
+                nameField.selectAll()
+                nameField.forceActiveFocus()
+            }
+        }
+        MenuItem {
+            text: "Move to…"
+            visible: root.chatTarget
+            enabled: !root.busy
+            onTriggered: moveMenu.popup()
+        }
+        MenuItem {
+            text: "Archive"
+            visible: root.chatTarget
+            enabled: !root.busy
+            onTriggered: ChatStore.archiveChat(root.menuTarget.id)
+        }
+        MenuItem {
+            text: "Delete…"
+            visible: root.chatTarget
+            enabled: !root.busy
+            onTriggered: removeDialog.open()
+        }
+    }
+
+    Menu {
+        id: moveMenu
+        MenuItem {
+            text: "Independent"
+            onTriggered: ChatStore.updateChat(root.menuTarget.id, {projectId: ""})
+        }
+        Repeater {
+            model: CollectionStore.collections
+            delegate: MenuItem {
+                required property var modelData
+                text: String(modelData.name)
+                onTriggered: ChatStore.updateChat(root.menuTarget.id, {projectId: String(modelData.id)})
+            }
+        }
+    }
+
+    Dialog {
+        id: renameDialog
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        title: "Rename chat"
+        standardButtons: Dialog.Save | Dialog.Cancel
+        contentItem: TextField {
+            id: nameField
+            width: 280
+            onAccepted: if (text.trim()) renameDialog.accept()
+        }
+        onAccepted: if (nameField.text.trim()) ChatStore.updateChat(root.menuTarget.id, {title: nameField.text.trim()})
+    }
+
+    Dialog {
+        id: removeDialog
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        title: "Delete chat permanently?"
+        standardButtons: Dialog.Yes | Dialog.Cancel
+        contentItem: Label {
+            text: String(root.menuTarget.title || "")
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            width: 280
+        }
+        onAccepted: ChatStore.deleteChat(root.menuTarget.id)
     }
 
     // Laid out at no less than the panel's minimum width, so opening and
@@ -234,6 +316,10 @@ Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
                         text: root.query
                         onTextChanged: root.query = text
+                        onAccepted: {
+                            var first = root.searchResults()[0]
+                            if (first) root.chatRequested(first.chat, first.collectionId)
+                        }
                         placeholderText: "Search conversations"
                         placeholderTextColor: root.theme.mutedText
                         color: root.theme.appText
@@ -263,28 +349,23 @@ Rectangle {
                     circular: true
                     idleBackgroundColor: root.theme.surfaceBg
                     hoverBackgroundColor: root.theme.hoverBg
-                    iconName: "edit"
-                    iconSize: 14
-                    toolTipText: "New chat"
-                    onClicked: root.newChatRequested()
-                }
-
-                IconButton {
-                    Layout.preferredWidth: 24
-                    Layout.preferredHeight: 24
-                    Layout.alignment: Qt.AlignVCenter
-                    width: 24
-                    height: 24
-                    theme: root.theme
-                    circular: true
-                    idleBackgroundColor: root.theme.surfaceBg
-                    hoverBackgroundColor: root.theme.hoverBg
                     iconName: "chevron-left"
                     iconSize: 15
                     toolTipText: "Close sidebar"
                     onClicked: root.closeRequested()
                 }
             }
+        }
+
+        HomeChip {
+            Layout.fillWidth: true
+            Layout.margins: 9
+            theme: root.theme
+            selected: true
+            iconName: "add"
+            label: "New chat"
+            toolTipText: "New chat  ·  Ctrl+Shift+O"
+            onClicked: root.newChatRequested()
         }
 
         Flickable {
@@ -354,6 +435,7 @@ Rectangle {
                             theme: root.theme
                             iconName: "chat"
                             label: String(modelData.chat.title || "Untitled conversation")
+                            onContextMenuRequested: root.chatMenu(modelData)
                             trailing: modelData.projectName
                             current: String(modelData.chat.id) === String(ChatStore.selectedChatId)
                             onClicked: root.chatRequested(modelData.chat, modelData.collectionId)
@@ -541,28 +623,38 @@ Rectangle {
                     Repeater {
                         model: root.searching ? [] : root.recentChats
 
-                        delegate: HomeSidebarRow {
+                        delegate: ColumnLayout {
+                            required property int index
                             required property var modelData
-
                             Layout.fillWidth: true
-                            theme: root.theme
-                            iconName: "chat"
-                            label: String(modelData.chat.title || "Untitled conversation")
-                            trailing: modelData.meta
-                            current: String(modelData.chat.id) === String(ChatStore.selectedChatId)
-                            ToolTip.visible: hovered && modelData.projectName.length > 0
-                            ToolTip.delay: 700
-                            ToolTip.text: "In " + modelData.projectName
-                            onClicked: root.chatRequested(modelData.chat, modelData.collectionId)
-                            onContextMenuRequested: root.openMenu({
-                                kind: "chat",
-                                id: String(modelData.chat.id),
-                                collectionId: modelData.collectionId,
-                                libraryId: String(modelData.chat.libraryId || ""),
-                                title: String(modelData.chat.title || "Untitled conversation"),
-                                subtitle: modelData.projectName
-                            })
+                            spacing: 2
+                            Label {
+                                Layout.leftMargin: 10
+                                Layout.topMargin: 9
+                                Layout.bottomMargin: 4
+                                text: root.period(modelData)
+                                visible: index <= 0 || !root.recentChats[index - 1] || root.period(root.recentChats[index - 1]) !== text
+                                color: root.theme.mutedText
+                                font.pixelSize: root.theme.textCaptionSize
+                            }
+                            HomeSidebarRow {
+                                Layout.fillWidth: true
+                                theme: root.theme
+                                iconName: "chat"
+                                label: String(modelData.chat.title || "Untitled conversation")
+                                trailing: modelData.meta
+                                current: String(modelData.chat.id) === String(ChatStore.selectedChatId)
+                                onClicked: root.chatRequested(modelData.chat, modelData.collectionId)
+                                onContextMenuRequested: root.chatMenu(modelData)
+                            }
                         }
+                    }
+                    HomeSidebarRow {
+                        Layout.fillWidth: true
+                        visible: root.home.allChats.length > root.recentLimit
+                        theme: root.theme
+                        label: "Show older chats"
+                        onClicked: root.recentLimit += 32
                     }
                 }
             }

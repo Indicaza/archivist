@@ -78,7 +78,7 @@ QtObject {
     readonly property color cometWarmText: "#ece4d8"
 
     readonly property string titleFontFamily: "Georgia"
-    readonly property string bodyFontFamily: ".AppleSystemUIFont"
+    readonly property string bodyFontFamily: Qt.platform.os === "windows" ? "Segoe UI" : chatFontFamily
     // The system UI face (SF Pro on macOS): a large x-height and open
     // shapes read best at body size.
     readonly property string chatFontFamily: Qt.platform.os === "osx"
@@ -208,8 +208,8 @@ QtObject {
     readonly property int artifactDrawerWidth: 390
     readonly property int artifactDrawerHeight: 600
 
-    readonly property int transcriptContentWidth: px(920)
-    readonly property int assistantMessageWidth: px(860)
+    readonly property int transcriptContentWidth: px(820)
+    readonly property int assistantMessageWidth: px(760)
     readonly property int userMessageWidth: px(640)
     readonly property int messageHorizontalInset: 32
     readonly property int messageVerticalGap: 34

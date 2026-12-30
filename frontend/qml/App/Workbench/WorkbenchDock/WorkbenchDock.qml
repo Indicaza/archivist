@@ -17,6 +17,8 @@ Rectangle {
     // Folded down to its tab strip.
     property bool collapsed: false
 
+    required property var sourceComposer
+    signal attachmentsRequested(var urls)
     signal compactRequested()
     // Right-click on the tab strip: the composer's mode and place.
     signal optionsRequested(Item source, real x, real y)
@@ -246,6 +248,8 @@ Rectangle {
                 anchors.fill: parent
                 visible: root.activeView === "chat"
                 theme: root.theme
+                sourceComposer: root.sourceComposer
+                onAttachmentsRequested: function(urls) { root.attachmentsRequested(urls) }
                 onCompactRequested: root.compactRequested()
                 onMessageSubmitted: function(message) {
                     root.messageSubmitted(message)

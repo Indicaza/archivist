@@ -1694,16 +1694,16 @@ void ChatStore::createChat(
 void ChatStore::startChat(
     const QString &libraryId,
     const QString &agentId,
-    const QString &firstMessage
+    const QString &firstMessage, const QStringList &files
 )
 {
-    createChatWithMessage(libraryId, agentId, firstMessage.trimmed());
+    createChatWithMessage(libraryId, agentId, firstMessage.trimmed(), files);
 }
 
 void ChatStore::createChatWithMessage(
     const QString &libraryId,
     const QString &agentId,
-    const QString &firstMessage
+    const QString &firstMessage, const QStringList &files
 )
 {
     // An empty libraryId starts a conversation with no folder.
@@ -1739,7 +1739,7 @@ void ChatStore::createChatWithMessage(
     core->write(
         [input](CoreDatabase &database) { return QVariant(ChatRepository::createChat(database, input)); },
         this,
-        [this, firstMessage](const CoreResult &result) {
+        [this, firstMessage, files](const CoreResult &result) {
             setMutating(false);
 
             if (!result.ok) {
@@ -1757,7 +1757,7 @@ void ChatStore::createChatWithMessage(
             emit chatCreated(chat);
 
             if (!firstMessage.isEmpty() && m_selectedChatId == chatId) {
-                sendMessage(firstMessage);
+                sendMessage(firstMessage, files);
             }
         }
     );
@@ -2055,7 +2055,7 @@ void ChatStore::loadOlderMessages()
     );
 }
 
-void ChatStore::sendMessage(const QString &content)
+void ChatStore::sendMessage(const QString &content, const QStringList &files)
 {
     const QString trimmedContent = content.trimmed();
 
@@ -2189,7 +2189,7 @@ void ChatStore::sendMessage(const QString &content)
             }
 
             subscribeToRunEvents(m_activeRunId);
-        }
+        }, files
     );
 }
 

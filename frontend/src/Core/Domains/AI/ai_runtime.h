@@ -38,7 +38,7 @@ public:
     [[nodiscard]] bool ready() const;
 
     // POST /chats/:id/runs -> {run, userMessage, assistantMessage}
-    void startChatRun(const QString &chatId, const QString &content, QObject *context, Callback done);
+    void startChatRun(const QString &chatId, const QString &content, QObject *context, Callback done, const QStringList &files = {});
     // POST /runs/:id/cancel -> run
     void cancelRun(const QString &runId, QObject *context, Callback done = {});
     // GET /chats/:id/runs -> runs

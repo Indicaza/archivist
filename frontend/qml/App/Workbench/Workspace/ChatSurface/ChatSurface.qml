@@ -27,9 +27,7 @@ Item {
     // workspace places this surface on its own; inside Workspace the host
     // already paints it, and the file surfaces sit underneath.
     property bool paintBackground: false
-    readonly property string selectedLibraryName: LibraryStore.activeFileLibrary.name
-        ? String(LibraryStore.activeFileLibrary.name)
-        : "Library"
+    readonly property string selectedLibraryName: String(ChatStore.selectedChat.libraryName || "")
 
     // Whether the transcript was at its end before the overlay changed.
     property bool followEndOnOverlay: true
@@ -1358,7 +1356,7 @@ Item {
 
     function buildSuggestions() {
         var library = String(root.selectedLibraryName || "")
-        var files = library.length > 0 ? (LibraryStore.files || []) : []
+        var files = library.length > 0 && ChatStore.selectedChat.libraryId === LibraryStore.selectedLibraryId ? (LibraryStore.files || []) : []
         var recent = ""
         var recentTime = -1
 
@@ -1449,7 +1447,7 @@ Item {
                     : ChatStore.errorMessage.length > 0
                         ? "Chat could not be loaded"
                         : !root.hasSelectedChat
-                            ? "Select a Chat"
+                            ? "What would you like to work on?"
                             : "Start the conversation"
             color: root.theme.appText
             font.family: root.emptyConversation
@@ -1465,7 +1463,7 @@ Item {
             text: ChatStore.errorMessage.length > 0
                 ? ChatStore.errorMessage
                 : !root.hasSelectedChat
-                    ? "Open Chats from the command dock to choose a conversation."
+                    ? "Write a message below or open a recent chat."
                     : "Ask anything below, or start with one of these."
             color: root.theme.mutedText
             font.pixelSize: root.theme.typeLabel

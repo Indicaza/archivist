@@ -654,6 +654,7 @@ Rectangle {
     readonly property bool springLayoutEdges: !theme.reducedMotion && !explorerWarm
 
     function revealFileInLibrary(libraryId, fileId, relativePath) {
+        root.chatsPanel = false
         Shell.showPanel("navigation.navigator")
         explorerDock.revealFile(libraryId, fileId, relativePath)
     }
@@ -661,7 +662,13 @@ Rectangle {
     // ---- Home ------------------------------------------------------------
 
     // Back to the workspace with the conversation in front.
+    property bool chatsPanel: false
+
     function showConversation() {
+        if (Shell.homeActive) {
+            chatsPanel = homeSidebarOpen
+            Shell.setPanelOpen(homeSidebarOpen)
+        }
         Shell.returnToWorkspace()
         chatDock.activeView = "chat"
         root.dockCollapsed = false
@@ -675,7 +682,7 @@ Rectangle {
 
     // An empty libraryId starts a conversation with no folder: a new person
     // can talk before adding one.
-    function startConversationFromHome(text, libraryId, agentId) {
+    function startConversationFromHome(text, libraryId, agentId, files) {
         if (root.homeSending) {
             return
         }
@@ -686,7 +693,7 @@ Rectangle {
         ChatStore.startChat(
             libraryId,
             String(agentId || CollectionStore.scope.defaultAgentId || ""),
-            text
+            text, files
         )
         // Refused before it started (another write in flight): keep the draft.
         if (!ChatStore.mutating) {
@@ -803,13 +810,29 @@ Rectangle {
     }
 
     function addFolderFromHome() {
+        root.chatsPanel = false
         Shell.showPanel("navigation.navigator")
         explorerDock.openLibraryFolderDialog()
     }
 
     function setupProjectFromHome() {
+        root.chatsPanel = false
         Shell.showPanel("navigation.navigator")
         Qt.callLater(explorerDock.openNewProject)
+    }
+
+    Shortcut {
+        sequence: "Ctrl+Shift+O"
+        onActivated: homeSidebar.newChatRequested()
+    }
+
+    Shortcut {
+        sequence: "Ctrl+Shift+F"
+        onActivated: {
+            Shell.goHome()
+            root.setHomeSidebarOpen(true)
+            Qt.callLater(homeSidebar.focusSearch)
+        }
     }
 
     RecentActivityTracker {}
@@ -836,12 +859,18 @@ Rectangle {
     Connections {
         target: ChatStore
 
+        function onChatUpdated(chat) {
+            CollectionStore.refresh()
+            CollectionStore.refreshScope()
+        }
+
         function onChatCreated(chat) {
             if (!root.homeSending) {
                 return
             }
             root.homeSending = false
             Shell.homeDraft = ""
+            homeView.resetSources()
             root.showConversation()
         }
 
@@ -995,6 +1024,8 @@ Rectangle {
 
     ActivityRail {
         id: activityRail
+        showingChats: root.chatsPanel && !Shell.homeActive && root.explorerOpen
+        onPanelRequested: root.chatsPanel = false
 
         x: 0
         y: 0
@@ -1019,8 +1050,8 @@ Rectangle {
         enabled: Shell.homeActive
         z: 40
 
-        onStartConversationRequested: function(text, libraryId, agentId) {
-            root.startConversationFromHome(text, libraryId, agentId)
+        onStartConversationRequested: function(text, libraryId, agentId, files) {
+            root.startConversationFromHome(text, libraryId, agentId, files)
         }
         onLayoutRequested: function(layoutId) {
             root.applyLayoutFromHome(layoutId)
@@ -1050,18 +1081,20 @@ Rectangle {
 
         x: root.theme.activityRailWidth
         y: 0
-        width: Math.max(0, root.homeSidebarExtent)
+        readonly property bool alongside: !Shell.homeActive && root.chatsPanel && root.explorerOpen
+        width: Math.max(0, alongside ? root.explorerExtent : root.homeSidebarExtent)
         height: parent.height - statusBar.height
-        visible: width > 0.5 && root.homeReveal > 0
-        opacity: root.homeReveal
-        enabled: Shell.homeActive
+        visible: width > 0.5 && (alongside || root.homeReveal > 0)
+        opacity: alongside ? 1 : root.homeReveal
+        enabled: Shell.homeActive || alongside
         clip: true
         theme: root.theme
         home: homeView
         z: 45
 
         onNewChatRequested: {
-            Shell.homeDraft = ""
+            Shell.goHome()
+            if (!Shell.homeDraft.trim()) homeView.resetSources()
             homeView.focusComposer()
         }
         onChatRequested: function(chat, collectionId) {
@@ -1075,7 +1108,7 @@ Rectangle {
             homeView.openLink(pin)
         }
         onSetupProjectRequested: root.setupProjectFromHome()
-        onCloseRequested: root.setHomeSidebarOpen(false)
+        onCloseRequested: Shell.homeActive ? root.setHomeSidebarOpen(false) : Shell.setPanelOpen(false)
     }
 
     SidePanelResizeHandle {
@@ -1119,7 +1152,7 @@ Rectangle {
             height: parent.height
             // Drawn once at startup even when closed (see explorerWarm), so
             // the first open has nothing to build.
-            visible: explorerSlot.width > 0.5 || root.explorerWarm
+            visible: !root.chatsPanel && (explorerSlot.width > 0.5 || root.explorerWarm)
             opacity: root.explorerOpen || root.explorerWarm ? 1 : 0
             theme: root.theme
             activeViewIndex: root.activeViewIndex
@@ -1177,6 +1210,12 @@ Rectangle {
         enabled: !root.compactChat
         z: 30
 
+        sourceComposer: compactComposer.sourceComposer
+        onAttachmentsRequested: function(urls) {
+            root.setChatMode("compact")
+            if (urls.length) compactComposer.sourceComposer.stage(urls)
+            else Qt.callLater(compactComposer.sourceComposer.openAttachments)
+        }
         onCompactRequested: root.setChatMode("compact")
         onOptionsRequested: function(source, x, y) {
             root.openComposerMenu(source, x, y)
