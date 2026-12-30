@@ -14,7 +14,7 @@
 //   followUpBehavior}, systemInstructions
 //
 // and folds them into the three documents a person edits now: role,
-// personality text and instructions (AGENTS.md, "Migration").
+// personality text and instructions (AGENT_MODEL.md, "Migration").
 //
 // Every authored value is carried over, under a plain heading, in a fixed
 // order, so consolidating twice gives the same text. A value that is

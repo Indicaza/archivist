@@ -31,12 +31,18 @@ const lines = readme.split("\n").length;
 assert.ok(lines <= 120, `README.md is ${lines} lines; keep detail in docs/ and link to it`);
 
 const headings = [...readme.matchAll(/^## (.+)$/gm)].map((match) => match[1]);
-for (const heading of ["Where it runs", "Run it on macOS", "Learn more"]) {
+for (const heading of ["Where it runs", "Run Archivist", "Explore with AI", "Contribute", "Learn more"]) {
   assert.ok(headings.includes(heading), `README.md needs a "${heading}" section`);
 }
 // The product description comes before any setup.
 const firstSection = readme.indexOf("\n## ");
-assert.match(readme.slice(0, firstSection), /Archivist is a desktop workspace/);
+const introduction = readme.slice(0, firstSection);
+assert.match(introduction, /Archivist is [^.!?\n]*\bworkspace\b/i);
+for (const term of [/\blocal-first\b/i, /\bAI\b/, /\bdesktop\b/i]) {
+  assert.match(introduction, term, "Describe the product and where it runs before setup");
+}
+assert.match(introduction, /src="\.\/assets\/Mnemosyne\.png"/);
+assert.ok(fs.existsSync(path.join(root, "assets/Mnemosyne.png")));
 
 for (const system of ["macOS", "Ubuntu", "Windows"]) {
   assert.match(readme, new RegExp(`^\\| ${system}[^|]*\\| .+ \\|$`, "m"), `the platform table has a ${system} row`);
@@ -44,9 +50,17 @@ for (const system of ["macOS", "Ubuntu", "Windows"]) {
 for (const command of ["npm ci", "npm run doctor", "npm run dev", "npm run check:fast", "npm run test:native"]) {
   assert.ok(readme.includes(command), `README.md shows \`${command}\``);
 }
-for (const target of ["docs/ARCHITECTURE.md", "CONTRIBUTING.md", "AGENTS.md", "docs/development.md#troubleshooting", "docs/platforms.md"]) {
+for (const target of ["docs/README.md", "docs/FEATURES.md", "docs/ROADMAP.md", "docs/ARCHITECTURE.md", "CONTRIBUTING.md", "AGENTS.md", "docs/development.md#troubleshooting", "docs/platforms.md"]) {
   assert.ok(readme.includes(`](${target})`), `README.md links to ${target}`);
 }
+assert.match(introduction, /pre-alpha/i, "State maturity before setup");
+assert.ok(readme.indexOf("## Explore with AI") < readme.indexOf("## Run Archivist"));
+const explore = readme.split("## Explore with AI")[1].split("\n## ")[0];
+assert.match(explore, /^> .*AGENTS\.md/m, "Offer a prompt that works with repository access alone");
+assert.match(explore, /docs\/VISION\.md/);
+const contribute = readme.split("## Contribute")[1].split("\n## ")[0];
+assert.ok(contribute.includes("https://github.com/Indicaza/archivist/issues"));
+assert.ok(contribute.includes("docs/project.md"));
 // The retired Express backend and its commands stay out.
 assert.doesNotMatch(readme, /\bExpress\b|npm start\b|backend\/server/i, "README.md mentions the retired Express backend");
 

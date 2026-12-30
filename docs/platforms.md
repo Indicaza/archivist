@@ -1,6 +1,6 @@
 # Platforms
 
-Archivist is developed on macOS. CI checks Ubuntu on every pull request, and macOS and Windows on platform-sensitive pull requests, after every merge and nightly. [Development](development.md#quick-start) has the quick start for each. This page lists the systems we test on and what each one needs. Run `npm run doctor` to see what your machine has and how to fix anything that's missing. It's read-only: it installs nothing and writes only to a temporary directory.
+Archivist is developed on macOS. Pull requests get portable Ubuntu checks. Hosted native builds are manual. [Development](development.md#quick-start) has the quick start for each. This page lists the systems we test on and what each one needs. Run `npm run doctor` to see what your machine has and how to fix anything that's missing. It's read-only: it installs nothing and writes only to a temporary directory.
 
 These are initial test targets, not a list of supported systems. Other versions may work, but nobody has checked them yet.
 
@@ -11,8 +11,8 @@ Forge uses the same compiler and SQLite setup plus Qt Core, Gui, Quick, Quick Co
 | Platform | Default Forge install | Verification |
 | --- | --- | --- |
 | Linux | `~/.local/opt/archivist-forge/bin` and an XDG application entry | Debian 13, Qt 6.8.2, offscreen window and CLI |
-| macOS | `~/Applications/archivist-forge.app`, CLI in Contents/MacOS | Local ad hoc signature, awaiting OS verification |
-| Windows | `%LOCALAPPDATA%/Programs/Archivist Forge` | Awaiting OS verification |
+| macOS | `~/Applications/archivist-forge.app`, CLI in Contents/MacOS | Packaged rehearsal, local ad hoc signature ([record](sprints/forge.md)) |
+| Windows | `%LOCALAPPDATA%/Programs/Archivist Forge` | Packaged rehearsal ([record](sprints/forge.md)), worker interruption still open |
 
 For a release check, run [the installation and rehearsal](../forge/GUIDE.md) with disposable profiles, verify both launchers and confirm the package opens away from the development checkout. Check a failed migration and a rollback. The POSIX process-interruption test requires a separate Windows exercise.
 
@@ -24,7 +24,7 @@ For a release check, run [the installation and rehearsal](../forge/GUIDE.md) wit
 | Compiler | Apple Clang (Xcode Command Line Tools) | GCC 13 | MSVC 2022 (Visual Studio 17) |
 | Qt | Homebrew `qt`, 6.8+ | Qt Online Installer 6.8+ (`gcc_64`). Ubuntu's own packages are 6.4 | Qt Online Installer 6.8+ (`msvc2022_64`) |
 | SQLite with FTS5 | Homebrew `sqlite` or the system library | `libsqlite3-dev` | vcpkg `sqlite3[fts5]` or equivalent |
-| Status | Builds, native tests and the smoke check pass in CI (macOS 15). Used day to day on Zach's Mac | Builds, native tests and the smoke check pass in CI under Xvfb and in a container. Not yet run on a physical desktop | Builds, native tests, the smoke check and `check:fast` pass in CI (Windows Server 2025). Builds, native tests and the smoke check also pass on a Windows 11 desktop (Zach's PC, 2026-12-22) |
+| Status | Builds, native tests and the smoke check pass in CI (macOS 15). Used for daily development | Builds, native tests and the smoke check pass in CI under Xvfb and in a container. Not yet run on a physical desktop | Builds, native tests, the smoke check and `check:fast` pass in CI (Windows Server 2025). Builds, native tests and the smoke check also pass on a Windows 11 desktop (2026-12-22) |
 
 ## Requirements
 
@@ -134,13 +134,13 @@ The terminal uses `pwsh`, then `powershell`, then `%ComSpec%`. `npm run dev` and
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs only when started by hand (Actions > CI > Run workflow); nothing runs on pull requests, pushes, tags or a schedule. Changes are verified locally: `npm run verify` on the Mac and the PC (see [AGENTS.md](../AGENTS.md#verify-on-a-machine)) and the focused tests plus `check:fast` on Linux. A manual run tests all three systems and is kept for a later compatibility pass. The table describes such a run.
+`.github/workflows/ci.yml` runs portable checks on pull requests targeting main. Actions → CI → Run workflow adds all three native builds and cross-platform checks. No push or scheduled runs. Keep the local verification policy from c8c9b5e for native code. Use the [exact revision workflow](../AGENTS.md#verify-on-a-machine) and include focused test results.
 
 | Job | When | What it runs |
 | --- | --- | --- |
 | Scope | always (seconds) | `scripts/ci-scope.mjs` decides which jobs the change needs (below) |
 | Portable checks (Ubuntu) | always | `npm ci`, then `check:fast`, including whitespace on the PR's commits |
-| Native build and tests (Ubuntu) | unless the change is only docs or portable script tests | Qt 6.8.3, doctor, IDE bundle, then `native-test.mjs --with-app`: the app and every test compile once in `build/frontend-test` with ccache, CTest runs them in parallel with a 300 s per-test limit; QML type check; `smoke --repeat 2` under Xvfb |
+| Native build and tests (Ubuntu) | every manual run | Qt 6.8.3, doctor, IDE bundle, then `native-test.mjs --with-app`: the app and every test compile once in `build/frontend-test` with ccache, CTest runs them in parallel with a 300 s per-test limit; QML type check; `smoke --repeat 2` under Xvfb |
 | Portable checks and native build and tests (macOS, Windows) | every manual run | the same on macOS 15 and Windows Server 2025 (MSVC, SQLite from vcpkg). On Windows a failed build lists every compile error by file, and a failed test is rerun alone (at most a minute) to print its QtTest report |
 | CI result | always | fails when any job that ran failed or was cancelled |
 
@@ -152,7 +152,7 @@ CI pins Qt 6.8.3, the oldest version Archivist supports. Each job uploads its lo
 
 ### Required checks
 
-No check is required while CI runs only by hand. If automatic CI comes back, require one check: **`CI result`**. It depends on every other job, passes when each one succeeded or was not needed, and fails when any job that ran failed or was cancelled; no job and no step has `continue-on-error`, so nothing can fail quietly. Requiring the per-system jobs instead would leave PRs waiting for macOS and Windows checks that automatic runs never start.
+After a reliability trial, consider requiring only **`CI result`**. It depends on every other job, passes when each one succeeded or was not needed, and fails when any job that ran failed or was cancelled; no job and no step has `continue-on-error`, so nothing can fail quietly. Requiring the per-system jobs instead would leave PRs waiting for macOS and Windows checks that automatic runs never start.
 
 The jobs it sums up keep their names: `Portable checks (Ubuntu|macOS|Windows)` and `Native build and tests (Ubuntu|macOS|Windows)`.
 
@@ -186,7 +186,7 @@ Some test cases skip themselves by design: the language-server "missing" case wh
 
 **What a failure looks like.** A failing step turns its job red and the PR's check list shows it. For example, the first Windows smoke ([run 50078853819](https://github.com/Indicaza/archivist/actions/runs/50078853819)) failed with `FAIL IDE host answered · no [IDE] Host listening line` and the app's last log lines, which led to the `QT_FORCE_STDERR_LOGGING` fix. A failing CTest program on Windows is rerun by the "Show failing tests (Windows)" step, which prints its QtTest report and exit code.
 
-**Build times.** CI builds from a clean checkout with a cached Qt: about 2.5 minutes for `npm run build` on Ubuntu and Windows and under 2 minutes on macOS (Apple silicon). A warm `npm run build` with nothing changed took 46 s on the Linux container (most of it the IDE bundle check). A warm Windows build took 18 s on Zach's PC (PR 199). Warm builds on macOS: awaiting OS verification.
+**Build times.** CI builds from a clean checkout with a cached Qt: about 2.5 minutes for `npm run build` on Ubuntu and Windows and under 2 minutes on macOS (Apple silicon). A warm `npm run build` with nothing changed took 46 s on the Linux container (most of it the IDE bundle check). A warm Windows build took 18 s on a developer desktop (PR 199). Warm builds on macOS: awaiting OS verification.
 
 **Branch protection (proposal, for the owner).** `main` has no protection today. Require the `CI result` check on `main`, and require branches to be up to date before merging. Applying the rule is a repository setting and is left to the owner; the exact settings are in [Branch protection](#branch-protection).
 
@@ -224,5 +224,5 @@ Add a row when you verify a platform. Include the doctor output summary.
 | 2026-12-17 | Ubuntu 24.04 x64 (container) | GCC 13.3.0 | Ubuntu 6.4.2: too old, and Pdf, WebChannel, WebEngineQuick missing | 3.45.1, FTS5 | Doctor names the Qt problems. No desktop build |
 | 2026-12-17 | Ubuntu 24.04 x64 (container, root) | GCC 13.3.0 | conda-forge 6.10.2 with WebEngine | 3.54.1, FTS5 | Doctor all ok. 36/36 native tests (offscreen). `npm run smoke -- --repeat 2` passes under Xvfb 1440x900x24 (xcb, Mesa GL) with `QTWEBENGINE_DISABLE_SANDBOX=1`: window ready in ~600 ms, Monaco/worker/xterm served, bash ran a command through the terminal socket |
 | 2026-12-22 | Windows Server 2025 (GitHub runner) | MSVC 2022 | Qt 6.8.3 `win64_msvc2022_64` | vcpkg, FTS5 | `check:fast` passes (all steps; Observatory 245/0/2, script tests with 5 POSIX-only skips). 54/54 native tests, smoke 2/2 on the runner's desktop. Before this: Observatory 214 passed, 27 failed, 5 cancelled |
-| 2026-12-22 | Windows 11 x64 (Zach's PC, desktop) | MSVC 19.44 (VS 2022 Build Tools) | Qt Online archive 6.8.3 `msvc2022_64` (via aqtinstall) | vcpkg 3.55.0, FTS5 | Doctor all ok. 53/53 native tests. `npm run smoke -- --repeat 2` passes on the desktop (window ready in ~2 s, pwsh through ConPTY). `npm run dev` opens the app. `check:fast` script tests still fail on Windows (layer imports, native config, smoke profile paths, typography, verify-vendored-icons): awaiting fixes |
-| 2026-12-17 | macOS (Zach's Mac) | Apple Clang | Homebrew | Homebrew/system | Build and 35/35 native tests pass. Run `npm run doctor` to fill in versions |
+| 2026-12-22 | Windows 11 x64 (desktop) | MSVC 19.44 (VS 2022 Build Tools) | Qt Online archive 6.8.3 `msvc2022_64` (via aqtinstall) | vcpkg 3.55.0, FTS5 | Doctor all ok. 53/53 native tests. `npm run smoke -- --repeat 2` passes on the desktop (window ready in ~2 s, pwsh through ConPTY). `npm run dev` opens the app. `check:fast` script tests still fail on Windows (layer imports, native config, smoke profile paths, typography, verify-vendored-icons): awaiting fixes |
+| 2026-12-17 | macOS (desktop) | Apple Clang | Homebrew | Homebrew/system | Build and 35/35 native tests pass. Run `npm run doctor` to fill in versions |

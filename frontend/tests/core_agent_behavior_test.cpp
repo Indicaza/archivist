@@ -12,7 +12,7 @@
 
 // The format 2 Agent definition without a database: the commands every
 // editor goes through, the HEXACO extension, the behaviour compiler, the
-// legacy consolidation and the starters (AGENTS.md).
+// legacy consolidation and the starters (AGENT_MODEL.md).
 namespace
 {
 using Map = QVariantMap;

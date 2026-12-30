@@ -1,77 +1,58 @@
-<p align="center">
-  <img src="./assets/Mnemosyne.png" alt="Mnemosyne, the memory of Archivist" width="100%">
-</p>
-
 # Archivist
 
-Archivist is a desktop workspace for projects you keep coming back to. Open your code, notes, and research alongside an AI conversation. When you return, your files, chats, and layout are where you left them.
+Archivist is a local-first AI workspace for your desktop. It keeps conversations, project files, search and development tools together so you can return to a project weeks later and pick up where you left off.
 
-The goal is simple. You should be able to put a project down for a month and pick it back up without explaining it all over again.
+**Pre-alpha · Build from source.** We're working on everyday chat, clearer control over which files a conversation can use, and more reliable tools. Our next goal is to [develop Archivist inside Archivist](docs/ROADMAP.md), from choosing an issue to testing a new build.
 
-## What you can do
+<p align="center">
+  <img src="./assets/Mnemosyne.png" alt="Mnemosyne, the memory of Archivist" width="560">
+</p>
 
-- **Bring related folders together.** Keep a codebase and its design notes in one workspace, even if they live in different places on disk.
-- **Ask questions about your files.** Inspect the passages Archivist sent to the model and open the originals to check an answer.
-- **Build a project wiki.** Background librarians suggest updates, flag conflicting claims, and point out stale sources. You decide what goes into the wiki.
-- **Work beside the conversation.** Edit code, run a terminal, and arrange files and chats side by side.
+## What it looks like today
 
-## Where it runs
+Imagine reopening a repository and wondering why the team chose SQLite. Open the folder as a *Library*, search the design notes, then ask a connected model to explain the decision. Follow the citations back to the original files. Keep the conversation beside your editor and terminal while you test a change. If the AI proposes a file edit, review it before approving it.
 
-Archivist is in active development, and there is no packaged release yet: you build it from source.
+Keyword search works offline. Chat needs a configured provider, which can be a compatible local server. The provider receives your request and selected context. Remote embeddings can also send indexed text.
 
-| | Status |
-| --- | --- |
-| macOS (Apple silicon) | Used day to day. Builds, native tests and the desktop smoke check pass in CI |
-| Ubuntu 24.04 | Builds, native tests and the smoke check pass in CI under Xvfb. Not yet tried on a physical desktop |
-| Windows 11 | Builds, native tests and the smoke check pass in CI and on a Windows 11 desktop |
+[Agent Studio](docs/images/studio-workbench.png) and multi-agent workflows are experimental. The [feature inventory](docs/FEATURES.md) shows what exists, where it lives and what still needs testing.
 
-[Platforms](docs/platforms.md) has the details and what each system needs.
+## Explore with AI
 
-## Run it on macOS
+Give any assistant read access to this repository and ask a question. No build or special integration is required.
 
-You'll need Git, Xcode Command Line Tools, [Homebrew](https://brew.sh/), and [Node.js 24](https://nodejs.org/) with npm 10 or newer.
+> Read README.md and AGENTS.md. What problem is Archivist trying to solve? Walk me through one real example, show me where it lives in the code, and explain what's still planned.
+
+Ask how a chat gets evidence from a file, what stays on your machine, or why a proposed edit needs approval. The [vision](docs/VISION.md), [architecture](docs/ARCHITECTURE.md) and [documentation index](docs/README.md) cover the same ground.
+
+## Contribute
+
+We use [GitHub Issues](https://github.com/Indicaza/archivist/issues) to define and assign work. The issue’s assignee owns the next step. Start with [ready issues without an assignee](https://github.com/Indicaza/archivist/issues?q=is%3Aissue%20is%3Aopen%20label%3Aready%20no%3Aassignee). Check dependencies and open pull requests before choosing one.
+
+Ask your assistant to find an issue related to what you explored, or choose one yourself. Assign yourself on GitHub before starting. If you lack permission, comment on the issue to request assignment. The [team workflow](docs/project.md) explains how to coordinate changes, review a PR and hand off work. The [Kanban board](https://github.com/users/Indicaza/projects/2/views/2) is an optional overview for members with access.
+
+See [Contributing](CONTRIBUTING.md) for review expectations. Run `npm run check:fast` before a PR and use [focused native tests](docs/development.md#check-your-work) with `npm run test:native` for native changes.
+
+## Run Archivist
+
+Clone the repository and follow the [setup guide for your OS](docs/development.md#quick-start). You'll need Node 24, a C++20 toolchain, Qt 6, CMake, Ninja and SQLite with FTS5.
 
 ```sh
-brew install qt cmake ninja
 git clone https://github.com/Indicaza/archivist.git
 cd archivist
 npm ci
 npm run doctor
-npm run dev
 ```
 
-`npm run doctor` is read-only: it names anything missing and how to fix it. The first `npm run dev` builds the editor and desktop app. Keep the terminal open while you work, and press **Ctrl+C** there to stop Archivist. On Ubuntu or Windows, follow the [quick start](docs/development.md#quick-start) for your system.
+Resolve any missing prerequisites, then use `npm run dev` to build and launch. For testing, [use a disposable profile](docs/development.md#isolated-profiles) and sample files. [Troubleshooting](docs/development.md#troubleshooting)
 
-To check a change, run the fast checks and the native tests:
+## Where it runs
 
-```sh
-npm run check:fast
-npm run test:native
-```
-
-If something goes wrong, see [Troubleshooting](docs/development.md#troubleshooting).
-
-## Try it with a project
-
-Choose **Set up a project** on the home screen and add a folder you know well. Archivist calls each folder a *Library*. A *Collection* groups the Libraries, chats, and layout for one project.
-
-You can browse files and search by keyword offline. The first time Archivist opens, Home offers three ways in: start a conversation (no folder needed), open a folder, or set up your workspace (what you do, a starting view, connecting AI). Every step can be skipped, and Settings > Appearance > Run setup again brings it back. For AI chat, open Settings (the gear in the top bar, or Cmd+, / Ctrl+,), choose **AI Providers** and paste an OpenAI key, or point Archivist at a local model server. Pasting tests the key. After it passes, choose **Save key** or **Replace key**. Archivist keeps it encrypted in your profile and never asks for a password; it survives restarts and rebuilds, and no `.env` file is needed. Press F1 (or the Help button beside the gear) to search short lessons, such as putting a terminal beside your work, or to take a quick tour. Start with a question you can verify.
-
-> Where does this project save its data? Show me the files that explain how it works.
-
-Your files stay on disk. AI chat sends your request and selected context to OpenAI. Optional semantic search also sends indexed text to OpenAI to generate embeddings.
-
-## Built with
-
-- **C++20 and Qt 6** for the desktop app, with QML for the interface.
-- **SQLite and FTS5** for local project data and full-text search.
-- **Monaco and xterm.js** for the editor and terminal, bundled with TypeScript and Vite.
+| Platform | Previous verification |
+| --- | --- |
+| macOS (Apple silicon) | Desktop development and tests. Intel verification pending |
+| Windows 11 x64 | Desktop build, native tests and smoke check |
+| Ubuntu 24.04 x64 | Tests and smoke under Xvfb. Physical desktop verification pending |
 
 ## Learn more
 
-- [Development guide](docs/development.md): commands, isolated profiles and troubleshooting.
-- [Architecture](docs/ARCHITECTURE.md): the layers, the domains and where each behaviour lives.
-- [Contributing](CONTRIBUTING.md): how to make a change and what a pull request records.
-- [Agent guide](AGENTS.md): the rules coding agents follow in this repository.
-- [Known gaps](docs/tech-debt.md): owner decisions, manual checks and deferred technical debt.
-- [How search works](frontend/src/Core/Domains/Retrieval/RETRIEVAL.md) and the [Living Wiki](frontend/src/Core/Domains/Knowledge/KNOWLEDGE.md).
+[Platform evidence](docs/platforms.md) · [Explore the repository](docs/assistants.md) · [Engineering guide](docs/engineering/README.md) · [Agent instructions](AGENTS.md)

@@ -8,7 +8,7 @@
 #include <optional>
 
 // Persistent Agents: each row is one individual (an immutable id) and its
-// current definition, format 2 (AGENTS.md beside this file):
+// current definition, format 2 (AGENT_MODEL.md beside this file):
 //
 //   id, name, role, personality {text, extensions}, instructions,
 //   generation, context {compiler {id, version}, config}, policy

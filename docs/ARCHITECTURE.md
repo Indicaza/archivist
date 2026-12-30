@@ -1,6 +1,8 @@
 # Archivist architecture
 
-How the desktop app is put together, where each behaviour lives and what owns each piece of data. For commands, see [development.md](development.md); for the rules a change follows, [CONTRIBUTING.md](../CONTRIBUTING.md).
+This guide traces desktop behaviour and data ownership. See [development.md](development.md) for commands and [CONTRIBUTING.md](../CONTRIBUTING.md) for change procedures.
+
+See the [glossary](GLOSSARY.md), [decisions](decisions/README.md) and [capability inventory](FEATURES.md) for terminology, constraints and verification routes.
 
 ## Layers
 
@@ -16,7 +18,7 @@ the filesystem, archivist.db, AI providers
 
 Dependencies point down only. `scripts/test-layer-imports.mjs` (in `npm run check:fast`) fails if a Core file includes an `App/` header or a Qt Quick/QML header, if a new include loop appears between Core domains, or if a path named in this file stops existing.
 
-The editor and terminal are a small web app (Monaco and xterm) shown in a WebEngine view. They talk to the IDE host, a local HTTP and WebSocket server inside the app process. Node is only a development tool: nothing runs on Node when the app runs.
+The editor and terminal are a small web app (Monaco and xterm) shown in a WebEngine view. They talk to the IDE host, a local HTTP and WebSocket server inside the app process. Node builds the bundle. The app needs no Node application server. Optional tools such as language servers can have their own runtime dependencies.
 
 ## Startup
 
@@ -36,7 +38,7 @@ Qt application, WebEngine setup
 
 The service starts (AI runtime, semantic index, Wiki, IDE host, QML load) are timed as `startup` live events for the Observatory, and a failed start logs which service is unavailable. Objects are declared in this order, so they are destroyed in reverse: wiring first, then stores, then the Core services.
 
-## Five behaviour paths
+## Behaviour paths
 
 The flows that change most often, from the QML a person touches to the tests that cover them.
 
@@ -107,6 +109,48 @@ WebSocket server in the app.
 | App | `frontend/src/App/Domains/Library/library_store.h` (files, directories, Git status) |
 | Tests | `scripts/test-explorer-tree.mjs` with `scripts/fixtures/explorer-tree/` |
 
+## Tracing a request
+
+```text
+composer → ChatStore → ChatRepository → AI runtime
+                         ↑                 │
+                  messages and runs        ├─ compiler ← scoped sources, memory, retrieval
+                                           ├─ provider → streamed deltas → ChatStore
+                                           └─ tool request → authorize → record result
+                                                                    ↘ edit proposal → review
+```
+
+1. **Create and send.** Check the caller's chosen Library first. [ChatStore](../frontend/src/App/Domains/Chat/chat_store.cpp) omits an empty Library ID in `createChatWithMessage`. [ChatRepository](../frontend/src/Core/Domains/Chats/chat_repository.cpp) persists a nullable relationship. The [folderless test](../frontend/tests/core_chats_test.cpp) covers storage. Trace the selected scope through the actual composer and [runtime](../frontend/src/Core/Domains/AI/ai_runtime.cpp) before attributing a selection problem to SQLite.
+2. **Compile.** Inspect the saved Agent's compiler and current Hat. For Context Assembly, [sources](../frontend/src/Core/Domains/Context/context_sources.cpp) adapt permitted history, attachments, Library passages and recall. Retrieval can combine FTS and available semantic results. The [assembler](../frontend/src/Core/Domains/Context/context_assembler.cpp) budgets the request and explains omissions. Check citations against the original file, then inspect exclusions in [context tests](../frontend/tests/core_context_assembly_test.cpp). Different strategies may select different evidence.
+3. **Send and stream.** The [provider adapter](../frontend/src/Core/Domains/AI/ai_provider.cpp) resolves the endpoint. A server configured as local can still be remote. Keep the actual destination in privacy checks. Follow the stored run and events through cancellation, failure and final persistence in [runtime tests](../frontend/tests/core_ai_runtime_test.cpp) and [store tests](../frontend/tests/chat_store_runs_test.cpp).
+4. **Remember and correct.** After a reply, [formation](../frontend/src/Core/Domains/Memory/memory_formation.cpp) derives candidates from user messages. Admission and scope limit what can persist. [MemoryStore](../frontend/src/Core/Domains/Memory/memory_store.cpp) tracks revisions and supersession. Verify in [memory tests](../frontend/tests/core_memory_test.cpp) that a correction wins on later recall and that switching Hat or Library cannot bypass restrictions.
+
+### From a tool request to a change
+
+[Resolution](../frontend/src/Core/Domains/AI/ai_tools_resolve.cpp) decides which operations to offer, defer or withhold. [Invocation](../frontend/src/Core/Domains/AI/ai_tools.cpp) parses input, authorizes the caller, runs a handler and records results or errors. A skill supplies procedure. An MCP adapter supplies connected tools. Neither grants access. The [application action registry](../frontend/src/Core/Domains/Capabilities/README.md) separately describes UI operations and verifiable state.
+
+For Library edits follow [proposal creation](../frontend/src/Core/Domains/AI/edit_proposals.cpp) into [transactions](../frontend/src/Core/Domains/AI/edit_transactions.cpp). Inspect the preview. Approve in a disposable folder and compare disk state. Repeat after changing the target outside the app. Verify stale approval and unsafe undo are refused in [transaction tests](../frontend/tests/core_ai_edit_transactions_test.cpp). Commands instead follow the [job and sandbox rules](../frontend/src/Core/Domains/Execution/EXECUTION.md).
+
+### Delegation and harnesses
+
+A [task tool](../frontend/src/Core/Domains/Orchestration/task_tools.cpp) hands off an assignment. The [runner](../frontend/src/Core/Domains/Orchestration/task_runner.cpp) works from task-specific context, grants and budgets. For a team, validate the [declarative specification](../frontend/src/Core/Domains/Orchestration/harness_spec.cpp), then follow [harness runs](../frontend/src/Core/Domains/Orchestration/harness_runs.cpp) through member creation, allowed connections and results. Inspect executor records separately from model claims. Test [denials](../frontend/tests/core_agent_security_test.cpp) and [handoffs](../frontend/tests/core_agent_harness_test.cpp).
+
+### Worktree to candidate
+
+```text
+trusted revision ┬─ verify slot → focused tests or application + tests + metadata + smoke
+                 └─ Forge worker → managed worktree → package → verify → launch Experimental
+```
+
+- **Inside Archivist**, [WorktreeRepository](../frontend/src/Core/Domains/Worktrees/worktree_repository.cpp) uses Git and links each checkout as a separate Library. Test dirty buffers and mismatched roots in [worktree tests](../frontend/tests/core_worktrees_test.cpp).
+- **For contributor verification**, commit the change and run `npm run verify -- <sha> -R core-chats-test` for a chat repository change. [The script](../scripts/verify.mjs) locks an independent slot and checks the revision. Inspect [script tests](../scripts/test-verify.mjs) for interrupted or competing operations. Record the final SHA, OS and result.
+- **For a candidate**, configure [disposable Forge and Stable directories](../forge/GUIDE.md#test-promotion-safely) first. Select the trusted revision in New build. The [service](../forge/src/Core/forge_service.cpp) coordinates the worker and journals progress. Inspect identity, artifact and smoke results before launching Experimental. A skipped Lab stage proves nothing. Promotion is a separate human decision. Exercise failure paths with [fake installations](../forge/tests/forge_core_test.cpp).
+
+### Add a provider or capability
+
+- Start at [provider configuration](../frontend/src/Core/Domains/AI/ai_provider.h). Check whether a compatible endpoint suffices. A distinct protocol needs explicit identification, credential handling, settings, model discovery, request and stream translation, error and cancellation paths, pricing and privacy checks. Avoid falling through to the default provider. Test against a local fake in [AI tests](../frontend/tests/core_ai_test.cpp) before any authorized network trial.
+- Find the domain operation and reuse its validation. For an AI operation follow [Adding a tool](../frontend/src/Core/Domains/AI/AI_TOOLS.md#adding-a-tool). Define its permission, execution mode, schema and side effects. Test refusal, malformed input, cancellation and observable success. Review [contract changes](../frontend/tests/core_ai_tool_contracts_test.cpp). For an existing operation needing only guidance, consider a [skill](../frontend/src/Core/Domains/Skills/SKILLS.md).
+
 ## Storage
 
 | Data | Lives in | Owner |
@@ -120,13 +164,16 @@ WebSocket server in the app.
 | Personality and harness files | `agents/` in the repository | edited by people; read by Orchestration |
 | Studio drafts, their saved versions, private agent conversations and test runs | `studio_drafts`, `studio_versions`, `studio_conversations`, `studio_messages`, `studio_runs` | Studio (see `frontend/src/Core/Domains/Studio/STUDIO.md`) |
 | AI runs, tools and edits | `ai_runs`, `ai_run_events`, `ai_tool_executions`, `context_runs`, `ai_edit_proposals`, `ai_edit_operations` | AI |
+| Hats and preferences | `user_hats`, `user_profile`, `user_observations` | UserIntelligence |
+| Conversation memory | `memories`, `memory_sources`, `memory_search` | Memory |
+| Command jobs and improvement requests | `tool_jobs`, `capability_requests` | Execution and Improvement |
 | Semantic index | `embedding_vectors`, `embedding_sources`, `embedding_jobs`, `embedding_usage`, `semantic_library_settings` | Retrieval |
 | Living Wiki and Librarians | `knowledge_*` tables | Knowledge |
 | Change journal | `workspace_change_events` | Worktrees |
 | App settings in the database | `app_settings` | AppState |
 | Workspace layouts, Explorer state, panel state, drafts, interface scale | QSettings (an INI file under a test profile) | App stores (`WorkspaceStore`, `ShellStore`, `ChatDraftStore`, …) |
 | Unsaved editor text | `recovery/unsaved.json` beside the app data | `UnsavedRecovery` |
-| API keys | Encrypted with XChaCha20-Poly1305 in the profile's `archivist.db` (`provider_credentials`), master key in an owner-only `credential-vault.key` beside it; no OS keyring, no prompts ([CREDENTIAL_VAULT.md](../frontend/src/Core/Support/CREDENTIAL_VAULT.md)) | `CredentialVault` through `SecretStore` |
+| OpenAI API key | Encrypted with XChaCha20-Poly1305 in the profile's `archivist.db` (`provider_credentials`), master key in an owner-only `credential-vault.key` beside it; no OS keyring, no prompts ([CREDENTIAL_VAULT.md](../frontend/src/Core/Support/CREDENTIAL_VAULT.md)) | `CredentialVault` through `SecretStore` |
 | Account sign-in token | Keychain on macOS, Credential Manager on Windows, the Secret Service (libsecret) on Linux; session-only when no keyring exists | `SecretStore` |
 | Logs, PID file, chat traces | `runtime/` in the checkout (or the profile's `runtime/`) | the launcher (`scripts/runtime-paths.mjs`) and `AppProfile` |
 | Build timings and UI Lab runs | the Observatory folder | `scripts/observatory/` |
@@ -180,36 +227,18 @@ Why both wait, and how to break them when the time comes, is in [Known gaps and 
 | What Archivist remembers from conversations: formation, scopes, supersession, the person's corrections | [Memory](../frontend/src/Core/Domains/Memory/MEMORY.md) |
 | Living Wiki and Librarians | [Knowledge](../frontend/src/Core/Domains/Knowledge/KNOWLEDGE.md), [Librarian](../frontend/src/Core/Domains/Knowledge/LIBRARIAN.md) |
 | Git worktrees and the change journal | [Worktrees](../frontend/src/Core/Domains/Worktrees/WORKTREES.md) |
-| What an Agent is: definition format 2, identity and versions, the editor's draft and commands, the behaviour compiler, personality extensions (HEXACO), migration from format 1 | [Agents](../frontend/src/Core/Domains/Agents/AGENTS.md) |
+| What an Agent is: definition format 2, identity and versions, the editor's draft and commands, the behaviour compiler, personality extensions (HEXACO), migration from format 1 | [Agents](../frontend/src/Core/Domains/Agents/AGENT_MODEL.md) |
 | Agent policies and versions, delegated tasks, budgets, and the agent/swarm plan | [Orchestration](../frontend/src/Core/Domains/Orchestration/ORCHESTRATION.md) |
 | Designing agents and swarms: the draft document, YAML, commands, tests | [Studio](../frontend/src/Core/Domains/Studio/STUDIO.md) |
 | Experiments on context, prompts and models: datasets, limits, evaluators, verdicts | [Intelligence Lab](../frontend/src/Core/Domains/Lab/LAB.md) |
 | Database and migrations | [Migrations README](../frontend/src/Core/Database/Migrations/README.md) |
 | Build timing, UI Lab and the dashboard | [Observatory](../scripts/observatory/README.md) |
 | Platforms and CI | [platforms.md](platforms.md) |
+| Hats, preferences and observations | [User intelligence](../frontend/src/Core/Domains/UserIntelligence/USER_INTELLIGENCE.md) |
+| Procedures, integration tools and evaluations | [Skills](../frontend/src/Core/Domains/Skills/SKILLS.md), [MCP](../frontend/src/Core/Domains/Mcp/MCP.md), [Quartermaster and Toolsmith](../frontend/src/Core/Domains/Improvement/IMPROVEMENT.md) |
+| Running commands and diagnosing failures | [Execution](../frontend/src/Core/Domains/Execution/EXECUTION.md) |
+| Independent build and installation management | [Forge](../forge/FORGE.md) |
 
 ## Glossary
 
-**Library.** A folder Archivist catalogs. A Git worktree opened in Archivist is a Library of its own.
-
-**Collection.** A project: the Libraries, chats, agents and saved layout that belong together.
-
-**Docking versus panels.** The *workspace* in the middle of the window is a docking area: a split tree of anchors that can also float or move to other windows. The *side panel* (Explorer, Wiki, search and the others, opened from the activity rail) and the bottom panel are fixed shell areas around it, owned by the Shell. Tabs and panels can be docked into the Navigator spot, but the side panel itself is not part of the docking tree.
-
-**Anchor.** A dockable tab group in the workspace. It holds views (an editor, a chat, a terminal) and can be named, locked or bound to a worktree.
-
-**Magnet.** The handle a person drags: one tab or a whole anchor. Dropping previews first, and nothing changes until it is released over a valid target.
-
-**Gravity Well.** Where views go when minimized and where resources are pinned. It keeps work within reach without keeping it on screen; a minimized view keeps running.
-
-**Shelf.** An anchor in switchable mode: it shows one view and a picker instead of tabs. Switching never closes or reloads anything.
-
-**Living Wiki.** Per-Library pages an AI writes from the Library's files and a person reviews. Every sentence is a claim citing exact passages, and nothing reaches a page without approval.
-
-**Librarian.** A background job that keeps a Library's Wiki current: it notices changed sources and proposes updates, flags conflicts and stale claims. It only ever proposes.
-
-**Context Compiler.** The deterministic step that decides what a model sees on one turn (instructions, conversation, attachments, Library excerpts) within a budget. An Agent picks one; its runs are recorded for the Context Inspector.
-
-**UI Lab.** Scripted UI scenarios run against a real app in a throwaway profile, timed and checked. Part of the Observatory.
-
-**Observatory.** The local record of build timings, UI Lab runs and live app events, with baselines, regression checks and a dashboard.
+See the [shared glossary](GLOSSARY.md) for product names and their domain meanings. Frozen migration 0030 refers to the former filename of the Agent model guide. Its current location is [AGENT_MODEL.md](../frontend/src/Core/Domains/Agents/AGENT_MODEL.md).
