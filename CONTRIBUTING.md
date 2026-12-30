@@ -72,3 +72,9 @@ Changes should respect these. [AGENTS.md](AGENTS.md#product-principles) has the 
 - Local files stay authoritative; Archivist never silently changes them.
 - Inspection before automation, read-only before mutation, and a person's approval before anything with consequences.
 - Complexity has to pay rent, and developer experience matters as much as user experience.
+
+## What to run
+
+PRs to main get portable Ubuntu checks. Run focused tests and `npm run check:fast` locally. For C++, QML, CMake or editor bundle changes follow the full pre-PR check above after focused tests pass. Record actual systems and missing evidence. Ask a maintainer in the PR for **Actions → CI → Run workflow** on the reviewed branch when cross-platform validation is needed. Documentation alone needs no desktop build.
+
+The workflow is itself a product experiment. Let assistants handle repetitive coordination while people direct the change, judge interaction quality and verify the result. Leave a concrete example of friction on the issue so the next contributor can improve the process.

@@ -21,6 +21,7 @@
     "project:status": "node scripts/dev/cli.mjs status",
     "backlog": "node scripts/dev/cli.mjs backlog",
     "issue": "node scripts/dev/cli.mjs issue",
+    "issue:resume": "node scripts/dev/cli.mjs resume",
     "issue:claim": "node scripts/dev/cli.mjs claim",
     "context": "node scripts/dev/cli.mjs context",
     "handoff": "node scripts/dev/cli.mjs handoff",

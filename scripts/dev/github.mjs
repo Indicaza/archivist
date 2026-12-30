@@ -27,13 +27,13 @@ function query(fields, cursor) {
 }
 
 const issueFields = `
-  number title state milestone { title }
+  number title url state parent { number title } milestone { title }
   labels(first:50) { nodes { name } pageInfo { hasNextPage } }
   assignees(first:20) { nodes { login } pageInfo { hasNextPage } }
   blockedBy(first:50) { nodes { state url } pageInfo { hasNextPage } }
   issueDependenciesSummary { blockedBy }
   closedByPullRequestsReferences(first:50, includeClosedPrs:false) {
-    nodes { url state } pageInfo { hasNextPage }
+    nodes { url state headRefName } pageInfo { hasNextPage }
   }`;
 
 function list(connection) {
@@ -64,13 +64,40 @@ function openPRs() {
   }`, "pullRequests");
 }
 
-export function summarize(issue, prs) {
+// The private project is optional. Only expose fields for this repository.
+export function readCards(load = () => gh("--paginate", "--slurp", "graphql", "-f", `query=query($endCursor:String){
+  user(login:"Indicaza"){projectV2(number:2){items(first:80,after:$endCursor){
+    pageInfo{hasNextPage endCursor}
+    nodes{content{... on Issue{number repository{nameWithOwner}}}
+      priority:fieldValueByName(name:"Priority"){... on ProjectV2ItemFieldSingleSelectValue{name}}
+      effort:fieldValueByName(name:"Effort"){... on ProjectV2ItemFieldSingleSelectValue{name}}
+      status:fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name}}
+    }}}}}`)) {
+  const cards = new Map();
+  try {
+    for (const page of load()) {
+      for (const card of page.data.user.projectV2.items.nodes) {
+        if (card.content?.repository?.nameWithOwner === repo) cards.set(card.content.number, {
+          priority: card.priority?.name, effort: card.effort?.name, projectStatus: card.status?.name,
+        });
+      }
+    }
+  } catch {
+    return new Map(); // Missing scope or private board. Never infer priority from labels.
+  }
+  return cards;
+}
+
+export function summarize(issue, prs, branches = new Set()) {
   const labels = list(issue.labels).map(item => item.name.toLowerCase());
   const owners = list(issue.assignees).map(item => item.login);
   const dependencies = list(issue.blockedBy).filter(item => item.state === "OPEN").map(item => item.url);
   const linked = list(issue.closedByPullRequestsReferences).filter(item => item.state === "OPEN");
   const referenced = prs.filter(pr => pr.headRefName === `issue/${issue.number}` || references(pr.body, issue.number));
   const pulls = [...new Set([...linked, ...referenced].map(item => item.url))];
+  const branch = "issue/" + issue.number;
+  const remoteBranch = branches.has(branch);
+  const pullBranches = [...new Set([...linked, ...referenced].map(p => p.headRefName).filter(Boolean))];
   const holds = [
     ...(issue.state === "OPEN" ? [] : ["closed"]),
     ...(labels.includes("ready") ? [] : ["needs ready label"]),
@@ -80,7 +107,9 @@ export function summarize(issue, prs) {
   ];
   return {
     number: issue.number, title: issue.title, milestone: issue.milestone?.title,
-    owners, labels, holds, available: !owners.length && !holds.length,
+    url: issue.url, parent: issue.parent?.number, labels, owners, holds, dependencies, pulls, pullBranches,
+    remoteBranch, branch: remoteBranch ? branch : null,
+    available: !owners.length && !holds.length && !remoteBranch,
   };
 }
 
@@ -89,18 +118,33 @@ export function backlog() {
     nodes { ${issueFields} } pageInfo { hasNextPage endCursor }
   }`, "issues");
   const prs = openPRs();
-  return issues.map(issue => summarize(issue, prs));
+  const branches = new Set(pages(`refs(refPrefix:"refs/heads/", first:100, after:$cursor) {
+    nodes { name } pageInfo { hasNextPage endCursor }
+  }`, "refs").map(ref => ref.name));
+  const cards = readCards();
+  return rank(issues.map(issue => ({ ...summarize(issue, prs, branches), ...cards.get(issue.number) })));
+}
+
+export function rank(rows) {
+  const sizes = ["XS", "S", "M", "L", "XL", undefined];
+  for (const row of rows) {
+    row.overlap = rows.filter(other => other !== row && (other.owners.length || other.pulls.length || other.remoteBranch)
+      && other.labels.some(label => label.startsWith("area:") && row.labels.includes(label))).map(other => other.number);
+  }
+  return rows.sort((a, b) => (a.priority ?? "Z").localeCompare(b.priority ?? "Z", "en", { numeric: true })
+    || a.overlap.length - b.overlap.length || sizes.indexOf(a.effort) - sizes.indexOf(b.effort) || a.number - b.number);
 }
 
 export function inspect(number) {
   const prs = openPRs();
   const { viewer, repository } = query(`
-    issue(number:${number}) { ${issueFields} body }
-    ref(qualifiedName:"refs/heads/issue/${number}") { name }
+    issue(number:${number}) { ${issueFields} body comments(last:5){nodes{url body}} }
+    ref(qualifiedName:"refs/heads/issue/${number}") { name target{oid} }
   `);
   if (!repository.issue) throw new Error("Issue not found.");
   return {
-    ...summarize(repository.issue, prs), body: repository.issue.body,
+    ...summarize(repository.issue, prs, new Set([repository.ref?.name])), body: repository.issue.body,
+    comments: repository.issue.comments.nodes, remoteSha: repository.ref?.target.oid,
     viewer: viewer.login, remoteBranch: Boolean(repository.ref),
   };
 }
@@ -111,5 +155,7 @@ export function assign(number, login) {
 }
 
 export function collaborator(login) {
-  return gh(`repos/${repo}/collaborators/${login}/permission`).user.login;
+  const result = gh(`repos/${repo}/collaborators/${login}/permission`);
+  if (!result.permission || result.permission === "none") throw Error("No collaborator access");
+  return result.user.login;
 }

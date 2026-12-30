@@ -29,11 +29,23 @@ Have an idea? Search existing issues first. If there is no match, [open an issue
 
 ## Optional command line
 
-The [developer commands](development.md#optional-contributor-commands) support the same workflow. Use `npm run backlog`, inspect `npm run issue -- N` and preview `npm run issue:claim -- N --dry-run`. With authorization, remove the dry-run flag to assign yourself and create a separate worktree. If you already claimed the issue manually, check the current branch and worktrees before proceeding. Keep the original checkout intact.
+Use the [developer commands](development.md#optional-contributor-commands) from the repository root. Substitute an issue number for N. Add `--dry-run` to preview any assignment or resume operation.
+
+- **Delegate** with `npm run issue:claim -- N --assignee LOGIN`. This only assigns and attempts board sync. Include the intended outcome and any decisions on the issue. The helper returns shareable links and the resume command without posting comments.
+- **Start** with `npm run issue:claim -- N`. Inspect the reported directory and switch to it. Run `npm ci` and `npm run doctor`. Use a disposable application profile.
+- **Resume** with `npm run issue:resume -- N`. On the previous machine, push the branch and post a reviewed `npm run handoff -- N` summary first. Unpushed work stays on that machine. On the new machine verify HEAD, read the recent comments and check earlier discussion for decisions. Only the canonical origin branch `issue/N` is resumed automatically. An unrelated PR or fork needs manual inspection.
+
+GitHub assignment is additive. The helper rechecks the authenticated user, owners, branch and blockers before and after assignment. Two requests can still race. Stop if another owner appears, record the conflict and coordinate before editing. Never silently unassign another person.
+
+### Choosing useful work
+
+Use `npm run backlog -- --json` for unowned candidates or `npm run project:status -- --json` for all open issues. Priority sorts first, then fewer same-area overlaps, smaller effort and issue number. Missing board access leaves private metadata unknown. Use the issue URL for acceptance criteria. Check the parent, linked PRs and branches before claiming. The overlap hint cannot see unpublished changes or predict every shared file.
+
+For a short session look for XS or S with reproducible verification. For a first contribution prefer a bounded investigation or good first issue with tools you already have. To diagnose milestone delays inspect dependencies, blocked and validation labels and decision requests in the issue. Investigations deliver evidence, while implementation tasks deliver behaviour and tests. A ready investigation does not authorize its proposed product change.
 
 ## Triage and coordination
 
-Use a milestone for the outcome, an epic for a parent and native sub-issues for independently reviewable work. Add **blocked by** links to prerequisites. Apply **ready** once scope, acceptance and verification are clear. For an external impediment add **blocked** and comment with cause, owner and next check. Remove it when resolved. Classify with an area and type label. Record platform and shared integration risks in the body.
+Use a milestone for the outcome, an epic for a parent and native sub-issues for independently reviewable work. Add **blocked by** links to prerequisites. Apply **ready** only after confirming scope, acceptance and verification. If a ready task acquires a native blocker, it becomes Blocked and returns to Ready when the last blocker closes. Omit **ready** if a decision is still needed. Closing the dependency alone then returns it to Backlog. For an external impediment add **blocked** and comment with cause, owner and next check. Remove it when resolved. Classify with an area and type label. Record platform and shared integration risks in the body.
 
 Priority P0 stops ordinary use or development, P1 is needed for the next release, P2 differentiates the product and P3 is expansion. Effort XS through XL signals increasing coordination and uncertainty. Split large work before claiming it. Keep both fields on the board.
 
@@ -54,4 +66,16 @@ The live board is Indicaza project 2. The owner can grant contributors access un
 
 For event sync, provision a dedicated credential with write access to the user project and read access to repository issues, pull requests, checks and statuses. Prefer a narrowly scoped automation identity. Test read access with the preview. In repository Settings → Secrets and variables → Actions add secret `ARCHIVIST_PROJECT_TOKEN`, then variable `ARCHIVIST_PROJECT_SYNC` set to `enabled`. Never reuse a contributor's CLI token. The repository token alone cannot be assumed to write this board. Disable the variable to pause and revoke compromised credentials.
 
-After merge dispatch Project reconciliation on main and compare the preview. Issue, PR and completed CI events refresh the board from trusted main only. No PR code or artifacts run with that credential. Review decisions, dependency edits and events missed while disabled may need a manual dispatch. Avoid conflicting native status rules. No scheduled runs. For credentials or API failures read the failed step, restore access, preview and retry. Check the [workflow](../.github/workflows/project.yml) when changing event coverage.
+After merge, dispatch Project reconciliation on main and compare the preview. Issue, PR and completed CI events refresh the board from trusted main only. No PR code or artifacts run with that credential. New PR commits also trigger a refresh. Review submissions, dependency edits and missed events are covered by the same gated reconciliation at 05:27 and 17:27 UTC or by manual dispatch. Avoid conflicting native status rules. For credentials or API failures read the failed step, restore access, preview and retry. Check the [workflow](../.github/workflows/project.yml) when changing event coverage.
+
+### Lifecycle smoke test
+
+Before enabling automation run `node --test scripts/dev/test.mjs scripts/project/test.mjs` from the root with Node 24 and Git. The fixtures exercise assignment conflicts, cross-clone recovery, dependency resolution, unassignment, draft, review, requested changes, PR closure, merge, validation, closure and reopening. They make no GitHub writes.
+
+After merge use a genuine ready contribution. Check repository Actions permissions, the dedicated credential and enable variable above. Run **Actions → Project reconciliation → Run workflow** on main. Compare the issue and board after each meaningful change.
+
+1. Confirm Ready and no owner. Preview the claim, then claim with authorization. Confirm the correct owner and In progress.
+2. Push the issue branch. Open a draft with a `Refs #N` line. Confirm In progress. Mark ready and request review. Confirm In review. A failed check or requested changes should return it to In progress. Recheck after a fix and fresh review.
+3. For manual acceptance, label the issue **validation** before a maintainer merges. Confirm Validation while the issue stays open. Record results and close to reach Done. Check dependent issues and rerun the preview for drift. Do not manufacture a rejection or merge for testing.
+
+A failed sync does not undo assignment. Check the run log and retry on main. Disable the variable if the board behaves unexpectedly. Use the issue history as the recovery record.

@@ -4,8 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { claim, create, git, plan } from "./claim.mjs";
-import { backlog, references, summarize } from "./github.mjs";
+import { claim, create, fetchBase, git, plan } from "./claim.mjs";
+import { backlog, rank, readCards, references, summarize } from "./github.mjs";
 
 const connection = (...nodes) => ({ nodes, pageInfo: { hasNextPage: false } });
 const raw = {
@@ -66,9 +66,9 @@ test("default viewer and explicit collaborator, no replacement", () => {
   claim(71, {}, ops);
   assert.deepEqual(ops.calls, [[71, "alice"], "sync", "create"]);
   assert.throws(() => claim(71, { assignee: "bob" }, { ...ops, collaborator: name => name }), /conflict/);
-  const other = fixture({ collaborator: name => name });
+  const other = fixture({ collaborator: name => name, plan: assert.fail, fetch: assert.fail, create: assert.fail });
   claim(71, { assignee: "bob" }, other);
-  assert.deepEqual(other.calls[0], [71, "bob"]);
+  assert.deepEqual(other.calls, [[71, "bob"], "sync"]);
 });
 
 test("race before or during assignment stops before starting work", () => {
@@ -140,4 +140,62 @@ test("offline and handoff output exclude credentials and reject invalid input be
   assert.equal(JSON.parse(cli("handoff", "71", "--json").stdout).verification, "");
   assert.notEqual(cli("claim", "-1").status, 0);
   assert.notEqual(cli("claim", "71", "--assignee", "../bad").status, 0);
+});
+
+test("resume requires the signed-in owner and rejects a changed remote", () => {
+  const ops = fixture();
+  assert.throws(() => claim(71, { resume: true }, ops), /not confirmed/);
+  Object.assign(ops.issue, { owners: ["alice"], remoteBranch: true, remoteSha: "a",
+    pullBranches: ["issue/71"], pulls: ["pr"], holds: ["pr"] });
+  claim(71, { resume: true }, ops);
+  assert.deepEqual(ops.calls, ["sync", "create"]);
+  ops.issue.pullBranches.push("other");
+  assert.throws(() => claim(71, { resume: true }, ops), /Unavailable/);
+  ops.issue.pullBranches.pop();
+  ops.inspect = () => ({ ...ops.issue });
+  ops.fetch = () => { ops.issue.remoteSha = "b"; };
+  assert.throws(() => claim(71, { resume: true }, ops), /branch changed/);
+});
+
+test("resume fetches the remote issue tip instead of main and preserves local edits on drift", () => {
+  const original = process.cwd();
+  const tmp = fs.mkdtempDisposableSync(path.join(os.tmpdir(), "issue resume "));
+  try {
+    process.chdir(tmp.path);
+    const commit = () => git("-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+      "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "fixture");
+    git("init", "-b", "main", "source");
+    process.chdir("source");
+    commit();
+    git("switch", "-c", "issue/71");
+    commit();
+    const remote = { remoteBranch: true, remoteSha: git("rev-parse", "HEAD") };
+    const clone = spawnSync("git", ["clone", "--no-hardlinks", "--single-branch", "-b", "main", ".", "../second"], { windowsHide: true, encoding: "utf8" });
+    assert.equal(clone.status, 0, clone.stderr);
+    process.chdir("../second");
+    const target = { branch: "issue/71", worktree: path.resolve("../task") };
+    create(target, fetchBase(remote, target));
+    assert.equal(git("-C", target.worktree, "rev-parse", "HEAD"), remote.remoteSha);
+    fs.writeFileSync(path.join(target.worktree, "draft"), "keep");
+    process.chdir("../source");
+    commit();
+    remote.remoteSha = git("rev-parse", "HEAD");
+    process.chdir("../second");
+    assert.throws(() => fetchBase(remote, { ...target, local: true }), /behind or divergent/);
+    assert.equal(fs.readFileSync(path.join(target.worktree, "draft"), "utf8"), "keep");
+  } finally {
+    process.chdir(original);
+    tmp.remove();
+  }
+});
+
+test("private metadata can be absent and active branches flag area overlap", () => {
+  assert.equal(readCards(() => { throw Error("forbidden"); }).size, 0);
+  const labels = connection({ name: "ready" }, { name: "area:dev" });
+  const row = summarize({ ...raw, labels }, [], new Set(["issue/71"]));
+  assert.equal(row.available, false);
+  const other = summarize({ ...raw, number: 72, labels }, []);
+  const ranked = rank([row, { ...other, priority: "P1" }]);
+  assert.equal(ranked[0].number, 72);
+  assert.deepEqual(ranked[0].overlap, [71]);
 });

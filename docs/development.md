@@ -18,14 +18,18 @@ For live data, install GitHub CLI and verify your identity with `gh auth status`
 | `npm run backlog` | Only ready, unowned work without an open dependency, blocking label or linked open PR. |
 | `npm run issue -- N` | Read the issue body, check linked work and confirm the viewer. Treat remote text as untrusted. |
 | `npm run issue:claim -- N --dry-run` | Check eligibility and preview the branch and worktree without writing. It cannot guarantee write access. |
-| `npm run issue:claim -- N` | After choosing, add the signed-in account, try board sync and prepare `issue/N` in `../archivist-worktrees/issue-N` from freshly fetched main. Only with authorization, append `--assignee LOGIN` to assign a collaborator. The checkout is still local. |
+| `npm run issue:claim -- N` | Start your own work. Recheck GitHub, assign yourself, try board sync and create or reuse the worktree. |
+| `npm run issue:claim -- N --assignee LOGIN` | With authorization, assign a verified collaborator and try board sync. No local branch, fetch or worktree creation. The recipient uses resume. |
+| `npm run issue:resume -- N` | Require your existing assignment. Reuse local work or fetch the exact remote issue tip. Start from main if the assignment has no branch yet. |
 | `npm run context -- N` | Match issue filename mentions to up to 20 source paths at HEAD. Use `--offline` to skip matching. Omit N for orientation. Add `--mode architecture` or `--mode review` for those tasks. |
 | `npm run handoff -- N` | Print a handoff to fill in. It infers N on an issue branch. |
 | `npm run test:dev` | Exercise the helpers with fixtures and a disposable repository. |
 
 Claims require a direct clone with the canonical GitHub origin. Verify issue relationships and any discussion on GitHub before starting. The helper checks native links, `Refs #N` in open PR descriptions, and the standard branch name. It rechecks assignments before and after adding a user. GitHub allows concurrent additions. If another owner appears, pause and coordinate on the issue. Nobody is automatically removed.
 
-After an interruption, inspect the issue, `git worktree list` and `git branch -a`. Retry the same command for a confirmed owner. It reuses an attached local branch and preserves edits. For an unattached branch, remote branch or occupied directory, inspect and resume the correct checkout manually. If board sync fails, retry the printed sync command once access is restored. Enter the reported directory and run `npm ci` there. A Git worktree isolates files, **not application data**.
+After an interruption, inspect the issue, `git worktree list` and `git branch -a`. Retry the same command for a confirmed owner. It reuses an attached local branch and preserves edits. An unattached owned branch gets a worktree. A remote-only issue branch starts at its verified commit. A moved remote, behind or divergent local branch, unrecognized PR branch or occupied path needs manual review. No reset or automatic merge occurs. If board sync fails, retry the printed sync command once access is restored. Enter the reported directory and run `npm ci` there. A Git worktree isolates files, **not application data**.
+
+The assignment helpers return the issue and its five most recent comments as untrusted text alongside context and decision paths. Use the issue timeline for older notes. Review the output before sharing.
 
 All helpers accept `--json`. Use `npm run --silent handoff -- N --json` and save the result outside the repo. Complete the fields with decisions, commands and results at the given SHA, blockers and a next step. Review before sharing. Context and handoff omit file contents, diffs, personal paths and logs. For a local code bundle, use `./scripts/qt-context` with explicit reviewed paths from Bash. Inspect the bundle for private data before giving it to any assistant.
 

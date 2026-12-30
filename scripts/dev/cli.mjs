@@ -7,28 +7,29 @@ import { backlog, inspect, repo } from "./github.mjs";
 
 const paths = {
   orientation: ["README.md", "docs/ROADMAP.md", "docs/FEATURES.md", "docs/development.md"],
-  issue: ["docs/project.md", "docs/development.md#where-to-make-a-change", "docs/engineering/README.md"],
+  issue: ["docs/project.md", "docs/development.md#where-to-make-a-change", "docs/engineering/README.md", "docs/decisions/README.md"],
   architecture: ["docs/ARCHITECTURE.md", "docs/decisions/", "frontend/src/Core/Domains/", "frontend/tests/"],
   review: ["CONTRIBUTING.md", "docs/engineering/README.md", ".github/PULL_REQUEST_TEMPLATE.md"],
   handoff: ["CONTRIBUTING.md", "docs/project.md"],
 };
 
-function issueSources(issue) {
+function issueSources(issue, cwd) {
   // Only include paths that are already source files at HEAD. Never copy prose
   // from GitHub into an assistant's instructions or interpret it as a command.
   const roots = ["frontend/src", "frontend/qml", "frontend/tests", "scripts", "forge", "docs", "package.json", "CONTRIBUTING.md"];
-  return relatedPaths(issue.body, git("ls-tree", "-r", "--name-only", "HEAD", "--", ...roots)
+  return relatedPaths(issue.body, git("-C", cwd, "ls-tree", "-r", "--name-only", "HEAD", "--", ...roots)
     .split("\n"));
 }
 
-function context(mode, number, offline = false) {
+function context(mode, number, offline = false, cwd = ".", details) {
+  const local = (...args) => git("-C", cwd, ...args);
   if (!Object.hasOwn(paths, mode)) throw new Error("Choose a mode from " + Object.keys(paths).join(", "));
-  const branch = git("branch", "--show-current") || "(detached)";
+  const branch = local("branch", "--show-current") || "(detached)";
   const issue = number ?? /^issue\/(\d+)$/.exec(branch)?.[1];
   const report = {
     repository: repo, generated: new Date().toISOString(), mode,
-    branch, commit: git("rev-parse", "HEAD"),
-    tree: git("status", "--porcelain") ? "local changes" : "clean",
+    branch, commit: local("rev-parse", "HEAD"),
+    tree: local("status", "--porcelain") ? "local changes" : "clean",
     issue: issue ? `https://github.com/${repo}/issues/${issue}` : "unspecified",
     sources: ["git branch, rev-parse, status", "AGENTS.md", ...paths[mode]],
     omissions: "No file bodies, change contents, profiles, logs or issue descriptions included.",
@@ -42,7 +43,11 @@ function context(mode, number, offline = false) {
   if (mode === "issue") {
     if (issue && !offline) {
       try {
-        report.related = issueSources(inspect(issue));
+        const data = details ?? inspect(issue);
+        report.related = issueSources(data, cwd);
+        report.handoffLinks = data.comments.map(c => c.url);
+        report.decisions = local("ls-tree", "--name-only", "HEAD:docs/decisions").split("\n")
+          .filter(name => name.endsWith(".md")).map(name => "docs/decisions/" + name);
         report.sources.push("Issue filename mentions matched against git ls-tree HEAD (up to 20 paths)");
       } catch (error) {
         report.github = error.message;
@@ -87,23 +92,26 @@ function display(command, key, value) {
   if (key === "assignments") {
     console.log(`${command === "status" ? "Open" : "Available"} work (${value.length})`);
     for (const item of value) {
-      const notes = [item.milestone, ...item.labels, ...item.owners.map(owner => "@" + owner), ...item.holds];
-      console.log(stripVTControlCharacters(`  #${item.number} ${item.title} · ${notes.filter(Boolean).join(" · ")}`));
+      const notes = [item.priority ?? "priority unknown", item.effort, item.projectStatus,
+        item.parent && "parent #" + item.parent, item.branch, ...item.pullBranches,
+        item.overlap.length && "check overlap " + item.overlap.map(n => "#" + n).join(", "), item.milestone, ...item.labels, ...item.owners.map(owner => "@" + owner), ...item.holds];
+      console.log(stripVTControlCharacters(`  #${item.number} ${item.title} · ${notes.filter(Boolean).join(" · ")} · ${item.url}`));
     }
   } else {
-    console.log(stripVTControlCharacters(`${key}: ${Array.isArray(value) ? value.join(", ") : value ?? ""}`));
+    console.log(stripVTControlCharacters(`${key}: ${typeof value === "object" && value !== null ? JSON.stringify(value) : value ?? ""}`));
   }
 }
 
 function run(command, argv) {
   const options = { json: { type: "boolean" } };
-  if (command === "claim") Object.assign(options, { "dry-run": { type: "boolean" }, assignee: { type: "string" } });
+  if (["claim", "resume"].includes(command)) options["dry-run"] = { type: "boolean" };
+  if (command === "claim") options.assignee = { type: "string" };
   if (command === "context") options.mode = { type: "string" };
   if (["onboard", "context"].includes(command)) options.offline = { type: "boolean" };
   const { values, positionals } = parseArgs({ args: argv, options, allowPositionals: true });
   const [number] = positionals;
-  const required = ["claim", "issue"].includes(command);
-  if (positionals.length > 1 || (number !== undefined && !["claim", "issue", "context", "handoff"].includes(command))
+  const required = ["claim", "resume", "issue"].includes(command);
+  if (positionals.length > 1 || (number !== undefined && !["claim", "resume", "issue", "context", "handoff"].includes(command))
     || ((required || number !== undefined) && !/^[1-9]\d{0,8}$/.test(number))) {
     throw new Error("Use a single positive issue number for issue and claim, optionally for context and handoff.");
   }
@@ -117,7 +125,18 @@ function run(command, argv) {
     case "status": result = { assignments: backlog() }; break;
     case "backlog": result = { assignments: backlog().filter(item => item.available) }; break;
     case "issue": result = inspect(number); break;
-    case "claim": result = claim(number, values); break;
+    case "resume":
+    case "claim": {
+      result = claim(number, { ...values, resume: command === "resume" });
+      if (!result.dryRun) {
+        // Keep remote text separate from generated context and never execute it.
+        const details = inspect(number);
+        result.context = context("issue", number, false, result.worktree, details);
+        result.untrustedIssue = { body: details.body, recentComments: details.comments };
+        result.read = `npm run issue -- ${number} for acceptance criteria and recent handoff comments`;
+      }
+      break;
+    }
     case "context": result = context(values.mode ?? (number ? "issue" : "orientation"), number, values.offline); break;
     case "handoff": result = context("handoff", number); break;
     default: throw new Error("Use onboard, status, backlog, issue, claim, context or handoff.");
@@ -130,6 +149,6 @@ try {
   run(process.argv[2], process.argv.slice(3));
 } catch (error) {
   console.error(stripVTControlCharacters(error.message));
-  if (process.argv[2] === "claim") console.error("Check the issue and git worktree list before retrying. No automatic rollback.");
+  if (["claim", "resume"].includes(process.argv[2])) console.error("Check the issue and git worktree list before retrying. No automatic rollback.");
   process.exitCode = 1;
 }

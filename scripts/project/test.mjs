@@ -25,3 +25,33 @@ test("recompute from live facts on reopen, retry or competing events", () => {
   assert.equal(status(labeled("validation"), []), "Validation");
   assert.equal(status({ ...issue, state: "CLOSED" }, [pr]), "Done");
 });
+
+test("lifecycle from dependency resolution through handoff, review and human acceptance", () => {
+  const task = structuredClone(issue);
+  const assertStatus = (expected, ...prs) => assert.equal(status(task, prs), expected);
+  task.issueDependenciesSummary.blockedBy = 1;
+  assertStatus("Blocked");
+  task.issueDependenciesSummary.blockedBy = 0;
+  assertStatus("Backlog");
+  task.labels.nodes.push({ name: "ready" });
+  task.issueDependenciesSummary.blockedBy = 1;
+  assertStatus("Blocked");
+  task.issueDependenciesSummary.blockedBy = 0;
+  assertStatus("Ready");
+  task.assignees.totalCount = 1;
+  assertStatus("In progress");
+  task.assignees.totalCount = 0;
+  assertStatus("Ready");
+  task.assignees.totalCount = 1;
+  assertStatus("In progress", { ...pr, isDraft: true });
+  assertStatus("In review", pr);
+  assertStatus("In progress", { ...pr, reviewDecision: "CHANGES_REQUESTED" });
+  assertStatus("In review", pr);
+  assertStatus("In progress", { ...pr, state: "CLOSED" });
+  task.labels.nodes.push({ name: "validation" });
+  assertStatus("Validation", { ...pr, state: "MERGED" });
+  task.state = "CLOSED";
+  assertStatus("Done");
+  task.state = "OPEN";
+  assertStatus("Validation");
+});
