@@ -17,6 +17,9 @@ Item {
     property real leftObstruction: 0
     // How far the messages are drawn to the side as they settle (ContentSway).
     property real contentSway: 0
+    // How much further behind the topmost message is: the ones by the
+    // composer lead and the rest follow, like cloth pulled from its hem.
+    property real contentLean: 0
     // Height of something floating over the bottom of this view (the
     // compact chat composer). The transcript runs underneath it and pads its
     // end so the last message can scroll clear.
@@ -1261,14 +1264,21 @@ Item {
         }
 
         delegate: ChatMessage {
+            id: messageRow
+
             required property var messageData
             required property int index
             required property string timeSection
             required property string sectionBreakAfter
 
             width: transcript.width
-            // Every row alike, inside the list, so its clip stays on the pane.
-            transform: Translate { x: root.contentSway }
+            // Inside the list, so its clip stays on the pane. Where the row
+            // is only matters while the pane is moving.
+            transform: Translate {
+                x: root.contentLean === 0 ? root.contentSway
+                    : root.contentSway + root.contentLean * Math.max(0, Math.min(1,
+                        1 - (messageRow.y + messageRow.height / 2 - transcript.contentY) / Math.max(1, transcript.height)))
+            }
             theme: root.theme
             message: messageData || ({})
             activeRunAssistantMessageId:

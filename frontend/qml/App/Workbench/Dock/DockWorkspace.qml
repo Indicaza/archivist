@@ -3014,6 +3014,7 @@ Item {
                 paintBackground: true
                 leftObstruction: 0
                 contentSway: chatSway.offset
+                contentLean: chatSway.lean
 
                 // The messages sweep together as their pane moves or resizes.
                 // Another panel or tab starts at rest.

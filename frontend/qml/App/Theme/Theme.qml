@@ -234,11 +234,11 @@ QtObject {
     // motionSpeed scales every duration (0.5 is twice as quick). layout*
     // is how the sidebar and the bottom dock open and close (how long; their
     // edges never overshoot) and how far the content beside them trails
-    // before it glides in (layoutBounce, 0 for none). reflow* is the spring panels move on when they make room
+    // before it catches up (layoutBounce, 0 for none). reflow* is the spring panels move on when they make room
     // or are moved: stiffer is quicker, more damping is less wobble.
     readonly property var motionDefaults: ({
         speed: 1.0,
-        layoutDuration: 280,
+        layoutDuration: 200,
         layoutBounce: 0.3,
         reflowSpring: 4.2,
         reflowDamping: 0.34,

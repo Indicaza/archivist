@@ -804,7 +804,7 @@ assert.doesNotMatch(
 );
 assert.match(
   fs.readFileSync(new URL("../frontend/qml/App/Workbench/Workspace/ChatSurface/ChatSurface.qml", import.meta.url), "utf8"),
-  /transform: Translate \{ x: root\.contentSway \}/,
+  /transform: Translate \{\s*x: root\.contentLean === 0 \? root\.contentSway/,
   "The whole transcript sways together when its pane is resized.",
 );
 // A Column lays out at polish time, after the ListView has placed a recycled
