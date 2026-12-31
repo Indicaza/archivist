@@ -5,6 +5,7 @@
 #include "Core/Domains/AI/ai_runtime.h"
 #include "Core/Domains/Observatory/live_events.h"
 #include "Core/Domains/AppState/app_state_repository.h"
+#include "Core/Domains/Chats/chat_actions.h"
 #include "Core/Domains/Chats/chat_repository.h"
 #include "Core/core_runtime.h"
 
@@ -442,6 +443,7 @@ void ChatStore::resumeActiveRunForSelectedChat()
     }
 
     refreshEditProposalsForSelectedChat();
+    refreshChatActionsForSelectedChat();
 
     AIRuntime *runtime = AIRuntime::active();
 
@@ -493,6 +495,91 @@ void ChatStore::resumeActiveRunForSelectedChat()
             return;
         }
     });
+}
+
+void ChatStore::refreshChatActionsForSelectedChat()
+{
+    CoreRuntime *core = CoreRuntime::active();
+
+    if (m_selectedChatId.isEmpty() || !core) {
+        m_chatActionsByMessageId.clear();
+        setMessages(m_messages);
+        return;
+    }
+
+    const QString requestedChatId = m_selectedChatId;
+    core->read(
+        [requestedChatId](CoreDatabase &database) { return QVariant(ChatActions::forChat(database, requestedChatId)); },
+        this,
+        [this, requestedChatId](const CoreResult &result) {
+            if (requestedChatId != m_selectedChatId || !result.ok) {
+                return;
+            }
+            m_chatActionsByMessageId.clear();
+            for (const QVariant &value : result.value.toList()) {
+                const QString messageId = value.toMap().value(QStringLiteral("messageId")).toString();
+                if (!messageId.isEmpty()) {
+                    m_chatActionsByMessageId[messageId].append(value);
+                }
+            }
+            setMessages(m_messages);
+        }
+    );
+}
+
+void ChatStore::applyChatAction(const QString &actionId)
+{
+    decideChatAction(actionId, true);
+}
+
+void ChatStore::declineChatAction(const QString &actionId)
+{
+    decideChatAction(actionId, false);
+}
+
+void ChatStore::decideChatAction(const QString &actionId, bool apply)
+{
+    CoreRuntime *core = CoreRuntime::active();
+
+    if (actionId.isEmpty() || m_mutating) {
+        return;
+    }
+    if (!core) {
+        setErrorMessage(coreUnavailableMessage());
+        return;
+    }
+
+    clearError();
+    setMutating(true);
+    core->write(
+        [actionId, apply](CoreDatabase &database) {
+            return QVariant(apply ? ChatActions::apply(database, actionId) : ChatActions::decline(database, actionId));
+        },
+        this,
+        [this, apply](const CoreResult &result) {
+            setMutating(false);
+            refreshChatActionsForSelectedChat();
+
+            if (!result.ok) {
+                setErrorMessage(result.errorMessage);
+                return;
+            }
+            const QVariantMap outcome = result.value.toMap();
+            if (!apply) {
+                return;
+            }
+            if (outcome.value(QStringLiteral("stale")).toBool()) {
+                setErrorMessage(QStringLiteral("Nothing changed: %1").arg(outcome.value(QStringLiteral("error")).toString()));
+                return;
+            }
+            refresh();
+            emit chatActionApplied(outcome);
+            const QString created = outcome.value(QStringLiteral("createdChatId")).toString();
+            if (!created.isEmpty()) {
+                selectChat(created);
+            }
+        }
+    );
 }
 
 void ChatStore::refreshEditProposalsForSelectedChat()
@@ -767,6 +854,10 @@ QVariantList ChatStore::messagesWithEditProposals(
             .value(QStringLiteral("id"))
             .toString();
         message.remove(QStringLiteral("editProposal"));
+        message.remove(QStringLiteral("chatActions"));
+        if (const auto actions = m_chatActionsByMessageId.constFind(messageId); actions != m_chatActionsByMessageId.cend()) {
+            message.insert(QStringLiteral("chatActions"), actions.value());
+        }
 
         const auto proposal = proposalsByMessageId.constFind(messageId);
 
@@ -883,6 +974,10 @@ void ChatStore::handleRunEvent(const QJsonObject &event)
             .toBool()
     ) {
         updateRunActivity(eventType, payload);
+    }
+
+    if (eventType == QStringLiteral("chat.action.proposed")) {
+        refreshChatActionsForSelectedChat();
     }
 
     if (eventType.startsWith(QStringLiteral("edit."))) {

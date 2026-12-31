@@ -694,6 +694,160 @@
         }
     ],
     "invalidInput": {
+        "chats_organize": {
+            "notAnObject": {
+                "error": {
+                    "code": "invalid_input",
+                    "details": {
+                        "example": "{\"action\":\"move_chat\",\"name\":\"\",\"projectId\":\"<id from chats_overview>\",\"libraryId\":\"\",\"title\":\"\",\"moveChat\":false}",
+                        "issues": [
+                            {
+                                "code": "custom",
+                                "message": "Expected object.",
+                                "path": [
+                                ]
+                            }
+                        ]
+                    },
+                    "message": "AI tool \"chats_organize\" received invalid input.",
+                    "thrown": true
+                },
+                "events": [
+                    {
+                        "payload": {
+                            "executionMode": "organize",
+                            "permission": "safe-local-mutation",
+                            "toolId": "chats_organize",
+                            "toolName": "Organize This Chat"
+                        },
+                        "type": "tool.requested"
+                    },
+                    {
+                        "payload": {
+                            "errorCode": "invalid_input",
+                            "message": "AI tool \"chats_organize\" received invalid input.",
+                            "toolId": "chats_organize"
+                        },
+                        "type": "tool.failed"
+                    }
+                ]
+            },
+            "unknownKey": {
+                "error": {
+                    "code": "invalid_input",
+                    "details": {
+                        "example": "{\"action\":\"move_chat\",\"name\":\"\",\"projectId\":\"<id from chats_overview>\",\"libraryId\":\"\",\"title\":\"\",\"moveChat\":false}",
+                        "issues": [
+                            {
+                                "code": "custom",
+                                "message": "Unrecognized key.",
+                                "path": [
+                                    "__unexpected"
+                                ]
+                            }
+                        ]
+                    },
+                    "message": "AI tool \"chats_organize\" received invalid input.",
+                    "thrown": true
+                },
+                "events": [
+                    {
+                        "payload": {
+                            "executionMode": "organize",
+                            "permission": "safe-local-mutation",
+                            "toolId": "chats_organize",
+                            "toolName": "Organize This Chat"
+                        },
+                        "type": "tool.requested"
+                    },
+                    {
+                        "payload": {
+                            "errorCode": "invalid_input",
+                            "message": "AI tool \"chats_organize\" received invalid input.",
+                            "toolId": "chats_organize"
+                        },
+                        "type": "tool.failed"
+                    }
+                ]
+            }
+        },
+        "chats_overview": {
+            "notAnObject": {
+                "error": {
+                    "code": "invalid_input",
+                    "details": {
+                        "example": "{\"query\":\"\"}",
+                        "issues": [
+                            {
+                                "code": "custom",
+                                "message": "Expected object.",
+                                "path": [
+                                ]
+                            }
+                        ]
+                    },
+                    "message": "AI tool \"chats_overview\" received invalid input.",
+                    "thrown": true
+                },
+                "events": [
+                    {
+                        "payload": {
+                            "executionMode": "organize",
+                            "permission": "read-only",
+                            "toolId": "chats_overview",
+                            "toolName": "Chats and Projects"
+                        },
+                        "type": "tool.requested"
+                    },
+                    {
+                        "payload": {
+                            "errorCode": "invalid_input",
+                            "message": "AI tool \"chats_overview\" received invalid input.",
+                            "toolId": "chats_overview"
+                        },
+                        "type": "tool.failed"
+                    }
+                ]
+            },
+            "unknownKey": {
+                "error": {
+                    "code": "invalid_input",
+                    "details": {
+                        "example": "{\"query\":\"\"}",
+                        "issues": [
+                            {
+                                "code": "custom",
+                                "message": "Unrecognized key.",
+                                "path": [
+                                    "__unexpected"
+                                ]
+                            }
+                        ]
+                    },
+                    "message": "AI tool \"chats_overview\" received invalid input.",
+                    "thrown": true
+                },
+                "events": [
+                    {
+                        "payload": {
+                            "executionMode": "organize",
+                            "permission": "read-only",
+                            "toolId": "chats_overview",
+                            "toolName": "Chats and Projects"
+                        },
+                        "type": "tool.requested"
+                    },
+                    {
+                        "payload": {
+                            "errorCode": "invalid_input",
+                            "message": "AI tool \"chats_overview\" received invalid input.",
+                            "toolId": "chats_overview"
+                        },
+                        "type": "tool.failed"
+                    }
+                ]
+            }
+        },
         "create_directory": {
             "notAnObject": {
                 "error": {
@@ -2603,6 +2757,16 @@
         }
     },
     "kinds": {
+        "chats_organize": {
+            "agentPermission": "",
+            "mutationProposal": false,
+            "workspace": false
+        },
+        "chats_overview": {
+            "agentPermission": "",
+            "mutationProposal": false,
+            "workspace": false
+        },
         "create_directory": {
             "agentPermission": "library.propose_edits",
             "mutationProposal": true,
@@ -3551,7 +3715,7 @@
                 "status": "completed"
             }
         },
-        "storedExecutionCount": 69,
+        "storedExecutionCount": 73,
         "workspace_arrange": {
             "events": [
                 {
@@ -5008,6 +5172,8 @@
         }
     ],
     "toolIds": [
+        "chats_organize",
+        "chats_overview",
         "create_directory",
         "create_file",
         "edit_file",

@@ -21,6 +21,7 @@
 #include "Core/Support/secret_store.h"
 #include "Core/Domains/Agents/agent_defaults.h"
 #include "Core/Domains/Agents/agent_repository.h"
+#include "Core/Domains/Chats/chat_actions.h"
 #include "Core/Domains/Chats/chat_repository.h"
 #include "Core/Domains/Libraries/library_files.h"
 #include "Core/Domains/Libraries/library_repository.h"
@@ -276,13 +277,25 @@ private:
             return index < 0 ? QVariantMap() : payloads.at(index);
         }
 
-        // The Library tools offered in request `index` (workspace tools left out).
+        // The Library tools offered in request `index` (workspace and chat
+        // organizing tools left out; allTools has every one).
         QStringList tools(int index = 0) const
+        {
+            QStringList names;
+            for (const QString &name : allTools(index)) {
+                if (!name.startsWith(QStringLiteral("workspace_")) && !name.startsWith(QStringLiteral("chats_"))) {
+                    names.append(name);
+                }
+            }
+            return names;
+        }
+
+        QStringList allTools(int index = 0) const
         {
             QStringList names;
             for (const QJsonValue &tool : requests.value(index).value(QStringLiteral("tools")).toArray()) {
                 const QString name = tool.toObject().value(QStringLiteral("name")).toString();
-                if (!name.startsWith(QStringLiteral("workspace_"))) {
+                {
                     names.append(name);
                 }
             }
@@ -4062,21 +4075,126 @@ private slots:
         QVERIFY(!QJsonDocument(turn.requests.value(0)).toJson().contains("unique-turn-marker"));
     }
 
+    // The message keeps what reached the model, never the text; a file past
+    // this turn's budget is cut and says so.
+    void turnFilesRecordWhatReachedTheModel()
+    {
+        QTemporaryDir dir;
+        QFile small(dir.filePath(QStringLiteral("notes.md")));
+        QVERIFY(small.open(QIODevice::WriteOnly));
+        small.write("small-file-marker\n");
+        small.close();
+        QFile large(dir.filePath(QStringLiteral("log.txt")));
+        QVERIFY(large.open(QIODevice::WriteOnly));
+        large.write(QByteArray(400 * 1024, 'a') + "tail-marker");
+        large.close();
+        const auto turn = providerTurn(QStringLiteral("Summarize these."), {textTurn(QStringLiteral("resp_1"), QStringLiteral("Summary."))},
+            {QUrl::fromLocalFile(small.fileName()).toString(), large.fileName()});
+        const QByteArray body = QJsonDocument(turn.requests.value(0)).toJson();
+        QVERIFY(body.contains("small-file-marker"));
+        QVERIFY(!body.contains("tail-marker"));
+        QVERIFY(!body.contains(dir.path().toUtf8()));
+        CoreDatabase db;
+        db.open(m_databasePath);
+        const QVariantList messages = ChatRepository::messages(db, m_chatId);
+        const QVariantList sources = messages.at(messages.size() - 2).toMap().value(QStringLiteral("turnSources")).toList();
+        QCOMPARE(sources.size(), 2);
+        QCOMPARE(sources.at(0).toMap().value(QStringLiteral("name")).toString(), QStringLiteral("notes.md"));
+        QCOMPARE(sources.at(0).toMap().value(QStringLiteral("status")).toString(), QStringLiteral("included"));
+        QCOMPARE(sources.at(1).toMap().value(QStringLiteral("status")).toString(), QStringLiteral("truncated"));
+        QVERIFY(!sources.at(1).toMap().value(QStringLiteral("reason")).toString().isEmpty());
+        QCOMPARE(db.prepare(QStringLiteral("SELECT count(*) FROM messages WHERE turn_sources LIKE '%marker%' OR content LIKE '%marker%'")).scalar().toInt(), 0);
+    }
+
+    // A file that can't be used is refused before anything is stored, so
+    // the person's message and files stay in the composer to fix and resend.
+    void anUnusableFileLeavesTheChatUnchanged()
+    {
+        QTemporaryDir dir;
+        QFile binary(dir.filePath(QStringLiteral("photo.png")));
+        QVERIFY(binary.open(QIODevice::WriteOnly));
+        binary.write(QByteArray("\x89PNG\r\n\x1a\n\0\0\0", 11));
+        binary.close();
+        CoreDatabase db;
+        db.open(m_databasePath);
+        const qsizetype before = ChatRepository::messages(db, m_chatId).size();
+        AIRuntime runtime;
+        QVERIFY(runtime.start(m_databasePath));
+        for (const QStringList &files : {QStringList{binary.fileName()}, QStringList{dir.path()}, QStringList{QStringLiteral("https://example.test/a.txt")},
+                                          QStringList{dir.filePath(QStringLiteral("missing.txt"))}}) {
+            const CoreResult started = call([&](AIRuntime::Callback done) { runtime.startChatRun(m_chatId, QStringLiteral("Read it."), this, done, files); });
+            QVERIFY(!started.ok);
+            QVERIFY2(!started.errorMessage.contains(dir.path()), qPrintable(started.errorMessage));
+        }
+        QCOMPARE(ChatRepository::messages(db, m_chatId).size(), before);
+    }
+
+    // Organizing from the conversation: the model proposes, nothing changes
+    // until a person applies it.
+    void organizingIsProposedNotApplied()
+    {
+        CoreDatabase db;
+        db.open(m_databasePath);
+        const QString libraryId = db.prepare(QStringLiteral("SELECT id FROM libraries LIMIT 1")).scalar().toString();
+        const auto turn = providerTurn(QStringLiteral("Create a project called Lighthouse with this library and move this chat into it."), {
+            toolCall(QStringLiteral("chats_organize"), QStringLiteral(R"({"action":"create_project","name":"Lighthouse","projectId":"","libraryId":"%1","title":"","moveChat":true})").arg(libraryId)),
+            textTurn(QStringLiteral("resp_2"), QStringLiteral("I proposed the Lighthouse project; apply it below.")),
+        });
+        QVERIFY(turn.allTools().contains(QStringLiteral("chats_organize")));
+        QVERIFY(turn.events.contains(QStringLiteral("chat.action.proposed")));
+        QCOMPARE(turn.reply, QStringLiteral("I proposed the Lighthouse project; apply it below."));
+        QCOMPARE(db.prepare(QStringLiteral("SELECT count(*) FROM collections")).scalar().toInt(), 0);
+        const QVariantList actions = ChatActions::forChat(db, m_chatId);
+        QCOMPARE(actions.size(), 1);
+        const QVariantMap action = actions.first().toMap();
+        QCOMPARE(action.value(QStringLiteral("status")).toString(), QStringLiteral("pending"));
+        // Attached to the reply it came with.
+        QCOMPARE(action.value(QStringLiteral("messageId")).toString(), ChatRepository::messages(db, m_chatId).last().toMap().value(QStringLiteral("id")).toString());
+
+        // A bad target is the tool's error, for the model to correct.
+        const auto bad = providerTurn(QStringLiteral("Move this chat to the project Nowhere."), {
+            toolCall(QStringLiteral("chats_organize"), QStringLiteral(R"({"action":"move_chat","name":"","projectId":"00000000-0000-4000-8000-000000000000","libraryId":"","title":"","moveChat":false})")),
+            textTurn(QStringLiteral("resp_2"), QStringLiteral("That project doesn't exist.")),
+        });
+        QCOMPARE(ChatActions::forChat(db, m_chatId).size(), 1);
+        QVERIFY(bad.events.contains(QStringLiteral("tool.failed")));
+    }
+
+    // Asking to look, plan or explain keeps the model's answer, even when the
+    // message also mentions changing files. The model decides from the
+    // message (its instructions say so); the reply reports what tools did.
     void readOnlyRequestsKeepTheirAnswer()
     {
         for (const auto &prompt : {
             QStringLiteral("I don't want you to change any files. I just want you to take a look at the structure and report back on a game plan to clean this up."),
             QStringLiteral("Audit how we change config files."),
-            QStringLiteral("Don’t edit the files. Give me a plan."),
+            QStringLiteral("Don\u2019t edit the files. Give me a plan."),
             QStringLiteral("Plan how to reorganize the folders."),
             QStringLiteral("How do I rename a file?"),
             QStringLiteral("Read-only: explain how to edit notes.txt.")
         }) {
             const auto turn = providerTurn(prompt, {textTurn(QStringLiteral("resp_1"), QStringLiteral("Here is the analysis."))});
             QCOMPARE(turn.reply, QStringLiteral("Here is the analysis."));
-            QVERIFY(!turn.tools().contains(QStringLiteral("edit_file")));
             QVERIFY(!turn.events.contains(QStringLiteral("edit.proposed")));
+            const QString instructions = turn.requests.value(0).value(QStringLiteral("instructions")).toString();
+            if (turn.payload(QStringLiteral("model.started")).value(QStringLiteral("mutationProposalRequested")).toBool()) {
+                QVERIFY2(instructions.contains(QStringLiteral("answer in text and call no proposal tool")), qPrintable(prompt));
+                QVERIFY(!instructions.contains(QStringLiteral("explicitly requested")));
+            }
         }
+    }
+
+    // A proposal the model made keeps its explanation, followed by the
+    // fixed status line; only a claim that files changed is dropped.
+    void aProposalKeepsTheModelsExplanation()
+    {
+        const auto turn = providerTurn(QStringLiteral("Create a file called plan.md with the harbour notes."), {
+            toolCall(QStringLiteral("create_file"), QStringLiteral(R"({"path":"plan.md","content":"Harbour lights are green.\n"})")),
+            textTurn(QStringLiteral("resp_2"), QStringLiteral("I drafted plan.md from the harbour notes, with the lights first.")),
+        });
+        QVERIFY(turn.events.contains(QStringLiteral("edit.proposed")));
+        QCOMPARE(turn.reply, QStringLiteral("I drafted plan.md from the harbour notes, with the lights first.\n\n"
+                                            "I created a reviewable Library edit proposal containing the requested changes. No file changes have been applied yet."));
     }
 
     void aRequestedChangeCanNeedClarification()

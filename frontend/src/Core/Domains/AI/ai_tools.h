@@ -205,6 +205,8 @@ struct Availability
     bool workspace = false;
     // help_lessons: Archivist's own lessons.
     bool help = false;
+    // chats_*: where this chat sits, and proposals to organize it.
+    bool chats = false;
     // tasks_*: assign and steer delegated Agent tasks (registered by
     // Orchestration; empty until it registers).
     bool tasks = false;

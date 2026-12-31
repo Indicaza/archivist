@@ -177,6 +177,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Context/context_contracts.h
     src/Core/Domains/Context/context_sources.cpp
     src/Core/Domains/Context/context_sources.h
+    src/Core/Domains/Context/turn_files.cpp
+    src/Core/Domains/Context/turn_files.h
     src/Core/Domains/Context/token_estimator.h
     src/Core/Domains/Retrieval/embedding_client.cpp
     src/Core/Domains/Retrieval/embedding_settings.cpp
@@ -230,6 +232,8 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Knowledge/librarian_types.h
     src/Core/Domains/Composer/composer_state.cpp
     src/Core/Domains/Composer/composer_state.h
+    src/Core/Domains/Chats/chat_actions.cpp
+    src/Core/Domains/Chats/chat_actions.h
     src/Core/Domains/Chats/chat_drafts.cpp
     src/Core/Domains/Chats/chat_drafts.h
     src/Core/Domains/Chats/chat_repository.cpp
@@ -258,6 +262,7 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/AI/ai_tools_read.h
     src/Core/Domains/AI/ai_tools_workspace.cpp
     src/Core/Domains/AI/ai_tools_help.cpp
+    src/Core/Domains/AI/ai_tools_chats.cpp
     src/Core/Domains/AI/edit_file_system.cpp
     src/Core/Domains/AI/edit_file_system.h
     src/Core/Domains/AI/edit_transactions.cpp
@@ -818,6 +823,8 @@ qt_add_qml_module(archivist-qt
         qml/App/Files/FilePreview/FilePreview.qml
         qml/App/Workbench/Workspace/ChatMessage/ChatMessage.qml
         qml/App/Workbench/Workspace/ChatMessage/AIEditProposalCard.qml
+        qml/App/Workbench/Workspace/ChatMessage/ChatActionCard.qml
+        qml/App/Workbench/Workspace/ChatMessage/TurnSourceChips.qml
         qml/App/Workbench/Workspace/ChatMessage/RunActivityCard.qml
         qml/App/Workbench/Workspace/ChatMessage/RunActivityRow.qml
         qml/App/Workbench/Workspace/ChatMessage/CodeBlock.qml

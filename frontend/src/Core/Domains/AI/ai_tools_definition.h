@@ -69,6 +69,10 @@ inline const QString toolsmithMode = QStringLiteral("toolsmith");
 // integrations.use. Only tools the server marks read-only, or that the
 // person allowed by name, are registered at all.
 inline const QString integrationMode = QStringLiteral("integration");
+// A conversation organizing itself (ai_tools_chats.cpp): the overview reads
+// names and ids, chats_organize records a proposal a person applies. Needs
+// no permission: neither changes anything during the turn.
+inline const QString organizeMode = QStringLiteral("organize");
 // What an MCP tool reaches is outside Archivist (recorded risk level).
 inline const QString externalPermission = QStringLiteral("external-provider-action");
 // Runs a program on this computer (recorded risk level, like the others).
@@ -141,6 +145,7 @@ void applyTraits(QList<Definition> &tools, const QHash<QString, Traits> &traits)
 [[nodiscard]] QList<Definition> libraryMutationTools();
 [[nodiscard]] QList<Definition> workspaceTools();
 [[nodiscard]] QList<Definition> helpTools();
+[[nodiscard]] QList<Definition> chatTools();
 [[nodiscard]] QList<Definition> discoveryTools();
 
 // A family from another domain, so AI needs no include on it (the domain

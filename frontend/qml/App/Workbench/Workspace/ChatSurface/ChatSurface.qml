@@ -664,7 +664,15 @@ Item {
             }
 
             if (String(message.role || "") === "user") {
-                ChatStore.sendMessage(String(message.content || ""))
+                // Files sent with that message go again, read afresh.
+                var files = []
+                var sources = message.turnSources || []
+                for (var source = 0; source < sources.length; source += 1) {
+                    if (sources[source].path) {
+                        files.push(String(sources[source].path))
+                    }
+                }
+                ChatStore.sendMessage(String(message.content || ""), files)
                 return
             }
         }
@@ -1313,6 +1321,13 @@ Item {
             }
             onEditUndoRequested: function(proposalId) {
                 ChatStore.undoEditProposal(proposalId)
+            }
+            chatActionBusy: ChatStore.mutating
+            onChatActionApplyRequested: function(actionId) {
+                ChatStore.applyChatAction(actionId)
+            }
+            onChatActionDeclineRequested: function(actionId) {
+                ChatStore.declineChatAction(actionId)
             }
             onRevealFinished: function(messageId) {
                 ChatStore.finishMessageReveal(messageId)

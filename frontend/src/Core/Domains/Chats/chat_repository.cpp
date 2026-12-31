@@ -8,6 +8,7 @@
 #include "Core/Domains/Libraries/library_repository.h"
 #include "Core/Support/core_values.h"
 #include "Core/Support/js_compat.h"
+#include "Core/Support/json_values.h"
 #include "Core/Support/transactions.h"
 #include "Core/core_error.h"
 
@@ -26,7 +27,7 @@ const QString chatSelect = QStringLiteral(
     "FROM chats LEFT JOIN libraries ON libraries.id = chats.library_id "
 );
 
-const QString messageColumns = QStringLiteral("id, chat_id, role, content, status, created_at, updated_at");
+const QString messageColumns = QStringLiteral("id, chat_id, role, content, status, created_at, updated_at, turn_sources");
 
 const QString attachmentSelect = QStringLiteral(
     "SELECT chat_file_attachments.id, chat_file_attachments.chat_id, library_files.library_id, "
@@ -93,7 +94,7 @@ QVariantMap mapChat(CoreDatabase &database, const QVariantMap &row)
 
 QVariantMap mapMessage(const QVariantMap &row)
 {
-    return {
+    QVariantMap message{
         {QStringLiteral("id"), row.value(QStringLiteral("id"))},
         {QStringLiteral("chatId"), row.value(QStringLiteral("chat_id"))},
         {QStringLiteral("role"), row.value(QStringLiteral("role"))},
@@ -102,6 +103,12 @@ QVariantMap mapMessage(const QVariantMap &row)
         {QStringLiteral("createdAt"), row.value(QStringLiteral("created_at"))},
         {QStringLiteral("updatedAt"), row.value(QStringLiteral("updated_at"))},
     };
+    // Only messages that had one-turn files carry the key.
+    const QString sources = row.value(QStringLiteral("turn_sources")).toString();
+    if (!sources.isEmpty()) {
+        message.insert(QStringLiteral("turnSources"), JsonValues::parse(sources).toList());
+    }
+    return message;
 }
 
 QVariantMap mapAttachment(const QVariantMap &row)
@@ -651,6 +658,19 @@ std::optional<QVariantMap> messageById(CoreDatabase &database, const QString &me
         .one();
 
     return row ? std::optional<QVariantMap>(mapMessage(*row)) : std::nullopt;
+}
+
+QVariantMap setTurnSources(CoreDatabase &database, const QString &messageId, const QVariantList &sources)
+{
+    database.prepare(QStringLiteral("UPDATE messages SET turn_sources = ? WHERE id = ? AND role = 'user'"))
+        .bind(1, sources.isEmpty() ? QVariant() : QVariant(JsonValues::toJsonString(sources)))
+        .bind(2, messageId)
+        .run();
+    const auto message = messageById(database, messageId);
+    if (!message) {
+        throw CoreError(QStringLiteral("The message could not be loaded."));
+    }
+    return *message;
 }
 
 QVariantMap insertMessage(CoreDatabase &database, const QString &chatId, const QString &role, const QString &content, const QString &status)

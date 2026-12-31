@@ -117,6 +117,10 @@ public:
     Q_INVOKABLE void detachAgentFromSelectedChat(const QString &agentId);
     Q_INVOKABLE void attachFile(const QString &libraryId, const QString &fileId);
     Q_INVOKABLE void removeAttachment(const QString &attachmentId);
+    // Organizing changes the assistant proposed in this chat (ChatActions):
+    // a person applies or dismisses each one from its card.
+    Q_INVOKABLE void applyChatAction(const QString &actionId);
+    Q_INVOKABLE void declineChatAction(const QString &actionId);
     Q_INVOKABLE void approveEditProposal(const QString &proposalId);
     Q_INVOKABLE void approveSelectedEditProposal(
         const QString &proposalId,
@@ -133,6 +137,9 @@ public:
     Q_INVOKABLE void clearError();
 
 signals:
+    // An organizing action was applied: refresh projects; createdChatId is
+    // set when it started a new chat (already selected).
+    void chatActionApplied(const QVariantMap &result);
     void chatsChanged();
     void archivedChatsChanged();
     void selectedChatIdChanged();
@@ -178,6 +185,8 @@ private:
     void fetchAppState();
     void resumeActiveRunForSelectedChat();
     void refreshEditProposalsForSelectedChat();
+    void refreshChatActionsForSelectedChat();
+    void decideChatAction(const QString &actionId, bool apply);
     void requestEditProposal(const QString &proposalId, const QString &runId);
     void submitEditProposalAction(
         const QString &proposalId,
@@ -258,6 +267,8 @@ private:
     QVariantList m_attachments;
     QHash<QString, QString> m_runAssistantMessageIds;
     QHash<QString, QVariantMap> m_editProposalsByRunId;
+    // Assistant message id -> its chat actions, oldest first.
+    QHash<QString, QVariantList> m_chatActionsByMessageId;
     QVariantList m_lastSources;
     QVariantMap m_inspectedContext;
     QString m_inspectedMessageId;

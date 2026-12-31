@@ -43,6 +43,9 @@ QVariantMap createMessage(CoreDatabase &database, const QString &chatId, const Q
 // The model-level createMessage the AI runtime uses: trims content and skips
 // request validation, so a streaming assistant message can start empty.
 QVariantMap insertMessage(CoreDatabase &database, const QString &chatId, const QString &role, const QString &content, const QString &status);
+// The files attached to one user message for that turn only (TurnFiles
+// metadata, never their text). Returns the message, with turnSources.
+QVariantMap setTurnSources(CoreDatabase &database, const QString &messageId, const QVariantList &sources);
 // Missing content or status keeps the current value. Throws "Message not found.".
 QVariantMap updateMessage(CoreDatabase &database, const QString &messageId, const QVariant &content, const QVariant &status);
 
