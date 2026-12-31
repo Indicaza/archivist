@@ -72,6 +72,11 @@ Rectangle {
     readonly property bool noProjectOpen:
         CollectionStore.selectedCollectionId.length === 0
         && !CollectionStore.loading
+    // A Library is shown only inside an open project. Without one, the
+    // Library left selected from earlier would fill the sidebar and hide the
+    // empty state that offers "Open a folder", leaving no way to add one.
+    readonly property bool browsingLibrary: !noProjectOpen
+        && LibraryStore.selectedLibraryId.length > 0
     property string pendingRevealLibraryId: ""
     property string pendingRevealFileId: ""
     property string pendingRevealRelativePath: ""
@@ -2145,6 +2150,18 @@ Rectangle {
                                 value: root.libraryIndexForId(LibraryStore.selectedLibraryId)
                             }
 
+                            // ComboBox moves to the first entry by itself when its model
+                            // changes, which the Binding above doesn't undo; it would then
+                            // show an entry that isn't the selected one. Put it back.
+                            function syncCurrentIndex() {
+                                var wanted = root.libraryIndexForId(LibraryStore.selectedLibraryId)
+                                if (currentIndex !== wanted) {
+                                    currentIndex = wanted
+                                }
+                            }
+                            onCountChanged: syncCurrentIndex()
+                            onCurrentIndexChanged: Qt.callLater(syncCurrentIndex)
+
                             onActivated: function(index) {
                                 var library = root.scopedLibraries[index]
                                 if (library) {
@@ -2445,7 +2462,7 @@ Rectangle {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 25
                     color: root.theme.surfaceBg
-                    visible: LibraryStore.selectedLibraryId.length > 0
+                    visible: root.browsingLibrary
 
                     Rectangle {
                         anchors.left: parent.left
@@ -2529,7 +2546,7 @@ Rectangle {
                     objectName: "explorer.libraryReadiness"
                     Layout.fillWidth: true
                     Layout.preferredHeight: 26
-                    visible: LibraryStore.selectedLibraryId.length > 0
+                    visible: root.browsingLibrary
 
                     Rectangle {
                         anchors.fill: parent
@@ -2603,7 +2620,7 @@ Rectangle {
                 }
 
                 SemanticIndexStrip {
-                    visible: knowledgeToggle.checked
+                    visible: knowledgeToggle.checked && root.browsingLibrary
                     Layout.fillWidth: true
                     Layout.preferredHeight: implicitHeight
                     theme: root.theme
@@ -2611,7 +2628,7 @@ Rectangle {
                 }
 
                 WikiStrip {
-                    visible: knowledgeToggle.checked
+                    visible: knowledgeToggle.checked && root.browsingLibrary
                     Layout.fillWidth: true
                     Layout.preferredHeight: implicitHeight
                     theme: root.theme
@@ -2698,6 +2715,7 @@ Rectangle {
                     id: libraryList
 
                     anchors.fill: parent
+                    visible: root.browsingLibrary
                     anchors.leftMargin: 7
                     anchors.rightMargin: 7
                     anchors.topMargin: 3
@@ -2788,7 +2806,7 @@ Rectangle {
                         anchors.centerIn: parent
                         width: Math.min(260, Math.max(120, parent.width - 28))
                         spacing: 10
-                        visible: visibleTree.count === 0
+                        visible: visibleTree.count === 0 || !root.browsingLibrary
 
                         Text {
                             width: parent.width

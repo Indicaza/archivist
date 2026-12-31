@@ -778,6 +778,15 @@ void LibraryStore::refreshSelectedFiles()
         return;
     }
 
+    // A scan of this Library is running and brings its files back itself. A
+    // catalog read now would replace that scan's result with the catalog as
+    // it was before the scan, so a newly added Library would show no files.
+    // Read the catalog again once the scan lands instead.
+    if (m_scanning && m_scanLibraryId == m_selectedLibraryId) {
+        m_refreshAfterScan = true;
+        return;
+    }
+
     const QString requestedLibraryId = m_selectedLibraryId;
     const quint64 requestRevision = ++m_fileRequestRevision;
 
@@ -895,11 +904,14 @@ void LibraryStore::scanSelectedLibrary()
             : QString{};
     setErrorMessage({});
     setLoadingFiles(true);
+    m_scanLibraryId = requestedLibraryId;
+    m_refreshAfterScan = false;
     setScanning(true);
 
     CoreRuntime *core = CoreRuntime::active();
 
     if (!core) {
+        m_scanLibraryId.clear();
         setScanning(false);
         setLoadingFiles(false);
         setLoadingGitStatus(false);
@@ -928,7 +940,15 @@ void LibraryStore::scanSelectedLibrary()
         },
         this,
         [this, requestedLibraryId, requestRevision, gitStatusRevision](const CoreResult &result) {
+            const bool refreshAfterScan = m_refreshAfterScan && requestedLibraryId == m_selectedLibraryId;
+            m_scanLibraryId.clear();
+            m_refreshAfterScan = false;
             setScanning(false);
+
+            if (refreshAfterScan) {
+                // Handled after this result is applied (or dropped).
+                QMetaObject::invokeMethod(this, [this]() { refreshSelectedFiles(); }, Qt::QueuedConnection);
+            }
 
             if (
                 requestRevision != m_fileRequestRevision

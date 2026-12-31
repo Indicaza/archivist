@@ -135,6 +135,30 @@ private slots:
         QCOMPARE(m_wiki, QStringList{m_libraryId});
     }
 
+    // Adding a Library selects it and scans it; the project then reloads the
+    // file list while that scan runs. The reload used to replace the scan's
+    // result with the catalog from before the scan, so a new Library showed
+    // "No cataloged files yet" until the app restarted.
+    void aRefreshDuringAScanKeepsTheScannedFiles()
+    {
+        // Enough new files that the scan outlasts a catalog read.
+        for (int index = 0; index < 1500; ++index) {
+            writeFile(QDir(m_root).filePath(QStringLiteral("bulk/%1.md").arg(index)), "bulk\n");
+        }
+        writeFile(QDir(m_root).filePath(QStringLiteral("added.md")), "added\n");
+        QVERIFY(fileId(QStringLiteral("added.md")).isEmpty());
+        m_library->scanSelectedLibrary();
+        QVERIFY(m_library->scanning());
+        m_library->refreshSelectedFiles();
+        settle();
+        QVERIFY2(!fileId(QStringLiteral("added.md")).isEmpty(), "the scanned file is listed");
+        QVERIFY(m_library->errorMessage().isEmpty());
+        QFile::remove(QDir(m_root).filePath(QStringLiteral("added.md")));
+        QDir(QDir(m_root).filePath(QStringLiteral("bulk"))).removeRecursively();
+        m_library->scanSelectedLibrary();
+        settle();
+    }
+
     void saveSyncsIndexAndWikiOnce()
     {
         const QString id = fileId(QStringLiteral("notes.md"));

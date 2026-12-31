@@ -50,3 +50,10 @@ On a copy of Zach's 1.2 GB profile (64,817 files, 119,688 chunks, 14 Libraries),
 - Cause: `library_chunk_search` (FTS5) has `chunk_id UNINDEXED`, and the chunk triggers deleted `WHERE chunk_id = old.id`, which reads the whole index once per deleted chunk. Re-indexing a file with many chunks was quadratic. The bug predates this branch; background preparation re-indexing every Library made it constant.
 - Fix: migration 45 records each chunk's search rowid (`search_rowid`) and the triggers delete by rowid. Deleting 2,000 of 42,000 chunks: 12,188 ms before, 9 ms after (`replacingAFilesChunksDoesNotReadTheWholeIndex`). The assessment, which reads every chunk, no longer runs inside a transaction.
 - `[Core] Held the write lock for N ms` in frontend.log names any transaction over 1 s.
+- Rerun of 31b5d90 on a fresh copy of the same profile (Mac, headless, 300 s): migration 45 took one 26.5 s transaction at first launch; after it, no transaction held the lock for over 1 s, and every chunk had its search row (124,492 of 124,492).
+
+Walking the add-Library and project flow in the app then found three more faults, each fixed with a check that fails without the fix:
+
+- The project picker showed the first project while none was open (a ComboBox moves to its first entry when its model changes, and the Binding on `currentIndex` doesn't undo that). With no project open, a Library selected earlier still filled the sidebar, so neither the add-Library button nor "Open a folder" was reachable. The pickers now re-sync, and a Library shows only inside an open project (`scripts/test-explorer-open-folder.mjs`).
+- A newly added Library showed "No cataloged files yet" until restart: the project reloaded the file list while the new Library's first scan ran, and that reload replaced the scan's result with the empty catalog. A reload during a scan of the same Library now waits for the scan (`aRefreshDuringAScanKeepsTheScannedFiles`).
+- The New Project dialog's folder and Agent checkboxes used the Basic style (white boxes, dark labels on the dark Theme). They now use Theme colours.

@@ -238,6 +238,10 @@ private:
     bool m_loadingGitStatus = false;
     bool m_loadingFilePreview = false;
     bool m_scanning = false;
+    // The Library the running scan catalogs, and whether a file-list refresh
+    // asked for while it ran must still happen once it lands.
+    QString m_scanLibraryId;
+    bool m_refreshAfterScan = false;
     bool m_movingFile = false;
     bool m_mutatingEntry = false;
     bool m_savingFile = false;
