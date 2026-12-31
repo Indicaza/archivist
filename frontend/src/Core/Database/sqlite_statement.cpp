@@ -61,7 +61,8 @@ void SqliteStatement::check(int resultCode, const char *action) const
             .arg(QString::fromLatin1(action))
             .arg(resultCode)
             .arg(QString::fromUtf8(sqlite3_errmsg(m_database)))
-            .arg(m_sql.simplified().left(160))
+            .arg(m_sql.simplified().left(160)),
+        {{QStringLiteral("sqliteCode"), resultCode & 0xff}}
     );
 }
 

@@ -335,7 +335,7 @@ void CoreDatabase::open(const QString &path)
     }
 
     m_path = info.absoluteFilePath();
-    sqlite3_busy_timeout(m_database, 5000);
+    sqlite3_busy_timeout(m_database, defaultBusyTimeoutMs);
     exec(QStringLiteral("PRAGMA foreign_keys = ON"));
     exec(QStringLiteral("PRAGMA journal_mode = WAL"));
 }
@@ -365,6 +365,20 @@ sqlite3 *CoreDatabase::handle() const
     return m_database;
 }
 
+void CoreDatabase::setBusyTimeout(int milliseconds)
+{
+    if (m_database) {
+        sqlite3_busy_timeout(m_database, std::max(0, milliseconds));
+    }
+}
+
+bool CoreDatabase::isBusy(const std::exception &error)
+{
+    const auto *core = dynamic_cast<const CoreError *>(&error);
+    const int code = core ? core->details().value(QStringLiteral("sqliteCode"), -1).toInt() : -1;
+    return code == SQLITE_BUSY || code == SQLITE_LOCKED;
+}
+
 void CoreDatabase::exec(const QString &sql)
 {
     if (!m_database) {
@@ -383,7 +397,8 @@ void CoreDatabase::exec(const QString &sql)
         throw CoreError(
             QStringLiteral("SQLite exec failed (%1): %2 · %3")
                 .arg(resultCode)
-                .arg(message, sql.simplified().left(160))
+                .arg(message, sql.simplified().left(160)),
+            {{QStringLiteral("sqliteCode"), resultCode & 0xff}}
         );
     }
 }

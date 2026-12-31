@@ -4,6 +4,7 @@
 
 #include <QString>
 #include <QStringList>
+#include <exception>
 #include <type_traits>
 #include <utility>
 
@@ -35,6 +36,17 @@ public:
     [[nodiscard]] int userVersion();
     // Rows changed by the most recent INSERT, UPDATE or DELETE.
     [[nodiscard]] int changes() const;
+    // How long a statement waits for another connection's write lock
+    // before failing with SQLITE_BUSY. Background workers wait longer than
+    // the interface does (Preparation, the semantic index, the Wiki).
+    static constexpr int defaultBusyTimeoutMs = 5000;
+    static constexpr int backgroundBusyTimeoutMs = 30000;
+    void setBusyTimeout(int milliseconds);
+    // True when `error` is SQLite's "database is locked" (SQLITE_BUSY or
+    // SQLITE_LOCKED): another connection held the write lock too long. Such
+    // an error says nothing about the data; try again later.
+    [[nodiscard]] static bool isBusy(const std::exception &error);
+
     // True while a transaction is open on this connection.
     [[nodiscard]] bool inTransaction() const;
     [[nodiscard]] bool hasCompileOption(const QString &option);

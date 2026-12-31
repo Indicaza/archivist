@@ -19,7 +19,9 @@
 #include <QFileInfo>
 #include <QProcess>
 #include <QRegularExpression>
+#include <QSet>
 #include <QStringDecoder>
+#include <QThread>
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -634,6 +636,13 @@ QVariantMap indexCatalog(CoreDatabase &database, const QString &libraryId, const
             chunkCount += chunks.size();
             chunks.isEmpty() ? ++empty : ++indexed;
         } catch (const std::exception &error) {
+            // Another connection held the database: nothing is wrong with
+            // the file. Stop here; the files left are still pending and the
+            // next step picks them up (never marked failed for good).
+            if (CoreDatabase::isBusy(error)) {
+                throw;
+            }
+
             const QString message = errorText(error);
 
             database.transaction([&]() {
@@ -686,6 +695,8 @@ const QString staleDocumentSql = QStringLiteral(
     "WHEN f.status = 'available' AND d.status = 'unavailable' THEN 1 "
     "WHEN f.status != 'available' AND d.status != 'unavailable' THEN 1 "
     "WHEN f.status = 'available' AND (d.source_modified_at IS NOT f.modified_at OR d.source_size_bytes IS NOT f.size_bytes) THEN 1 "
+    // Marked failed by an earlier version only because the database was busy.
+    "WHEN d.status = 'failed' AND d.error_message LIKE '%database is locked%' THEN 1 "
     "ELSE 0 END AS stale "
     "FROM library_files f LEFT JOIN library_documents d ON d.library_file_id = f.id "
     "WHERE f.library_id = ?"
@@ -752,6 +763,14 @@ QVariantMap indexPending(CoreDatabase &database, const QString &libraryId, int m
     return summary;
 }
 
+namespace
+{
+constexpr qsizetype scanWriteBatch = 1000;
+// Long enough for a connection waiting on the lock (SQLite's busy handler
+// polls every few ms at first, then every 100 ms) to get in between batches.
+constexpr unsigned long scanWritePauseMs = 30;
+}
+
 QVariantMap scan(CoreDatabase &database, const QString &libraryId, ScanOptions options)
 {
     const QVariantMap library = requireLibrary(database, libraryId);
@@ -770,21 +789,71 @@ QVariantMap scan(CoreDatabase &database, const QString &libraryId, ScanOptions o
         validateLibraryRoot(rootPath);
         scanDirectory(rootPath, QString(), accumulator);
 
+        // Only new and changed files are written, and in short
+        // transactions with a pause between them, so a large Library never
+        // holds the write lock long enough to make another connection give
+        // up. A rescan of an unchanged Library writes nothing but the scan.
+        const QHash<QString, LibraryFileRepository::CatalogedFile> before = LibraryFileRepository::catalogedFiles(database, libraryId);
+        QList<LibraryFileRepository::ScannedFile> changed;
+        QSet<QString> seen;
+        seen.reserve(accumulator.files.size());
+
+        for (const LibraryFileRepository::ScannedFile &file : std::as_const(accumulator.files)) {
+            seen.insert(file.relativePath);
+            const auto known = before.constFind(file.relativePath);
+
+            if (known == before.constEnd() || known->name != file.name || known->extension != file.extension || known->sizeBytes != file.sizeBytes
+                || known->modifiedAt != file.modifiedAt || known->status != file.status) {
+                changed.append(file);
+            }
+        }
+
+        QStringList missing;
+
+        if (accumulator.errorCount == 0) {
+            for (auto it = before.constBegin(); it != before.constEnd(); ++it) {
+                if (it->status != QStringLiteral("missing") && !seen.contains(it.key())) {
+                    missing.append(it->id);
+                }
+            }
+        }
+
+        for (qsizetype from = 0; from < changed.size(); from += scanWriteBatch) {
+            if (from > 0) {
+                QThread::msleep(scanWritePauseMs);
+            }
+
+            database.transaction([&]() { LibraryFileRepository::recordScannedFiles(database, scanId, libraryId, changed, from, scanWriteBatch); });
+        }
+
+        for (qsizetype from = 0; from < missing.size(); from += scanWriteBatch) {
+            database.transaction([&]() { LibraryFileRepository::markFilesMissing(database, libraryId, missing.mid(from, scanWriteBatch)); });
+        }
+
         completed = database.transaction([&]() {
             return LibraryFileRepository::completeScan(
                 database,
                 scanId,
                 libraryId,
-                accumulator.files,
+                changed,
                 accumulator.discoveredFileCount,
                 accumulator.ignoredEntryCount,
-                accumulator.errorCount
+                accumulator.errorCount,
+                true,
+                static_cast<int>(accumulator.files.size())
             );
         });
     } catch (const std::exception &error) {
         const QString message = errorText(error);
         qWarning().noquote() << "[Library scan]" << rootPath + QStringLiteral(":") << message;
-        database.transaction([&]() { LibraryFileRepository::failScan(database, scanId, libraryId, message); });
+
+        // Recording the failure can meet the same lock; the scan row then
+        // stays "running" and the next scan replaces it.
+        try {
+            database.transaction([&]() { LibraryFileRepository::failScan(database, scanId, libraryId, message); });
+        } catch (const std::exception &again) {
+            qWarning().noquote() << "[Library scan] Could not record the failure:" << errorText(again);
+        }
 
         if (dynamic_cast<const CoreError *>(&error)) {
             throw;

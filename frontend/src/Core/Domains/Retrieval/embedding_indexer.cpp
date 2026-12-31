@@ -694,9 +694,14 @@ void EmbeddingIndexer::handleResult(const QString &libraryId, const EmbeddingRes
     }, result.ok() ? 1 : 0);
 
     if (result.error == EmbeddingResult::Error::Cancelled) {
-        m_database.transaction([&]() {
-            SpendingLedger::commit(m_database, batch->reservationId, batch->estimatedTokens, 0, QStringLiteral("interrupted"), now());
-        });
+        try {
+            m_database.transaction([&]() {
+                SpendingLedger::commit(m_database, batch->reservationId, batch->estimatedTokens, 0, QStringLiteral("interrupted"), now());
+            });
+        } catch (const std::exception &error) {
+            // Settled as interrupted at the next start.
+            qWarning().noquote() << "[Embeddings] Could not settle a cancelled request:" << errorText(error);
+        }
         scheduleTick();
         return;
     }

@@ -727,6 +727,8 @@ qt_add_executable(archivist-qt
     src/App/Services/interface_scale.cpp
     src/App/Services/interface_scale.h
     src/App/Services/library_updates.cpp
+    src/App/Services/guarded_application.cpp
+    src/App/Services/guarded_application.h
     src/App/Services/library_updates.h
     src/App/Services/live_recorder.cpp
     src/App/Services/live_recorder.h
@@ -1589,6 +1591,17 @@ if(ARCHIVIST_BUILD_TESTS)
     set_target_properties(library-updates-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME library-updates-test COMMAND library-updates-test)
     set_tests_properties(library-updates-test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+    # An exception escaping an event handler is logged, not fatal.
+    qt_add_executable(guarded-application-test
+        tests/guarded_application_test.cpp
+        src/App/Services/guarded_application.cpp
+        src/App/Services/guarded_application.h
+    )
+    target_include_directories(guarded-application-test PRIVATE src)
+    target_link_libraries(guarded-application-test PRIVATE Qt6::Gui Qt6::Test)
+    set_target_properties(guarded-application-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME guarded-application-test COMMAND guarded-application-test)
+    set_tests_properties(guarded-application-test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
     # Editor saves land in their own Library or worktree (M1 9e).
     qt_add_executable(document-saves-test
         tests/document_saves_test.cpp

@@ -15,7 +15,9 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <atomic>
 #include <filesystem>
+#include <thread>
 #include <system_error>
 
 using namespace CoreValues;
@@ -262,6 +264,141 @@ private slots:
         LibraryFiles::scan(m_database, m_libraryId, {.index = false});
         LibraryFiles::indexPending(m_database, m_libraryId, 100);
         QCOMPARE(LibraryFiles::keywordProgress(m_database, m_libraryId).value(QStringLiteral("pendingFiles")).toInt(), 0);
+    }
+
+    // Zach's crash (Dec 31 2026): another connection held the write lock
+    // while files were indexed, and each file was marked failed for good.
+    void aLockedDatabaseNeverMarksFilesFailed()
+    {
+        // Text files only, so the first file's indexing is what meets the lock.
+        QVERIFY(QFile::remove(QDir(m_root).filePath(QStringLiteral("binary.txt"))));
+        LibraryFiles::scan(m_database, m_libraryId, {.index = false});
+        // The lock outlasts the wait for indexing a file (200 ms) but not
+        // the wait that follows for recording the outcome.
+        std::atomic<bool> locked{false};
+        std::thread holder([&]() {
+            CoreDatabase other;
+            other.open(m_database.path());
+            other.exec(QStringLiteral("BEGIN IMMEDIATE"));
+            locked = true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            other.exec(QStringLiteral("ROLLBACK"));
+        });
+        while (!locked) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        m_database.setBusyTimeout(200);
+
+        bool busy = false;
+        try {
+            LibraryFiles::indexPending(m_database, m_libraryId, 100);
+        } catch (const std::exception &error) {
+            busy = CoreDatabase::isBusy(error);
+        }
+
+        holder.join();
+        QVERIFY(busy);
+        QCOMPARE(m_database.prepare(QStringLiteral("SELECT COUNT(*) FROM library_documents WHERE status = 'failed'")).scalar().toInt(), 0);
+
+        // Files an earlier version marked failed because of the lock are
+        // indexed again.
+        const QVariantMap readme = *m_database.prepare(QStringLiteral("SELECT id, modified_at, size_bytes FROM library_files WHERE relative_path = 'README.md'")).one();
+        LibraryFileRepository::markTextDocument(m_database, readme.value(QStringLiteral("id")).toString(), m_libraryId, QStringLiteral("failed"),
+                                                readme.value(QStringLiteral("modified_at")).toString(), readme.value(QStringLiteral("size_bytes")).toLongLong(),
+                                                QStringLiteral("SQLite exec failed (5): database is locked · BEGIN IMMEDIATE"));
+
+        // Once the lock is gone everything is indexed.
+        m_database.setBusyTimeout(CoreDatabase::defaultBusyTimeoutMs);
+        QCOMPARE(LibraryFiles::indexPending(m_database, m_libraryId, 100).value(QStringLiteral("remaining")).toInt(), 0);
+        QCOMPARE(LibraryFiles::keywordProgress(m_database, m_libraryId).value(QStringLiteral("failedFiles")).toInt(), 0);
+    }
+
+    // A crash during a scan left it "running", and every later scan of the
+    // Library was refused as "already being scanned".
+    void aScanCutOffByACrashDoesNotBlockTheNext()
+    {
+        m_database.prepare(QStringLiteral("INSERT INTO library_scans (id, library_id, status, started_at) VALUES (?, ?, 'running', '2026-01-01T00:00:00.000Z')"))
+            .bind(1, newId())
+            .bind(2, m_libraryId)
+            .run();
+        QCOMPARE(LibraryFiles::scan(m_database, m_libraryId, {.index = false}).value(QStringLiteral("files")).toList().size(), 7);
+
+        // At start-up every scan still running is from an earlier session.
+        m_database.prepare(QStringLiteral("INSERT INTO library_scans (id, library_id, status) VALUES (?, ?, 'running')")).bind(1, newId()).bind(2, m_libraryId).run();
+        QCOMPARE(LibraryFileRepository::closeInterruptedScans(m_database), 1);
+        QCOMPARE(m_database.prepare(QStringLiteral("SELECT COUNT(*) FROM library_scans WHERE status = 'running'")).scalar().toInt(), 0);
+    }
+
+    // A large Library's scan is written in short transactions, so another
+    // connection that waits a little never gives up on the lock.
+    void aLargeScanLetsOtherWritersIn()
+    {
+        const QString big = m_directory.filePath(QStringLiteral("big"));
+        for (int folder = 0; folder < 60; ++folder) {
+            QDir().mkpath(QDir(big).filePath(QStringLiteral("d%1").arg(folder)));
+            for (int file = 0; file < 500; ++file) {
+                QFile out(QDir(big).filePath(QStringLiteral("d%1/n%2.md").arg(folder).arg(file)));
+                QVERIFY(out.open(QIODevice::WriteOnly));
+                out.write("note\n");
+            }
+        }
+        const QString libraryId = LibraryRepository::createLibrary(m_database, {{QStringLiteral("rootPath"), big}})
+                                    .value(QStringLiteral("library")).toMap().value(QStringLiteral("id")).toString();
+
+        std::atomic<bool> done{false};
+        std::atomic<int> writes{0};
+        std::atomic<int> refused{0};
+        std::atomic<qint64> longestWaitMs{0};
+        std::thread writer([&]() {
+            CoreDatabase other;
+            other.open(m_database.path());
+            other.setBusyTimeout(5000);
+            while (!done) {
+                QElapsedTimer wait;
+                wait.start();
+                try {
+                    other.transaction([&]() { other.exec(QStringLiteral("UPDATE libraries SET updated_at = updated_at WHERE id = 'none'")); });
+                    ++writes;
+                } catch (const std::exception &) {
+                    ++refused;
+                }
+                longestWaitMs = std::max<qint64>(longestWaitMs, wait.elapsed());
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+        });
+
+        QElapsedTimer timer;
+        timer.start();
+        QVariantMap result;
+        QString failure;
+        try {
+            result = LibraryFiles::scan(m_database, libraryId, {.index = false});
+        } catch (const std::exception &error) {
+            failure = QString::fromUtf8(error.what());
+        }
+        const qint64 elapsed = timer.elapsed();
+        done = true;
+        writer.join();
+        QVERIFY2(failure.isEmpty(), qPrintable(failure));
+
+        QCOMPARE(result.value(QStringLiteral("files")).toList().size(), 30000);
+        qInfo().noquote() << QStringLiteral("PERF scan of 30000 files: %1 ms, %2 other writes, %3 refused, longest wait %4 ms")
+                                 .arg(elapsed).arg(writes.load()).arg(refused.load()).arg(longestWaitMs.load());
+        QCOMPARE(refused.load(), 0);
+        QVERIFY(writes.load() > 0);
+        // One transaction for every file kept others waiting 330-430 ms here.
+        QVERIFY2(longestWaitMs.load() < 200, qPrintable(QString::number(longestWaitMs.load())));
+
+        // A rescan of an unchanged Library writes no file rows.
+        const QString lastWrite = m_database.prepare(QStringLiteral("SELECT MAX(updated_at) FROM library_files WHERE library_id = ?")).bind(1, libraryId).scalar().toString();
+        QTest::qWait(5);
+        LibraryFiles::scan(m_database, libraryId, {.index = false});
+        QCOMPARE(m_database.prepare(QStringLiteral("SELECT MAX(updated_at) FROM library_files WHERE library_id = ?")).bind(1, libraryId).scalar().toString(), lastWrite);
+
+        // Files gone since the last scan are still marked missing.
+        QVERIFY(QDir(QDir(big).filePath(QStringLiteral("d0"))).removeRecursively());
+        LibraryFiles::scan(m_database, libraryId, {.index = false});
+        QCOMPARE(m_database.prepare(QStringLiteral("SELECT COUNT(*) FROM library_files WHERE library_id = ? AND status = 'missing'")).bind(1, libraryId).scalar().toInt(), 500);
     }
 
     void readsTextAndListsDirectories()

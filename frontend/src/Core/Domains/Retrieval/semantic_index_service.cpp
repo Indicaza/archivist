@@ -67,6 +67,7 @@ public:
     void open()
     {
         m_database.open(m_databasePath);
+        m_database.setBusyTimeout(CoreDatabase::backgroundBusyTimeoutMs);
         m_network = new QNetworkAccessManager(this);
         m_providerConfig = std::make_shared<CachedOpenAIConfig>(m_databasePath);
         QNetworkAccessManager *network = m_network;

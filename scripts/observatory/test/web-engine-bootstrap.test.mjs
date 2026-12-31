@@ -19,8 +19,9 @@ test("Qt WebEngine startup retains its early initialization without parsing WebE
   assert.match(helperSource, /void initializeWebEngine\(\)\s*\{\s*QtWebEngineQuick::initialize\(\);\s*\}/);
 
   const init = main.indexOf("    initializeWebEngine();");
-  const app = main.indexOf("    QGuiApplication app(argc, argv);");
-  assert.ok(init > 0 && init < app, "WebEngine must initialize before QGuiApplication");
+  // The application object is GuardedApplication, a QGuiApplication.
+  const app = main.indexOf("    GuardedApplication app(argc, argv);");
+  assert.ok(init > 0 && init < app, "WebEngine must initialize before the QGuiApplication");
   assert.equal((main.match(/initializeWebEngine\(\);/g) ?? []).length, 1);
   assert.match(cmake, /qt_add_executable\(archivist-qt\s+src\/main\.cpp\s+src\/App\/Services\/web_engine_bootstrap\.cpp/);
   assert.match(cmake, /Qt6::WebEngineQuick/);

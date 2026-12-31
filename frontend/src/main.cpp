@@ -25,6 +25,7 @@
 #include <qqml.h>
 
 #include "App/Domains/Account/account_store.h"
+#include "App/Services/guarded_application.h"
 #include "App/Domains/Account/hat_store.h"
 #include "App/Domains/Account/memory_inspector_store.h"
 #include "App/Domains/Account/memory_manager_store.h"
@@ -326,7 +327,7 @@ int main(int argc, char *argv[])
     const qint64 mainNs = LiveEvents::nowNs();
     initializeWebEngine();
 
-    QGuiApplication app(argc, argv);
+    GuardedApplication app(argc, argv);
     const bool uiLabBackground = UiLab::requested() && qEnvironmentVariableIsSet("ARCHIVIST_UI_LAB_BACKGROUND");
 #if defined(Q_OS_MACOS)
     if (uiLabBackground) configureUiLabMacApplication();

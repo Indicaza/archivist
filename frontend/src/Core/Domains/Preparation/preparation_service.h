@@ -27,6 +27,7 @@ struct ServicePolicy
     int idleIntervalMs = 15 * 1000;
     // While a chat streams (and yielding is on), keyword indexing waits.
     int yieldIntervalMs = 1500;
+    int blockedIntervalMs = 3000; // after the database was busy
 };
 
 // The other services preparation drives. main.cpp gives the real ones

@@ -60,6 +60,7 @@ public:
     void open()
     {
         m_database.open(m_databasePath);
+        m_database.setBusyTimeout(CoreDatabase::backgroundBusyTimeoutMs);
         m_timer = new QTimer(this);
         m_timer->setSingleShot(true);
         connect(m_timer, &QTimer::timeout, this, &PreparationWorker::tick);
@@ -141,13 +142,18 @@ private:
     [[nodiscard]] QDateTime now() const { return m_clock ? m_clock() : QDateTime::currentDateTimeUtc(); }
 
     template<typename Work>
-    bool guard(Work &&work)
+    bool guard(Work &&work, bool *busy = nullptr)
     {
         try {
             work();
             return true;
         } catch (const std::exception &error) {
             qWarning().noquote() << "[Preparation]" << messageOf(error);
+
+            if (busy) {
+                *busy = CoreDatabase::isBusy(error);
+            }
+
             return false;
         }
     }
@@ -185,9 +191,17 @@ private:
 
         m_cursor = (m_cursor + 1) % std::max<qsizetype>(1, libraries.size());
 
+        bool blocked = false;
+
         for (const QString &libraryId : libraries) {
             const Unit unit = step(libraryId);
             yielded = yielded || unit == Unit::yielded;
+
+            if (unit == Unit::blocked) {
+                blocked = true;
+                m_dirty.insert(libraryId);
+                break;
+            }
 
             if (unit == Unit::yielded) {
                 m_dirty.insert(libraryId);
@@ -205,13 +219,14 @@ private:
         }
 
         publish(libraries);
-        schedule(worked ? m_policy.busyIntervalMs : (yielded ? m_policy.yieldIntervalMs : m_policy.idleIntervalMs));
+        schedule(blocked ? m_policy.blockedIntervalMs : (worked ? m_policy.busyIntervalMs : (yielded ? m_policy.yieldIntervalMs : m_policy.idleIntervalMs)));
     }
 
     enum class Unit
     {
         none,
         worked,
+        blocked, // the database was busy: back off, then try again
         yielded,
     };
 
@@ -239,6 +254,13 @@ private:
                 const QVariantMap result = LibraryFiles::scan(m_database, libraryId, {.index = false});
                 files = result.value(QStringLiteral("files")).toList().size();
             } catch (const std::exception &failure) {
+                // The database was busy, or another scan of this Library
+                // is running (the Explorer's): not the Library's fault.
+                if (CoreDatabase::isBusy(failure) || messageOf(failure) == QStringLiteral("This Library is already being scanned.")) {
+                    span.done(0, {{QStringLiteral("busy"), true}});
+                    return Unit::blocked;
+                }
+
                 error = messageOf(failure);
             }
 
@@ -259,9 +281,15 @@ private:
 
             LiveEvents::Step span(QStringLiteral("preparation"), QStringLiteral("keyword-step"));
             QVariantMap result;
+            bool busy = false;
 
-            if (!guard([&]() { result = LibraryFiles::indexPending(m_database, libraryId, std::max(1, m_settings.keywordFilesPerStep)); })) {
+            if (!guard([&]() { result = LibraryFiles::indexPending(m_database, libraryId, std::max(1, m_settings.keywordFilesPerStep)); }, &busy)) {
                 span.done(0);
+
+                if (busy) {
+                    return Unit::blocked; // try again shortly; nothing failed
+                }
+
                 guard([&]() { m_database.transaction([&]() { setError(m_database, libraryId, QStringLiteral("Keyword indexing failed."), now()); }); });
                 return Unit::worked;
             }
