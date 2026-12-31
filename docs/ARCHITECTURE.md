@@ -95,10 +95,10 @@ WebSocket server in the app.
 
 | Layer | Where |
 | --- | --- |
-| UI | `frontend/qml/App/Workbench/WorkbenchShell/ExplorerDock/SemanticIndexStrip/SemanticIndexStrip.qml`, `frontend/qml/App/Workbench/WorkbenchShell/ExplorerDock/WikiStrip/WikiStrip.qml` |
+| UI | `frontend/qml/App/BackgroundActivity/BackgroundActivityDialog.qml`, `frontend/qml/App/Workbench/WorkbenchShell/ExplorerDock/SemanticIndexStrip/SemanticIndexStrip.qml`, `frontend/qml/App/Workbench/WorkbenchShell/ExplorerDock/WikiStrip/WikiStrip.qml` |
 | App | Stores call `CoreRuntime::write`, `read` and `run`; `frontend/src/App/Services/library_updates.h` (`LibraryUpdates`) tells the semantic index and Wiki what changed; `frontend/src/App/Domains/Workspace/workspace_agent_bridge.h` carries agent tool calls back to the UI thread |
-| Core | `frontend/src/Core/core_runtime.h` (writer thread and task pool), `frontend/src/Core/Domains/Retrieval/semantic_index_service.h` (embeddings), `frontend/src/Core/Domains/Knowledge/knowledge_service.h` (Librarian/wiki), `frontend/src/Core/Domains/AI/ai_runtime.h` |
-| Tests | `frontend/tests/core_database_test.cpp`, `frontend/tests/core_retrieval_test.cpp`, `frontend/tests/core_knowledge_test.cpp`, `frontend/tests/core_librarian_test.cpp`, `frontend/tests/core_workspace_agent_test.cpp` |
+| Core | `frontend/src/Core/core_runtime.h` (writer thread and task pool), `frontend/src/Core/Domains/Preparation/preparation_service.h` (automatic Library preparation: catalog, keyword index, policy, initial librarian pass), `frontend/src/Core/Domains/Spending/spending_ledger.h` (reservations and limits), `frontend/src/Core/Domains/Retrieval/semantic_index_service.h` (embeddings), `frontend/src/Core/Domains/Knowledge/knowledge_service.h` (Librarian/wiki), `frontend/src/Core/Domains/AI/ai_runtime.h` |
+| Tests | `frontend/tests/core_preparation_test.cpp`, `frontend/tests/core_database_test.cpp`, `frontend/tests/core_retrieval_test.cpp`, `frontend/tests/core_knowledge_test.cpp`, `frontend/tests/core_librarian_test.cpp`, `frontend/tests/core_workspace_agent_test.cpp` |
 
 ### The Explorer tree
 
@@ -203,6 +203,7 @@ Each line is "domain → domains it includes (number of include lines)", measure
 - Ide → Libraries (4), Observatory (3)
 - Knowledge → AI (2), Context (1), Libraries (1), Observatory (3), Retrieval (11)
 - Libraries → Worktrees (1)
+- Preparation → Knowledge, Libraries, Observatory, Retrieval, Spending (added with automatic preparation; nothing includes Preparation)
 - Retrieval → AI (2), Observatory (3)
 - Worktrees → Libraries (1)
 
@@ -224,6 +225,7 @@ Why both wait, and how to break them when the time comes, is in [Known gaps and 
 | What the model sees on each turn | [Context Assembly](../frontend/src/Core/Domains/Context/CONTEXT_ASSEMBLY.md) |
 | AI tools, edit proposals and transactions | [AI tools](../frontend/src/Core/Domains/AI/AI_TOOLS.md) |
 | Keyword and semantic search | [Retrieval](../frontend/src/Core/Domains/Retrieval/RETRIEVAL.md) |
+| Automatic Library preparation, background spending and approval | [Preparation](../frontend/src/Core/Domains/Preparation/PREPARATION.md) |
 | What Archivist remembers from conversations: formation, scopes, supersession, the person's corrections | [Memory](../frontend/src/Core/Domains/Memory/MEMORY.md) |
 | Living Wiki and Librarians | [Knowledge](../frontend/src/Core/Domains/Knowledge/KNOWLEDGE.md), [Librarian](../frontend/src/Core/Domains/Knowledge/LIBRARIAN.md) |
 | Git worktrees and the change journal | [Worktrees](../frontend/src/Core/Domains/Worktrees/WORKTREES.md) |
