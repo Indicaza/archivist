@@ -767,6 +767,7 @@ qt_add_qml_module(archivist-qt
         qml/App/Topbar/CodeThemePicker.qml
         qml/App/Topbar/ProfileButton.qml
         qml/App/Topbar/ProfileMenu.qml
+        qml/App/BackgroundActivity/BackgroundActivityDialog.qml
         qml/App/Dialogs/AppDialog.qml
         qml/App/Dialogs/DialogSection.qml
         qml/App/Settings/SettingsDialog.qml

@@ -1,5 +1,7 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
+import Archivist.Services 1.0
 
 Rectangle {
     id: root
@@ -143,6 +145,80 @@ Rectangle {
         Item {
             visible: !root.filePreviewActive
             Layout.fillWidth: true
+        }
+
+        // Background preparation: quiet unless something is under way or
+        // needs a person. Opens Background Activity.
+        Item {
+            id: activity
+
+            readonly property var overview: {
+                Preparation.revision
+                return Preparation.ready ? Preparation.overview() : ({})
+            }
+            readonly property int active: (overview.active || []).length
+            readonly property int attention: (overview.attention || []).length
+
+            objectName: "statusBar.backgroundActivity"
+            visible: Preparation.ready
+            Layout.preferredWidth: activityRow.implicitWidth + 10
+            Layout.fillHeight: true
+
+            Rectangle {
+                anchors.fill: parent
+                anchors.topMargin: 3
+                anchors.bottomMargin: 3
+                radius: root.theme.radiusSmall
+                color: activityMouse.containsMouse ? root.theme.hoverBg : "transparent"
+            }
+
+            Row {
+                id: activityRow
+
+                anchors.centerIn: parent
+                spacing: 5
+
+                Rectangle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 6
+                    height: 6
+                    radius: 3
+                    color: activity.attention > 0 ? root.theme.warning : activity.active > 0 ? root.theme.accent : root.theme.mutedText
+                    opacity: activity.active > 0 || activity.attention > 0 ? 1 : 0.5
+
+                    SequentialAnimation on opacity {
+                        running: activity.active > 0 && activity.attention === 0 && !root.theme.reducedMotion
+                        loops: Animation.Infinite
+                        NumberAnimation { to: 0.35; duration: 900; easing.type: Easing.InOutSine }
+                        NumberAnimation { to: 1.0; duration: 900; easing.type: Easing.InOutSine }
+                    }
+                }
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: activity.attention > 0
+                        ? (activity.attention === 1 ? "1 Library needs you" : activity.attention + " Libraries need you")
+                        : activity.active > 0
+                        ? (activity.active === 1 ? "Preparing 1 Library" : "Preparing " + activity.active + " Libraries")
+                        : "Background"
+                    color: root.theme.mutedText
+                    font.pixelSize: root.theme.textMetadataSize
+                    font.weight: Font.DemiBold
+                }
+            }
+
+            MouseArea {
+                id: activityMouse
+
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: Preparation.showActivity("")
+            }
+
+            ToolTip.visible: activityMouse.containsMouse
+            ToolTip.delay: 600
+            ToolTip.text: "Background activity"
         }
     }
 }

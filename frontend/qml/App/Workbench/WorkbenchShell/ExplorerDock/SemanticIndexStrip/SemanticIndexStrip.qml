@@ -70,11 +70,21 @@ Rectangle {
         }
     }
 
+    // The model's own price (Spending::embeddingPrice), never a guess: a
+    // model on this computer is free, an unknown price says so.
     function estimateText() {
         const tokens = Number(root.status.pendingTokens || 0)
-        const dollars = tokens / 1000000 * 0.02
-        return "About " + tokens.toLocaleString(Qt.locale(), "f", 0) + " tokens"
-            + (tokens > 0 ? " (≈ $" + (dollars < 0.01 ? "0.01 or less" : dollars.toFixed(2)) + ")" : "")
+        let cost = ""
+        if (tokens > 0) {
+            if (root.status.priceFree === true)
+                cost = " (free, on this computer)"
+            else if (root.status.priceKnown === true) {
+                const dollars = Number(root.status.pendingCostUsd || 0)
+                cost = " (≈ $" + (dollars < 0.01 ? "0.01 or less" : dollars.toFixed(2)) + " at list price)"
+            } else
+                cost = " (Archivist has no price for " + SemanticIndex.model + "; set a token limit in Background Activity)"
+        }
+        return "About " + tokens.toLocaleString(Qt.locale(), "f", 0) + " tokens" + cost
     }
 
     implicitHeight: content.implicitHeight + 8

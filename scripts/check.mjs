@@ -74,6 +74,7 @@ const scriptTests = [
   "scripts/test-smoke.mjs",
   "scripts/test-compile-errors.mjs",
   "scripts/test-check-migrations.mjs",
+  "scripts/test-diagnose-preparation.mjs",
   "scripts/test-harness-acceptance.mjs",
   "scripts/test-check-tutorials.mjs",
   "scripts/test-tutorial-player.mjs",

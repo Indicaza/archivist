@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import Archivist.Services 1.0
 import "../Icons"
 import "../Workbench/Dock"
+import "../BackgroundActivity"
 import "../Settings"
 import "../Tutorials"
 import "../Hats"
@@ -287,6 +288,23 @@ Rectangle {
         id: settingsDialog
 
         theme: root.theme
+    }
+
+    // Background Activity: Library preparation, spending and its policy.
+    BackgroundActivityDialog {
+        id: backgroundActivity
+
+        objectName: "backgroundActivity"
+        theme: root.theme
+        onSettingsRequested: function(section) { root.openSettings(section) }
+    }
+
+    Connections {
+        target: Preparation
+
+        function onActivityRequested(libraryId) {
+            backgroundActivity.openFor(libraryId)
+        }
     }
 
     Shortcut {

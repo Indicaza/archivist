@@ -106,9 +106,13 @@ public:
     // SemanticIndexService's status for a Library changed.
     void noteSemanticStatus(const QString &libraryId, const QVariantMap &status);
 
+    // Opens Background Activity (on that Library, when given).
+    Q_INVOKABLE void showActivity(const QString &libraryId = {}) { emit activityRequested(libraryId); }
+
 signals:
     void readyChanged();
     void changed(const QString &libraryId);
+    void activityRequested(const QString &libraryId);
 
 private:
     void onSnapshot(const QString &libraryId, const QVariantMap &snapshot);

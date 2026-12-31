@@ -178,7 +178,18 @@ private slots:
         // A model on this computer costs nothing: semantic search goes on,
         // once.
         QTRY_COMPARE_WITH_TIMEOUT(m_calls->enabled, QStringList{libraryId}, 5000);
+        // Not complete while semantic indexing is turned on but hasn't
+        // reported (found by diagnose-preparation: the Library was marked
+        // prepared before its embeddings started).
+        QTest::qWait(300);
+        QVERIFY(!isSet(libraryId, &Preparation::State::initialCompletedAt));
+        m_service->noteSemanticStatus(libraryId, {{QStringLiteral("lifecycle"), QStringLiteral("running")}});
+        QTest::qWait(150);
+        QVERIFY(!isSet(libraryId, &Preparation::State::initialCompletedAt));
+        m_service->noteSemanticStatus(libraryId, {{QStringLiteral("lifecycle"), QStringLiteral("completed")}});
         QTRY_VERIFY_WITH_TIMEOUT(isSet(libraryId, &Preparation::State::initialCompletedAt), 5000);
+        // The embeddings phase moved to maintenance.
+        QCOMPARE(SpendingLedger::phaseFor(m_database, libraryId, SpendingLedger::Purpose::embeddings), SpendingLedger::Phase::maintenance);
         const QVariantMap assessment = stateOf(libraryId)->assessment;
         QCOMPARE(assessment.value(QStringLiteral("textFiles")).toInt(), 30);
         QVERIFY(assessment.value(QStringLiteral("tokensHigh")).toLongLong() >= assessment.value(QStringLiteral("tokensLow")).toLongLong());
@@ -223,7 +234,11 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(m_calls->enabled.contains(added), 10000);
         QVERIFY(!m_calls->enabled.contains(fresh));
         QVERIFY(!m_calls->enabled.contains(existing));
-        // Librarians: consent recorded under the policy, plan made.
+        // Librarian research waits for embeddings, then plans; consent is
+        // recorded under the policy.
+        QTest::qWait(200);
+        QVERIFY(!Preparation::initialPass(m_database, added).has_value());
+        m_service->noteSemanticStatus(added, {{QStringLiteral("lifecycle"), QStringLiteral("completed")}});
         QTRY_VERIFY_WITH_TIMEOUT(Preparation::initialPass(m_database, added).has_value(), 5000);
         QVERIFY(LibrarianStore::settings(m_database, added).consented());
         QVERIFY(!LibrarianStore::settings(m_database, existing).consented());

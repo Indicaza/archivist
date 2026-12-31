@@ -543,6 +543,70 @@ private slots:
         QCOMPARE(restarted.prepare(QStringLiteral("PRAGMA integrity_check")).scalar().toString(), QStringLiteral("ok"));
     }
 
+    // Migration 44 (automatic preparation) on a populated schema-43
+    // profile: every record survives the knowledge_librarian_runs rebuild,
+    // every existing Library is recorded as existing (the reusable cloud
+    // policy never reaches it unasked), and a completed embedding job marks
+    // that Library's initial embedding phase as done.
+    void aPopulatedV43DatabaseKeepsItsWorkThroughPreparation()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString v43 = directory.filePath(QStringLiteral("migrations-v43"));
+        QVERIFY(QDir().mkpath(v43));
+        QVERIFY(copyMigrationsUpTo(43, v43));
+        CoreDatabase fresh;
+        fresh.open(directory.filePath(QStringLiteral("fresh.db")));
+        fresh.runMigrations();
+
+        const QString path = directory.filePath(QStringLiteral("profile.db"));
+        QHash<QString, QString> before;
+        {
+            CoreDatabase old;
+            old.open(path);
+            QCOMPARE(old.runMigrations(v43), 43);
+            for (const char *name : {"/database-v23.sql", "/memories-v39.sql", "/dexterity-v40.sql"}) {
+                QFile fixture(QStringLiteral(ARCHIVIST_TEST_FIXTURES) + QLatin1String(name));
+                QVERIFY(fixture.open(QIODevice::ReadOnly));
+                old.exec(QString::fromUtf8(fixture.readAll()));
+            }
+            old.exec(QStringLiteral(
+                "INSERT INTO knowledge_librarian_runs (id, library_id, librarian, trigger, status, request, model_calls, input_tokens, output_tokens, completed_at) "
+                "VALUES ('run-old', 'lib-main', 'research', 'manual', 'completed', '{\"topic\":\"Indexing\"}', 2, 900, 300, '2026-02-01T00:00:00.000Z'),"
+                "       ('run-live', 'lib-main', 'maintenance', 'change', 'running', '{}', 0, 0, 0, NULL);"
+                "INSERT INTO embedding_jobs (id, scope_type, scope_id, status, model, dimensions, completed_at) "
+                "VALUES ('job-done', 'library', 'lib-main', 'completed', 'text-embedding-3-small', 1536, '2026-02-02T00:00:00.000Z');"));
+            before = tableDigests(old);
+            QVERIFY(before.value(QStringLiteral("knowledge_librarian_runs")).section(QLatin1Char(' '), 0, 0).toInt() == 2);
+        }
+        CoreDatabase database;
+        database.open(path);
+        QCOMPARE(database.runMigrations(), CoreDatabase::latestBundledVersion() - 43);
+        QCOMPARE(schemaOf(database), schemaOf(fresh));
+        const QHash<QString, QString> after = tableDigests(database, before);
+        for (auto it = before.cbegin(); it != before.cend(); ++it) {
+            QVERIFY2(after.value(it.key()) == it.value(), qPrintable(it.key()));
+        }
+        QCOMPARE(database.prepare(QStringLiteral("PRAGMA integrity_check")).scalar().toString(), QStringLiteral("ok"));
+        QVERIFY(database.prepare(QStringLiteral("PRAGMA foreign_key_check")).all().isEmpty());
+        // At most one active run per librarian and Library, as before.
+        QVERIFY(!errorOf([&] { database.exec(QStringLiteral("INSERT INTO knowledge_librarian_runs (id, library_id, librarian, trigger) VALUES ('run-twin', 'lib-main', 'maintenance', 'manual')")); }).isEmpty());
+        // The new trigger is accepted.
+        database.exec(QStringLiteral("INSERT INTO knowledge_librarian_runs (id, library_id, librarian, trigger) VALUES ('run-prep', 'lib-tree', 'research', 'preparation')"));
+
+        QCOMPARE(database.prepare(QStringLiteral("SELECT group_concat(library_id || ':' || origin, ',') FROM (SELECT library_id, origin FROM library_preparation ORDER BY library_id)")).scalar().toString(),
+                 QStringLiteral("lib-main:existing,lib-tree:existing"));
+        QCOMPARE(database.prepare(QStringLiteral("SELECT library_id || ':' || purpose || ':' || initial_completed_at FROM spending_phases")).scalar().toString(),
+                 QStringLiteral("lib-main:embeddings:2026-02-02T00:00:00.000Z"));
+        QCOMPARE(countOf(database, QStringLiteral("SELECT count(*) FROM spending_ledger")), 0);
+        database.close();
+
+        CoreDatabase restarted;
+        restarted.open(path);
+        QCOMPARE(restarted.runMigrations(), 0);
+        QCOMPARE(schemaOf(restarted), schemaOf(fresh));
+    }
+
     // Audit §17. Migration 41 grew while its pull request was open, so a
     // development profile can be at version 41 with only an early draft
     // applied (tests/fixtures/migration-0041-draft.sql: tool_jobs alone).

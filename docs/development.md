@@ -85,6 +85,7 @@ One command per task. The aliases in the last column still work for older notes 
 | Check installed language tools | `npm run lsp:doctor` | |
 | Install optional language tools | `npm run lsp:install` | |
 | Diagnose editor language features in the running app | `npm run diagnose:language-support` (add `-- --port N` for an app this checkout didn't start) | |
+| Report Library preparation (stages, keyword and semantic progress, spending ledger) without names, paths or text | `npm run diagnose:preparation` (add `-- --db <file>` for another database, `-- --json` for JSON); saved to `runtime/logs/preparation-diagnostic.txt` | |
 | Regenerate QML type metadata | `npm run qml:types` | |
 | Package the macOS app | `npm run package:mac` | |
 | Remove dependencies and build output | `npm run clean` | |

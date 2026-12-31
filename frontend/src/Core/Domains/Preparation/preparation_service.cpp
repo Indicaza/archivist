@@ -301,6 +301,9 @@ private:
 
             if (enabled || policy.value(QStringLiteral("semantic")).toBool()) {
                 if (!enabled) {
+                    // Expected from now on: the semantic index reports in
+                    // once it has turned this Library on.
+                    m_semantic.insert(libraryId, QStringLiteral("queued"));
                     emit enableSemantic(libraryId);
                     LiveEvents::marker(QStringLiteral("preparation"), QStringLiteral("semantic-enabled"), {{QStringLiteral("destination"), m_destination}});
                 }
@@ -600,7 +603,7 @@ bool unfinished(const QString &status)
 
 bool needsPerson(const QString &status)
 {
-    return status.startsWith(QStringLiteral("needs-")) || status == QStringLiteral("failed");
+    return (status.startsWith(QStringLiteral("needs-")) && status != QStringLiteral("needs-approval")) || status == QStringLiteral("failed");
 }
 }
 
@@ -707,7 +710,9 @@ QVariantMap PreparationService::library(const QString &libraryId)
         const QVariantMap item = value.toMap();
         const QString itemStatus = item.value(QStringLiteral("status")).toString();
 
-        if (needsPerson(itemStatus) || itemStatus == QStringLiteral("waiting-budget")) {
+        // An unapproved cloud policy is an offer, not a problem: it shows
+        // once at the top of Background Activity, never as "needs you".
+        if ((needsPerson(itemStatus) && itemStatus != QStringLiteral("needs-approval")) || itemStatus == QStringLiteral("waiting-budget")) {
             attention.append(item);
         }
 
@@ -782,8 +787,18 @@ QVariantMap PreparationService::overview()
         }
     }
 
+    int offered = 0;
+
+    for (const QVariant &value : libraries) {
+        for (const QVariant &stage : value.toMap().value(QStringLiteral("stages")).toList()) {
+            offered += stage.toMap().value(QStringLiteral("status")).toString() == QStringLiteral("needs-approval") ? 1 : 0;
+        }
+    }
+
     QVariantMap result{
         {QStringLiteral("libraries"), libraries},
+        // Stages the cloud policy would start once approved.
+        {QStringLiteral("awaitingApproval"), offered},
         {QStringLiteral("active"), active},
         {QStringLiteral("attention"), attention},
         {QStringLiteral("embedding"), QVariantMap{{QStringLiteral("destination"), m_hooks.embeddingDestination}, {QStringLiteral("model"), m_hooks.embeddingModel}}},

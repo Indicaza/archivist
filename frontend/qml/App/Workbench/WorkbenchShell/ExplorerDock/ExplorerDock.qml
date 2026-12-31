@@ -2510,13 +2510,96 @@ Rectangle {
                     }
                 }
 
-                Button {
+                // The Library's readiness: browsable at once, then keyword
+                // search, semantic search and librarian research as
+                // preparation reaches them. Opens the search and Wiki
+                // controls; "Details" opens Background Activity.
+                Item {
                     id: knowledgeToggle
+
+                    property bool checked: false
+                    readonly property var readiness: {
+                        Preparation.revision
+                        return Preparation.ready && LibraryStore.selectedLibraryId.length > 0
+                            ? Preparation.library(LibraryStore.selectedLibraryId) : ({})
+                    }
+                    readonly property string status: String(readiness.status || "")
+                    readonly property bool needsYou: (readiness.attention || []).length > 0
+
+                    objectName: "explorer.libraryReadiness"
                     Layout.fillWidth: true
+                    Layout.preferredHeight: 26
                     visible: LibraryStore.selectedLibraryId.length > 0
-                    checkable: true
-                    flat: true
-                    text: checked ? "Hide search and Wiki settings" : "Search and Wiki settings"
+
+                    Rectangle {
+                        anchors.fill: parent
+                        color: readinessMouse.containsMouse ? root.theme.hoverBg : "transparent"
+                    }
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 6
+                        spacing: 6
+
+                        Rectangle {
+                            Layout.preferredWidth: 6
+                            Layout.preferredHeight: 6
+                            radius: 3
+                            color: knowledgeToggle.needsYou ? root.theme.warning
+                                : knowledgeToggle.status === "completed" ? root.theme.success
+                                : knowledgeToggle.status === "paused" ? root.theme.mutedText
+                                : root.theme.accent
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: String(knowledgeToggle.readiness.headline || "Search and Wiki")
+                            color: root.theme.mutedText
+                            font.pixelSize: root.theme.textMetadataSize
+                            font.weight: root.theme.textWeightStrong
+                            elide: Text.ElideRight
+                            verticalAlignment: Text.AlignVCenter
+                        }
+
+                        Text {
+                            text: "Details"
+                            visible: Preparation.ready
+                            color: detailsMouse.containsMouse ? root.theme.appText : root.theme.mutedText
+                            font.pixelSize: root.theme.textMetadataSize
+                            font.weight: root.theme.textWeightStrong
+
+                            MouseArea {
+                                id: detailsMouse
+
+                                anchors.fill: parent
+                                anchors.margins: -4
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: Preparation.showActivity(LibraryStore.selectedLibraryId)
+                            }
+                        }
+
+                        Text {
+                            text: knowledgeToggle.checked ? "▴" : "▾"
+                            color: root.theme.mutedText
+                            font.pixelSize: root.theme.textMetadataSize
+                        }
+                    }
+
+                    MouseArea {
+                        id: readinessMouse
+
+                        anchors.fill: parent
+                        anchors.rightMargin: 60
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: knowledgeToggle.checked = !knowledgeToggle.checked
+                    }
+
+                    ToolTip.visible: readinessMouse.containsMouse
+                    ToolTip.delay: 700
+                    ToolTip.text: knowledgeToggle.checked ? "Hide search and Wiki controls" : "Search and Wiki controls"
                 }
 
                 SemanticIndexStrip {
