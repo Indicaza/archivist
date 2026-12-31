@@ -3,6 +3,9 @@
 #include "../core_error.h"
 
 #include <algorithm>
+#include <QDateTime>
+#include <QThread>
+#include <QDebug>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -403,10 +406,36 @@ void CoreDatabase::exec(const QString &sql)
     }
 }
 
+qint64 CoreDatabase::beginTiming()
+{
+    m_timing = true;
+    m_firstStatement.clear();
+    return QDateTime::currentMSecsSinceEpoch();
+}
+
+void CoreDatabase::endTiming(qint64 started, bool committed)
+{
+    m_timing = false;
+    const qint64 held = QDateTime::currentMSecsSinceEpoch() - started;
+
+    if (held >= slowTransactionMs) {
+        const QThread *thread = QThread::currentThread();
+        qWarning().noquote() << QStringLiteral("[Core] Held the write lock for %1 ms (%2) on thread %3; first statement: %4")
+                                    .arg(held)
+                                    .arg(committed ? QStringLiteral("committed") : QStringLiteral("rolled back"))
+                                    .arg(thread && !thread->objectName().isEmpty() ? thread->objectName() : QStringLiteral("unnamed"))
+                                    .arg(m_firstStatement.isEmpty() ? QStringLiteral("none") : m_firstStatement);
+    }
+}
+
 SqliteStatement CoreDatabase::prepare(const QString &sql)
 {
     if (!m_database) {
         throw CoreError(QStringLiteral("The database is not open."));
+    }
+
+    if (m_timing && m_firstStatement.isEmpty()) {
+        m_firstStatement = sql.simplified().left(120);
     }
 
     return SqliteStatement(m_database, sql);

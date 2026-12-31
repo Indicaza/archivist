@@ -73,29 +73,42 @@ public:
     );
 
     // Runs `work` inside BEGIN IMMEDIATE ... COMMIT and rolls back on throw.
+    // A transaction that holds the write lock longer than slowTransactionMs
+    // is logged with its thread and first statement ("[Core] Held the write
+    // lock"), so whatever makes others wait can be found from frontend.log.
     template<typename Work>
     auto transaction(Work &&work) -> decltype(work())
     {
         exec(QStringLiteral("BEGIN IMMEDIATE"));
+        const qint64 started = beginTiming();
 
         try {
             if constexpr (std::is_void_v<decltype(work())>) {
                 std::forward<Work>(work)();
                 exec(QStringLiteral("COMMIT"));
+                endTiming(started, true);
             } else {
                 auto result = std::forward<Work>(work)();
                 exec(QStringLiteral("COMMIT"));
+                endTiming(started, true);
                 return result;
             }
         } catch (...) {
             rollbackQuietly();
+            endTiming(started, false);
             throw;
         }
     }
 
+    static constexpr int slowTransactionMs = 1000;
+
 private:
     void rollbackQuietly();
+    qint64 beginTiming();
+    void endTiming(qint64 started, bool committed);
 
     sqlite3 *m_database = nullptr;
     QString m_path;
+    QString m_firstStatement; // of the open transaction, for the slow log
+    bool m_timing = false;
 };
