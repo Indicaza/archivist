@@ -1,6 +1,6 @@
 # 0005 · Separate conversation organization from source access
 
-Status: Accepted for the chat sidebar and composer
+Status: Accepted
 
 A conversation can have no project and no Library. Starting one never copies the file browser selection. Existing chats keep their IDs, messages, Hats, attachments and nullable Library relationships. No migration is needed.
 
