@@ -353,8 +353,8 @@ put away (minimized) and resources pinned for quick access. It owns nothing.
 - **Moving with some life.** The sidebar and the bottom dock open, close
   and resize on a damped spring (`EdgeSpring`): it keeps its speed when you
   change your mind mid-move and eases into its mark without passing it. The
-  conversation, its composer and Home trail the middle of their pane a
-  little, drift just past it and settle (`ContentSway`); the panes don't. The layout's edge on the far side from the sidebar
+  conversation, its composer and Home trail well behind the middle of their
+  pane and glide in without passing it (`ContentSway`); the panes don't. The layout's edge on the far side from the sidebar
   stays on the window (which side that is comes from
   `layout/sidebarSide`, left by default), and its edge next to the sidebar
   (and its bottom, next to the dock) is theirs as drawn, so the whole

@@ -3015,7 +3015,7 @@ Item {
                 leftObstruction: 0
                 contentSway: chatSway.offset
 
-                // The messages sway together as their pane moves or resizes.
+                // The messages sweep together as their pane moves or resizes.
                 // Another panel or tab starts at rest.
                 ContentSway {
                     id: chatSway
@@ -3024,6 +3024,7 @@ Item {
 
                     theme: root.theme
                     target: (chatSurface.surfaceArea === area ? root.leftInset : 0) + chatSurface.x + chatSurface.width / 2
+                    span: chatSurface.width
                     active: !root.theme.reducedMotion && root.startupSettled === true && chatSurface.visible
                     onPlaceChanged: Qt.callLater(settle)
                 }

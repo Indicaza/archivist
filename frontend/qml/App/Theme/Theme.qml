@@ -233,8 +233,8 @@ QtObject {
     // Motion panel to change these live; they're saved for next time.
     // motionSpeed scales every duration (0.5 is twice as quick). layout*
     // is how the sidebar and the bottom dock open and close (how long; their
-    // edges never overshoot) and how much the content beside them sways as
-    // it settles (layoutBounce, 0 for none). reflow* is the spring panels move on when they make room
+    // edges never overshoot) and how far the content beside them trails
+    // before it glides in (layoutBounce, 0 for none). reflow* is the spring panels move on when they make room
     // or are moved: stiffer is quicker, more damping is less wobble.
     readonly property var motionDefaults: ({
         speed: 1.0,

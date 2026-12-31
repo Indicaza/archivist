@@ -451,16 +451,16 @@ Rectangle {
 
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        // Pushed by the sidebar's edge; the page sways a little after it.
+        // Pushed by the sidebar's edge; its content sweeps after it.
         x: root.leftInset
         width: parent.width - x
-        transform: Translate { x: stageSway.offset }
 
         ContentSway {
             id: stageSway
 
             theme: root.theme
             target: root.leftInset + (root.width - root.leftInset) / 2
+            span: root.width - root.leftInset
             active: !root.theme.reducedMotion && root.visible && root.width > 0
         }
 
@@ -545,6 +545,7 @@ Rectangle {
                     page.height - height - 40))
 
                 width: Math.min(root.theme.homeContentWidth, page.width - 64)
+                transform: Translate { x: stageSway.offset }
                 x: Math.round((page.width - width) / 2)
                 y: heroTop
                 height: column.implicitHeight

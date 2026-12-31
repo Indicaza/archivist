@@ -1349,6 +1349,7 @@ Rectangle {
 
         theme: root.theme
         target: root.compactX + root.compactWidth / 2
+        span: root.compactAreaWidth
         active: root.springLayoutEdges && !root.workspaceHidden && root.compactChat && !root.composerMoving
     }
 

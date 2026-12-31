@@ -1109,7 +1109,6 @@ Item {
             && root.hasSelectedChat
             && root.hasMessages
         clip: true
-        transform: Translate { x: root.contentSway }
         spacing: root.theme.messageVerticalGap
         topMargin: 42
         bottomMargin: 44 + root.bottomOverlay
@@ -1268,6 +1267,8 @@ Item {
             required property string sectionBreakAfter
 
             width: transcript.width
+            // Every row alike, inside the list, so its clip stays on the pane.
+            transform: Translate { x: root.contentSway }
             theme: root.theme
             message: messageData || ({})
             activeRunAssistantMessageId:

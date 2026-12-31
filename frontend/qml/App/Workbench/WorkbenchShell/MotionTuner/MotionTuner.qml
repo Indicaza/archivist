@@ -211,7 +211,7 @@ Rectangle {
             value: root.theme.layoutBounce
             from: 0
             to: 1
-            hint: "How much the conversation drifts before it settles."
+            hint: "How far the conversation trails before it glides in."
         }
         Knob {
             label: "Panel spring"
