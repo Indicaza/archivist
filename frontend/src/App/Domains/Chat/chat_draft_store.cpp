@@ -101,6 +101,18 @@ void ChatDraftStore::adoptDraft(const QString &fromChatId, const QString &toChat
     emit draftsChanged();
 }
 
+QStringList ChatDraftStore::fileFilters()
+{
+    // Any UTF-8 text can be attached (TurnFiles checks); the first filter
+    // just puts the usual kinds forward.
+    return {
+        QStringLiteral("Text, Markdown and code (*.md *.markdown *.txt *.csv *.tsv *.json *.yaml *.yml *.toml *.xml *.html *.css "
+                       "*.js *.mjs *.ts *.tsx *.jsx *.qml *.py *.rb *.go *.rs *.java *.kt *.swift *.c *.cc *.cpp *.h *.hpp *.cs "
+                       "*.sh *.sql *.rst *.tex *.log)"),
+        QStringLiteral("All files (*)"),
+    };
+}
+
 int ChatDraftStore::attachmentRevision() const
 {
     return m_attachmentRevision;

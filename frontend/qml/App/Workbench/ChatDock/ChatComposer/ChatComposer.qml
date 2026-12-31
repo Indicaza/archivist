@@ -88,6 +88,7 @@ Item {
         id: filePicker
         title: "Attach files to this message"
         fileMode: Native.FileDialog.OpenFiles
+        nameFilters: root.drafts ? root.drafts.fileFilters : []
         onAccepted: root.stageFiles(selectedFiles)
     }
 

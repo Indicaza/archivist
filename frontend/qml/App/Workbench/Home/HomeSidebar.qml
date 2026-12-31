@@ -177,10 +177,8 @@ Rectangle {
             visible: root.chatTarget
             enabled: !root.busy
             onTriggered: {
-                nameField.text = root.menuTarget.title
+                renameDialog.text = String(root.menuTarget.title || "")
                 renameDialog.open()
-                nameField.selectAll()
-                nameField.forceActiveFocus()
             }
         }
         DockMenuItem {
@@ -227,35 +225,25 @@ Rectangle {
         }
     }
 
-    Dialog {
+    SidebarDialog {
         id: renameDialog
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        modal: true
-        title: "Rename chat"
-        standardButtons: Dialog.Save | Dialog.Cancel
-        contentItem: TextField {
-            id: nameField
-            width: 280
-            onAccepted: if (text.trim()) renameDialog.accept()
-        }
-        onAccepted: if (nameField.text.trim()) ChatStore.updateChat(root.menuTarget.id, {title: nameField.text.trim()})
+
+        theme: root.theme
+        heading: "Rename chat"
+        confirmText: "Rename"
+        asksForName: true
+        onConfirmed: function(text) { ChatStore.updateChat(root.menuTarget.id, {title: text}) }
     }
 
-    Dialog {
+    SidebarDialog {
         id: removeDialog
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        modal: true
-        title: "Delete chat permanently?"
-        standardButtons: Dialog.Yes | Dialog.Cancel
-        contentItem: Label {
-            text: String(root.menuTarget.title || "")
-            textFormat: Text.PlainText
-            elide: Text.ElideRight
-            width: 280
-        }
-        onAccepted: ChatStore.deleteChat(root.menuTarget.id)
+
+        theme: root.theme
+        heading: "Delete this chat?"
+        detail: "“" + String(root.menuTarget.title || "Chat") + "” and its messages are deleted for good. Archive it instead to keep it."
+        confirmText: "Delete"
+        destructive: true
+        onConfirmed: ChatStore.deleteChat(root.menuTarget.id)
     }
 
     // Laid out at no less than the panel's minimum width, so opening and

@@ -128,7 +128,7 @@ FocusScope {
         id: picker
         title: "Attach files to this message"
         fileMode: Native.FileDialog.OpenFiles
-        nameFilters: ["Text, Markdown and code (*.md *.markdown *.txt *.csv *.tsv *.json *.yaml *.yml *.toml *.xml *.html *.css *.js *.mjs *.ts *.tsx *.jsx *.qml *.py *.rb *.go *.rs *.java *.kt *.swift *.c *.cc *.cpp *.h *.hpp *.cs *.sh *.sql *.rst *.tex *.log)", "All files (*)"]
+        nameFilters: ChatDrafts.fileFilters
         onAccepted: root.stage(selectedFiles)
     }
 

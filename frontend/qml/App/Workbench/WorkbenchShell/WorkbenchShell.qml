@@ -661,8 +661,13 @@ Rectangle {
 
     // ---- Home ------------------------------------------------------------
 
+    // The sidebar shows the chat list (Chats on the rail) rather than a
+    // panel such as Libraries. Remembered, so a restart opens where the
+    // person left it; chats first on a new profile.
+    property bool chatsPanel: String(WorkspaceState.value("shell/chatsPanel", "true")) !== "false"
+    onChatsPanelChanged: WorkspaceState.setValue("shell/chatsPanel", chatsPanel ? "true" : "false")
+
     // Back to the workspace with the conversation in front.
-    property bool chatsPanel: false
 
     function showConversation() {
         if (Shell.homeActive) {
@@ -829,11 +834,20 @@ Rectangle {
     Shortcut {
         sequence: "Ctrl+Shift+F"
         onActivated: {
+            // Searches where the chat list already shows; otherwise from
+            // Home, once Home has taken over (it focuses its composer).
+            if (homeSidebar.alongside || Shell.homeActive) {
+                root.setHomeSidebarOpen(true)
+                Qt.callLater(homeSidebar.focusSearch)
+                return
+            }
+            root.searchAfterHome = true
             Shell.goHome()
             root.setHomeSidebarOpen(true)
-            Qt.callLater(homeSidebar.focusSearch)
         }
     }
+
+    property bool searchAfterHome: false
 
     RecentActivityTracker {}
 
@@ -979,7 +993,13 @@ Rectangle {
             return
         }
         Qt.callLater(function() {
-            if (Shell.homeActive) {
+            if (!Shell.homeActive) {
+                return
+            }
+            if (root.searchAfterHome) {
+                root.searchAfterHome = false
+                homeSidebar.focusSearch()
+            } else {
                 homeView.focusComposer()
             }
         })

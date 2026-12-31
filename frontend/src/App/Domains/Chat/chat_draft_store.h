@@ -30,6 +30,8 @@ class ChatDraftStore : public QObject
     Q_PROPERTY(int count READ count NOTIFY draftsChanged)
     // Bumps on any change to staged files, for QML bindings.
     Q_PROPERTY(int attachmentRevision READ attachmentRevision NOTIFY attachmentsChanged)
+    // The file pickers' filters, the same in every composer.
+    Q_PROPERTY(QStringList fileFilters READ fileFilters CONSTANT)
 
 public:
     // The key for text typed while no conversation is selected.
@@ -49,6 +51,7 @@ public:
     Q_INVOKABLE void adoptDraft(const QString &fromChatId, const QString &toChatId);
 
     [[nodiscard]] int attachmentRevision() const;
+    [[nodiscard]] static QStringList fileFilters();
     // [{path, name, bytes}] staged for the chat's next message, in order.
     Q_INVOKABLE QVariantList attachments(const QString &chatId) const;
     // The staged paths, as ChatStore.sendMessage takes them.
