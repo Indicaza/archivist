@@ -1,9 +1,9 @@
 import QtQuick
 import QtQuick.Dialogs as Native
-import Qt.labs.folderlistmodel
 import QtQuick.Controls
 import QtQuick.Layouts
 import Archivist.Services 1.0
+import "../Dock"
 import "../../Icons"
 import "../../Hats"
 
@@ -83,22 +83,18 @@ FocusScope {
         if (!canSend) {
             return
         }
-        var text = field.text.trim()
-        if (!files.length && manage(text)) return
-        if (files.length) {
-            propose("Send files", "Send " + files.length + " file(s) once to " + modelLabel + "? The reply may retain excerpts.", function() {
-                root.submitRequested(text, root.files.slice())
-            })
-        } else submitRequested(text, [])
+        submitRequested(field.text.trim(), ChatDrafts.attachmentPaths(hatChatId))
     }
 
-    property var staged: ({})
-    readonly property var files: staged[hatChatId] || []
-    readonly property string modelLabel: String((agent && agent.generation || {}).model || "the configured model")
+    // Files staged for this conversation's next message. They live in
+    // ChatDrafts, shared with every other composer for the same chat, and
+    // go with one message only.
+    readonly property var files: {
+        void ChatDrafts.attachmentRevision
+        return ChatDrafts.attachments(hatChatId)
+    }
     readonly property string sourceLabel: libraryName || String((libraries.find(item => String(item.id) === libraryId) || {}).name || "Library")
-    property var pendingAction: null
-    property string actionChat: ""
-    property string actionAgent: ""
+    // Why a file wasn't added, until dismissed or the chat changes.
     property string notice: ""
     onHatChatIdChanged: notice = ""
 
@@ -106,196 +102,34 @@ FocusScope {
         plusMenu.popup(plusButton, 0, plusButton.height + 6)
     }
 
-    function setFiles(list) {
-        var next = Object.assign({}, staged)
-        next[hatChatId] = list
-        staged = next
-    }
-
-    function clearFiles() {
-        setFiles([])
-    }
-
     function stage(urls) {
-        var list = files.slice()
-        for (var url of urls) {
-            var path = String(url)
-            if (!path.startsWith("file:///")) {
-                notice = "Choose local files only."
-                return
-            }
-            if (list.indexOf(path) < 0) list.push(path)
-        }
-        if (list.length > 8) {
-            notice = "Choose at most eight text files."
-            return
-        }
-        notice = ""
-        setFiles(list)
+        notice = ChatDrafts.addAttachments(hatChatId, urls)
     }
 
-    function propose(title, detail, action) {
-        actionChat = hatChatId
-        actionAgent = agentId
-        pendingAction = action
-        confirm.title = title
-        explanation.text = detail
-        confirm.open()
-    }
-
-    function choose(item, command) {
-        propose("Attach Library", "Use “" + item.name + "” for this chat until removed? Relevant content may go to " + modelLabel + ". Edits still require approval.", function() {
-            root.libraryChosen(String(item.id))
-            if (command) field.clear()
-        })
-    }
-
-    function manage(text) {
-        if (/^(?:start (?:a )?new (?:conversation|chat)|new chat)[.!]?$/i.test(text)) {
-            field.clear()
-            Shell.goHome()
-            return true
-        }
-        var attach = /^(?:bring in|attach|use)\s+(?:my |the )?(.+?)\s+library[.!]?$/i.exec(text) || /^@library:(.+)$/i.exec(text)
-        var move = /^(?:save|move)\s+(?:this )?(?:chat|conversation)\s+(?:under|to|in)\s+(.+?)[.!]?$/i.exec(text)
-        var create = /^create (?:a )?(?:new )?project (?:called |named |for )?(.+?)[.!]?$/i.exec(text)
-        if (attach || move) {
-            var key = (attach || move)[1].trim().toLowerCase()
-            var matches = (attach ? libraries : CollectionStore.collections).filter(item => String(item.name).toLowerCase() === key)
-            if (matches.length !== 1 || (move && !hatChatId)) {
-                notice = move && !hatChatId ? "Start the chat before moving it." : "Use one exact, unique name."
-            } else if (attach) {
-                choose(matches[0], true)
-            } else {
-                propose("Move chat", "Move to “" + matches[0].name + "”? Sources stay unchanged.", function() {
-                    ChatStore.updateChat(root.hatChatId, {projectId: String(matches[0].id)})
-                    field.clear()
-                })
-            }
-            return true
-        }
-        if (create) {
-            propose("New project", "Create “" + create[1] + "” without adding resources?", function() {
-                CollectionStore.createCollection(create[1], "", [], [], [], "")
-                field.clear()
-            })
-            return true
-        }
-        if (/^(?:remove|detach) (?:that |the |this )?library(?: from this (?:conversation|chat))?[.!]?$/i.test(text)) {
-            if (!libraryId) notice = "No Library is attached."
-            else propose("Remove Library", "Stop using " + sourceLabel + " for future turns? Earlier messages remain.", function() {
-                root.libraryChosen("")
-                field.clear()
-            })
-            return true
-        }
-        return false
-    }
-
-    Native.FolderDialog {
-        id: directoryPicker
-        title: "Review text files in a folder"
-        onAccepted: {
-            directoryReview.open()
-        }
-    }
-
-    Loader {
-        id: folderLoader
-        active: directoryReview.visible
-        sourceComponent: FolderListModel {
-            folder: directoryPicker.selectedFolder
-            showDirs: false
-            showHidden: false
-            showOnlyReadable: true
-            nameFilters: ["*.md", "*.txt", "*.csv", "*.rst", "*.js", "*.ts", "*.cpp", "*.h", "*.qml", "*.py"]
-        }
-    }
-
-    Dialog {
-        id: directoryReview
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        width: Math.min(440, parent.width - 32)
-        modal: true
-        title: "Review folder"
-        standardButtons: Dialog.Cancel
-        contentItem: ColumnLayout {
-            Label {
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                text: "Choose up to eight text files (32 KiB total). Subfolders, hidden files and unsupported types are omitted."
-            }
-            ListView {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 240
-                clip: true
-                model: folderLoader.item
-                delegate: CheckDelegate {
-                    required property url fileUrl
-                    required property string fileName
-                    required property int fileSize
-                    width: ListView.view.width
-                    text: fileName + "   ·   " + Math.ceil(fileSize / 1024) + " KiB"
-                    enabled: fileSize <= 32768
-                    checked: root.files.indexOf(String(fileUrl)) >= 0
-                    onClicked: {
-                        if (root.files.indexOf(String(fileUrl)) >= 0) {
-                            root.setFiles(root.files.filter(file => file !== String(fileUrl)))
-                        } else root.stage([fileUrl])
-                    }
-                }
-            }
-            Button {
-                text: "Done"
-                onClicked: directoryReview.accept()
-            }
-        }
-        property var original: []
-        property string originalChat
-        onAboutToShow: {
-            originalChat = root.hatChatId
-            original = root.files.slice()
-        }
-        onRejected: if (originalChat === root.hatChatId) root.setFiles(original)
-    }
-
-    Native.FileDialog {
-        id: picker
-        title: "Attach UTF-8 text files · 32 KiB total"
-        fileMode: Native.FileDialog.OpenFiles
-        onAccepted: root.stage(selectedFiles)
-    }
-
-    Dialog {
-        id: confirm
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        width: Math.min(410, parent.width - 24)
-        modal: true
-        standardButtons: Dialog.Ok | Dialog.Cancel
-        contentItem: Label {
-            id: explanation
-            wrapMode: Text.Wrap
-            textFormat: Text.PlainText
-        }
-        onAccepted: {
-            if (root.actionChat === root.hatChatId && root.actionAgent === root.agentId && root.pendingAction && !root.sending && !ChatStore.mutating && !ChatStore.responding) {
-                root.notice = ""
-                root.pendingAction()
-            } else root.notice = "Chat changed or busy. Try again."
-        }
-        onClosed: root.pendingAction = null
+    function sizeLabel(bytes) {
+        var value = Number(bytes || 0)
+        if (value >= 1024 * 1024) return (value / (1024 * 1024)).toFixed(1) + " MB"
+        if (value >= 1024) return Math.round(value / 1024) + " KB"
+        return value + " bytes"
     }
 
     Connections {
         target: ChatStore
-        function onChatUpdated(chat) {
-            if (String(chat.id) === root.hatChatId) root.notice = "Chat updated"
+
+        // The message came back (ChatDrafts restored it): say why here.
+        function onSendFailed(chatId, content, files, error) {
+            if (String(chatId) === root.hatChatId || (root.hatChatId.length === 0 && root.syncHomeDraft)) {
+                root.notice = String(error || "")
+            }
         }
-        function onErrorMessageChanged() {
-            if (ChatStore.errorMessage && (root.syncHomeDraft === Shell.homeActive)) root.notice = ChatStore.errorMessage
-        }
+    }
+
+    Native.FileDialog {
+        id: picker
+        title: "Attach files to this message"
+        fileMode: Native.FileDialog.OpenFiles
+        nameFilters: ["Text, Markdown and code (*.md *.markdown *.txt *.csv *.tsv *.json *.yaml *.yml *.toml *.xml *.html *.css *.js *.mjs *.ts *.tsx *.jsx *.qml *.py *.rb *.go *.rs *.java *.kt *.swift *.c *.cc *.cpp *.h *.hpp *.cs *.sh *.sql *.rst *.tex *.log)", "All files (*)"]
+        onAccepted: root.stage(selectedFiles)
     }
 
     function focusInput() {
@@ -358,7 +192,7 @@ FocusScope {
         id: card
 
         width: parent.width
-        height: Math.round(root.fieldHeight + toolbar.height + 18 + sources.height)
+        height: Math.round(root.fieldHeight + toolbar.height + 18 + (sources.height > 0 ? sources.height + 4 : 0))
         radius: root.floating ? root.theme.compactComposerRadius : root.theme.homeComposerRadius
         color: {
             var base = root.floating ? root.theme.compactComposerBg : root.theme.homeComposerBg
@@ -419,47 +253,52 @@ FocusScope {
             }
         }
 
+        // What goes with the next message: the conversation's Library
+        // (until removed) and files staged for this message only.
         Flickable {
             id: sources
             x: 12
-            y: 6
-            width: parent.width - 62
-            height: root.files.length || root.libraryId || root.notice ? 36 : 0
+            y: 10
+            width: parent.width - 24
+            height: root.files.length || root.libraryId || root.notice ? 28 : 0
             clip: true
             contentWidth: chips.width
             contentHeight: height
+            interactive: contentWidth > width
             boundsBehavior: Flickable.StopAtBounds
             Row {
                 id: chips
-                spacing: 4
-                HomeChip {
-                    visible: root.notice.length > 0
-                    theme: root.theme
-                    width: Math.min(implicitWidth, sources.width)
-                    label: root.notice + "  ×"
-                    toolTipText: root.notice
-                    onClicked: root.notice = ""
-                }
-                HomeChip {
+                spacing: 6
+                ComposerSourceChip {
                     visible: root.libraryId.length > 0
                     theme: root.theme
-                    iconName: "folder"
-                    label: root.sourceLabel + "  ×"
-                    enabled: !ChatStore.responding && !ChatStore.mutating
-                    toolTipText: "Library · until removed · click to detach"
-                    onClicked: root.libraryChosen("")
+                    iconName: "library"
+                    label: root.sourceLabel
+                    removable: !ChatStore.responding && !ChatStore.mutating
+                    removeLabel: "Stop using"
+                    toolTipText: "This chat can read " + root.sourceLabel + " until you remove it."
+                    onRemoveRequested: root.libraryChosen("")
                 }
                 Repeater {
                     model: root.files
-                    delegate: HomeChip {
-                        required property string modelData
-                        required property int index
+                    delegate: ComposerSourceChip {
+                        required property var modelData
                         theme: root.theme
                         iconName: "file-text"
-                        label: modelData.split("/").pop() + "  ×"
-                        toolTipText: modelData + "\nOnly this message · click to remove"
-                        onClicked: root.setFiles(root.files.filter((item, i) => i !== index))
+                        label: String(modelData.name || "")
+                        detail: root.sizeLabel(modelData.bytes)
+                        toolTipText: String(modelData.path || "") + "\nGoes with this message only."
+                        onRemoveRequested: ChatDrafts.removeAttachment(root.hatChatId, String(modelData.path))
                     }
+                }
+                ComposerSourceChip {
+                    visible: root.notice.length > 0
+                    theme: root.theme
+                    warning: true
+                    label: root.notice
+                    removeLabel: "Dismiss"
+                    toolTipText: root.notice
+                    onRemoveRequested: root.notice = ""
                 }
             }
         }
@@ -468,7 +307,7 @@ FocusScope {
             id: fieldScroll
 
             x: 12
-            y: 8 + sources.height
+            y: 8 + (sources.height > 0 ? sources.height + 4 : 0)
             // Leaves the Hat its corner.
             width: parent.width - 24 - (hatButton.visible ? hatButton.width + 6 : 0)
             height: root.fieldHeight
@@ -648,67 +487,66 @@ FocusScope {
         }
     }
 
-    Menu {
+    DockMenu {
         id: plusMenu
 
-        MenuItem {
-            text: "Attach text files…"
+        theme: root.theme
+
+        DockMenuItem {
+            theme: root.theme
+            text: "Attach files…"
             onTriggered: picker.open()
         }
-        MenuItem {
-            text: "Choose from folder…"
-            onTriggered: directoryPicker.open()
-        }
-        MenuItem {
-            text: "Attach Library…"
+
+        DockMenu {
+            theme: root.theme
+            title: "Read a Library"
             enabled: root.libraries.length > 0
-            onTriggered: libraryMenu.popup()
-        }
-        MenuItem {
-            text: "Inspect sources…"
-            onTriggered: root.propose("Sources", (root.libraryId ? root.sourceLabel + " · until removed" : "No Library") +
-                "\n" + root.files.join("\n") + "\nFiles go only with this turn. Replies may keep excerpts.\nModel: " + root.modelLabel, function() {})
+
+            Repeater {
+                model: root.libraries
+
+                delegate: DockMenuItem {
+                    required property var modelData
+
+                    theme: root.theme
+
+                    text: String(modelData.name || "Folder")
+                    checkable: true
+                    checked: String(modelData.id) === root.libraryId
+                    onTriggered: root.libraryChosen(String(modelData.id) === root.libraryId ? "" : String(modelData.id))
+                }
+            }
         }
 
-        MenuItem {
+        DockMenuItem {
+            theme: root.theme
             visible: root.syncHomeDraft && root.projectName.length > 0
             text: root.projectName.length > 0 ? "Add a folder to " + root.projectName : "Add a folder"
             enabled: root.projectName.length > 0
             onTriggered: root.addFolderRequested()
         }
 
-        MenuItem {
+        DockMenuItem {
+            theme: root.theme
             visible: root.syncHomeDraft
             text: "New project…"
             onTriggered: root.newProjectRequested()
         }
     }
 
-    Menu {
-        id: libraryMenu
-
-        Repeater {
-            model: root.libraries
-
-            delegate: MenuItem {
-                required property var modelData
-
-                text: String(modelData.name || "Folder")
-                checkable: true
-                checked: String(modelData.id) === root.libraryId
-                onTriggered: root.choose(modelData, false)
-            }
-        }
-    }
-
-    Menu {
+    DockMenu {
         id: agentMenu
+
+        theme: root.theme
 
         Repeater {
             model: root.agents
 
-            delegate: MenuItem {
+            delegate: DockMenuItem {
                 required property var modelData
+
+                theme: root.theme
 
                 text: root.agentLabel(modelData)
                 checkable: true

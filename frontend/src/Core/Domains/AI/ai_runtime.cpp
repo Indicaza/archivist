@@ -4286,6 +4286,7 @@ QVariantMap AIWorker::startChatRun(const QString &chatId, const QString &rawCont
         turnFiles = TurnFiles::read(files);
     }
     QVariantMap userMessage = ChatRepository::insertMessage(m_database, chatId, QStringLiteral("user"), content, QStringLiteral("complete"));
+    const QString chatTitle = ChatRepository::nameFromFirstMessage(m_database, chatId, content);
     if (!turnFiles.isEmpty()) {
         userMessage = ChatRepository::setTurnSources(m_database, userMessage.value(QStringLiteral("id")).toString(), TurnFiles::metadata(turnFiles));
     }
@@ -4362,6 +4363,8 @@ QVariantMap AIWorker::startChatRun(const QString &chatId, const QString &rawCont
         {QStringLiteral("run"), AIRunRepository::requireRun(m_database, runId)},
         {QStringLiteral("userMessage"), userMessage},
         {QStringLiteral("assistantMessage"), assistantMessage},
+        // Set when this first message named the chat.
+        {QStringLiteral("chatTitle"), chatTitle},
     };
 }
 

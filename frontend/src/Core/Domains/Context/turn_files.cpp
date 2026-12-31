@@ -34,6 +34,44 @@ QString kibibytes(qint64 bytes)
 }
 } // namespace
 
+QString check(const QString &value, File *file)
+{
+    const QString path = localPath(value);
+    const QFileInfo info(path);
+    const QString name = info.fileName().isEmpty() ? value : info.fileName();
+
+    if (path.isEmpty()) {
+        return QStringLiteral("%1 isn't a file on this computer.").arg(name);
+    }
+    if (info.isSymLink()) {
+        return QStringLiteral("%1 is a link. Attach the file it points to.").arg(name);
+    }
+    if (info.isDir()) {
+        return QStringLiteral("%1 is a folder. Choose files from it instead.").arg(name);
+    }
+    if (!info.exists() || !info.isFile()) {
+        return QStringLiteral("%1 no longer exists.").arg(name);
+    }
+    if (info.size() > maximumFileBytes) {
+        return QStringLiteral("%1 is %2; one file can be at most %3.").arg(name, kibibytes(info.size()), kibibytes(maximumFileBytes));
+    }
+
+    QFile handle(info.canonicalFilePath());
+    if (!handle.open(QIODevice::ReadOnly)) {
+        return QStringLiteral("%1 can't be read: %2").arg(name, handle.errorString());
+    }
+    if (handle.read(4096).contains('\0')) {
+        return QStringLiteral("%1 isn't a text file. Attach text, Markdown, code or CSV.").arg(name);
+    }
+
+    if (file) {
+        file->name = name;
+        file->path = info.canonicalFilePath();
+        file->bytes = info.size();
+    }
+    return {};
+}
+
 QList<File> read(const QStringList &files)
 {
     if (files.size() > maximumFiles) {

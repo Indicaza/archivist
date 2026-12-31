@@ -601,11 +601,16 @@ Module {
         isSingleton: true
         isCreatable: false
         Property { name: "count"; type: "int"; isReadonly: true; notify: "draftsChanged" }
+        Property { name: "attachmentRevision"; type: "int"; isReadonly: true; notify: "attachmentsChanged" }
         Signal {
             name: "draftsChanged"
         }
         Signal {
             name: "draftChanged"
+            Parameter { name: "chatId"; type: "QString" }
+        }
+        Signal {
+            name: "attachmentsChanged"
             Parameter { name: "chatId"; type: "QString" }
         }
         Method {
@@ -631,6 +636,37 @@ Module {
             name: "adoptDraft"
             Parameter { name: "fromChatId"; type: "QString" }
             Parameter { name: "toChatId"; type: "QString" }
+        }
+        Method {
+            name: "attachments"
+            type: "QVariantList"
+            Parameter { name: "chatId"; type: "QString" }
+        }
+        Method {
+            name: "attachmentPaths"
+            type: "QStringList"
+            Parameter { name: "chatId"; type: "QString" }
+        }
+        Method {
+            name: "addAttachments"
+            type: "QString"
+            Parameter { name: "chatId"; type: "QString" }
+            Parameter { name: "files"; type: "QVariantList" }
+        }
+        Method {
+            name: "removeAttachment"
+            Parameter { name: "chatId"; type: "QString" }
+            Parameter { name: "path"; type: "QString" }
+        }
+        Method {
+            name: "clearAttachments"
+            Parameter { name: "chatId"; type: "QString" }
+        }
+        Method {
+            name: "restoreUnsent"
+            Parameter { name: "chatId"; type: "QString" }
+            Parameter { name: "text"; type: "QString" }
+            Parameter { name: "files"; type: "QStringList" }
         }
     }
 
@@ -675,6 +711,17 @@ Module {
         Property { name: "contextErrorMessage"; type: "QString"; isReadonly: true; notify: "contextErrorMessageChanged" }
         Property { name: "lastProvider"; type: "QString"; isReadonly: true; notify: "completionMetadataChanged" }
         Property { name: "lastModel"; type: "QString"; isReadonly: true; notify: "completionMetadataChanged" }
+        Signal {
+            name: "sendFailed"
+            Parameter { name: "chatId"; type: "QString" }
+            Parameter { name: "content"; type: "QString" }
+            Parameter { name: "files"; type: "QStringList" }
+            Parameter { name: "error"; type: "QString" }
+        }
+        Signal {
+            name: "chatActionApplied"
+            Parameter { name: "result"; type: "QVariantMap" }
+        }
         Signal {
             name: "chatsChanged"
         }
@@ -866,6 +913,14 @@ Module {
         Method {
             name: "removeAttachment"
             Parameter { name: "attachmentId"; type: "QString" }
+        }
+        Method {
+            name: "applyChatAction"
+            Parameter { name: "actionId"; type: "QString" }
+        }
+        Method {
+            name: "declineChatAction"
+            Parameter { name: "actionId"; type: "QString" }
         }
         Method {
             name: "approveEditProposal"

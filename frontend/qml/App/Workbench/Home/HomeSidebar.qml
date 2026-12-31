@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Archivist.Services 1.0
+import "../Dock"
 import "../../Icons"
 import "../WorkbenchShell/ExplorerDock/WorkspaceNavigator"
 
@@ -142,15 +143,18 @@ Rectangle {
         color: root.theme.panelBorder
     }
 
-    Menu {
+    DockMenu {
         id: rowMenu
+
+        theme: root.theme
 
         readonly property bool pinned: {
             HomeStore.pins
             return HomeStore.isPinned(String(root.menuTarget.kind || ""), String(root.menuTarget.id || ""))
         }
 
-        MenuItem {
+        DockMenuItem {
+            theme: root.theme
             text: "Open"
             onTriggered: {
                 var target = root.menuTarget
@@ -162,11 +166,13 @@ Rectangle {
             }
         }
 
-        MenuItem {
+        DockMenuItem {
+            theme: root.theme
             text: rowMenu.pinned ? "Unpin" : "Pin"
             onTriggered: HomeStore.togglePin(root.menuTarget)
         }
-        MenuItem {
+        DockMenuItem {
+            theme: root.theme
             text: "Rename…"
             visible: root.chatTarget
             enabled: !root.busy
@@ -177,19 +183,22 @@ Rectangle {
                 nameField.forceActiveFocus()
             }
         }
-        MenuItem {
+        DockMenuItem {
+            theme: root.theme
             text: "Move to…"
             visible: root.chatTarget
             enabled: !root.busy
             onTriggered: moveMenu.popup()
         }
-        MenuItem {
+        DockMenuItem {
+            theme: root.theme
             text: "Archive"
             visible: root.chatTarget
             enabled: !root.busy
             onTriggered: ChatStore.archiveChat(root.menuTarget.id)
         }
-        MenuItem {
+        DockMenuItem {
+            theme: root.theme
             text: "Delete…"
             visible: root.chatTarget
             enabled: !root.busy
@@ -197,16 +206,21 @@ Rectangle {
         }
     }
 
-    Menu {
+    DockMenu {
         id: moveMenu
-        MenuItem {
-            text: "Independent"
+
+        theme: root.theme
+        DockMenuItem {
+            theme: root.theme
+            text: "No project"
             onTriggered: ChatStore.updateChat(root.menuTarget.id, {projectId: ""})
         }
         Repeater {
             model: CollectionStore.collections
-            delegate: MenuItem {
+            delegate: DockMenuItem {
                 required property var modelData
+
+                theme: root.theme
                 text: String(modelData.name)
                 onTriggered: ChatStore.updateChat(root.menuTarget.id, {projectId: String(modelData.id)})
             }

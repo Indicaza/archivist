@@ -148,7 +148,7 @@ QString validate(CoreDatabase &database, const QString &chatId, const QString &a
             summary += QStringLiteral(" with the Library %1").arg(quoted(requireLibrary(database, libraryId).value(QStringLiteral("name")).toString()));
         }
         if (input.value(QStringLiteral("moveChat")).toBool()) {
-            summary += QStringLiteral(", and move this chat into it");
+            summary += QStringLiteral(" and move this chat there");
         }
         return summary;
     }

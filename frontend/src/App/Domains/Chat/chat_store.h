@@ -139,6 +139,8 @@ public:
 signals:
     // An organizing action was applied: refresh projects; createdChatId is
     // set when it started a new chat (already selected).
+    // A message couldn't start (nothing was stored). Composers restore it.
+    void sendFailed(const QString &chatId, const QString &content, const QStringList &files, const QString &error);
     void chatActionApplied(const QVariantMap &result);
     void chatsChanged();
     void archivedChatsChanged();

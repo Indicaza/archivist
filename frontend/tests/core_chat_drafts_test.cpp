@@ -1,7 +1,10 @@
 #include "App/Domains/Chat/chat_draft_store.h"
 #include "Core/Domains/Chats/chat_drafts.h"
 
+#include <QFile>
+#include <QFileInfo>
 #include <QSettings>
+#include <QUrl>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -175,6 +178,73 @@ private slots:
         store.adoptDraft("", "chat-9");
         QCOMPARE(store.draft("chat-9"), QString("start of a chat"));
         QVERIFY(!store.hasDraft(""));
+    }
+
+    // Files staged for a message belong to their conversation, are checked
+    // when added, follow the draft into a new chat and come back when a
+    // send fails. They're never written to settings.
+    void stagedFilesBelongToOneConversation()
+    {
+        QTemporaryDir dir;
+        QSettings settings(dir.filePath("drafts.ini"), QSettings::IniFormat);
+        ChatDraftStore store(&settings);
+        QSignalSpy changed(&store, &ChatDraftStore::attachmentsChanged);
+
+        auto write = [&dir](const QString &name, const QByteArray &bytes) {
+            QFile file(dir.filePath(name));
+            if (!file.open(QIODevice::WriteOnly)) {
+                return QString();
+            }
+            file.write(bytes);
+            return QFileInfo(file).canonicalFilePath();
+        };
+        const QString notes = write("notes.md", "# Notes\n");
+        const QString plan = write("plan.txt", "plan");
+        const QString image = write("image.png", QByteArray("\x89PNG\0\0", 6));
+        QVERIFY(!notes.isEmpty() && !plan.isEmpty() && !image.isEmpty());
+
+        // A URL and a path; the same file twice is staged once.
+        QVERIFY(store.addAttachments("", {QUrl::fromLocalFile(notes), notes}).isEmpty());
+        QCOMPARE(store.attachmentPaths(""), QStringList{notes});
+        QCOMPARE(store.attachments("").first().toMap().value("name").toString(), QString("notes.md"));
+        QCOMPARE(store.attachments("").first().toMap().value("bytes").toLongLong(), qint64(8));
+
+        // Binary files and folders are refused by name; good ones still go in.
+        const QString refused = store.addAttachments("", {image, dir.path(), plan});
+        QVERIFY(refused.contains("image.png"));
+        QVERIFY(!refused.contains(dir.path()));
+        QCOMPARE(store.attachmentPaths(""), (QStringList{notes, plan}));
+        QVERIFY(store.addAttachments("", {QStringLiteral("https://example.com/a.md")}).contains("isn't a file"));
+
+        // Another conversation sees none of them.
+        QVERIFY(store.attachmentPaths("chat-2").isEmpty());
+
+        // Starting the chat takes the files with the draft.
+        store.setDraft("", "hello");
+        store.adoptDraft("", "chat-1");
+        QCOMPARE(store.attachmentPaths("chat-1"), (QStringList{notes, plan}));
+        QVERIFY(store.attachmentPaths("").isEmpty());
+
+        store.removeAttachment("chat-1", notes);
+        QCOMPARE(store.attachmentPaths("chat-1"), QStringList{plan});
+        store.clearAttachments("chat-1");
+        QVERIFY(store.attachments("chat-1").isEmpty());
+        QVERIFY(changed.count() >= 5);
+
+        // A failed send restores text and files, but never over new typing.
+        store.clearDraft("chat-1");
+        store.restoreUnsent("chat-1", "try this", {plan, dir.filePath("gone.md")});
+        QCOMPARE(store.draft("chat-1"), QString("try this"));
+        QCOMPARE(store.attachmentPaths("chat-1"), QStringList{plan});
+        store.setDraft("chat-1", "something newer");
+        store.restoreUnsent("chat-1", "try this", {});
+        QCOMPARE(store.draft("chat-1"), QString("something newer"));
+
+        store.flush();
+        QVERIFY(!settings.allKeys().join(" ").contains("attach"));
+        QFile saved(dir.filePath("drafts.ini"));
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        QVERIFY(!saved.readAll().contains("plan.txt"));
     }
 };
 

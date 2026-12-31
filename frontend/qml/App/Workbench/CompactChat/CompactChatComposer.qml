@@ -64,8 +64,6 @@ FocusScope {
         return chatId.length > 0 ? chatId : "none"
     }
 
-    readonly property alias sourceComposer: composer
-
     function focusInput() {
         composer.focusInput()
     }
@@ -88,7 +86,8 @@ FocusScope {
         }
         if (hasChat) {
             ChatStore.sendMessage(text, files)
-            composer.clearFiles()
+            // Gone with the message; a send that fails puts both back.
+            ChatDrafts.clearAttachments(chatId)
             composer.input.text = ""
             return
         }
@@ -239,7 +238,7 @@ FocusScope {
             }
             root.starting = false
             root.libraryId = ""
-            composer.staged = ({})
+            ChatDrafts.clearAttachments("")
             // The first message went out with the new chat.
             ChatDrafts.clearDraft("")
         }

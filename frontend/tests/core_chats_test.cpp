@@ -138,6 +138,31 @@ private slots:
         QVERIFY(update(QStringLiteral("contextLibraryId"), {}).isEmpty());
     }
 
+    // An unnamed chat takes a short name from its first message, once; a
+    // name a person gave is never replaced.
+    void firstMessageNamesTheChat()
+    {
+        QCOMPARE(ChatRepository::titleFromMessage(QStringLiteral("  ## Plan the spring garden\n\nwith notes")), QStringLiteral("Plan the spring garden"));
+        const QString longTitle = ChatRepository::titleFromMessage(QStringLiteral("Could you look over these notes and tell me which beds get the most sun in April?"));
+        QVERIFY(longTitle.endsWith(QStringLiteral("\u2026")));
+        QVERIFY(longTitle.size() <= 49);
+        QVERIFY(ChatRepository::titleFromMessage(QStringLiteral("```\n")).isEmpty());
+        QCOMPARE(ChatRepository::titleFromMessage(QStringLiteral("Here are my garden notes. What should I plant where?")), QStringLiteral("Here are my garden notes"));
+        QCOMPARE(ChatRepository::titleFromMessage(QStringLiteral("Hi. Can you help me plan a trip?")), QStringLiteral("Hi. Can you help me plan a trip?"));
+
+        const QString chat = ChatRepository::createChat(m_database, {}).value(QStringLiteral("id")).toString();
+        ChatRepository::insertMessage(m_database, chat, QStringLiteral("user"), QStringLiteral("Plan the garden"), QStringLiteral("complete"));
+        QCOMPARE(ChatRepository::nameFromFirstMessage(m_database, chat, QStringLiteral("Plan the garden")), QStringLiteral("Plan the garden"));
+        QCOMPARE(ChatRepository::chatById(m_database, chat)->value(QStringLiteral("title")).toString(), QStringLiteral("Plan the garden"));
+        // Named now: a later message changes nothing.
+        QVERIFY(ChatRepository::nameFromFirstMessage(m_database, chat, QStringLiteral("Something else")).isEmpty());
+
+        const QString named = ChatRepository::createChat(m_database, {{QStringLiteral("title"), QStringLiteral("Harbour")}}).value(QStringLiteral("id")).toString();
+        ChatRepository::insertMessage(m_database, named, QStringLiteral("user"), QStringLiteral("Hello"), QStringLiteral("complete"));
+        QVERIFY(ChatRepository::nameFromFirstMessage(m_database, named, QStringLiteral("Hello")).isEmpty());
+        QCOMPARE(ChatRepository::chatById(m_database, named)->value(QStringLiteral("title")).toString(), QStringLiteral("Harbour"));
+    }
+
     // Organizing from a conversation: proposing changes nothing, applying
     // uses the sidebar's own operations, a changed target fails closed.
     void chatActionsChangeNothingUntilApplied()

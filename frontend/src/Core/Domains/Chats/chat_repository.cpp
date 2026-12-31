@@ -13,6 +13,7 @@
 #include "Core/core_error.h"
 
 #include <QJsonDocument>
+#include <QRegularExpression>
 #include <QJsonObject>
 
 using namespace CoreValues;
@@ -671,6 +672,58 @@ QVariantMap setTurnSources(CoreDatabase &database, const QString &messageId, con
         throw CoreError(QStringLiteral("The message could not be loaded."));
     }
     return *message;
+}
+
+QString titleFromMessage(const QString &content)
+{
+    QString line;
+    for (const QString &candidate : content.split(QLatin1Char('\n'))) {
+        line = candidate.trimmed();
+        // Skip markup-only lines (fences, rules, bare headings marks).
+        line.remove(QRegularExpression(QStringLiteral("^[#>*`\\-\\s]+")));
+        if (!line.isEmpty()) {
+            break;
+        }
+    }
+    line = line.simplified();
+    constexpr int maximumCharacters = 48;
+    // A first sentence that fits is the best name.
+    const QRegularExpressionMatch sentence = QRegularExpression(QStringLiteral("^(.{12,}?[.?!])\\s")).match(line);
+    if (sentence.hasMatch() && sentence.captured(1).size() <= maximumCharacters) {
+        QString first = sentence.captured(1);
+        if (first.endsWith(QLatin1Char('.'))) {
+            first.chop(1);
+        }
+        return first;
+    }
+    if (line.size() <= maximumCharacters) {
+        return line;
+    }
+    QString cut = line.left(maximumCharacters);
+    const qsizetype space = cut.lastIndexOf(QLatin1Char(' '));
+    if (space > maximumCharacters / 2) {
+        cut = cut.left(space);
+    }
+    while (!cut.isEmpty() && QStringLiteral(",.;:-").contains(cut.back())) {
+        cut.chop(1);
+    }
+    return cut + QStringLiteral("…");
+}
+
+QString nameFromFirstMessage(CoreDatabase &database, const QString &chatId, const QString &content)
+{
+    const QString title = titleFromMessage(content);
+    if (title.isEmpty()) {
+        return {};
+    }
+    // Only an unnamed chat with exactly this one user message.
+    database
+        .prepare(QStringLiteral("UPDATE chats SET title = ? WHERE id = ? AND title = 'New Chat' "
+                                "AND (SELECT COUNT(*) FROM messages WHERE chat_id = ?2 AND role = 'user') <= 1"))
+        .bind(1, title)
+        .bind(2, chatId)
+        .run();
+    return database.changes() > 0 ? title : QString();
 }
 
 QVariantMap insertMessage(CoreDatabase &database, const QString &chatId, const QString &role, const QString &content, const QString &status)

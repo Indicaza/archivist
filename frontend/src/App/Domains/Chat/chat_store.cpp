@@ -14,6 +14,8 @@
 #include <optional>
 #include <utility>
 #include <QDateTime>
+#include <QFileInfo>
+#include <QUrl>
 #include <QDebug>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -2177,12 +2179,27 @@ void ChatStore::sendMessage(const QString &content, const QStringList &files)
     setRunPhase(QStringLiteral("run.started"));
 
     QVariantList nextMessages = m_messages;
-    nextMessages.append(optimisticMessage(
+    QVariantMap optimisticUser = optimisticMessage(
         optimisticUserId,
         requestedChatId,
         QStringLiteral("user"),
         trimmedContent
-    ));
+    );
+    if (!files.isEmpty()) {
+        // The chips show at once; the stored message replaces them with
+        // what actually reached the model.
+        QVariantList sources;
+        for (const QString &file : files) {
+            const QUrl url(file);
+            const QString path = url.isLocalFile() ? url.toLocalFile() : file;
+            sources.append(QVariantMap{
+                {QStringLiteral("name"), QFileInfo(path).fileName()},
+                {QStringLiteral("path"), path},
+            });
+        }
+        optimisticUser.insert(QStringLiteral("turnSources"), sources);
+    }
+    nextMessages.append(optimisticUser);
     nextMessages.append(optimisticMessage(
         optimisticAssistantId,
         requestedChatId,
@@ -2197,6 +2214,7 @@ void ChatStore::sendMessage(const QString &content, const QStringList &files)
         setMessages(m_messages.mid(0, m_messages.size() - 2));
         clearActiveRun();
         setErrorMessage(aiUnavailableMessage());
+        emit sendFailed(requestedChatId, trimmedContent, files, aiUnavailableMessage());
         return;
     }
 
@@ -2207,9 +2225,17 @@ void ChatStore::sendMessage(const QString &content, const QStringList &files)
         [
             this,
             requestedChatId,
+            trimmedContent,
+            files,
             optimisticUserId,
             optimisticAssistantId
         ](const CoreResult &result) {
+
+            if (!result.ok) {
+                // Nothing was stored: the message goes back to its composer
+                // (text and files) instead of lingering as a failed bubble.
+                emit sendFailed(requestedChatId, trimmedContent, files, result.errorMessage);
+            }
 
             if (requestedChatId != m_selectedChatId) {
                 clearActiveRun();
@@ -2217,30 +2243,20 @@ void ChatStore::sendMessage(const QString &content, const QStringList &files)
             }
 
             if (!result.ok) {
-                QVariantList failedMessages;
-                failedMessages.reserve(m_messages.size());
+                QVariantList remaining;
+                remaining.reserve(m_messages.size());
 
                 for (const QVariant &value : m_messages) {
-                    QVariantMap message = value.toMap();
-                    const QString id = message
+                    const QString id = value.toMap()
                         .value(QStringLiteral("id"))
                         .toString();
 
-                    if (id == optimisticAssistantId) {
-                        continue;
+                    if (id != optimisticAssistantId && id != optimisticUserId) {
+                        remaining.append(value);
                     }
-
-                    if (id == optimisticUserId) {
-                        message.insert(
-                            QStringLiteral("status"),
-                            QStringLiteral("failed")
-                        );
-                    }
-
-                    failedMessages.append(message);
                 }
 
-                setMessages(failedMessages);
+                setMessages(remaining);
                 clearActiveRun();
                 setErrorMessage(result.errorMessage);
                 return;
@@ -2265,6 +2281,21 @@ void ChatStore::sendMessage(const QString &content, const QStringList &files)
 
             const QVariantMap started = result.value.toMap();
             const QJsonObject run = jsonObject(started.value(QStringLiteral("run")));
+            const QString chatTitle = started.value(QStringLiteral("chatTitle")).toString();
+
+            if (!chatTitle.isEmpty()) {
+                // The first message named the chat.
+                const QVariantList chats = m_chats;
+                for (const QVariant &value : chats) {
+                    QVariantMap chat = value.toMap();
+                    if (chat.value(QStringLiteral("id")).toString() == requestedChatId) {
+                        chat.insert(QStringLiteral("title"), chatTitle);
+                        upsertActiveChat(chat);
+                        emit chatUpdated(chat);
+                        break;
+                    }
+                }
+            }
 
             storedMessages.append(mapMessage(started.value(QStringLiteral("userMessage")).toMap()));
             storedMessages.append(mapMessage(started.value(QStringLiteral("assistantMessage")).toMap()));

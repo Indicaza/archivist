@@ -46,6 +46,12 @@ QVariantMap insertMessage(CoreDatabase &database, const QString &chatId, const Q
 // The files attached to one user message for that turn only (TurnFiles
 // metadata, never their text). Returns the message, with turnSources.
 QVariantMap setTurnSources(CoreDatabase &database, const QString &messageId, const QVariantList &sources);
+// A chat still called "New Chat" takes its name from its first message:
+// the first line, trimmed to about six words. Returns the new title, or an
+// empty string when the chat was already named (by a person or earlier).
+QString nameFromFirstMessage(CoreDatabase &database, const QString &chatId, const QString &content);
+// A short title for a chat that starts with `content`.
+[[nodiscard]] QString titleFromMessage(const QString &content);
 // Missing content or status keeps the current value. Throws "Message not found.".
 QVariantMap updateMessage(CoreDatabase &database, const QString &messageId, const QVariant &content, const QVariant &status);
 

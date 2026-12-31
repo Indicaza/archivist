@@ -864,12 +864,26 @@ Rectangle {
             CollectionStore.refreshScope()
         }
 
+        // An organisation proposal was applied: a project may be new, or
+        // the chat moved.
+        function onChatActionApplied(result) {
+            CollectionStore.refresh()
+            CollectionStore.refreshScope()
+        }
+
+        // Nothing was stored: the text and files go back to the chat's
+        // composer, whichever one is showing.
+        function onSendFailed(chatId, content, files, error) {
+            ChatDrafts.restoreUnsent(chatId, content, files)
+        }
+
         function onChatCreated(chat) {
             if (!root.homeSending) {
                 return
             }
             root.homeSending = false
             Shell.homeDraft = ""
+            ChatDrafts.clearAttachments("")
             homeView.resetSources()
             root.showConversation()
         }
@@ -1210,12 +1224,6 @@ Rectangle {
         enabled: !root.compactChat
         z: 30
 
-        sourceComposer: compactComposer.sourceComposer
-        onAttachmentsRequested: function(urls) {
-            root.setChatMode("compact")
-            if (urls.length) compactComposer.sourceComposer.stage(urls)
-            else Qt.callLater(compactComposer.sourceComposer.openAttachments)
-        }
         onCompactRequested: root.setChatMode("compact")
         onOptionsRequested: function(source, x, y) {
             root.openComposerMenu(source, x, y)
@@ -1224,8 +1232,8 @@ Rectangle {
         onExpandRequested: root.dockCollapsed = false
         onActiveViewChanged: root.reportCommandSurface()
         Component.onCompleted: root.reportCommandSurface()
-        onMessageSubmitted: function(message) {
-            ChatStore.sendMessage(message)
+        onMessageSubmitted: function(message, files) {
+            ChatStore.sendMessage(message, files)
         }
     }
 

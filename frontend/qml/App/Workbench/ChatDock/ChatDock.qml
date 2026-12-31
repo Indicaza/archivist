@@ -61,10 +61,8 @@ Rectangle {
         && chatComposer.input.text.trim().length > 0
 
     // Fold the dock into the compact, ChatGPT-style composer.
-    required property var sourceComposer
-    signal attachmentsRequested(var urls)
     signal compactRequested()
-    signal messageSubmitted(string message)
+    signal messageSubmitted(string message, var files)
 
     function sidebarStateKey(scopeId) {
         return "workspace/collections/"
@@ -317,12 +315,10 @@ Rectangle {
             return
         }
 
-        if (sourceComposer.files.length > 0) {
-            root.compactRequested()
-            return
-        }
-        if (sourceComposer.manage(trimmed)) return
-        root.messageSubmitted(trimmed)
+        var chatId = String(ChatStore.selectedChatId || "")
+        root.messageSubmitted(trimmed, ChatDrafts.attachmentPaths(chatId))
+        // Gone with the message; a send that fails puts both back.
+        ChatDrafts.clearAttachments(chatId)
         chatComposer.input.clear()
         chatComposer.input.forceActiveFocus()
         chatComposer.playSubmit()

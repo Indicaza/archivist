@@ -58,39 +58,38 @@ const home = readFileSync(
   "utf8",
 );
 
-test("only an exact, unique Library name opens the attachment review", () => {
-  const manage = home.match(/    function manage\(text\) \{[^]*?\n    \}/)[0];
-  const proposed = [];
+// Organising (new project, move, Libraries) is the assistant's job through
+// its chats tools, proposed and applied by a person; the composer never
+// pattern-matches the message for commands.
+test("the composer sends what was typed, with the chat's staged files", () => {
+  assert.doesNotMatch(home, /function manage\(/);
+  assert.doesNotMatch(home, /RegExp|\/\^\(\?:/);
+  const submit = home.match(/    function submit\(\) \{[^]*?\n    \}/)[0];
+  const sent = [];
   const context = vm.createContext({
-    libraries: [{ id: "1", name: "Thresh lore" }, { id: "2", name: "Thresh lore" }],
-    choose: (item) => proposed.push(item.id),
-    notice: "",
+    canSend: true,
+    hatChatId: "chat-1",
+    field: { text: "  Move this chat to Archivist  " },
+    ChatDrafts: { attachmentPaths: (chatId) => (chatId === "chat-1" ? ["/notes.md"] : []) },
+    submitRequested: (...args) => sent.push(args),
   });
-  vm.runInContext(manage, context);
-  assert.equal(context.manage("Bring in my Thresh lore library."), true);
-  assert.deepEqual(proposed, []);
-  assert.match(context.notice, /unique/);
-  context.libraries.pop();
-  assert.equal(context.manage("@library:Thresh lore"), true);
-  assert.deepEqual(proposed, ["1"]);
-  assert.equal(context.manage("Explain why I might attach my Thresh lore library."), false);
+  vm.runInContext(submit + "\nsubmit()", context);
+  assert.deepEqual(JSON.parse(JSON.stringify(sent)), [["Move this chat to Archivist", ["/notes.md"]]]);
 });
 
-test("project movement waits for approval and never links a Library", () => {
-  const manage = home.match(/    function manage\(text\) \{[^]*?\n    \}/)[0];
-  const updates = [];
-  let approve;
+test("sending in a chat clears its staged files; a failed send restores them", () => {
+  const send = composer.match(/    function send\(text, files\) \{[^]*?\n    \}/)[0];
+  const calls = [];
   const context = vm.createContext({
-    hatChatId: "chat",
-    root: { hatChatId: "chat" },
-    field: { clear() {} },
-    CollectionStore: { collections: [{ id: "project", name: "Archivist", libraryIds: ["private"] }] },
-    ChatStore: { updateChat: (...args) => updates.push(args) },
-    propose: (_title, _detail, action) => { approve = action; },
+    targetPending: false, hasChat: true, chatId: "chat-1", libraryId: "", agentId: "", starting: false,
+    blockedReason: "", root: {},
+    composer: { input: { text: "hello" } },
+    ChatDrafts: { clearAttachments: (id) => calls.push(["clear", id]) },
+    ChatStore: { responding: false, mutating: false, assigningAgent: false, sendMessage: (...a) => calls.push(["send", ...a]) },
   });
-  vm.runInContext(manage, context);
-  assert.equal(context.manage("Save this conversation under Archivist."), true);
-  assert.deepEqual(updates, []);
-  approve();
-  assert.deepEqual(JSON.parse(JSON.stringify(updates)), [["chat", { projectId: "project" }]]);
+  vm.runInContext(send + "\nsend('hello', ['/notes.md'])", context);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [["send", "hello", ["/notes.md"]], ["clear", "chat-1"]]);
+  assert.equal(context.composer.input.text, "");
+  const shell = readFileSync(new URL("../frontend/qml/App/Workbench/WorkbenchShell/WorkbenchShell.qml", import.meta.url), "utf8");
+  assert.match(shell, /function onSendFailed\(chatId, content, files, error\) \{\s*ChatDrafts\.restoreUnsent\(chatId, content, files\)/);
 });

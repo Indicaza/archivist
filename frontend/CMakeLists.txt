@@ -802,6 +802,7 @@ qt_add_qml_module(archivist-qt
         qml/App/Workbench/Home/HomeSidebar.qml
         qml/App/Workbench/Home/HomeSidebarRow.qml
         qml/App/Workbench/Home/RecentActivityTracker.qml
+        qml/App/Workbench/Home/ComposerSourceChip.qml
         qml/App/Workbench/Home/HomeChip.qml
         qml/App/Workbench/Home/HomeSendButton.qml
         qml/App/Workbench/Home/HomeCard.qml

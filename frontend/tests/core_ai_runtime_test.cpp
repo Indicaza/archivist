@@ -22,6 +22,7 @@
 #include "Core/Domains/Agents/agent_defaults.h"
 #include "Core/Domains/Agents/agent_repository.h"
 #include "Core/Domains/Chats/chat_actions.h"
+#include "Core/Domains/Collections/collection_repository.h"
 #include "Core/Domains/Chats/chat_repository.h"
 #include "Core/Domains/Libraries/library_files.h"
 #include "Core/Domains/Libraries/library_repository.h"
@@ -4073,6 +4074,46 @@ private slots:
         QCOMPARE(db.prepare(QStringLiteral("SELECT count(*) FROM messages WHERE content LIKE '%unique-turn-marker%'")).scalar().toInt(), 0);
         turn = providerTurn(QStringLiteral("Next question."), {reply});
         QVERIFY(!QJsonDocument(turn.requests.value(0)).toJson().contains("unique-turn-marker"));
+    }
+
+    // A chat's Library access is its own Library and nothing else: a chat in
+    // a project whose Library is shared, in a profile where another chat
+    // reads that Library, gets no Library tools and no Library text. Giving
+    // it the Library (explicitly) is what turns both on.
+    void projectMembershipGrantsNoLibraryAccess()
+    {
+        QString libraryId;
+        QString independent;
+        {
+            CoreDatabase db;
+            db.open(m_databasePath);
+            libraryId = ChatRepository::chatById(db, m_chatId)->value(QStringLiteral("libraryId")).toString();
+            independent = ChatRepository::createChat(db, {{QStringLiteral("title"), QStringLiteral("Independent")}}).value(QStringLiteral("id")).toString();
+            CollectionRepository::createCollection(db, {
+                {QStringLiteral("name"), QStringLiteral("Harbour")},
+                {QStringLiteral("libraryIds"), QStringList{libraryId}},
+                {QStringLiteral("chatIds"), QStringList{m_chatId, independent}},
+            });
+            QVERIFY(ChatRepository::chatById(db, independent)->value(QStringLiteral("libraryId")).isNull());
+        }
+        const QString libraryChat = m_chatId;
+        m_chatId = independent;
+        const auto reply = textTurn(QStringLiteral("resp_1"), QStringLiteral("I can't see any files."));
+        auto turn = providerTurn(QStringLiteral("What colour are the harbour lights in my notes? Search the library."), {reply});
+        QByteArray body = QJsonDocument(turn.requests.value(0)).toJson();
+        QVERIFY(!body.contains("harbour lights are green"));
+        QVERIFY2(turn.tools().filter(QRegularExpression(QStringLiteral("^(library|files|search|read)_"))).isEmpty(), qPrintable(turn.tools().join(QLatin1Char(','))));
+        QCOMPARE(turn.toolExecutions, 0);
+
+        // Explicitly given the Library, the same chat can read it.
+        {
+            CoreDatabase db;
+            db.open(m_databasePath);
+            ChatRepository::updateChat(db, independent, {{QStringLiteral("contextLibraryId"), libraryId}});
+        }
+        turn = providerTurn(QStringLiteral("What colour are the harbour lights in my notes? Search the library."), {reply});
+        QVERIFY(!turn.tools().isEmpty());
+        m_chatId = libraryChat;
     }
 
     // The message keeps what reached the model, never the text; a file past

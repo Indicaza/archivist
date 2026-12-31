@@ -115,7 +115,6 @@ Rectangle {
 
     function resetSources() {
         chosenLibraryId = ""
-        composer.clearFiles()
     }
 
     function focusComposer() {

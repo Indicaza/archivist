@@ -36,6 +36,13 @@ struct File
     QString text;
 };
 
+// Why one file (a file: URL or an absolute path) can't be attached, or an
+// empty string when it can. Checks what can be known without reading it all:
+// a local regular file, not a link or folder, within the per-file limit, and
+// no NUL bytes at its start. `read` checks the rest when the message is sent.
+// Fills `name`, `path` and `bytes` of `file` when it can be attached.
+[[nodiscard]] QString check(const QString &value, File *file = nullptr);
+
 // Reads the files (file: URLs or absolute paths). Throws CoreError naming
 // the first file that can't be used and why: not a local file, a folder or a
 // link, unreadable, not UTF-8 text, or over the limits above.

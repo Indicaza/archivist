@@ -24,13 +24,13 @@ Rectangle {
         : kind === "start_chat" ? "chat"
         : kind === "link_library" || kind === "unlink_library" ? "library"
         : "arrow-right"
-    readonly property string outcome: status === "applied" ? "Done"
+    readonly property string outcome: status === "applied" ? "Applied"
         : status === "declined" ? "Dismissed"
         : status === "stale" ? "Nothing changed: " + String((action.result || {}).error || "it no longer applies.")
         : status === "failed" ? "Couldn't apply"
         : ""
 
-    implicitHeight: 48
+    implicitHeight: Math.max(48, details.implicitHeight + 20)
     radius: 10
     color: root.theme.withAlpha(root.theme.appText, root.pending ? 0.045 : 0.025)
     border.width: 1
@@ -48,16 +48,20 @@ Rectangle {
     }
 
     Column {
+        id: details
+
         anchors.left: icon.right
         anchors.leftMargin: 10
-        anchors.right: buttons.left
-        anchors.rightMargin: 10
+        anchors.right: root.pending ? buttons.left : parent.right
+        anchors.rightMargin: root.pending ? 10 : 14
         anchors.verticalCenter: parent.verticalCenter
         spacing: 2
 
         Text {
             width: parent.width
             text: String(root.action.summary || "")
+            wrapMode: Text.Wrap
+            maximumLineCount: 3
             elide: Text.ElideRight
             color: root.pending || root.status === "applied" ? root.theme.appText : root.theme.mutedText
             font.family: root.theme.chatFontFamily
