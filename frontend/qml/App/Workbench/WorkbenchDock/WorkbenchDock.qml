@@ -22,7 +22,7 @@ Rectangle {
     signal optionsRequested(Item source, real x, real y)
     signal collapseToggleRequested()
     signal expandRequested()
-    signal messageSubmitted(string message)
+    signal messageSubmitted(string message, var files)
 
     function stateKey(scopeId) {
         return "workspace/collections/"
@@ -247,8 +247,8 @@ Rectangle {
                 visible: root.activeView === "chat"
                 theme: root.theme
                 onCompactRequested: root.compactRequested()
-                onMessageSubmitted: function(message) {
-                    root.messageSubmitted(message)
+                onMessageSubmitted: function(message, files) {
+                    root.messageSubmitted(message, files)
                 }
             }
 

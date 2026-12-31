@@ -60,16 +60,16 @@ const QList<RailItem> &railItems()
     static const QList<RailItem> items = [] {
         RailItem home;
         home.id = RailIds::Home;
-        home.label = QStringLiteral("Home");
-        home.icon = QStringLiteral("home");
+        home.label = QStringLiteral("Chats");
+        home.icon = QStringLiteral("chat");
         home.description = QStringLiteral(
-            "Start a conversation, reopen recent work and switch projects. Click again to go back to your workspace."
+            "Find, start and manage conversations and projects. Click again to close the sidebar."
         );
         home.destination = Destinations::Home;
 
         return QList<RailItem>{
             home,
-            panel(RailIds::Navigator, QStringLiteral("Workspace Navigator"), QStringLiteral("workspace"),
+            panel(RailIds::Navigator, QStringLiteral("Libraries"), QStringLiteral("workspace"),
                   QStringLiteral("The project's libraries, files and chats."), 0, false),
             panel(RailIds::Archive, QStringLiteral("Archived Libraries"), QStringLiteral("archive"),
                   QStringLiteral("Libraries put away from this project."), 1, true),

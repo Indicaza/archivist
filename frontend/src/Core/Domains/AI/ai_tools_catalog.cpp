@@ -29,6 +29,7 @@ QList<Definition> build()
     tools.append(libraryMutationTools());
     tools.append(workspaceTools());
     tools.append(helpTools());
+    tools.append(chatTools());
     tools.append(discoveryTools());
 
     for (ToolFamily family : registeredFamilies()) {
@@ -210,6 +211,8 @@ QVariantList providerTools(const Availability &availability)
             include = availability.workspace;
         } else if (tool.executionMode == helpMode) {
             include = availability.help;
+        } else if (tool.executionMode == organizeMode) {
+            include = availability.chats;
         } else if (tool.executionMode == tasksMode) {
             include = availability.tasks;
         } else if (tool.executionMode == agentsMode) {
@@ -308,6 +311,10 @@ std::optional<QString> requiredPermission(const Definition &tool)
     // Archivist's own lessons, and a draft the person reviews before
     // anything is saved.
     if ((tool.executionMode == helpMode || tool.executionMode == agentsMode) && reads) {
+        return QString();
+    }
+    // Organizing a chat: names and ids, and proposals a person applies.
+    if (tool.executionMode == organizeMode && (reads || changes)) {
         return QString();
     }
     return std::nullopt;

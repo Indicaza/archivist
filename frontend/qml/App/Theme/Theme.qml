@@ -78,7 +78,7 @@ QtObject {
     readonly property color cometWarmText: "#ece4d8"
 
     readonly property string titleFontFamily: "Georgia"
-    readonly property string bodyFontFamily: ".AppleSystemUIFont"
+    readonly property string bodyFontFamily: Qt.platform.os === "windows" ? "Segoe UI" : chatFontFamily
     // The system UI face (SF Pro on macOS): a large x-height and open
     // shapes read best at body size.
     readonly property string chatFontFamily: Qt.platform.os === "osx"
@@ -208,8 +208,8 @@ QtObject {
     readonly property int artifactDrawerWidth: 390
     readonly property int artifactDrawerHeight: 600
 
-    readonly property int transcriptContentWidth: px(920)
-    readonly property int assistantMessageWidth: px(860)
+    readonly property int transcriptContentWidth: px(820)
+    readonly property int assistantMessageWidth: px(760)
     readonly property int userMessageWidth: px(640)
     readonly property int messageHorizontalInset: 32
     readonly property int messageVerticalGap: 34
@@ -229,22 +229,21 @@ QtObject {
     readonly property real modalSpawnScale: 0.12
     readonly property real modalOvershootScale: 1.025
     // ---- motion you can tune -------------------------------------------
-    // The feel of the app's movement, in one place. Ctrl+Alt+M opens the
-    // Motion panel to change these live; they're saved for next time.
+    // The feel of the app's movement, in one place. Ctrl+Alt+Shift+M opens
+    // the Motion panel to change these live; they're saved for next time.
     // motionSpeed scales every duration (0.5 is twice as quick). layout*
-    // is how the sidebar, the bottom dock and Home open, close and push the
-    // layout: how long, and how much it overshoots (0 eases in with no
-    // overshoot). reflow* is the spring panels move on when they make room
-    // or are moved: stiffer is quicker, more damping is less wobble.
+    // is how the sidebar and the bottom dock open and close (how long; their
+    // edges never overshoot) and how far the content beside them trails
+    // before it catches up (layoutBounce, 0 for none). reflow* is the
+    // spring panels move on when they make room or are moved: stiffer is quicker, more damping is less wobble.
     readonly property var motionDefaults: ({
         speed: 1.0,
-        layoutDuration: 220,
+        layoutDuration: 200,
         layoutBounce: 0.3,
         reflowSpring: 4.2,
         reflowDamping: 0.34,
         reflowMass: 1.0,
-        stagger: 0.35,
-        anticipation: 0.25
+        stagger: 0.35
     })
     property real motionSpeed: savedMotion("speed")
     property int layoutDuration: savedMotion("layoutDuration")
@@ -253,7 +252,6 @@ QtObject {
     property real reflowDamping: savedMotion("reflowDamping")
     property real reflowMass: savedMotion("reflowMass")
     property real stagger: savedMotion("stagger")
-    property real anticipation: savedMotion("anticipation")
 
     function savedMotion(key) {
         var stored = Number(WorkspaceState.value("motion/" + key, motionDefaults[key]))
@@ -268,7 +266,6 @@ QtObject {
         case "reflowDamping": reflowDamping = value; break
         case "reflowMass": reflowMass = value; break
         case "stagger": stagger = value; break
-        case "anticipation": anticipation = value; break
         default: return
         }
         WorkspaceState.setValue("motion/" + key, String(value))
@@ -279,9 +276,7 @@ QtObject {
         }
     }
 
-    // The layout's own moves (sidebar, dock, Home): this long, on this
-    // curve. Anticipation draws back a touch before it goes; bounce carries
-    // it a little past its mark before it settles. Both 0 is a plain ease.
+    // About how long the sidebar and the bottom dock take to move.
     readonly property int layoutMotionDuration: Math.round(layoutDuration * motionSpeed)
 
     readonly property int motionFast: Math.round(150 * motionSpeed)

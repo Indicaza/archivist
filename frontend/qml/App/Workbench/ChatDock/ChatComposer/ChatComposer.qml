@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs as Native
 import QtQuick.Layouts
 import "../../../Files/FileIdentity.js" as FileIdentity
 import "../../../Icons"
@@ -32,10 +33,64 @@ Item {
     readonly property bool motion: !theme.reducedMotion
     readonly property bool hasChat: String(store.selectedChatId || "").length > 0
     readonly property bool stopMode: store.responding === true
-    readonly property var attachments: store.attachments || []
+    // The conversation's Library files (until removed) and, after them,
+    // files staged for the next message only (ChatDrafts, shared with the
+    // compact composer).
+    readonly property var stagedFiles: {
+        void (drafts ? drafts.attachmentRevision : 0)
+        return drafts && hasChat ? drafts.attachments(store.selectedChatId) : []
+    }
+    readonly property var attachments: (store.attachments || []).concat(stagedFiles.map(function(file) {
+        return { turnFile: true, id: "turn:" + file.path, path: file.path, fileName: file.name, bytes: file.bytes }
+    }))
+    // Why a file wasn't added, until the next change.
+    property string fileNotice: ""
 
     property real focusRing: composer.activeFocus ? 2 : 0
     property real squash: 0
+
+    function stageFiles(urls) {
+        if (!drafts || !hasChat) {
+            return
+        }
+        fileNotice = drafts.addAttachments(store.selectedChatId, urls)
+    }
+
+    function removeChip(entry) {
+        if (entry.turnFile) {
+            drafts.removeAttachment(store.selectedChatId, String(entry.path))
+        } else {
+            store.removeAttachment(String(entry.id))
+        }
+    }
+
+    function sizeLabel(bytes) {
+        var value = Number(bytes || 0)
+        if (value >= 1024 * 1024) return (value / (1024 * 1024)).toFixed(1) + " MB"
+        if (value >= 1024) return Math.round(value / 1024) + " KB"
+        return value + " bytes"
+    }
+
+    onHasChatChanged: fileNotice = ""
+
+    DropArea {
+        anchors.fill: parent
+        enabled: root.hasChat
+        onDropped: function(drop) {
+            if (drop.hasUrls) {
+                root.stageFiles(Array.from(drop.urls))
+                drop.acceptProposedAction()
+            }
+        }
+    }
+
+    Native.FileDialog {
+        id: filePicker
+        title: "Attach files to this message"
+        fileMode: Native.FileDialog.OpenFiles
+        nameFilters: root.drafts ? root.drafts.fileFilters : []
+        onAccepted: root.stageFiles(selectedFiles)
+    }
 
     signal submitRequested()
     signal agentChipClicked()
@@ -62,6 +117,7 @@ Item {
         target: root.store
 
         function onSelectedChatIdChanged() {
+            root.fileNotice = ""
             root.loadDraft()
         }
     }
@@ -109,6 +165,10 @@ Item {
 
         if (dock.attachmentNotice.length > 0) {
             return dock.attachmentNotice
+        }
+
+        if (fileNotice.length > 0) {
+            return fileNotice
         }
 
         if (store.mutatingAttachment) {
@@ -347,13 +407,15 @@ Item {
 
                         ToolTip.visible: chipHover.hovered && !chipRemove.hovered
                         ToolTip.delay: 600
-                        ToolTip.text: String(chip.modelData.libraryName || "Library")
-                            + " / "
-                            + String(
-                                chip.modelData.relativePath
-                                    || chip.modelData.fileName
-                                    || chip.sourceName
-                            )
+                        ToolTip.text: chip.modelData.turnFile
+                            ? String(chip.modelData.path) + "\n" + root.sizeLabel(chip.modelData.bytes) + " · goes with this message only"
+                            : String(chip.modelData.libraryName || "Library")
+                                + " / "
+                                + String(
+                                    chip.modelData.relativePath
+                                        || chip.modelData.fileName
+                                        || chip.sourceName
+                                )
 
                         Row {
                             id: chipRow
@@ -396,9 +458,7 @@ Item {
                                     && !root.store.mutating
                                     && !root.store.mutatingAttachment
                                 text: "×"
-                                onClicked: root.store.removeAttachment(
-                                    String(chip.modelData.id)
-                                )
+                                onClicked: root.removeChip(chip.modelData)
 
                                 contentItem: Text {
                                     text: parent.text
@@ -546,59 +606,33 @@ Item {
                         }
                     }
 
-                    Repeater {
-                        model: ["☷", "☰", "</>"]
+                    Button {
+                        id: attachButton
 
-                        delegate: Button {
-                            id: composerToolButton
+                        Layout.preferredWidth: 27
+                        Layout.preferredHeight: 27
+                        enabled: root.hasChat
+                        hoverEnabled: true
+                        padding: 0
+                        Accessible.name: "Attach files"
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 650
+                        ToolTip.text: "Attach files to this message"
+                        onClicked: filePicker.open()
 
-                            required property int index
-                            required property string modelData
-
-                            Layout.preferredWidth: 27
-                            Layout.preferredHeight: 27
-                            text: modelData
-                            hoverEnabled: true
-                            padding: 0
-                            onHoveredChanged: root.dock.updateHoverIndex(
-                                "composer",
-                                index,
-                                hovered
-                            )
-                            scale: root.dock.magnifierScale(
-                                index,
-                                root.dock.composerHoverIndex,
-                                down
-                            )
-
-                            Behavior on scale {
-                                enabled: !composerToolButton.down
-
-                                NumberAnimation {
-                                    duration: root.dock.composerHoverIndex >= 0
-                                        ? root.theme.motionHover
-                                        : root.theme.motionHoverExit
-                                    easing.type: Easing.OutCubic
-                                }
+                        contentItem: Item {
+                            AppIcon {
+                                anchors.centerIn: parent
+                                name: "attach"
+                                tone: attachButton.hovered ? "normal" : "muted"
+                                iconSize: 14
+                                opacity: attachButton.enabled ? 1 : 0.45
                             }
+                        }
 
-                            contentItem: Text {
-                                text: parent.text
-                                color: parent.hovered
-                                    ? root.theme.appText
-                                    : root.theme.mutedText
-                                font.pixelSize: modelData === "</>"
-                                    ? root.theme.textCaptionSize
-                                    : root.theme.typeBody
-                                horizontalAlignment: Text.AlignHCenter
-                                verticalAlignment: Text.AlignVCenter
-                            }
-
-                            background: Rectangle {
-                                radius: 6
-                                color: parent.hovered ? root.theme.hoverBg : "transparent"
-                                border.width: 0
-                            }
+                        background: Rectangle {
+                            radius: 6
+                            color: attachButton.hovered ? root.theme.hoverBg : "transparent"
                         }
                     }
 

@@ -1,7 +1,8 @@
 # AI tools
 
 The tools an agent can call during a run: Library reads, Library edit
-proposals and `workspace_*` arrangement tools. The rest of the app uses only
+proposals, `workspace_*` arrangement tools and `chats_*` organizing
+proposals. The rest of the app uses only
 `ai_tools.h`; everything else here is internal to the AI domain.
 
 ## Modules
@@ -18,6 +19,7 @@ proposals and `workspace_*` arrangement tools. The rest of the app uses only
 | `ai_tools_mutation.cpp` | Library adapter (proposals) | six proposal tools (`edit_file` makes targeted replacements into one `patch_file` operation); never writes files |
 | `../Execution/execution_tools.{h,cpp}` | Commands and Git (registered) | `run_command`, `job_wait`, `job_output`, `job_cancel`, `project_commands`, `git_status`, `git_diff`, `git_log`, `git_show` (see [EXECUTION.md](../Execution/EXECUTION.md)) |
 | `ai_tools_workspace.cpp` | Workspace adapter | eight `workspace_*` tools (`workspace_template` lists, applies, saves, defines and deletes workspace templates); the only tools file that includes Workspace headers |
+| `ai_tools_chats.cpp` | Chat organizing adapter | `chats_overview`: this chat's project and Library, the projects, Libraries and matching chats (names and ids, never paths); `chats_organize`: proposes one change (create a project, move this chat, link or unlink a Library, start a related chat) through `Chats/chat_actions.h`; a person applies it from the reply (see [ADR 0005](../../../../../docs/decisions/0005-chat-scope.md#organizing-from-a-conversation)) |
 | `ai_tools_help.cpp` | Lessons and capabilities adapter | `help_lessons`: Archivist's own lessons for "how do I ..." questions (see the [Tutorials README](../Tutorials/README.md)); `help_capabilities`: what the app can do and whether it can now (see the [Capabilities README](../Capabilities/README.md)) |
 | `../Orchestration/task_tools.{h,cpp}` | Tasks adapter (registered) | `tasks_assign`, `tasks_list`, `tasks_get`, `tasks_steer`: assigning and steering delegated Agent tasks, offered only to an Agent with `tasks.delegate` (see [ORCHESTRATION.md](../Orchestration/ORCHESTRATION.md#assigning-from-a-chat-1c)) |
 | `../Orchestration/agent_draft_tool.{h,cpp}` | Agent drafts (registered) | `agents_draft`: proposes a format 2 Agent definition, saves nothing; its link opens the editor. `agents_edit`: changes the draft open in the editor beside this chat, by draft id and revision (see [AGENT_MODEL.md](../Agents/AGENT_MODEL.md#editing-one-draft-one-set-of-commands)) |
@@ -166,6 +168,7 @@ risky it is in `ai_tool_executions`; it grants nothing.
 | `run_command`, `job_*`, `project_commands` | `code.execute` (Run commands), off by default; the network also needs `code.network`, and a computer without a sandbox `code.unsandboxed`; see [EXECUTION.md](../Execution/EXECUTION.md) |
 | `git_*` (reads) | `library.read`, only when the Library is in a Git repository |
 | `worktree_start`, `git_commit` | `code.worktree` (Work on its own branch), off by default; delegated tasks only. Inside that worktree a task's `edit_file`, `create_file` and `patch_file` are written directly (`Context::isolatedWorktree`); see ORCHESTRATION.md "Engineering in a task" |
+| `chats_overview`, `chats_organize` (`organizeMode`) | none: they read names and record proposals; nothing changes until a person applies the proposal, which re-validates it. Linking a Library this way is the person's choice on the card, never the model's |
 | `tools_find` | none: it reads the registry and this run's resolution |
 | `skills_load`, `skills_read` | none: only skills this run listed (a Library's skills are listed only with `library.read`); see [SKILLS.md](../Skills/SKILLS.md) |
 | `capability_request` | none: it files a request for a person to review and changes nothing else; see [IMPROVEMENT.md](../Improvement/IMPROVEMENT.md) |

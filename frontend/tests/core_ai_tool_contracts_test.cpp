@@ -357,6 +357,7 @@ private slots:
         everything.mutationProposals = true;
         everything.workspace = true;
         everything.help = true;
+        everything.chats = true;
         const QVariantList offered = names(AITools::providerTools(everything));
         // tools_find is offered only through a resolution, never by Availability.
         QStringList listed = AITools::toolIds();
@@ -366,7 +367,8 @@ private slots:
         QStringList sorted = AITools::toolIds();
         std::sort(sorted.begin(), sorted.end());
         QCOMPARE(AITools::toolIds(), sorted);
-        QCOMPARE(AITools::toolIds().size(), 25);
+        // 25 before chats_overview and chats_organize (chat-first sprint).
+        QCOMPARE(AITools::toolIds().size(), 27);
     }
 
     // Every registered tool has a family, an example its own parser accepts

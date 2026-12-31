@@ -5,6 +5,7 @@ import Archivist.Services 1.0
 import "../Studio"
 import "../../Files/FileIdentity.js" as FileIdentity
 import "../Workspace/ChatSurface"
+import "../WorkbenchShell"
 
 // The docking workspace: Anchors (tab groups) in a split layout, filled with
 // views of documents, chats and terminals. Layout lives in Docking, text in
@@ -965,7 +966,7 @@ Item {
             }
         }
         studioChatPending = true
-        ChatStore.createChat(String(LibraryStore.selectedLibraryId || ""), String(CollectionStore.scope.defaultAgentId || ""))
+        ChatStore.createChat("", String(CollectionStore.scope.defaultAgentId || ""))
         if (!ChatStore.mutating) {
             // Refused outright: the Studio opens without one.
             studioChatPending = false
@@ -3012,6 +3013,22 @@ Item {
                 theme: root.theme
                 paintBackground: true
                 leftObstruction: 0
+                contentSway: chatSway.offset
+                contentLean: chatSway.lean
+
+                // The messages sweep together as their pane moves or resizes.
+                // Another panel or tab starts at rest.
+                ContentSway {
+                    id: chatSway
+
+                    readonly property string place: String(chatSurface.row.viewId || "") + "/" + String(chatSurface.row.anchorId || "")
+
+                    theme: root.theme
+                    target: (chatSurface.surfaceArea === area ? root.leftInset : 0) + chatSurface.x + chatSurface.width / 2
+                    span: chatSurface.width
+                    active: !root.theme.reducedMotion && root.startupSettled === true && chatSurface.visible
+                    onPlaceChanged: Qt.callLater(settle)
+                }
                 // Clear of the compact composer when it floats over this
                 // pane: at the bottom of the window, or docked in its anchor.
                 bottomOverlay: placed && surfaceArea !== null

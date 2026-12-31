@@ -20,7 +20,7 @@ FocusScope {
     required property var theme
 
     readonly property string chatId: String(ChatStore.selectedChatId || "")
-    readonly property string libraryId: String(LibraryStore.selectedLibraryId || "")
+    property string libraryId: ""
     readonly property bool hasChat: chatId.length > 0
     // Starting a conversation: waiting for ChatStore to create it.
     property bool starting: false
@@ -36,19 +36,12 @@ FocusScope {
         AISettings.modelRevision
         return AISettings.openAIKeyConfigured || AISettings.health("local").status === "connected"
     }
-    readonly property bool projectOpen: String(CollectionStore.selectedCollectionId || "").length > 0
-
-    // The same rule as Home: with no project open a new conversation starts
-    // with no folder; inside a project it starts in the chosen folder.
     readonly property string blockedReason: {
         if (hasChat) {
             return ""
         }
         if (!aiReady) {
             return "Connect AI to send. What you type stays here."
-        }
-        if (projectOpen && libraryId.length === 0) {
-            return "Choose a folder in the sidebar to start a chat"
         }
         return ""
     }
@@ -82,7 +75,7 @@ FocusScope {
         loadingDraft = false
     }
 
-    function send(text) {
+    function send(text, files) {
         if (targetPending) {
             // Never send to a chat other than the one this sits in.
             root.activated()
@@ -92,7 +85,9 @@ FocusScope {
             return
         }
         if (hasChat) {
-            ChatStore.sendMessage(text)
+            ChatStore.sendMessage(text, files)
+            // Gone with the message; a send that fails puts both back.
+            ChatDrafts.clearAttachments(chatId)
             composer.input.text = ""
             return
         }
@@ -100,7 +95,7 @@ FocusScope {
             return
         }
         starting = true
-        ChatStore.startChat(libraryId, agentId, text)
+        ChatStore.startChat(libraryId, agentId, text, files)
         // Refused before it started (another write in flight): keep the text.
         if (!ChatStore.mutating) {
             starting = false
@@ -151,8 +146,13 @@ FocusScope {
         theme: root.theme
         syncHomeDraft: false
         floating: true
-        showAdd: false
-        showLibrary: false
+        showAdd: true
+        libraries: LibraryStore.libraries || []
+        libraryId: root.hasChat ? String(ChatStore.selectedChat.libraryId || "") : root.libraryId
+        onLibraryChosen: function(id) {
+            if (root.hasChat) ChatStore.updateChat(root.chatId, {contextLibraryId: id})
+            else root.libraryId = id
+        }
         showExpand: true
         showOptions: true
         optionsToolTip: "Where the message box sits"
@@ -168,7 +168,7 @@ FocusScope {
         blockedReason: root.blockedReason
         sending: root.starting
         streaming: ChatStore.responding
-        onSubmitRequested: function(text) { root.send(text) }
+        onSubmitRequested: function(text, files) { root.send(text, files) }
         onStopRequested: ChatStore.cancelActiveRun()
         onExpandRequested: root.expandRequested()
         onOptionsRequested: function(source) {
@@ -237,6 +237,8 @@ FocusScope {
                 return
             }
             root.starting = false
+            root.libraryId = ""
+            ChatDrafts.clearAttachments("")
             // The first message went out with the new chat.
             ChatDrafts.clearDraft("")
         }

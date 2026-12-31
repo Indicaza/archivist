@@ -8,10 +8,12 @@
 #include "Core/Domains/Libraries/library_repository.h"
 #include "Core/Support/core_values.h"
 #include "Core/Support/js_compat.h"
+#include "Core/Support/json_values.h"
 #include "Core/Support/transactions.h"
 #include "Core/core_error.h"
 
 #include <QJsonDocument>
+#include <QRegularExpression>
 #include <QJsonObject>
 
 using namespace CoreValues;
@@ -26,7 +28,7 @@ const QString chatSelect = QStringLiteral(
     "FROM chats LEFT JOIN libraries ON libraries.id = chats.library_id "
 );
 
-const QString messageColumns = QStringLiteral("id, chat_id, role, content, status, created_at, updated_at");
+const QString messageColumns = QStringLiteral("id, chat_id, role, content, status, created_at, updated_at, turn_sources");
 
 const QString attachmentSelect = QStringLiteral(
     "SELECT chat_file_attachments.id, chat_file_attachments.chat_id, library_files.library_id, "
@@ -93,7 +95,7 @@ QVariantMap mapChat(CoreDatabase &database, const QVariantMap &row)
 
 QVariantMap mapMessage(const QVariantMap &row)
 {
-    return {
+    QVariantMap message{
         {QStringLiteral("id"), row.value(QStringLiteral("id"))},
         {QStringLiteral("chatId"), row.value(QStringLiteral("chat_id"))},
         {QStringLiteral("role"), row.value(QStringLiteral("role"))},
@@ -102,6 +104,12 @@ QVariantMap mapMessage(const QVariantMap &row)
         {QStringLiteral("createdAt"), row.value(QStringLiteral("created_at"))},
         {QStringLiteral("updatedAt"), row.value(QStringLiteral("updated_at"))},
     };
+    // Only messages that had one-turn files carry the key.
+    const QString sources = row.value(QStringLiteral("turn_sources")).toString();
+    if (!sources.isEmpty()) {
+        message.insert(QStringLiteral("turnSources"), JsonValues::parse(sources).toList());
+    }
+    return message;
 }
 
 QVariantMap mapAttachment(const QVariantMap &row)
@@ -372,6 +380,44 @@ QVariantMap updateChat(CoreDatabase &database, const QString &chatId, const QVar
         throw CoreError(invalid);
     }
 
+    for (const auto &key : {QStringLiteral("projectId"), QStringLiteral("contextLibraryId")}) {
+        if (input.contains(key) && (input.size() != 1 || input.value(key).typeId() != QMetaType::QString)) {
+            throw CoreError(invalid);
+        }
+    }
+    if (input.contains(QStringLiteral("projectId"))) {
+        const QString projectId = input.value(QStringLiteral("projectId")).toString();
+        requireActiveChat(database, chatId);
+        return Transactions::join(database, [&]() {
+            if (!projectId.isEmpty() && !database.prepare(QStringLiteral(
+                    "SELECT 1 FROM collections WHERE id = ? AND archived_at IS NULL")).bind(1, projectId).scalar().toBool()) {
+                throw CoreError(QStringLiteral("Project unavailable. Refresh and try again."));
+            }
+            database.prepare(QStringLiteral(
+                "DELETE FROM collection_items WHERE item_type = 'chat' AND item_id = ? "
+                "AND collection_id IN (SELECT id FROM collections WHERE archived_at IS NULL)")).bind(1, chatId).run();
+            if (!projectId.isEmpty()) {
+                database.prepare(QStringLiteral(
+                    "INSERT INTO collection_items (id, collection_id, item_type, item_id, position) "
+                    "SELECT ?, ?, 'chat', ?, COALESCE(MAX(position), -1) + 1 FROM collection_items WHERE collection_id = ?"))
+                    .bind(1, newId()).bind(2, projectId).bind(3, chatId).bind(4, projectId).run();
+            }
+            return requireActiveChat(database, chatId);
+        });
+    }
+    if (input.contains(QStringLiteral("contextLibraryId"))) {
+        requireActiveChat(database, chatId);
+        const QString id = input.value(QStringLiteral("contextLibraryId")).toString();
+        if (!id.isEmpty()) {
+            const auto library = LibraryRepository::libraryById(database, id);
+            if (!library || !isNullish(library->value(QStringLiteral("archivedAt")))) {
+                throw CoreError(QStringLiteral("Library unavailable. Select an active Library."));
+            }
+        }
+        database.prepare(QStringLiteral("UPDATE chats SET library_id = ? WHERE id = ?"))
+            .bind(1, id.isEmpty() ? QVariant() : QVariant(id)).bind(2, chatId).run();
+        return requireActiveChat(database, chatId);
+    }
     const auto title = optionalTitle(input, invalid);
     const auto requestedAgentId = optionalUuid(input, QStringLiteral("agentId"), invalid);
     const QVariantMap chat = requireChat(database, chatId);
@@ -613,6 +659,71 @@ std::optional<QVariantMap> messageById(CoreDatabase &database, const QString &me
         .one();
 
     return row ? std::optional<QVariantMap>(mapMessage(*row)) : std::nullopt;
+}
+
+QVariantMap setTurnSources(CoreDatabase &database, const QString &messageId, const QVariantList &sources)
+{
+    database.prepare(QStringLiteral("UPDATE messages SET turn_sources = ? WHERE id = ? AND role = 'user'"))
+        .bind(1, sources.isEmpty() ? QVariant() : QVariant(JsonValues::toJsonString(sources)))
+        .bind(2, messageId)
+        .run();
+    const auto message = messageById(database, messageId);
+    if (!message) {
+        throw CoreError(QStringLiteral("The message could not be loaded."));
+    }
+    return *message;
+}
+
+QString titleFromMessage(const QString &content)
+{
+    QString line;
+    for (const QString &candidate : content.split(QLatin1Char('\n'))) {
+        line = candidate.trimmed();
+        // Skip markup-only lines (fences, rules, bare headings marks).
+        line.remove(QRegularExpression(QStringLiteral("^[#>*`\\-\\s]+")));
+        if (!line.isEmpty()) {
+            break;
+        }
+    }
+    line = line.simplified();
+    constexpr int maximumCharacters = 48;
+    // A first sentence that fits is the best name.
+    const QRegularExpressionMatch sentence = QRegularExpression(QStringLiteral("^(.{12,}?[.?!])\\s")).match(line);
+    if (sentence.hasMatch() && sentence.captured(1).size() <= maximumCharacters) {
+        QString first = sentence.captured(1);
+        if (first.endsWith(QLatin1Char('.'))) {
+            first.chop(1);
+        }
+        return first;
+    }
+    if (line.size() <= maximumCharacters) {
+        return line;
+    }
+    QString cut = line.left(maximumCharacters);
+    const qsizetype space = cut.lastIndexOf(QLatin1Char(' '));
+    if (space > maximumCharacters / 2) {
+        cut = cut.left(space);
+    }
+    while (!cut.isEmpty() && QStringLiteral(",.;:-").contains(cut.back())) {
+        cut.chop(1);
+    }
+    return cut + QStringLiteral("…");
+}
+
+QString nameFromFirstMessage(CoreDatabase &database, const QString &chatId, const QString &content)
+{
+    const QString title = titleFromMessage(content);
+    if (title.isEmpty()) {
+        return {};
+    }
+    // Only an unnamed chat with exactly this one user message.
+    database
+        .prepare(QStringLiteral("UPDATE chats SET title = ? WHERE id = ? AND title = 'New Chat' "
+                                "AND (SELECT COUNT(*) FROM messages WHERE chat_id = ?2 AND role = 'user') <= 1"))
+        .bind(1, title)
+        .bind(2, chatId)
+        .run();
+    return database.changes() > 0 ? title : QString();
 }
 
 QVariantMap insertMessage(CoreDatabase &database, const QString &chatId, const QString &role, const QString &content, const QString &status)

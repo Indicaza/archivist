@@ -1,7 +1,9 @@
 import QtQuick
+import QtQuick.Dialogs as Native
 import QtQuick.Controls
 import QtQuick.Layouts
 import Archivist.Services 1.0
+import "../Dock"
 import "../../Icons"
 import "../../Hats"
 
@@ -40,8 +42,6 @@ FocusScope {
     // An options button beside Expand: where the composer sits.
     property bool showOptions: false
     property string optionsToolTip: "Options"
-    // The folder chip; off where the folder is already decided.
-    property bool showLibrary: true
     // Floating over content (the workspace's compact chat): a raised,
     // slightly lighter bubble with a lit top edge. Its owner draws the
     // shadow underneath.
@@ -70,7 +70,7 @@ FocusScope {
         return agents.length > 0 ? agents[0] : null
     }
 
-    signal submitRequested(string text)
+    signal submitRequested(string text, var files)
     signal stopRequested()
     signal libraryChosen(string libraryId)
     signal agentChosen(string agentId)
@@ -83,7 +83,53 @@ FocusScope {
         if (!canSend) {
             return
         }
-        submitRequested(field.text.trim())
+        submitRequested(field.text.trim(), ChatDrafts.attachmentPaths(hatChatId))
+    }
+
+    // Files staged for this conversation's next message. They live in
+    // ChatDrafts, shared with every other composer for the same chat, and
+    // go with one message only.
+    readonly property var files: {
+        void ChatDrafts.attachmentRevision
+        return ChatDrafts.attachments(hatChatId)
+    }
+    readonly property string sourceLabel: libraryName || String((libraries.find(item => String(item.id) === libraryId) || {}).name || "Library")
+    // Why a file wasn't added, until dismissed or the chat changes.
+    property string notice: ""
+    onHatChatIdChanged: notice = ""
+
+    function openAttachments() {
+        plusMenu.popup(plusButton, 0, plusButton.height + 6)
+    }
+
+    function stage(urls) {
+        notice = ChatDrafts.addAttachments(hatChatId, urls)
+    }
+
+    function sizeLabel(bytes) {
+        var value = Number(bytes || 0)
+        if (value >= 1024 * 1024) return (value / (1024 * 1024)).toFixed(1) + " MB"
+        if (value >= 1024) return Math.round(value / 1024) + " KB"
+        return value + " bytes"
+    }
+
+    Connections {
+        target: ChatStore
+
+        // The message came back (ChatDrafts restored it): say why here.
+        function onSendFailed(chatId, content, files, error) {
+            if (String(chatId) === root.hatChatId || (root.hatChatId.length === 0 && root.syncHomeDraft)) {
+                root.notice = String(error || "")
+            }
+        }
+    }
+
+    Native.FileDialog {
+        id: picker
+        title: "Attach files to this message"
+        fileMode: Native.FileDialog.OpenFiles
+        nameFilters: ChatDrafts.fileFilters
+        onAccepted: root.stage(selectedFiles)
     }
 
     function focusInput() {
@@ -146,7 +192,7 @@ FocusScope {
         id: card
 
         width: parent.width
-        height: Math.round(root.fieldHeight + toolbar.height + 18)
+        height: Math.round(root.fieldHeight + toolbar.height + 18 + (sources.height > 0 ? sources.height + 4 : 0))
         radius: root.floating ? root.theme.compactComposerRadius : root.theme.homeComposerRadius
         color: {
             var base = root.floating ? root.theme.compactComposerBg : root.theme.homeComposerBg
@@ -197,11 +243,71 @@ FocusScope {
             onClicked: root.focusInput()
         }
 
+        DropArea {
+            anchors.fill: parent
+            onDropped: function(drop) {
+                if (drop.hasUrls) {
+                    root.stage(drop.urls)
+                    drop.acceptProposedAction()
+                }
+            }
+        }
+
+        // What goes with the next message: the conversation's Library
+        // (until removed) and files staged for this message only.
+        Flickable {
+            id: sources
+            x: 12
+            y: 10
+            width: parent.width - 24
+            height: root.files.length || root.libraryId || root.notice ? 28 : 0
+            clip: true
+            contentWidth: chips.width
+            contentHeight: height
+            interactive: contentWidth > width
+            boundsBehavior: Flickable.StopAtBounds
+            Row {
+                id: chips
+                spacing: 6
+                ComposerSourceChip {
+                    visible: root.libraryId.length > 0
+                    theme: root.theme
+                    iconName: "library"
+                    label: root.sourceLabel
+                    removable: !ChatStore.responding && !ChatStore.mutating
+                    removeLabel: "Stop using"
+                    toolTipText: "This chat can read " + root.sourceLabel + " until you remove it."
+                    onRemoveRequested: root.libraryChosen("")
+                }
+                Repeater {
+                    model: root.files
+                    delegate: ComposerSourceChip {
+                        required property var modelData
+                        theme: root.theme
+                        iconName: "file-text"
+                        label: String(modelData.name || "")
+                        detail: root.sizeLabel(modelData.bytes)
+                        toolTipText: String(modelData.path || "") + "\nGoes with this message only."
+                        onRemoveRequested: ChatDrafts.removeAttachment(root.hatChatId, String(modelData.path))
+                    }
+                }
+                ComposerSourceChip {
+                    visible: root.notice.length > 0
+                    theme: root.theme
+                    warning: true
+                    label: root.notice
+                    removeLabel: "Dismiss"
+                    toolTipText: root.notice
+                    onRemoveRequested: root.notice = ""
+                }
+            }
+        }
+
         ScrollView {
             id: fieldScroll
 
             x: 12
-            y: 8
+            y: 8 + (sources.height > 0 ? sources.height + 4 : 0)
             // Leaves the Hat its corner.
             width: parent.width - 24 - (hatButton.visible ? hatButton.width + 6 : 0)
             height: root.fieldHeight
@@ -295,35 +401,15 @@ FocusScope {
                 theme: root.theme
                 iconName: "add"
                 round: true
-                toolTipText: "Add a folder or start a project"
+                toolTipText: "Attach files or a Library"
                 Accessible.name: "Add"
-                onClicked: plusMenu.popup(plusButton, 0, plusButton.height + 6)
-            }
-
-            HomeChip {
-                id: libraryButton
-
-                visible: root.showLibrary && root.libraries.length > 0
-                theme: root.theme
-                iconName: "folder"
-                label: root.libraryName.length > 0 ? root.libraryName : "Folder"
-                menu: root.libraries.length > 1
-                enabled: !root.sending
-                toolTipText: root.libraries.length > 1
-                    ? "Choose the folder this conversation starts in"
-                    : "This conversation starts in " + root.libraryName
-                Accessible.name: "Start in " + root.libraryName
-                onClicked: {
-                    if (root.libraries.length > 1) {
-                        libraryMenu.popup(libraryButton, 0, libraryButton.height + 6)
-                    }
-                }
+                onClicked: root.openAttachments()
             }
 
             HomeChip {
                 id: agentButton
 
-                visible: root.agent !== null && (root.libraries.length > 0 || !root.showLibrary)
+                visible: root.agent !== null
                 theme: root.theme
                 iconName: "agent"
                 label: root.agentLabel(root.agent)
@@ -401,46 +487,66 @@ FocusScope {
         }
     }
 
-    Menu {
+    DockMenu {
         id: plusMenu
 
-        MenuItem {
+        theme: root.theme
+
+        DockMenuItem {
+            theme: root.theme
+            text: "Attach files…"
+            onTriggered: picker.open()
+        }
+
+        DockMenu {
+            theme: root.theme
+            title: "Read a Library"
+            enabled: root.libraries.length > 0
+
+            Repeater {
+                model: root.libraries
+
+                delegate: DockMenuItem {
+                    required property var modelData
+
+                    theme: root.theme
+
+                    text: String(modelData.name || "Folder")
+                    checkable: true
+                    checked: String(modelData.id) === root.libraryId
+                    onTriggered: root.libraryChosen(String(modelData.id) === root.libraryId ? "" : String(modelData.id))
+                }
+            }
+        }
+
+        DockMenuItem {
+            theme: root.theme
+            visible: root.syncHomeDraft && root.projectName.length > 0
             text: root.projectName.length > 0 ? "Add a folder to " + root.projectName : "Add a folder"
             enabled: root.projectName.length > 0
             onTriggered: root.addFolderRequested()
         }
 
-        MenuItem {
+        DockMenuItem {
+            theme: root.theme
+            visible: root.syncHomeDraft
             text: "New project…"
             onTriggered: root.newProjectRequested()
         }
     }
 
-    Menu {
-        id: libraryMenu
-
-        Repeater {
-            model: root.libraries
-
-            delegate: MenuItem {
-                required property var modelData
-
-                text: String(modelData.name || "Folder")
-                checkable: true
-                checked: String(modelData.id) === root.libraryId
-                onTriggered: root.libraryChosen(String(modelData.id))
-            }
-        }
-    }
-
-    Menu {
+    DockMenu {
         id: agentMenu
+
+        theme: root.theme
 
         Repeater {
             model: root.agents
 
-            delegate: MenuItem {
+            delegate: DockMenuItem {
                 required property var modelData
+
+                theme: root.theme
 
                 text: root.agentLabel(modelData)
                 checkable: true

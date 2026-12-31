@@ -62,7 +62,7 @@ Rectangle {
 
     // Fold the dock into the compact, ChatGPT-style composer.
     signal compactRequested()
-    signal messageSubmitted(string message)
+    signal messageSubmitted(string message, var files)
 
     function sidebarStateKey(scopeId) {
         return "workspace/collections/"
@@ -217,15 +217,14 @@ Rectangle {
 
     function createChat() {
         if (
-            LibraryStore.selectedLibraryId.length === 0
-            || ChatStore.mutating
+            ChatStore.mutating
             || ChatStore.responding
         ) {
             return
         }
 
         ChatStore.createChat(
-            LibraryStore.selectedLibraryId,
+            "",
             String(
                 CollectionStore.scope.defaultAgentId || ""
             )
@@ -316,7 +315,10 @@ Rectangle {
             return
         }
 
-        root.messageSubmitted(trimmed)
+        var chatId = String(ChatStore.selectedChatId || "")
+        root.messageSubmitted(trimmed, ChatDrafts.attachmentPaths(chatId))
+        // Gone with the message; a send that fails puts both back.
+        ChatDrafts.clearAttachments(chatId)
         chatComposer.input.clear()
         chatComposer.input.forceActiveFocus()
         chatComposer.playSubmit()
@@ -1319,8 +1321,7 @@ Rectangle {
                                 text: "+"
                                 enabled:
                                     root.activePanel === "chats"
-                                        ? LibraryStore.selectedLibraryId.length > 0
-                                            && !ChatStore.mutating
+                                        ? !ChatStore.mutating
                                             && !ChatStore.responding
                                         : ChatStore.selectedChatId.length > 0
                                             && !AgentStore.mutating
@@ -1330,9 +1331,7 @@ Rectangle {
                                 ToolTip.visible: hovered
                                 ToolTip.text:
                                     root.activePanel === "chats"
-                                        ? LibraryStore.selectedLibraryId.length > 0
-                                            ? "Create Chat"
-                                            : "Select a Library first"
+                                        ? "New independent chat"
                                         : ChatStore.selectedChatId.length > 0
                                             ? "Add or create Agent"
                                             : "Select a Chat first"

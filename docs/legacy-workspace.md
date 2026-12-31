@@ -18,6 +18,8 @@ Kept in `scripts/test-workspace-assets.mjs`, which fails when a file is added he
 | `ChatViewportPolicy.js` | `ChatSurface`, `ChatMessage` | yes |
 | `ChatMessage/ChatMessage.qml` | `ChatSurface` (transcript delegate) | yes |
 | `ChatMessage/AIEditProposalCard.qml` | `ChatMessage` | yes |
+| `ChatMessage/ChatActionCard.qml` | `ChatMessage` (organizing proposals) | yes |
+| `ChatMessage/TurnSourceChips.qml` | `ChatMessage` (files sent with a user message) | yes |
 | `ChatMessage/ChatLaunchRegistry.js` | `ChatMessage` | yes |
 | `ChatMessage/CodeBlock.qml` | `RichMessageContent` | yes |
 | `ChatMessage/CodeFoldState.js` | `CodeBlock` | yes |

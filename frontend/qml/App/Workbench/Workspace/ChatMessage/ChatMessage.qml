@@ -50,6 +50,8 @@ Item {
     signal editApproveSelectedRequested(string proposalId, var operationIds)
     signal editRejectRequested(string proposalId)
     signal editUndoRequested(string proposalId)
+    signal chatActionApplyRequested(string actionId)
+    signal chatActionDeclineRequested(string actionId)
     signal revealProgressed()
     signal revealFinished(string messageId)
     signal diagnosticEvent(string eventName, var details)
@@ -98,6 +100,15 @@ Item {
         && root.message.editProposal
         ? root.message.editProposal
         : ({})
+    // Files sent with this user message only, and organizing changes the
+    // reply proposed (ChatStore attaches both).
+    readonly property var turnSources: root.message && root.message.turnSources
+        ? root.message.turnSources
+        : []
+    readonly property var chatActions: root.message && root.message.chatActions
+        ? root.message.chatActions
+        : []
+    property bool chatActionBusy: false
     readonly property bool animateReveal: Boolean(
         root.message && root.message.animateReveal || false
     )
@@ -362,36 +373,14 @@ Item {
         x: root.userMessage
             ? root.contentZoneX + root.contentZoneWidth - width
             : root.contentZoneX
-        width: Math.min(root.contentZoneWidth, root.desiredFrameWidth)
+        // A user message as wide as its bubble, or its file chips if wider.
+        width: Math.min(root.contentZoneWidth, Math.max(root.desiredFrameWidth, root.userMessage && turnSourceChips.visible ? turnSourceChips.naturalWidth : 0))
         height: messageColumn.implicitHeight
         scale: root.launchScale
         transformOrigin: Item.Bottom
         opacity: root.launchOpacity
         transform: Translate {
             y: root.launchRise - root.hoverLift
-        }
-
-        // When the transcript resizes (say the sidebar moves), messages
-        // spring to their new place. Only the position springs; the width,
-        // and so the text wrapping, follows at once, keeping text crisp and
-        // cheap. A recycled row taking a new message never animates.
-        Behavior on x {
-            enabled: !root.recycling && root.motionEnabled
-
-            SpringAnimation {
-                spring: root.theme.motionSpring
-                damping: root.theme.motionDamping
-                mass: root.springMass
-                epsilon: 0.2
-                onRunningChanged: {
-                    if (running && root.diagnosticTraceEnabled) {
-                        root.diagnosticEvent("delegate.slide", {
-                            messageId: root.messageId,
-                            x: Math.round(frame.x)
-                        })
-                    }
-                }
-            }
         }
 
         HoverHandler {
@@ -456,9 +445,13 @@ Item {
             id: messageColumn
 
             readonly property real spacing: root.userMessage ? 0 : 14
-            readonly property real contentBottom: messageColumn.below(
+            readonly property real extrasY: messageColumn.below(
                 editProposalLoader,
                 editProposalLoader.y
+            )
+            readonly property real contentBottom: Math.max(
+                messageColumn.below(turnSourceChips, extrasY),
+                messageColumn.below(chatActionList, extrasY)
             )
 
             // The y for whatever follows `item`, which sits at `y`. Hidden
@@ -611,7 +604,9 @@ Item {
 
                 y: messageColumn.below(activityCard, activityCard.y)
                 visible: !root.waitingForFirstOutput
-                width: parent.width
+                // A user bubble keeps its own width when its chips are wider.
+                width: root.userMessage ? Math.min(parent.width, root.desiredFrameWidth) : parent.width
+                x: parent.width - width
                 height: visible
                     ? (root.providerWaiting || root.diagnosticPlainContent
                         ? streamingLoader.height
@@ -786,6 +781,43 @@ Item {
                         onUndoRequested: function(proposalId) {
                             root.editUndoRequested(proposalId)
                         }
+                    }
+                }
+            }
+
+            TurnSourceChips {
+                id: turnSourceChips
+
+                y: messageColumn.extrasY + 8
+                visible: root.userMessage && root.turnSources.length > 0 && !root.diagnosticPlainContent
+                width: parent.width
+                height: visible ? implicitHeight + 8 : 0
+                theme: root.theme
+                sources: root.turnSources
+            }
+
+            Column {
+                id: chatActionList
+
+                y: messageColumn.extrasY
+                visible: root.assistantMessage && root.chatActions.length > 0 && !root.diagnosticPlainContent
+                width: Math.min(parent.width, 560)
+                height: visible ? implicitHeight : 0
+                spacing: 6
+
+                Repeater {
+                    model: chatActionList.visible ? root.chatActions : []
+
+                    delegate: ChatActionCard {
+                        required property var modelData
+
+                        width: chatActionList.width
+                        theme: root.theme
+                        action: modelData
+                        busy: root.chatActionBusy
+                        reviewReady: !root.providerWaiting
+                        onApplyRequested: function(actionId) { root.chatActionApplyRequested(actionId) }
+                        onDeclineRequested: function(actionId) { root.chatActionDeclineRequested(actionId) }
                     }
                 }
             }

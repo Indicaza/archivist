@@ -797,10 +797,15 @@ assert.doesNotMatch(
 const frameStart = message.indexOf("id: frame");
 const columnStart = message.indexOf("id: messageColumn", frameStart);
 assert.ok(frameStart >= 0 && columnStart > frameStart);
-assert.match(
+assert.doesNotMatch(
   message.slice(frameStart, columnStart),
-  /Behavior on x \{\s*enabled: !root\.recycling/,
-  "Messages may spring sideways on resize, but never while a recycled row takes a new message.",
+  /Behavior on x \{/,
+  "A row never springs sideways by itself (a recycled one would slide in); the transcript sways as one, by ContentSway.",
+);
+assert.match(
+  fs.readFileSync(new URL("../frontend/qml/App/Workbench/Workspace/ChatSurface/ChatSurface.qml", import.meta.url), "utf8"),
+  /transform: Translate \{\s*x: root\.contentLean === 0 \? root\.contentSway/,
+  "The whole transcript sways together when its pane is resized.",
 );
 // A Column lays out at polish time, after the ListView has placed a recycled
 // row, so the row would resize after placement and push the rows below it.

@@ -89,8 +89,8 @@ Rectangle {
         maximumExplorerWidth,
         Math.max(theme.explorerMinWidth, explorerWidth)
     )
-    // The sidebar opens and closes on a spring (see EdgeSpring); dragging
-    // its edge moves it directly.
+    // The sidebar eases open and closed (see EdgeSpring); dragging its edge
+    // moves it directly.
     readonly property real explorerExtent: explorerSpring.value
     EdgeSpring {
         id: explorerSpring
@@ -138,8 +138,7 @@ Rectangle {
         theme.messageHorizontalInset,
         (width - theme.transcriptContentWidth) / 2
     )
-    // Where the sidebar's edge is drawn. A bouncy close can overshoot past
-    // zero; the edge never goes behind the rail.
+    // Where the sidebar's edge is drawn; it never goes behind the rail.
     readonly property real explorerRight: theme.activityRailWidth + Math.max(0, explorerExtent)
     readonly property real attachedDockX: explorerRight
     // The compact composer floats over the conversation: centred on the
@@ -654,14 +653,38 @@ Rectangle {
     readonly property bool springLayoutEdges: !theme.reducedMotion && !explorerWarm
 
     function revealFileInLibrary(libraryId, fileId, relativePath) {
+        root.chatsPanel = false
         Shell.showPanel("navigation.navigator")
         explorerDock.revealFile(libraryId, fileId, relativePath)
     }
 
     // ---- Home ------------------------------------------------------------
 
+    // The sidebar shows the chat list (Chats on the rail) rather than a
+    // panel such as Libraries. Remembered, so a restart opens where the
+    // person left it; chats first on a new profile.
+    property bool chatsPanel: String(WorkspaceState.value("shell/chatsPanel", "true")) !== "false"
+    onChatsPanelChanged: WorkspaceState.setValue("shell/chatsPanel", chatsPanel ? "true" : "false")
+
+    // The rail's Chats button: opens and closes the chat list beside
+    // whatever is showing, as the other rail buttons do for their panels.
+    function toggleChatsSidebar() {
+        if (Shell.homeActive) {
+            setHomeSidebarOpen(!homeSidebarOpen)
+        } else if (chatsPanel && explorerOpen) {
+            Shell.setPanelOpen(false)
+        } else {
+            chatsPanel = true
+            Shell.setPanelOpen(true)
+        }
+    }
+
     // Back to the workspace with the conversation in front.
     function showConversation() {
+        if (Shell.homeActive) {
+            chatsPanel = homeSidebarOpen
+            Shell.setPanelOpen(homeSidebarOpen)
+        }
         Shell.returnToWorkspace()
         chatDock.activeView = "chat"
         root.dockCollapsed = false
@@ -675,7 +698,7 @@ Rectangle {
 
     // An empty libraryId starts a conversation with no folder: a new person
     // can talk before adding one.
-    function startConversationFromHome(text, libraryId, agentId) {
+    function startConversationFromHome(text, libraryId, agentId, files) {
         if (root.homeSending) {
             return
         }
@@ -686,7 +709,7 @@ Rectangle {
         ChatStore.startChat(
             libraryId,
             String(agentId || CollectionStore.scope.defaultAgentId || ""),
-            text
+            text, files
         )
         // Refused before it started (another write in flight): keep the draft.
         if (!ChatStore.mutating) {
@@ -803,14 +826,39 @@ Rectangle {
     }
 
     function addFolderFromHome() {
+        root.chatsPanel = false
         Shell.showPanel("navigation.navigator")
         explorerDock.openLibraryFolderDialog()
     }
 
     function setupProjectFromHome() {
+        root.chatsPanel = false
         Shell.showPanel("navigation.navigator")
         Qt.callLater(explorerDock.openNewProject)
     }
+
+    Shortcut {
+        sequence: "Ctrl+Shift+O"
+        onActivated: homeSidebar.newChatRequested()
+    }
+
+    Shortcut {
+        sequence: "Ctrl+Shift+F"
+        onActivated: {
+            // Searches where the chat list already shows; otherwise from
+            // Home, once Home has taken over (it focuses its composer).
+            if ((homeSidebar.alongside && root.explorerOpen) || Shell.homeActive) {
+                root.setHomeSidebarOpen(true)
+                Qt.callLater(homeSidebar.focusSearch)
+                return
+            }
+            root.searchAfterHome = true
+            Shell.goHome()
+            root.setHomeSidebarOpen(true)
+        }
+    }
+
+    property bool searchAfterHome: false
 
     RecentActivityTracker {}
 
@@ -836,12 +884,32 @@ Rectangle {
     Connections {
         target: ChatStore
 
+        function onChatUpdated(chat) {
+            CollectionStore.refresh()
+            CollectionStore.refreshScope()
+        }
+
+        // An organisation proposal was applied: a project may be new, or
+        // the chat moved.
+        function onChatActionApplied(result) {
+            CollectionStore.refresh()
+            CollectionStore.refreshScope()
+        }
+
+        // Nothing was stored: the text and files go back to the chat's
+        // composer, whichever one is showing.
+        function onSendFailed(chatId, content, files, error) {
+            ChatDrafts.restoreUnsent(chatId, content, files)
+        }
+
         function onChatCreated(chat) {
             if (!root.homeSending) {
                 return
             }
             root.homeSending = false
             Shell.homeDraft = ""
+            ChatDrafts.clearAttachments("")
+            homeView.resetSources()
             root.showConversation()
         }
 
@@ -936,7 +1004,13 @@ Rectangle {
             return
         }
         Qt.callLater(function() {
-            if (Shell.homeActive) {
+            if (!Shell.homeActive) {
+                return
+            }
+            if (root.searchAfterHome) {
+                root.searchAfterHome = false
+                homeSidebar.focusSearch()
+            } else {
                 homeView.focusComposer()
             }
         })
@@ -995,6 +1069,9 @@ Rectangle {
 
     ActivityRail {
         id: activityRail
+        showingChats: Shell.homeActive ? root.homeSidebarOpen : root.chatsPanel && root.explorerOpen
+        onChatsRequested: root.toggleChatsSidebar()
+        onPanelRequested: root.chatsPanel = false
 
         x: 0
         y: 0
@@ -1016,11 +1093,12 @@ Rectangle {
         reveal: root.homeReveal
         leftInset: Math.max(0, root.homeSidebarExtent)
         sidebarShown: root.homeSidebarOpen
+        swayContent: root.springLayoutEdges
         enabled: Shell.homeActive
         z: 40
 
-        onStartConversationRequested: function(text, libraryId, agentId) {
-            root.startConversationFromHome(text, libraryId, agentId)
+        onStartConversationRequested: function(text, libraryId, agentId, files) {
+            root.startConversationFromHome(text, libraryId, agentId, files)
         }
         onLayoutRequested: function(layoutId) {
             root.applyLayoutFromHome(layoutId)
@@ -1050,18 +1128,23 @@ Rectangle {
 
         x: root.theme.activityRailWidth
         y: 0
-        width: Math.max(0, root.homeSidebarExtent)
+        // Still alongside while it closes, so it slides away.
+        readonly property bool alongside: !Shell.homeActive && root.chatsPanel
+            && (root.explorerOpen || root.homeReveal <= 0)
+        fullWidth: alongside ? root.clampedExplorerWidth : root.clampedHomeSidebarWidth
+        width: Math.max(0, alongside ? root.explorerExtent : root.homeSidebarExtent)
         height: parent.height - statusBar.height
-        visible: width > 0.5 && root.homeReveal > 0
-        opacity: root.homeReveal
-        enabled: Shell.homeActive
+        visible: width > 0.5 && (alongside || root.homeReveal > 0)
+        opacity: alongside ? 1 : root.homeReveal
+        enabled: Shell.homeActive || alongside
         clip: true
         theme: root.theme
         home: homeView
         z: 45
 
         onNewChatRequested: {
-            Shell.homeDraft = ""
+            Shell.goHome()
+            if (!Shell.homeDraft.trim()) homeView.resetSources()
             homeView.focusComposer()
         }
         onChatRequested: function(chat, collectionId) {
@@ -1075,7 +1158,7 @@ Rectangle {
             homeView.openLink(pin)
         }
         onSetupProjectRequested: root.setupProjectFromHome()
-        onCloseRequested: root.setHomeSidebarOpen(false)
+        onCloseRequested: Shell.homeActive ? root.setHomeSidebarOpen(false) : Shell.setPanelOpen(false)
     }
 
     SidePanelResizeHandle {
@@ -1111,15 +1194,13 @@ Rectangle {
         ExplorerDock {
             id: explorerDock
 
-            // Past its width (a bouncy open overshooting) it stretches a
-            // little rather than leave a gap by the rail.
             x: Math.min(0, explorerSlot.width - width)
             y: 0
             width: Math.max(root.clampedExplorerWidth, explorerSlot.width)
             height: parent.height
             // Drawn once at startup even when closed (see explorerWarm), so
             // the first open has nothing to build.
-            visible: explorerSlot.width > 0.5 || root.explorerWarm
+            visible: !root.chatsPanel && (explorerSlot.width > 0.5 || root.explorerWarm)
             opacity: root.explorerOpen || root.explorerWarm ? 1 : 0
             theme: root.theme
             activeViewIndex: root.activeViewIndex
@@ -1185,8 +1266,8 @@ Rectangle {
         onExpandRequested: root.dockCollapsed = false
         onActiveViewChanged: root.reportCommandSurface()
         Component.onCompleted: root.reportCommandSurface()
-        onMessageSubmitted: function(message) {
-            ChatStore.sendMessage(message)
+        onMessageSubmitted: function(message, files) {
+            ChatStore.sendMessage(message, files)
         }
     }
 
@@ -1263,6 +1344,15 @@ Rectangle {
         z: 12
     }
 
+    ContentSway {
+        id: composerSway
+
+        theme: root.theme
+        target: root.compactX + root.compactWidth / 2
+        span: root.compactAreaWidth
+        active: root.springLayoutEdges && !root.workspaceHidden && root.compactChat && !root.composerMoving
+    }
+
     CompactChatComposer {
         id: compactComposer
 
@@ -1274,6 +1364,8 @@ Rectangle {
         // Settles into place as it appears.
         scale: root.lerp(0.985, 1, root.phase(root.compactEase, 0.55, 1))
         transformOrigin: Item.Bottom
+        // Sways with the conversation above it.
+        transform: Translate { x: composerSway.offset }
         // A private Studio conversation has its own composer in the Chat
         // panel; this one steps aside so a message can't go to the wrong place.
         visible: !root.workspaceHidden && root.compactEase > 0

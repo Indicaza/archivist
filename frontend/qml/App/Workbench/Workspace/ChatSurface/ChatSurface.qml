@@ -15,6 +15,11 @@ Item {
     signal contextInspectionRequested(string messageId)
 
     property real leftObstruction: 0
+    // How far the messages are drawn to the side as they settle (ContentSway).
+    property real contentSway: 0
+    // How much further behind the topmost message is: the ones by the
+    // composer lead and the rest follow, like cloth pulled from its hem.
+    property real contentLean: 0
     // Height of something floating over the bottom of this view (the
     // compact chat composer). The transcript runs underneath it and pads its
     // end so the last message can scroll clear.
@@ -27,9 +32,7 @@ Item {
     // workspace places this surface on its own; inside Workspace the host
     // already paints it, and the file surfaces sit underneath.
     property bool paintBackground: false
-    readonly property string selectedLibraryName: LibraryStore.activeFileLibrary.name
-        ? String(LibraryStore.activeFileLibrary.name)
-        : "Library"
+    readonly property string selectedLibraryName: String(ChatStore.selectedChat.libraryName || "")
 
     // Whether the transcript was at its end before the overlay changed.
     property bool followEndOnOverlay: true
@@ -666,7 +669,15 @@ Item {
             }
 
             if (String(message.role || "") === "user") {
-                ChatStore.sendMessage(String(message.content || ""))
+                // Files sent with that message go again, read afresh.
+                var files = []
+                var sources = message.turnSources || []
+                for (var source = 0; source < sources.length; source += 1) {
+                    if (sources[source].path) {
+                        files.push(String(sources[source].path))
+                    }
+                }
+                ChatStore.sendMessage(String(message.content || ""), files)
                 return
             }
         }
@@ -1253,12 +1264,21 @@ Item {
         }
 
         delegate: ChatMessage {
+            id: messageRow
+
             required property var messageData
             required property int index
             required property string timeSection
             required property string sectionBreakAfter
 
             width: transcript.width
+            // Inside the list, so its clip stays on the pane. Where the row
+            // is only matters while the pane is moving.
+            transform: Translate {
+                x: root.contentLean === 0 ? root.contentSway
+                    : root.contentSway + root.contentLean * Math.max(0, Math.min(1,
+                        1 - (messageRow.y + messageRow.height / 2 - transcript.contentY) / Math.max(1, transcript.height)))
+            }
             theme: root.theme
             message: messageData || ({})
             activeRunAssistantMessageId:
@@ -1316,6 +1336,13 @@ Item {
             onEditUndoRequested: function(proposalId) {
                 ChatStore.undoEditProposal(proposalId)
             }
+            chatActionBusy: ChatStore.mutating
+            onChatActionApplyRequested: function(actionId) {
+                ChatStore.applyChatAction(actionId)
+            }
+            onChatActionDeclineRequested: function(actionId) {
+                ChatStore.declineChatAction(actionId)
+            }
             onRevealFinished: function(messageId) {
                 ChatStore.finishMessageReveal(messageId)
             }
@@ -1358,7 +1385,7 @@ Item {
 
     function buildSuggestions() {
         var library = String(root.selectedLibraryName || "")
-        var files = library.length > 0 ? (LibraryStore.files || []) : []
+        var files = library.length > 0 && ChatStore.selectedChat.libraryId === LibraryStore.selectedLibraryId ? (LibraryStore.files || []) : []
         var recent = ""
         var recentTime = -1
 
@@ -1398,6 +1425,7 @@ Item {
 
     Column {
         anchors.centerIn: parent
+        transform: Translate { x: root.contentSway }
         width: Math.min(460, parent.width - 80)
         spacing: 8
         visible: !root.covered && !transcript.visible
@@ -1449,7 +1477,7 @@ Item {
                     : ChatStore.errorMessage.length > 0
                         ? "Chat could not be loaded"
                         : !root.hasSelectedChat
-                            ? "Select a Chat"
+                            ? "What would you like to work on?"
                             : "Start the conversation"
             color: root.theme.appText
             font.family: root.emptyConversation
@@ -1465,7 +1493,7 @@ Item {
             text: ChatStore.errorMessage.length > 0
                 ? ChatStore.errorMessage
                 : !root.hasSelectedChat
-                    ? "Open Chats from the command dock to choose a conversation."
+                    ? "Write a message below or open a recent chat."
                     : "Ask anything below, or start with one of these."
             color: root.theme.mutedText
             font.pixelSize: root.theme.typeLabel

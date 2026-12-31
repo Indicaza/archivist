@@ -1,6 +1,8 @@
 #include "Core/Domains/Agents/agent_defaults.h"
 #include "Core/Domains/Agents/agent_repository.h"
+#include "Core/Domains/Chats/chat_actions.h"
 #include "Core/Domains/Chats/chat_repository.h"
+#include "Core/Domains/Collections/collection_repository.h"
 #include "Core/Domains/Libraries/library_files.h"
 #include "Core/Domains/Libraries/library_file_repository.h"
 #include "Core/Domains/Libraries/library_repository.h"
@@ -9,6 +11,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QJsonDocument>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -117,6 +120,113 @@ private slots:
             errorFrom([&]() { ChatRepository::createChat(m_database, {{QStringLiteral("libraryId"), QStringLiteral("not-a-uuid")}}); }),
             QStringLiteral("Invalid Chat data.")
         );
+    }
+
+    void membershipAndContextAreIndependent()
+    {
+        const QString id = ChatRepository::createChat(m_database, {}).value(QStringLiteral("id")).toString();
+        const QString project = newId();
+        m_database.prepare(QStringLiteral("INSERT INTO collections (id, name, position) VALUES (?, 'Test', 0)")).bind(1, project).run();
+        const auto update = [&](const QString &key, const QString &value) {
+            return ChatRepository::updateChat(m_database, id, {{key, value}}).value(QStringLiteral("libraryId")).toString();
+        };
+        QVERIFY(update(QStringLiteral("projectId"), project).isEmpty());
+        QCOMPARE(update(QStringLiteral("contextLibraryId"), m_libraryId), m_libraryId);
+        QVERIFY(!errorFrom([&]() { update(QStringLiteral("projectId"), newId()); }).isEmpty());
+        QCOMPARE(m_database.prepare(QStringLiteral("SELECT collection_id FROM collection_items WHERE item_id = ?")).bind(1, id).scalar().toString(), project);
+        QCOMPARE(update(QStringLiteral("projectId"), {}), m_libraryId);
+        QVERIFY(update(QStringLiteral("contextLibraryId"), {}).isEmpty());
+    }
+
+    // An unnamed chat takes a short name from its first message, once; a
+    // name a person gave is never replaced.
+    void firstMessageNamesTheChat()
+    {
+        QCOMPARE(ChatRepository::titleFromMessage(QStringLiteral("  ## Plan the spring garden\n\nwith notes")), QStringLiteral("Plan the spring garden"));
+        const QString longTitle = ChatRepository::titleFromMessage(QStringLiteral("Could you look over these notes and tell me which beds get the most sun in April?"));
+        QVERIFY(longTitle.endsWith(QStringLiteral("\u2026")));
+        QVERIFY(longTitle.size() <= 49);
+        QVERIFY(ChatRepository::titleFromMessage(QStringLiteral("```\n")).isEmpty());
+        QCOMPARE(ChatRepository::titleFromMessage(QStringLiteral("Here are my garden notes. What should I plant where?")), QStringLiteral("Here are my garden notes"));
+        QCOMPARE(ChatRepository::titleFromMessage(QStringLiteral("Hi. Can you help me plan a trip?")), QStringLiteral("Hi. Can you help me plan a trip?"));
+
+        const QString chat = ChatRepository::createChat(m_database, {}).value(QStringLiteral("id")).toString();
+        ChatRepository::insertMessage(m_database, chat, QStringLiteral("user"), QStringLiteral("Plan the garden"), QStringLiteral("complete"));
+        QCOMPARE(ChatRepository::nameFromFirstMessage(m_database, chat, QStringLiteral("Plan the garden")), QStringLiteral("Plan the garden"));
+        QCOMPARE(ChatRepository::chatById(m_database, chat)->value(QStringLiteral("title")).toString(), QStringLiteral("Plan the garden"));
+        // Named now: a later message changes nothing.
+        QVERIFY(ChatRepository::nameFromFirstMessage(m_database, chat, QStringLiteral("Something else")).isEmpty());
+
+        const QString named = ChatRepository::createChat(m_database, {{QStringLiteral("title"), QStringLiteral("Harbour")}}).value(QStringLiteral("id")).toString();
+        ChatRepository::insertMessage(m_database, named, QStringLiteral("user"), QStringLiteral("Hello"), QStringLiteral("complete"));
+        QVERIFY(ChatRepository::nameFromFirstMessage(m_database, named, QStringLiteral("Hello")).isEmpty());
+        QCOMPARE(ChatRepository::chatById(m_database, named)->value(QStringLiteral("title")).toString(), QStringLiteral("Harbour"));
+    }
+
+    // Organizing from a conversation: proposing changes nothing, applying
+    // uses the sidebar's own operations, a changed target fails closed.
+    void chatActionsChangeNothingUntilApplied()
+    {
+        const QString chat = ChatRepository::createChat(m_database, {{QStringLiteral("title"), QStringLiteral("Harbour")}}).value(QStringLiteral("id")).toString();
+        const auto library = [&]() { return ChatRepository::chatById(m_database, chat)->value(QStringLiteral("libraryId")).toString(); };
+        const auto projectCount = [&]() { return m_database.prepare(QStringLiteral("SELECT count(*) FROM collections")).scalar().toInt(); };
+
+        // The overview: names and ids, never paths.
+        const QVariantMap overview = ChatActions::overview(m_database, chat, QString());
+        QVERIFY(overview.value(QStringLiteral("chat")).toMap().value(QStringLiteral("project")).isNull());
+        QCOMPARE(overview.value(QStringLiteral("libraries")).toList().size(), 1);
+        QVERIFY(!QString::fromUtf8(QJsonDocument::fromVariant(overview).toJson()).contains(m_root));
+
+        // create_project with the Library and a move: one proposal, nothing changed.
+        const QVariantMap create = ChatActions::propose(m_database, chat, {}, QStringLiteral("create_project"),
+            {{QStringLiteral("name"), QStringLiteral("Lighthouse")}, {QStringLiteral("libraryId"), m_libraryId}, {QStringLiteral("moveChat"), true}});
+        QCOMPARE(create.value(QStringLiteral("status")).toString(), QStringLiteral("pending"));
+        QVERIFY(create.value(QStringLiteral("summary")).toString().contains(QStringLiteral("Lighthouse")));
+        QCOMPARE(projectCount(), 0);
+        const QVariantMap applied = ChatActions::apply(m_database, create.value(QStringLiteral("id")).toString());
+        const QString project = applied.value(QStringLiteral("projectId")).toString();
+        QCOMPARE(projectCount(), 1);
+        QCOMPARE(ChatActions::overview(m_database, chat, {}).value(QStringLiteral("chat")).toMap().value(QStringLiteral("project")).toMap().value(QStringLiteral("id")).toString(), project);
+        // A project's Library is not the chat's: membership grants nothing.
+        QVERIFY(library().isEmpty());
+        QVERIFY(!errorFrom([&]() { ChatActions::apply(m_database, create.value(QStringLiteral("id")).toString()); }).isEmpty());
+
+        // Same name again, or moving where it already is: refused at once.
+        QVERIFY(!errorFrom([&]() { ChatActions::propose(m_database, chat, {}, QStringLiteral("create_project"), {{QStringLiteral("name"), QStringLiteral("lighthouse")}}); }).isEmpty());
+        QVERIFY(!errorFrom([&]() { ChatActions::propose(m_database, chat, {}, QStringLiteral("move_chat"), {{QStringLiteral("projectId"), project}}); }).isEmpty());
+
+        // link_library only when applied; declining leaves it alone.
+        const QString link = ChatActions::propose(m_database, chat, {}, QStringLiteral("link_library"), {{QStringLiteral("libraryId"), m_libraryId}}).value(QStringLiteral("id")).toString();
+        QVERIFY(library().isEmpty());
+        QCOMPARE(ChatActions::decline(m_database, link).value(QStringLiteral("status")).toString(), QStringLiteral("declined"));
+        QVERIFY(library().isEmpty());
+        const QString link2 = ChatActions::propose(m_database, chat, {}, QStringLiteral("link_library"), {{QStringLiteral("libraryId"), m_libraryId}}).value(QStringLiteral("id")).toString();
+        ChatActions::apply(m_database, link2);
+        QCOMPARE(library(), m_libraryId);
+
+        // Stale: the project was archived before the move was applied.
+        const QString other = CollectionRepository::createCollection(m_database, {{QStringLiteral("name"), QStringLiteral("Archive me")}}).value(QStringLiteral("id")).toString();
+        const QString move = ChatActions::propose(m_database, chat, {}, QStringLiteral("move_chat"), {{QStringLiteral("projectId"), other}}).value(QStringLiteral("id")).toString();
+        CollectionRepository::archiveCollection(m_database, other);
+        QVERIFY(ChatActions::apply(m_database, move).value(QStringLiteral("stale")).toBool());
+        QCOMPARE(ChatActions::forChat(m_database, chat).last().toMap().value(QStringLiteral("status")).toString(), QStringLiteral("stale"));
+        QCOMPARE(ChatActions::overview(m_database, chat, {}).value(QStringLiteral("chat")).toMap().value(QStringLiteral("project")).toMap().value(QStringLiteral("id")).toString(), project);
+
+        // start_chat: a new related conversation in the project, with the Library.
+        const QString start = ChatActions::propose(m_database, chat, {}, QStringLiteral("start_chat"),
+            {{QStringLiteral("title"), QStringLiteral("Lamp maintenance")}, {QStringLiteral("projectId"), project}, {QStringLiteral("libraryId"), m_libraryId}}).value(QStringLiteral("id")).toString();
+        const QString created = ChatActions::apply(m_database, start).value(QStringLiteral("createdChatId")).toString();
+        QCOMPARE(ChatRepository::chatById(m_database, created)->value(QStringLiteral("title")).toString(), QStringLiteral("Lamp maintenance"));
+        QCOMPARE(ChatRepository::chatById(m_database, created)->value(QStringLiteral("libraryId")).toString(), m_libraryId);
+        QCOMPARE(ChatActions::overview(m_database, created, {}).value(QStringLiteral("chat")).toMap().value(QStringLiteral("project")).toMap().value(QStringLiteral("id")).toString(), project);
+        QCOMPARE(ChatActions::overview(m_database, chat, QStringLiteral("lamp")).value(QStringLiteral("chats")).toList().size(), 1);
+
+        // unlink: future turns stop using it; history stays.
+        message(chat, QStringLiteral("Keep this."));
+        ChatActions::apply(m_database, ChatActions::propose(m_database, chat, {}, QStringLiteral("unlink_library"), {}).value(QStringLiteral("id")).toString());
+        QVERIFY(library().isEmpty());
+        QCOMPARE(ChatRepository::messages(m_database, chat).size(), 1);
+        QVERIFY(!errorFrom([&]() { ChatActions::propose(m_database, chat, {}, QStringLiteral("unlink_library"), {}); }).isEmpty());
     }
 
     void archivesRestoresAndDeletes()

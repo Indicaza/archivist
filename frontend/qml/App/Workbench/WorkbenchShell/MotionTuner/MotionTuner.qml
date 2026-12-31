@@ -206,20 +206,12 @@ Rectangle {
             hint: "Sidebar, bottom dock and Home opening and closing."
         }
         Knob {
-            label: "Layout bounce"
+            label: "Content sway"
             key: "layoutBounce"
             value: root.theme.layoutBounce
             from: 0
             to: 1
-            hint: "How far the sidebar and dock carry past their mark."
-        }
-        Knob {
-            label: "Anticipation"
-            key: "anticipation"
-            value: root.theme.anticipation
-            from: 0
-            to: 1
-            hint: "How far the sidebar and dock draw back before they go."
+            hint: "How far the conversation trails before it catches up."
         }
         Knob {
             label: "Panel spring"

@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Archivist.Services 1.0
+import "../WorkbenchShell"
 import "../../Icons"
 import "Welcome"
 import "../../Tutorials"
@@ -25,9 +26,11 @@ Rectangle {
     property real reveal: 1
     // Room the shell's sidebar takes on the left, and whether it's open.
     property real leftInset: 0
+    // Off while the window first lays itself out, so Home starts in place.
+    property bool swayContent: true
     property bool sidebarShown: false
 
-    signal startConversationRequested(string text, string libraryId, string agentId)
+    signal startConversationRequested(string text, string libraryId, string agentId, var files)
     signal chatRequested(var chat, string collectionId)
     signal projectRequested(string collectionId)
     signal recentRequested(var item)
@@ -55,7 +58,7 @@ Rectangle {
     // The welcome flow is open: on a first run until it's finished or
     // skipped, or when asked for (setup again, Connect AI).
     property bool setupOpen: false
-    readonly property bool welcomeShown: setupOpen || (firstRun && !Onboarding.finished)
+    readonly property bool welcomeShown: setupOpen
     readonly property bool hasProject: String(CollectionStore.selectedCollectionId || "").length > 0
     readonly property string projectName: projectLabel(CollectionStore.selectedCollection)
     readonly property var scopedLibraries: computeScopedLibraries()
@@ -90,14 +93,9 @@ Rectangle {
         return agents.length > 0 ? String(agents[0].id) : ""
     }
     readonly property bool projectHasChats: chatsForProject(String(CollectionStore.selectedCollectionId || ""), 1).length > 0
-    // Without a project a conversation starts with no folder, so only an
-    // open project that has no folder yet, or no AI, holds sending back.
     readonly property string blockedReason: {
         if (!aiReady) {
             return "Connect AI to send. What you type stays here."
-        }
-        if (hasProject && scopedLibraries.length === 0) {
-            return "Add a folder to " + projectName + " to start a conversation"
         }
         if (ChatStore.responding) {
             return "Archivist is still answering. You can send when it's done."
@@ -117,6 +115,10 @@ Rectangle {
     // The page leans on its modules when it has some; otherwise the
     // conversation sits a little above the middle.
     readonly property bool compact: !firstRun && visibleModules.length > 0
+
+    function resetSources() {
+        chosenLibraryId = ""
+    }
 
     function focusComposer() {
         composer.focusInput()
@@ -172,8 +174,8 @@ Rectangle {
     }
 
     function computeTargetLibrary() {
-        var libraries = scopedLibraries
-        var wanted = [chosenLibraryId, String(LibraryStore.selectedLibraryId || "")]
+        var libraries = LibraryStore.libraries || []
+        var wanted = [chosenLibraryId]
         for (var w = 0; w < wanted.length; w += 1) {
             for (var index = 0; index < libraries.length; index += 1) {
                 if (wanted[w].length > 0 && String(libraries[index].id) === wanted[w]) {
@@ -181,24 +183,15 @@ Rectangle {
                 }
             }
         }
-        return libraries.length > 0 ? libraries[0] : null
+        return null
     }
 
     function collectionForChat(chat) {
         var collections = CollectionStore.collections || []
         var chatId = String(chat.id || "")
-        var libraryId = String(chat.libraryId || "")
-        if (hasProject && CollectionStore.includesChat(chatId)) {
-            return CollectionStore.selectedCollection
-        }
         for (var index = 0; index < collections.length; index += 1) {
             if ((collections[index].chatIds || []).indexOf(chatId) >= 0) {
                 return collections[index]
-            }
-        }
-        for (var other = 0; other < collections.length; other += 1) {
-            if (libraryId.length > 0 && (collections[other].libraryIds || []).indexOf(libraryId) >= 0) {
-                return collections[other]
             }
         }
         return null
@@ -228,8 +221,10 @@ Rectangle {
     function chatsForProject(collectionId, limit) {
         var result = []
         var chats = allChats
+        var collection = (CollectionStore.collections || []).find(item => String(item.id) === String(collectionId))
+        var ids = collection ? collection.chatIds || [] : []
         for (var index = 0; index < chats.length; index += 1) {
-            if (chats[index].collectionId === String(collectionId)) {
+            if (ids.indexOf(String(chats[index].chat.id)) >= 0) {
                 result.push(chats[index].chat)
                 if (limit > 0 && result.length >= limit) {
                     break
@@ -458,18 +453,17 @@ Rectangle {
 
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        // Pushed by the sidebar with the same spring as the workspace is
-        // by the Explorer: it trails the edge a little when dragged.
+        // Pushed by the sidebar's edge; its content sweeps after it.
         x: root.leftInset
         width: parent.width - x
 
-        Behavior on x {
-            enabled: !root.theme.reducedMotion
-            SpringAnimation {
-                spring: root.theme.motionSpring
-                damping: root.theme.motionDamping
-                epsilon: 0.2
-            }
+        ContentSway {
+            id: stageSway
+
+            theme: root.theme
+            target: root.leftInset + (root.width - root.leftInset) / 2
+            span: root.width - root.leftInset
+            active: root.swayContent && !root.theme.reducedMotion && root.visible
         }
 
         // Top bar: restrained. The sidebar toggle when it's hidden; on the
@@ -553,6 +547,7 @@ Rectangle {
                     page.height - height - 40))
 
                 width: Math.min(root.theme.homeContentWidth, page.width - 64)
+                transform: Translate { x: stageSway.offset }
                 x: Math.round((page.width - width) / 2)
                 y: heroTop
                 height: column.implicitHeight
@@ -613,11 +608,7 @@ Rectangle {
                             Layout.fillWidth: true
                             Layout.topMargin: 10
                             visible: text.length > 0
-                            text: root.firstRun
-                                ? "A librarian for your own files. Start a conversation, or point it at a few folders and ask, draft and build with them."
-                                : !root.projectHasChats && root.hasProject
-                                    ? "Start the first conversation in " + root.projectName + ". Answers come with the sources they used."
-                                    : ""
+                            text: root.firstRun ? "Start with a question. Add files whenever you need them." : ""
                             color: root.theme.mutedText
                             font.family: root.theme.bodyFontFamily
                             font.pixelSize: root.theme.textControlSize + 1
@@ -634,20 +625,20 @@ Rectangle {
                             Layout.fillWidth: true
                             Layout.topMargin: 28
                             theme: root.theme
-                            libraries: root.scopedLibraries
+                            libraries: LibraryStore.libraries || []
                             libraryId: root.targetLibrary ? String(root.targetLibrary.id) : ""
                             libraryName: root.targetLibrary ? String(root.targetLibrary.name || "") : ""
                             projectName: root.projectName
                             agents: root.agents
                             agentId: root.agentId
-                            placeholder: root.hasProject ? "Ask anything about " + root.projectName : "Ask Archivist anything"
+                            placeholder: "Ask Archivist anything"
                             blockedReason: ChatStore.responding ? "" : root.blockedReason
                             sending: root.sending
                             streaming: ChatStore.responding
                             onLibraryChosen: function(libraryId) { root.chosenLibraryId = libraryId }
                             onAgentChosen: function(agentId) { root.chosenAgentId = agentId }
-                            onSubmitRequested: function(text) {
-                                root.startConversationRequested(text, composer.libraryId, root.agentId)
+                            onSubmitRequested: function(text, files) {
+                                root.startConversationRequested(text, composer.libraryId, root.agentId, files)
                             }
                             onStopRequested: ChatStore.cancelActiveRun()
                             onAddFolderRequested: root.addFolderRequested()
@@ -671,7 +662,7 @@ Rectangle {
                         Flow {
                             Layout.fillWidth: true
                             Layout.topMargin: 16
-                            visible: root.hasProject && !root.projectHasChats && root.scopedLibraries.length > 0
+                            visible: root.targetLibrary !== null && root.hasProject && !root.projectHasChats && root.scopedLibraries.length > 0
                             spacing: 8
                             layoutDirection: Qt.LeftToRight
 
@@ -720,7 +711,7 @@ Rectangle {
                         HomeChip {
                             Layout.alignment: Qt.AlignHCenter
                             Layout.topMargin: 16
-                            visible: root.hasProject && root.scopedLibraries.length === 0 && !LibraryStore.loadingLibraries
+                            visible: root.editing && root.hasProject && root.scopedLibraries.length === 0 && !LibraryStore.loadingLibraries
                             theme: root.theme
                             iconName: "add"
                             label: "Add a folder to " + root.projectName
@@ -760,7 +751,7 @@ Rectangle {
                     Rectangle {
                         Layout.fillWidth: true
                         Layout.topMargin: 32
-                        visible: !root.firstRun && !Onboarding.finished && !root.welcomeShown
+                        visible: !root.firstRun && !Onboarding.finished && !root.welcomeShown && !root.aiReady
                         implicitHeight: bannerRow.implicitHeight + 24
                         radius: root.theme.homeCardRadius
                         color: "transparent"
@@ -808,7 +799,7 @@ Rectangle {
                     HomeFirstRun {
                         Layout.fillWidth: true
                         Layout.topMargin: 48
-                        visible: root.firstRun && !root.welcomeShown
+                        visible: root.firstRun && !root.welcomeShown && root.editing
                         theme: root.theme
                         onSetupProjectRequested: root.setupProjectRequested()
                     }
