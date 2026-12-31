@@ -59,6 +59,37 @@ AIProvider::OpenAIConfig embeddingConnection(const EmbeddingConfig &config, cons
     return connection;
 }
 
+EmbeddingResult::Error classifyEmbeddingFailure(int status, const QString &message)
+{
+    const QString text = message.toLower();
+    const bool aboutLength = text.contains(QStringLiteral("maximum context length")) || text.contains(QStringLiteral("context length"))
+                          || text.contains(QStringLiteral("too large")) || text.contains(QStringLiteral("too long"))
+                          || text.contains(QStringLiteral("too many tokens")) || text.contains(QStringLiteral("physical batch size"))
+                          || text.contains(QStringLiteral("exceeds")) || text.contains(QStringLiteral("input length"));
+
+    if (status == 429) {
+        return EmbeddingResult::Error::RateLimited;
+    }
+
+    if (status == 401 || status == 403) {
+        return EmbeddingResult::Error::Unauthorized;
+    }
+
+    if (status == 413 || aboutLength) {
+        return EmbeddingResult::Error::InputRejected;
+    }
+
+    if (status == 404 || (status >= 400 && status < 500 && text.contains(QStringLiteral("model")) && (text.contains(QStringLiteral("not found")) || text.contains(QStringLiteral("does not exist")) || text.contains(QStringLiteral("not exist"))))) {
+        return EmbeddingResult::Error::Configuration;
+    }
+
+    if (AIProvider::isRetryableStatus(status)) {
+        return EmbeddingResult::Error::Server;
+    }
+
+    return EmbeddingResult::Error::InvalidRequest;
+}
+
 void OpenAIEmbeddingClient::embed(const QStringList &inputs, const EmbeddingConfig &config, Callback done)
 {
     m_done = std::move(done);
@@ -119,15 +150,7 @@ void OpenAIEmbeddingClient::embed(const QStringList &inputs, const EmbeddingConf
             result.message = AIProvider::errorMessageFor(status, payload);
             result.retryAfterMs = 0;
 
-            if (status == 429) {
-                result.error = EmbeddingResult::Error::RateLimited;
-            } else if (status == 401 || status == 403) {
-                result.error = EmbeddingResult::Error::Unauthorized;
-            } else if (AIProvider::isRetryableStatus(status)) {
-                result.error = EmbeddingResult::Error::Server;
-            } else {
-                result.error = EmbeddingResult::Error::InvalidRequest;
-            }
+            result.error = classifyEmbeddingFailure(status, result.message);
 
             if (result.retryable() && (reply->hasRawHeader("retry-after-ms") || reply->hasRawHeader("retry-after"))) {
                 result.retryAfterMs = AIProvider::retryDelayFor(reply, 0);
@@ -168,13 +191,13 @@ EmbeddingResult OpenAIEmbeddingClient::parseResponse(const QByteArray &body, int
     const QJsonArray data = root.value(QStringLiteral("data")).toArray();
     const auto invalid = [&](const QString &message) {
         EmbeddingResult failure;
-        failure.error = EmbeddingResult::Error::InvalidRequest;
+        failure.error = EmbeddingResult::Error::Malformed;
         failure.message = message;
         return failure;
     };
 
     if (data.size() != expectedCount) {
-        return invalid(QStringLiteral("OpenAI returned %1 embeddings for %2 inputs.").arg(data.size()).arg(expectedCount));
+        return invalid(QStringLiteral("The embedding provider returned %1 embeddings for %2 inputs.").arg(data.size()).arg(expectedCount));
     }
 
     QList<QVector<float>> vectors(expectedCount);
@@ -186,11 +209,16 @@ EmbeddingResult OpenAIEmbeddingClient::parseResponse(const QByteArray &body, int
         const QJsonArray embedding = item.value(QStringLiteral("embedding")).toArray();
 
         if (index < 0 || index >= expectedCount || seen.at(index)) {
-            return invalid(QStringLiteral("OpenAI returned an embedding with an unexpected index."));
+            return invalid(QStringLiteral("The embedding provider returned an embedding with an unexpected index."));
         }
 
         if (embedding.size() != dimensions) {
-            return invalid(QStringLiteral("OpenAI returned a %1-dimension embedding; %2 were requested.").arg(embedding.size()).arg(dimensions));
+            EmbeddingResult mismatch = invalid(QStringLiteral("The embedding model returned %1-dimension vectors, but Archivist is set to %2. "
+                                                              "Set the dimensions to %1 in Settings > Search (or choose the model they belong to).")
+                                                   .arg(embedding.size())
+                                                   .arg(dimensions));
+            mismatch.error = EmbeddingResult::Error::Configuration;
+            return mismatch;
         }
 
         QVector<float> vector(dimensions);

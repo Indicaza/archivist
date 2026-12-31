@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Core/Domains/Spending/spending_pricing.h"
+
 #include <QUrl>
 
 #include <algorithm>
@@ -27,6 +29,12 @@ struct EmbeddingConfig
     // Inputs are cut to this many characters (about 6000 tokens), under the
     // model's 8191-token input limit. Chunks are far smaller in practice.
     int maxInputCharacters = 24000;
+    // And to this many tokens by a conservative estimate
+    // (Spending::estimateTokens), which matters for text with long lines
+    // of code, data or non-Latin script, where 24,000 characters can be
+    // far more than 8,191 tokens. An input the model still refuses is sent
+    // shorter (EmbeddingIndexer), halving this each time.
+    int maxInputTokens = 8000;
     // Where the text goes: "openai", "local" (this computer), or
     // "<provider>@<host>" for any other endpoint. Consent is recorded per
     // destination (EmbeddingIndex consents), so pointing the same provider
@@ -90,11 +98,13 @@ inline void applyPreprocessing(EmbeddingConfig &config)
     }
 }
 
-// The text a model is sent for `text` in `role`.
-[[nodiscard]] inline QString embeddingInput(const EmbeddingConfig &config, const QString &text, EmbeddingRole role)
+// The text a model is sent for `text` in `role`. `shrink` halves the token
+// allowance that many times, for an input the model refused as too long.
+[[nodiscard]] inline QString embeddingInput(const EmbeddingConfig &config, const QString &text, EmbeddingRole role, int shrink = 0)
 {
     const QString prefix = role == EmbeddingRole::Query ? config.queryPrefix : config.documentPrefix;
-    return (prefix + text).left(config.maxInputCharacters);
+    const qint64 maxTokens = std::max<qint64>(16, static_cast<qint64>(config.maxInputTokens) >> std::clamp(shrink, 0, 16));
+    return Spending::truncateToTokens((prefix + text).left(config.maxInputCharacters), maxTokens);
 }
 
 // "local" when `url` is this computer (loopback), else "<provider>@<host>";

@@ -187,6 +187,12 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Retrieval/embedding_config.h
     src/Core/Domains/Retrieval/embedding_index.cpp
     src/Core/Domains/Retrieval/embedding_index.h
+    src/Core/Domains/Spending/background_settings.cpp
+    src/Core/Domains/Spending/background_settings.h
+    src/Core/Domains/Spending/spending_ledger.cpp
+    src/Core/Domains/Spending/spending_ledger.h
+    src/Core/Domains/Spending/spending_pricing.cpp
+    src/Core/Domains/Spending/spending_pricing.h
     src/Core/Domains/Retrieval/embedding_indexer.cpp
     src/Core/Domains/Retrieval/embedding_indexer.h
     src/Core/Domains/Retrieval/hybrid_retrieval.cpp

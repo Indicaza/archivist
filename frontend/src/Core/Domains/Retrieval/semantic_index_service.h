@@ -65,6 +65,12 @@ public:
     Q_INVOKABLE void cancel(const QString &libraryId);
     // Picks up file changes (after a scan, a save, an AI edit).
     Q_INVOKABLE void sync(const QString &libraryId);
+    // Tries the inputs the provider refused again.
+    Q_INVOKABLE void retrySkipped(const QString &libraryId);
+    // A chat is streaming: no new background request starts.
+    void setInteractiveBusy(bool busy);
+    // Background settings changed (concurrency, batch size, yielding).
+    void applyBackgroundSettings();
     // Consent for this Library's conversation memories to be embedded at
     // the current destination (files' consent never covers them).
     Q_INVOKABLE void setMemoryConsent(const QString &libraryId, bool granted);
@@ -78,6 +84,8 @@ public:
 signals:
     void readyChanged();
     void statusChanged(const QString &libraryId);
+    // A Library's indexing job finished with nothing left to embed.
+    void libraryIndexed(const QString &libraryId);
 
 private:
     void onStatus(const QString &libraryId, const QVariantMap &status);

@@ -29,7 +29,10 @@ struct EmbeddingResult
         RateLimited,   // 429; retry after retryAfterMs
         Server,        // 5xx or 408/409; retry later
         Unauthorized,  // 401/403: the key is wrong; retrying will not help
-        InvalidRequest, // other 4xx or a malformed answer; retrying will not help
+        InvalidRequest, // other 4xx; retrying the same request will not help
+        InputRejected, // an input is too long (or otherwise refused) for the model: split or shorten it
+        Malformed,     // a 2xx answer that is not a usable embeddings reply
+        Configuration, // the model or its settings don't fit (wrong dimensions, unknown model)
         Cancelled,
     };
 
@@ -46,6 +49,13 @@ struct EmbeddingResult
         return error == Error::Network || error == Error::RateLimited || error == Error::Server;
     }
 };
+
+// What an HTTP failure from an embeddings endpoint means. A refusal that
+// names the input's length (OpenAI's 400 "maximum context length", a
+// llama.cpp 500 "input is too large", a 413) is InputRejected, so the
+// indexer can isolate and shorten that input instead of failing the job;
+// an unknown model is a Configuration problem.
+[[nodiscard]] EmbeddingResult::Error classifyEmbeddingFailure(int status, const QString &message);
 
 class EmbeddingClient
 {

@@ -1,6 +1,7 @@
 #include "embedding_index.h"
 
 #include "Core/Domains/Memory/memory_admission.h"
+#include "Core/Domains/Spending/spending_pricing.h"
 
 #include "vector_codec.h"
 
@@ -44,12 +45,15 @@ const QString searchableChunkJoin = QStringLiteral(
     "INNER JOIN library_documents d ON d.library_file_id = c.library_file_id "
 );
 
+// Bindings: ?1 model, ?2 dimensions, ?3 input version, ?4 Library id.
 const QString pendingCondition = QStringLiteral(
     "LEFT JOIN embedding_sources s ON s.source_type = 'library-chunk' AND s.source_id = c.id "
-    "LEFT JOIN embedding_vectors v ON v.content_hash = c.content_hash AND v.model = ? AND v.dimensions = ? AND v.input_version = ? "
-    "WHERE c.library_id = ? AND d.status = 'indexed' AND f.status = 'available' "
+    "LEFT JOIN embedding_vectors v ON v.content_hash = c.content_hash AND v.model = ?1 AND v.dimensions = ?2 AND v.input_version = ?3 "
+    "WHERE c.library_id = ?4 AND d.status = 'indexed' AND f.status = 'available' "
     "AND (s.source_id IS NULL OR s.content_hash != c.content_hash OR s.scope_id != c.library_id "
     "OR s.locator IS NOT f.relative_path OR s.start_line IS NOT c.start_line OR s.end_line IS NOT c.end_line OR v.id IS NULL) "
+    "AND NOT (v.id IS NULL AND EXISTS (SELECT 1 FROM embedding_input_failures x WHERE x.content_hash = c.content_hash "
+    "AND x.model = ?1 AND x.dimensions = ?2 AND x.input_version = ?3 AND x.attempts >= 5)) "
 );
 
 // Living Wiki records (Core/Domains/Knowledge) that should be searchable:
@@ -83,7 +87,9 @@ const QString knowledgePending = QStringLiteral(
     "SELECT w.* , (v.id IS NULL) AS needsVector FROM (%1) w "
     "LEFT JOIN embedding_sources s ON s.source_type = w.sourceType AND s.source_id = w.sourceId "
     "LEFT JOIN embedding_vectors v ON v.content_hash = w.contentHash AND v.model = ?1 AND v.dimensions = ?2 AND v.input_version = ?3 "
-    "WHERE s.source_id IS NULL OR s.content_hash != w.contentHash OR s.locator IS NOT w.locator OR v.id IS NULL "
+    "WHERE (s.source_id IS NULL OR s.content_hash != w.contentHash OR s.locator IS NOT w.locator OR v.id IS NULL) "
+    "AND NOT (v.id IS NULL AND EXISTS (SELECT 1 FROM embedding_input_failures x WHERE x.content_hash = w.contentHash "
+    "AND x.model = ?1 AND x.dimensions = ?2 AND x.input_version = ?3 AND x.attempts >= 5)) "
 ).arg(knowledgeSources);
 }
 
@@ -352,9 +358,11 @@ PendingSummary pendingLibrarySummary(CoreDatabase &database, const QString &libr
                                     "SELECT MAX(c.estimated_tokens) AS tokens FROM library_chunks c "
                                     "INNER JOIN library_files f ON f.id = c.library_file_id "
                                     "INNER JOIN library_documents d ON d.library_file_id = c.library_file_id "
-                                    "WHERE c.library_id = ? AND d.status = 'indexed' AND f.status = 'available' "
+                                    "WHERE c.library_id = ?1 AND d.status = 'indexed' AND f.status = 'available' "
                                     "AND NOT EXISTS (SELECT 1 FROM embedding_vectors v WHERE v.content_hash = c.content_hash "
-                                    "AND v.model = ? AND v.dimensions = ? AND v.input_version = ?) "
+                                    "AND v.model = ?2 AND v.dimensions = ?3 AND v.input_version = ?4) "
+                                    "AND NOT EXISTS (SELECT 1 FROM embedding_input_failures x WHERE x.content_hash = c.content_hash "
+                                    "AND x.model = ?2 AND x.dimensions = ?3 AND x.input_version = ?4 AND x.attempts >= 5) "
                                     "GROUP BY c.content_hash)"
                                 ))
                                 .bind(1, libraryId)
@@ -534,7 +542,162 @@ int collectGarbage(CoreDatabase &database, const EmbeddingConfig &config)
         .bind(2, config.dimensions)
         .bind(3, config.inputVersion)
         .run();
+    const int removed = database.changes();
+    // Refusals belong to a configuration and a text that still exists.
+    database
+        .prepare(QStringLiteral(
+            "DELETE FROM embedding_input_failures WHERE NOT (model = ? AND dimensions = ? AND input_version = ?) "
+            "OR (NOT EXISTS (SELECT 1 FROM library_chunks c WHERE c.content_hash = embedding_input_failures.content_hash) "
+            "AND NOT EXISTS (SELECT 1 FROM knowledge_claims k WHERE k.content_hash = embedding_input_failures.content_hash) "
+            "AND NOT EXISTS (SELECT 1 FROM knowledge_pages p WHERE p.content_hash = embedding_input_failures.content_hash) "
+            "AND NOT EXISTS (SELECT 1 FROM memories m WHERE m.content_hash = embedding_input_failures.content_hash))"
+        ))
+        .bind(1, config.model)
+        .bind(2, config.dimensions)
+        .bind(3, config.inputVersion)
+        .run();
+    return removed;
+}
+
+int recordInputFailure(CoreDatabase &database, const QString &contentHash, const EmbeddingConfig &config, const QString &error, bool quarantine)
+{
+    database
+        .prepare(QStringLiteral(
+            "INSERT INTO embedding_input_failures (content_hash, model, dimensions, input_version, error, attempts, first_failed_at, last_failed_at) "
+            "VALUES (?1, ?2, ?3, ?4, ?5, ?6, %1, %1) "
+            "ON CONFLICT(content_hash, model, dimensions, input_version) DO UPDATE SET error = excluded.error, "
+            "attempts = MAX(embedding_input_failures.attempts + 1, excluded.attempts), last_failed_at = excluded.last_failed_at"
+        ).arg(nowSql))
+        .bindAll({contentHash, config.model, config.dimensions, config.inputVersion, error.left(500), quarantine ? quarantineAttempts : 1})
+        .run();
+    return database
+        .prepare(QStringLiteral("SELECT attempts FROM embedding_input_failures WHERE content_hash = ? AND model = ? AND dimensions = ? AND input_version = ?"))
+        .bindAll({contentHash, config.model, config.dimensions, config.inputVersion})
+        .scalar()
+        .toInt();
+}
+
+QHash<QString, int> inputFailures(CoreDatabase &database, const QStringList &hashes, const EmbeddingConfig &config)
+{
+    QHash<QString, int> result;
+
+    if (hashes.isEmpty()) {
+        return result;
+    }
+
+    QStringList placeholders;
+    QVariantList values{config.model, config.dimensions, config.inputVersion};
+
+    for (const QString &hash : hashes) {
+        placeholders.append(QStringLiteral("?"));
+        values.append(hash);
+    }
+
+    auto statement = database.prepare(QStringLiteral(
+        "SELECT content_hash AS hash, attempts FROM embedding_input_failures WHERE model = ? AND dimensions = ? AND input_version = ? "
+        "AND content_hash IN (%1)"
+    ).arg(placeholders.join(QLatin1Char(','))));
+    statement.bindAll(values);
+
+    for (const QVariantMap &row : statement.all()) {
+        result.insert(row.value(QStringLiteral("hash")).toString(), row.value(QStringLiteral("attempts")).toInt());
+    }
+
+    return result;
+}
+
+QVariantMap skippedInputs(CoreDatabase &database, const QString &libraryId, const EmbeddingConfig &config, int samples)
+{
+    const QString from = QStringLiteral(
+        "FROM embedding_input_failures x INNER JOIN library_chunks c ON c.content_hash = x.content_hash AND c.library_id = ?4 "
+        "INNER JOIN library_files f ON f.id = c.library_file_id "
+        "WHERE x.model = ?1 AND x.dimensions = ?2 AND x.input_version = ?3 AND x.attempts >= %1 "
+    ).arg(quarantineAttempts);
+    const int count = database.prepare(QStringLiteral("SELECT COUNT(*) ") + from)
+                          .bindAll({config.model, config.dimensions, config.inputVersion, libraryId})
+                          .scalar()
+                          .toInt();
+    QVariantList list;
+
+    if (count > 0) {
+        for (const QVariantMap &row : database
+                                          .prepare(QStringLiteral("SELECT f.relative_path AS relativePath, c.start_line AS startLine, c.end_line AS endLine, x.error AS error ")
+                                                   + from + QStringLiteral("ORDER BY f.relative_path, c.ordinal LIMIT ?5"))
+                                          .bindAll({config.model, config.dimensions, config.inputVersion, libraryId, std::max(1, samples)})
+                                          .all()) {
+            list.append(row);
+        }
+    }
+
+    return {{QStringLiteral("count"), count}, {QStringLiteral("samples"), list}};
+}
+
+int clearInputFailures(CoreDatabase &database, const QString &libraryId, const EmbeddingConfig &config)
+{
+    database
+        .prepare(QStringLiteral(
+            "DELETE FROM embedding_input_failures WHERE model = ? AND dimensions = ? AND input_version = ? "
+            "AND content_hash IN (SELECT content_hash FROM library_chunks WHERE library_id = ?)"
+        ))
+        .bindAll({config.model, config.dimensions, config.inputVersion, libraryId})
+        .run();
     return database.changes();
+}
+
+QString lifecycleOf(const QVariantMap &job, bool enabled, int pending, bool requestInFlight)
+{
+    if (!enabled) {
+        return QStringLiteral("off");
+    }
+
+    const QString status = job.value(QStringLiteral("status")).toString();
+    const QString reason = job.value(QStringLiteral("pauseReason")).toString();
+
+    if (status == JobStatus::queued || status == JobStatus::running) {
+        if (job.value(QStringLiteral("nextAttemptAt")).typeId() == QMetaType::QString) {
+            if (reason == PauseReason::renewingBudget) {
+                return QStringLiteral("waiting-budget");
+            }
+            if (reason == PauseReason::interactive) {
+                return QStringLiteral("waiting-chat");
+            }
+            return QStringLiteral("waiting-provider");
+        }
+
+        if (status == JobStatus::queued) {
+            return QStringLiteral("queued");
+        }
+
+        return requestInFlight || job.value(QStringLiteral("requestCount")).toInt() > 0 || job.value(QStringLiteral("processedItems")).toInt() > 0
+                   ? QStringLiteral("running")
+                   : QStringLiteral("preparing");
+    }
+
+    if (status == JobStatus::paused) {
+        if (reason == PauseReason::user) {
+            return QStringLiteral("paused");
+        }
+        if (reason == PauseReason::notConfigured || reason == PauseReason::unauthorized) {
+            return QStringLiteral("needs-credential");
+        }
+        if (reason == PauseReason::authorization || reason == PauseReason::pricing || reason == PauseReason::budget) {
+            return QStringLiteral("needs-authorization");
+        }
+        if (reason == PauseReason::configuration) {
+            return QStringLiteral("needs-configuration");
+        }
+        return QStringLiteral("paused");
+    }
+
+    if (status == JobStatus::failed) {
+        return QStringLiteral("failed");
+    }
+
+    if (status == JobStatus::cancelled) {
+        return QStringLiteral("paused");
+    }
+
+    return pending > 0 ? QStringLiteral("outdated") : QStringLiteral("completed");
 }
 
 QVariantMap memoryCounts(CoreDatabase &database, const QString &libraryId, const EmbeddingConfig &config)
@@ -769,6 +932,15 @@ QVariantMap libraryStatus(CoreDatabase &database, const QString &libraryId, cons
     }
 
     status.insert(QStringLiteral("state"), state);
+    status.insert(QStringLiteral("lifecycle"), lifecycleOf(latest.value_or(QVariantMap()), enabled, pending.items));
+    status.insert(QStringLiteral("reason"), latest ? latest->value(QStringLiteral("pauseReason")) : QVariant());
+    const Spending::Price price = Spending::embeddingPrice(config.destination, config.model);
+    status.insert(QStringLiteral("destination"), config.destination);
+    status.insert(QStringLiteral("priceKnown"), price.known);
+    status.insert(QStringLiteral("priceFree"), price.free);
+    status.insert(QStringLiteral("pricePerMillion"), price.inputPerMillion);
+    status.insert(QStringLiteral("pendingCostUsd"), Spending::costUsd(price, pending.estimatedTokens, 0));
+    status.insert(QStringLiteral("skipped"), skippedInputs(database, libraryId, config));
     return status;
 }
 }

@@ -4,6 +4,7 @@
 #include "embedding_config.h"
 
 #include <QDateTime>
+#include <QHash>
 #include <QList>
 #include <QSet>
 #include <QString>
@@ -149,13 +150,45 @@ inline const QString failed = QStringLiteral("failed");
 inline const QString cancelled = QStringLiteral("cancelled");
 }
 
+// Why a job is paused (status paused) or waiting (status queued with a
+// next attempt). A paused job needs a person, except a credential pause,
+// which resumes by itself once the key is there or changed; a waiting job
+// goes on by itself.
 namespace PauseReason
 {
-inline const QString user = QStringLiteral("user");
-inline const QString budget = QStringLiteral("budget");             // daily or per-job token limit
-inline const QString unauthorized = QStringLiteral("unauthorized"); // OpenAI refused the key
+inline const QString user = QStringLiteral("user");                   // paused by a person: never resumed automatically
+inline const QString budget = QStringLiteral("budget");               // (before migration 44) daily or per-job token limit
+inline const QString unauthorized = QStringLiteral("unauthorized");   // the provider refused the key
 inline const QString notConfigured = QStringLiteral("not-configured"); // no key
+inline const QString authorization = QStringLiteral("authorization"); // the Library's allowance is spent: approve more
+inline const QString pricing = QStringLiteral("pricing-unknown");     // no price and no token limit
+inline const QString configuration = QStringLiteral("configuration"); // settings don't fit the model
+// Waiting (queued with next_attempt_at):
+inline const QString provider = QStringLiteral("provider");           // offline, rate-limited or a server error
+inline const QString renewingBudget = QStringLiteral("renewing-budget"); // a daily or monthly limit; resumes when it renews
+inline const QString interactive = QStringLiteral("interactive");     // a chat is streaming
 }
+
+// Inputs the provider refused (migration 44). Each refusal of an input as
+// too long makes the next attempt shorter (embeddingInput's `shrink`); at
+// quarantineAttempts it is skipped until its text or the configuration
+// changes. A refusal that isn't about length quarantines at once.
+inline constexpr int quarantineAttempts = 5;
+// Records a refusal; returns the attempts so far.
+int recordInputFailure(CoreDatabase &database, const QString &contentHash, const EmbeddingConfig &config, const QString &error, bool quarantine);
+// How many times each of `hashes` was refused (absent: never).
+[[nodiscard]] QHash<QString, int> inputFailures(CoreDatabase &database, const QStringList &hashes, const EmbeddingConfig &config);
+// The Library's skipped inputs: {count, samples: [{relativePath, startLine, endLine, error}]}.
+[[nodiscard]] QVariantMap skippedInputs(CoreDatabase &database, const QString &libraryId, const EmbeddingConfig &config, int samples = 5);
+// Forgets refusals so every skipped input is tried again (Retry skipped).
+int clearInputFailures(CoreDatabase &database, const QString &libraryId, const EmbeddingConfig &config);
+
+// The job's lifecycle in the vocabulary every preparation stage shares
+// (Preparation::Lifecycle): queued, preparing, running, waiting-provider,
+// waiting-budget, waiting-chat, needs-credential, needs-authorization,
+// needs-configuration, paused, completed, failed; "off" and "outdated" for
+// a Library without an active job.
+[[nodiscard]] QString lifecycleOf(const QVariantMap &job, bool enabled, int pending, bool requestInFlight = false);
 
 // The queued, running or paused job of a scope.
 [[nodiscard]] std::optional<QVariantMap> activeJob(CoreDatabase &database, const QString &scopeType, const QString &scopeId);
