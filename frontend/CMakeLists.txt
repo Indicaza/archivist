@@ -771,6 +771,7 @@ qt_add_qml_module(archivist-qt
         qml/App/Settings/Search/EmbeddingSettingsPanel.qml
         qml/App/Settings/Search/SettingsField.qml
         qml/App/Workbench/WorkbenchShell/WorkbenchShell.qml
+        qml/App/Workbench/WorkbenchShell/ContentSway.qml
         qml/App/Workbench/WorkbenchShell/EdgeSpring.qml
         qml/App/Workbench/WorkbenchShell/ActivityRail/ActivityRail.qml
         qml/App/Workbench/WorkbenchShell/ActivityRail/RailButton/RailButton.qml

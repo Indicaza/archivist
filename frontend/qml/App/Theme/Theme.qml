@@ -232,19 +232,18 @@ QtObject {
     // The feel of the app's movement, in one place. Ctrl+Alt+M opens the
     // Motion panel to change these live; they're saved for next time.
     // motionSpeed scales every duration (0.5 is twice as quick). layout*
-    // is how the sidebar, the bottom dock and Home open, close and push the
-    // layout: how long, and how much it overshoots (0 eases in with no
-    // overshoot). reflow* is the spring panels move on when they make room
+    // is how the sidebar and the bottom dock open and close (how long; their
+    // edges never overshoot) and how much the content beside them sways as
+    // it settles (layoutBounce, 0 for none). reflow* is the spring panels move on when they make room
     // or are moved: stiffer is quicker, more damping is less wobble.
     readonly property var motionDefaults: ({
         speed: 1.0,
-        layoutDuration: 220,
+        layoutDuration: 280,
         layoutBounce: 0.3,
         reflowSpring: 4.2,
         reflowDamping: 0.34,
         reflowMass: 1.0,
-        stagger: 0.35,
-        anticipation: 0.25
+        stagger: 0.35
     })
     property real motionSpeed: savedMotion("speed")
     property int layoutDuration: savedMotion("layoutDuration")
@@ -253,7 +252,6 @@ QtObject {
     property real reflowDamping: savedMotion("reflowDamping")
     property real reflowMass: savedMotion("reflowMass")
     property real stagger: savedMotion("stagger")
-    property real anticipation: savedMotion("anticipation")
 
     function savedMotion(key) {
         var stored = Number(WorkspaceState.value("motion/" + key, motionDefaults[key]))
@@ -268,7 +266,6 @@ QtObject {
         case "reflowDamping": reflowDamping = value; break
         case "reflowMass": reflowMass = value; break
         case "stagger": stagger = value; break
-        case "anticipation": anticipation = value; break
         default: return
         }
         WorkspaceState.setValue("motion/" + key, String(value))

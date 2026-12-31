@@ -17,6 +17,8 @@ Rectangle {
 
     property bool showingChats: false
     signal panelRequested()
+    // Chats was pressed: open its sidebar, or close it if it is showing.
+    signal chatsRequested()
     property int hoveredButtonIndex: -1
 
     width: theme.activityRailWidth
@@ -24,10 +26,8 @@ Rectangle {
     border.width: 0
 
     function itemActive(item) {
-        if (showingChats) return !item.isPanel
-        return item.isPanel
-            ? Shell.panelShown && Shell.panelId === item.id
-            : Shell.homeActive
+        if (!item.isPanel) return showingChats
+        return !showingChats && Shell.panelShown && Shell.panelId === item.id
     }
 
     Rectangle {
@@ -71,11 +71,15 @@ Rectangle {
                 }
                 onClicked: {
                     var item = railButton.modelData
-                    if (item.isPanel && root.showingChats) {
-                        root.panelRequested()
+                    if (!item.isPanel) {
+                        root.chatsRequested()
+                        return
+                    }
+                    var fromChats = root.showingChats
+                    root.panelRequested()
+                    if (fromChats) {
                         Shell.showPanel(String(item.id))
                     } else {
-                        if (item.isPanel) root.panelRequested()
                         Shell.activate(String(item.id))
                     }
                 }

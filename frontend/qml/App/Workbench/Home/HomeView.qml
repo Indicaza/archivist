@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Archivist.Services 1.0
+import "../WorkbenchShell"
 import "../../Icons"
 import "Welcome"
 import "../../Tutorials"
@@ -450,18 +451,17 @@ Rectangle {
 
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        // Pushed by the sidebar with the same spring as the workspace is
-        // by the Explorer: it trails the edge a little when dragged.
+        // Pushed by the sidebar's edge; the page sways a little after it.
         x: root.leftInset
         width: parent.width - x
+        transform: Translate { x: stageSway.offset }
 
-        Behavior on x {
-            enabled: !root.theme.reducedMotion
-            SpringAnimation {
-                spring: root.theme.motionSpring
-                damping: root.theme.motionDamping
-                epsilon: 0.2
-            }
+        ContentSway {
+            id: stageSway
+
+            theme: root.theme
+            target: root.leftInset + (root.width - root.leftInset) / 2
+            active: !root.theme.reducedMotion && root.visible && root.width > 0
         }
 
         // Top bar: restrained. The sidebar toggle when it's hidden; on the

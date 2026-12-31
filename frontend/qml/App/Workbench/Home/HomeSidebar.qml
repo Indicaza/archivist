@@ -246,10 +246,13 @@ Rectangle {
         onConfirmed: ChatStore.deleteChat(root.menuTarget.id)
     }
 
-    // Laid out at no less than the panel's minimum width, so opening and
-    // closing slides the panel instead of squeezing its rows.
+    // The width it has when open. Opening and closing slides the panel out
+    // from behind the rail at this width instead of squeezing its rows.
+    property real fullWidth: theme.explorerMinWidth
+
     ColumnLayout {
-        width: Math.max(root.width, root.theme.explorerMinWidth)
+        x: Math.min(0, root.width - width)
+        width: Math.max(root.width, root.fullWidth)
         height: parent.height
         spacing: 0
 

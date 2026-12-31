@@ -383,29 +383,6 @@ Item {
             y: root.launchRise - root.hoverLift
         }
 
-        // When the transcript resizes (say the sidebar moves), messages
-        // spring to their new place. Only the position springs; the width,
-        // and so the text wrapping, follows at once, keeping text crisp and
-        // cheap. A recycled row taking a new message never animates.
-        Behavior on x {
-            enabled: !root.recycling && root.motionEnabled
-
-            SpringAnimation {
-                spring: root.theme.motionSpring
-                damping: root.theme.motionDamping
-                mass: root.springMass
-                epsilon: 0.2
-                onRunningChanged: {
-                    if (running && root.diagnosticTraceEnabled) {
-                        root.diagnosticEvent("delegate.slide", {
-                            messageId: root.messageId,
-                            x: Math.round(frame.x)
-                        })
-                    }
-                }
-            }
-        }
-
         HoverHandler {
             id: rowHover
 

@@ -63,7 +63,7 @@ const QList<RailItem> &railItems()
         home.label = QStringLiteral("Chats");
         home.icon = QStringLiteral("chat");
         home.description = QStringLiteral(
-            "Start a conversation, reopen recent work and switch projects. Click again to go back to your workspace."
+            "Find, start and manage conversations and projects. Click again to close the sidebar."
         );
         home.destination = Destinations::Home;
 

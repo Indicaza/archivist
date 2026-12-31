@@ -15,6 +15,8 @@ Item {
     signal contextInspectionRequested(string messageId)
 
     property real leftObstruction: 0
+    // How far the messages are drawn to the side as they settle (ContentSway).
+    property real contentSway: 0
     // Height of something floating over the bottom of this view (the
     // compact chat composer). The transcript runs underneath it and pads its
     // end so the last message can scroll clear.
@@ -1107,6 +1109,7 @@ Item {
             && root.hasSelectedChat
             && root.hasMessages
         clip: true
+        transform: Translate { x: root.contentSway }
         spacing: root.theme.messageVerticalGap
         topMargin: 42
         bottomMargin: 44 + root.bottomOverlay

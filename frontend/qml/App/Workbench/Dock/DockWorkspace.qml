@@ -5,6 +5,7 @@ import Archivist.Services 1.0
 import "../Studio"
 import "../../Files/FileIdentity.js" as FileIdentity
 import "../Workspace/ChatSurface"
+import "../WorkbenchShell"
 
 // The docking workspace: Anchors (tab groups) in a split layout, filled with
 // views of documents, chats and terminals. Layout lives in Docking, text in
@@ -3012,6 +3013,20 @@ Item {
                 theme: root.theme
                 paintBackground: true
                 leftObstruction: 0
+                contentSway: chatSway.offset
+
+                // The messages sway together as their pane moves or resizes.
+                // Another panel or tab starts at rest.
+                ContentSway {
+                    id: chatSway
+
+                    readonly property string place: String(chatSurface.row.viewId || "") + "/" + String(chatSurface.row.anchorId || "")
+
+                    theme: root.theme
+                    target: (chatSurface.surfaceArea === area ? root.leftInset : 0) + chatSurface.x + chatSurface.width / 2
+                    active: !root.theme.reducedMotion && root.startupSettled === true && chatSurface.visible
+                    onPlaceChanged: Qt.callLater(settle)
+                }
                 // Clear of the compact composer when it floats over this
                 // pane: at the bottom of the window, or docked in its anchor.
                 bottomOverlay: placed && surfaceArea !== null

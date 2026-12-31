@@ -89,8 +89,8 @@ Rectangle {
         maximumExplorerWidth,
         Math.max(theme.explorerMinWidth, explorerWidth)
     )
-    // The sidebar opens and closes on a spring (see EdgeSpring); dragging
-    // its edge moves it directly.
+    // The sidebar eases open and closed (see EdgeSpring); dragging its edge
+    // moves it directly.
     readonly property real explorerExtent: explorerSpring.value
     EdgeSpring {
         id: explorerSpring
@@ -667,8 +667,20 @@ Rectangle {
     property bool chatsPanel: String(WorkspaceState.value("shell/chatsPanel", "true")) !== "false"
     onChatsPanelChanged: WorkspaceState.setValue("shell/chatsPanel", chatsPanel ? "true" : "false")
 
-    // Back to the workspace with the conversation in front.
+    // The rail's Chats button: opens and closes the chat list beside
+    // whatever is showing, as the other rail buttons do for their panels.
+    function toggleChatsSidebar() {
+        if (Shell.homeActive) {
+            setHomeSidebarOpen(!homeSidebarOpen)
+        } else if (chatsPanel && explorerOpen) {
+            Shell.setPanelOpen(false)
+        } else {
+            chatsPanel = true
+            Shell.setPanelOpen(true)
+        }
+    }
 
+    // Back to the workspace with the conversation in front.
     function showConversation() {
         if (Shell.homeActive) {
             chatsPanel = homeSidebarOpen
@@ -836,7 +848,7 @@ Rectangle {
         onActivated: {
             // Searches where the chat list already shows; otherwise from
             // Home, once Home has taken over (it focuses its composer).
-            if (homeSidebar.alongside || Shell.homeActive) {
+            if ((homeSidebar.alongside && root.explorerOpen) || Shell.homeActive) {
                 root.setHomeSidebarOpen(true)
                 Qt.callLater(homeSidebar.focusSearch)
                 return
@@ -1058,7 +1070,8 @@ Rectangle {
 
     ActivityRail {
         id: activityRail
-        showingChats: root.chatsPanel && !Shell.homeActive && root.explorerOpen
+        showingChats: Shell.homeActive ? root.homeSidebarOpen : root.chatsPanel && root.explorerOpen
+        onChatsRequested: root.toggleChatsSidebar()
         onPanelRequested: root.chatsPanel = false
 
         x: 0
@@ -1115,7 +1128,10 @@ Rectangle {
 
         x: root.theme.activityRailWidth
         y: 0
-        readonly property bool alongside: !Shell.homeActive && root.chatsPanel && root.explorerOpen
+        // Still alongside while it closes, so it slides away.
+        readonly property bool alongside: !Shell.homeActive && root.chatsPanel
+            && (root.explorerOpen || root.homeReveal <= 0)
+        fullWidth: alongside ? root.clampedExplorerWidth : root.clampedHomeSidebarWidth
         width: Math.max(0, alongside ? root.explorerExtent : root.homeSidebarExtent)
         height: parent.height - statusBar.height
         visible: width > 0.5 && (alongside || root.homeReveal > 0)
@@ -1178,8 +1194,6 @@ Rectangle {
         ExplorerDock {
             id: explorerDock
 
-            // Past its width (a bouncy open overshooting) it stretches a
-            // little rather than leave a gap by the rail.
             x: Math.min(0, explorerSlot.width - width)
             y: 0
             width: Math.max(root.clampedExplorerWidth, explorerSlot.width)
@@ -1330,6 +1344,14 @@ Rectangle {
         z: 12
     }
 
+    ContentSway {
+        id: composerSway
+
+        theme: root.theme
+        target: root.compactX + root.compactWidth / 2
+        active: root.springLayoutEdges && !root.workspaceHidden && root.compactChat && !root.composerMoving
+    }
+
     CompactChatComposer {
         id: compactComposer
 
@@ -1341,6 +1363,8 @@ Rectangle {
         // Settles into place as it appears.
         scale: root.lerp(0.985, 1, root.phase(root.compactEase, 0.55, 1))
         transformOrigin: Item.Bottom
+        // Sways with the conversation above it.
+        transform: Translate { x: composerSway.offset }
         // A private Studio conversation has its own composer in the Chat
         // panel; this one steps aside so a message can't go to the wrong place.
         visible: !root.workspaceHidden && root.compactEase > 0
