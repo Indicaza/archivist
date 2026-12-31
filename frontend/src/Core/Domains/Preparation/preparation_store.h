@@ -1,0 +1,111 @@
+#pragma once
+
+#include "Core/Database/core_database.h"
+#include "Core/Domains/Spending/background_settings.h"
+
+#include <QDateTime>
+#include <QString>
+#include <QStringList>
+#include <QVariantMap>
+
+#include <optional>
+
+// Automatic Library preparation (PREPARATION.md): the durable record of how
+// far each Library has come and what the profile's background policy lets
+// Archivist do next. Everything here only touches the database, so the
+// preparation thread, tests and the diagnostics script see the same state.
+//
+//   catalog     a directory walk; the files can be browsed at once
+//   keyword     local full-text index, in bounded steps (always free)
+//   assessment  how much text there is and what embedding it would cost
+//   semantic    embeddings, when the policy covers the destination
+//   librarian   a bounded initial research plan, when the policy allows it
+//   maintaining incremental upkeep after the initial pass
+//
+// Callers own transactions.
+namespace Preparation
+{
+namespace Stage
+{
+inline const QString catalog = QStringLiteral("catalog");
+inline const QString keyword = QStringLiteral("keyword");
+inline const QString assessment = QStringLiteral("assessment");
+inline const QString semantic = QStringLiteral("semantic");
+inline const QString librarian = QStringLiteral("librarian");
+inline const QString maintaining = QStringLiteral("maintaining");
+}
+
+struct State
+{
+    QString libraryId;
+    QString name;
+    QString rootPath;
+    QString origin; // "new" or "existing" (existed when migration 44 ran)
+    QString createdAt;
+    bool paused = false;
+    QString pausedAt;
+    QVariantMap assessment;
+    QString assessedAt;
+    QString initialStartedAt;
+    QString initialCompletedAt;
+    QString keywordCompletedAt;
+    QString lastCatalogAt;
+    QString policyAppliedAt;
+    QString lastError;
+
+    [[nodiscard]] QVariantMap toVariant() const;
+};
+
+// Libraries without a preparation row get one (origin "new"). Returns the
+// ids of every Library, oldest first.
+QStringList ensureRows(CoreDatabase &database, const QDateTime &now);
+[[nodiscard]] std::optional<State> state(CoreDatabase &database, const QString &libraryId);
+void setPaused(CoreDatabase &database, const QString &libraryId, bool paused, const QDateTime &now);
+void markCatalog(CoreDatabase &database, const QString &libraryId, const QDateTime &now, const QString &error = {});
+// Keyword indexing caught up (or fell behind again: `done` false).
+void markKeyword(CoreDatabase &database, const QString &libraryId, bool done, const QDateTime &now);
+void markPolicyApplied(CoreDatabase &database, const QString &libraryId, const QDateTime &now);
+void markInitialComplete(CoreDatabase &database, const QString &libraryId, const QDateTime &now);
+void setError(CoreDatabase &database, const QString &libraryId, const QString &error, const QDateTime &now);
+
+// What indexing the Library would cost: {files, textFiles, chunks,
+// characters, tokensLow, tokensHigh, embedding{destination, model,
+// priceKnown, free, usdLow, usdHigh}, librarian{model, topics, usdHigh},
+// largeLibrary}. Low is about four characters a token; high is
+// Spending::estimateTokens (errs high on code and data). Stored on the row.
+QVariantMap assess(CoreDatabase &database, const QString &libraryId, const QString &embeddingDestination, const QString &embeddingModel,
+                   const QDateTime &now);
+
+// How many subjects the initial research plan takes on.
+[[nodiscard]] int researchSubjects(int textFiles);
+
+// May the background policy turn on paid or local work for this Library
+// without asking? {semantic: bool, librarian: bool, semanticReason,
+// librarianReason}. A reason is set when the answer is no: "manual"
+// (automatic preparation is off), "approval" (the cloud policy is not
+// approved or doesn't cover this purpose), "scope" (the Library existed
+// before the approval and the policy covers new Libraries only).
+// Existing consent is never withdrawn here, and conversation memories are
+// never covered.
+[[nodiscard]] QVariantMap policyFor(const State &state, const BackgroundSettings::Settings &settings, const QString &embeddingDestination);
+
+// Turns librarians on with consent for OpenAI, as the policy allows. A
+// Library whose librarians a person turned off since keeps them off: this
+// only runs once per Library (policy_applied_at).
+void enableLibrarians(CoreDatabase &database, const QString &libraryId);
+
+// The initial research pass: maintenance (sources and citations), research
+// (up to researchSubjects() topics, each a sourced proposal for review) and
+// verification (contradictions, unsupported claims). It is complete when
+// every step's run has finished; the plan and progress are on
+// librarian_initial_passes, so a restart continues it.
+[[nodiscard]] std::optional<QVariantMap> initialPass(CoreDatabase &database, const QString &libraryId);
+QVariantMap planInitialPass(CoreDatabase &database, const QString &libraryId, int textFiles, const QDateTime &now);
+// Starts the next step when the one before has finished. Returns
+// {status, started (librarian or empty), completed: bool, waitReason}.
+QVariantMap advanceInitialPass(CoreDatabase &database, const QString &libraryId, const QDateTime &now);
+// Cancels the pass (its active run too). Returns the cancelled job ids.
+QStringList cancelInitialPass(CoreDatabase &database, const QString &libraryId, const QDateTime &now);
+// Steps that failed or waited for budget are tried again.
+void retryInitialPass(CoreDatabase &database, const QString &libraryId, const QDateTime &now);
+}

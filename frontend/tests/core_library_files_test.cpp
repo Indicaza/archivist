@@ -212,6 +212,58 @@ private slots:
         QCOMPARE(fileNamed(afterDelete, QStringLiteral("src/main.cpp")).value(QStringLiteral("status")).toString(), QStringLiteral("missing"));
     }
 
+    // Preparation: a catalog-only scan lists every file at once, and keyword
+    // indexing catches up in bounded steps that reuse unchanged documents.
+    void catalogFirstThenIndexesInSteps()
+    {
+        const QVariantMap result = LibraryFiles::scan(m_database, m_libraryId, {.index = false});
+        QCOMPARE(result.value(QStringLiteral("files")).toList().size(), 7);
+        QVERIFY(result.value(QStringLiteral("index")).toMap().isEmpty());
+        QCOMPARE(m_database.prepare(QStringLiteral("SELECT COUNT(*) FROM library_documents")).scalar().toInt(), 0);
+
+        // binary.txt, README.md, notes/.hidden.md, src/empty.txt, src/main.cpp.
+        QVariantMap progress = LibraryFiles::keywordProgress(m_database, m_libraryId);
+        QCOMPARE(progress.value(QStringLiteral("textFiles")).toInt(), 5);
+        QCOMPARE(progress.value(QStringLiteral("pendingFiles")).toInt(), 5);
+
+        QVariantMap step = LibraryFiles::indexPending(m_database, m_libraryId, 2);
+        QCOMPARE(step.value(QStringLiteral("processedFileCount")).toInt(), 2);
+        QCOMPARE(step.value(QStringLiteral("remaining")).toInt(), 3);
+
+        step = LibraryFiles::indexPending(m_database, m_libraryId, 100);
+        QCOMPARE(step.value(QStringLiteral("remaining")).toInt(), 0);
+        progress = LibraryFiles::keywordProgress(m_database, m_libraryId);
+        QCOMPARE(progress.value(QStringLiteral("pendingFiles")).toInt(), 0);
+        // The binary file failed; it is not retried until it changes.
+        QCOMPARE(progress.value(QStringLiteral("failedFiles")).toInt(), 1);
+        QCOMPARE(LibraryFiles::indexPending(m_database, m_libraryId, 100).value(QStringLiteral("processedFileCount")).toInt(), 0);
+        QCOMPARE(
+            m_database.prepare(QStringLiteral("SELECT COUNT(*) FROM library_chunk_search WHERE library_chunk_search MATCH 'Archivist'"))
+                .scalar()
+                .toInt(),
+            1
+        );
+
+        // An edit makes exactly that file pending again.
+        writeFile(QStringLiteral("README.md"), "# Archivist\n\nLocal first, now with background preparation.\n");
+        LibraryFiles::scan(m_database, m_libraryId, {.index = false});
+        QCOMPARE(LibraryFiles::keywordProgress(m_database, m_libraryId).value(QStringLiteral("pendingFiles")).toInt(), 1);
+        step = LibraryFiles::indexPending(m_database, m_libraryId, 100);
+        QCOMPARE(step.value(QStringLiteral("indexedFileCount")).toInt(), 1);
+        QCOMPARE(
+            m_database.prepare(QStringLiteral("SELECT COUNT(*) FROM library_chunk_search WHERE library_chunk_search MATCH 'background'"))
+                .scalar()
+                .toInt(),
+            1
+        );
+
+        // A deleted file leaves the pending set.
+        QVERIFY(QFile::remove(QDir(m_root).filePath(QStringLiteral("src/main.cpp"))));
+        LibraryFiles::scan(m_database, m_libraryId, {.index = false});
+        LibraryFiles::indexPending(m_database, m_libraryId, 100);
+        QCOMPARE(LibraryFiles::keywordProgress(m_database, m_libraryId).value(QStringLiteral("pendingFiles")).toInt(), 0);
+    }
+
     void readsTextAndListsDirectories()
     {
         const QVariantList files = LibraryFiles::scan(m_database, m_libraryId).value(QStringLiteral("files")).toList();

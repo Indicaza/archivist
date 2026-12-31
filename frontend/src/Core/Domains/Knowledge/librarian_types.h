@@ -33,6 +33,7 @@ inline const QString change = QStringLiteral("change");     // the Library's fil
 inline const QString idle = QStringLiteral("idle");         // Archivist was idle
 inline const QString schedule = QStringLiteral("schedule"); // the scheduled interval came round
 inline const QString manual = QStringLiteral("manual");     // a person pressed Start
+inline const QString preparation = QStringLiteral("preparation"); // a Library's initial research plan (Preparation)
 }
 
 // When a Library's librarians work without being asked.

@@ -676,7 +676,83 @@ QVariantMap indexCatalog(CoreDatabase &database, const QString &libraryId, const
     };
 }
 
-QVariantMap scan(CoreDatabase &database, const QString &libraryId)
+namespace
+{
+// Files of the Library whose text index is missing, stale or disagrees with
+// the file's availability. Supported-format filtering happens in C++.
+const QString staleDocumentSql = QStringLiteral(
+    "SELECT f.id AS id, f.name AS name, f.extension AS extension, f.status AS fileStatus, d.status AS documentStatus, "
+    "CASE WHEN d.library_file_id IS NULL THEN 1 "
+    "WHEN f.status = 'available' AND d.status = 'unavailable' THEN 1 "
+    "WHEN f.status != 'available' AND d.status != 'unavailable' THEN 1 "
+    "WHEN f.status = 'available' AND (d.source_modified_at IS NOT f.modified_at OR d.source_size_bytes IS NOT f.size_bytes) THEN 1 "
+    "ELSE 0 END AS stale "
+    "FROM library_files f LEFT JOIN library_documents d ON d.library_file_id = f.id "
+    "WHERE f.library_id = ?"
+);
+}
+
+QVariantMap keywordProgress(CoreDatabase &database, const QString &libraryId)
+{
+    int textFiles = 0;
+    int indexed = 0;
+    int pending = 0;
+    int failed = 0;
+
+    for (const QVariantMap &row : database.prepare(staleDocumentSql).bind(1, libraryId).all()) {
+        if (!LibraryFilePolicy::isSupportedTextFile(row.value(QStringLiteral("name")).toString(), row.value(QStringLiteral("extension")).toString())) {
+            continue;
+        }
+
+        const bool available = row.value(QStringLiteral("fileStatus")).toString() == QStringLiteral("available");
+
+        if (row.value(QStringLiteral("stale")).toInt() == 1) {
+            ++pending;
+        } else if (available) {
+            const QString status = row.value(QStringLiteral("documentStatus")).toString();
+            status == QStringLiteral("failed") ? ++failed : ++indexed;
+        }
+
+        if (available) {
+            ++textFiles;
+        }
+    }
+
+    return {
+        {QStringLiteral("textFiles"), textFiles},
+        {QStringLiteral("indexedFiles"), indexed},
+        {QStringLiteral("pendingFiles"), pending},
+        {QStringLiteral("failedFiles"), failed},
+    };
+}
+
+QVariantMap indexPending(CoreDatabase &database, const QString &libraryId, int maxFiles)
+{
+    QVariantList batch;
+    int remaining = 0;
+
+    for (const QVariantMap &row : database.prepare(staleDocumentSql + QStringLiteral(" ORDER BY f.relative_path COLLATE NOCASE")).bind(1, libraryId).all()) {
+        if (row.value(QStringLiteral("stale")).toInt() != 1
+            || !LibraryFilePolicy::isSupportedTextFile(row.value(QStringLiteral("name")).toString(), row.value(QStringLiteral("extension")).toString())) {
+            continue;
+        }
+
+        if (batch.size() < std::max(1, maxFiles)) {
+            if (const auto file = LibraryFileRepository::fileById(database, libraryId, row.value(QStringLiteral("id")).toString())) {
+                batch.append(*file);
+                continue;
+            }
+        }
+
+        ++remaining;
+    }
+
+    QVariantMap summary = batch.isEmpty() ? QVariantMap{{QStringLiteral("processedFileCount"), 0}} : indexCatalog(database, libraryId, batch);
+    summary.insert(QStringLiteral("remaining"), remaining);
+    return summary;
+}
+
+QVariantMap scan(CoreDatabase &database, const QString &libraryId, ScanOptions options)
 {
     const QVariantMap library = requireLibrary(database, libraryId);
 
@@ -719,6 +795,13 @@ QVariantMap scan(CoreDatabase &database, const QString &libraryId)
 
     QVariantMap result = LibraryFileRepository::catalog(database, libraryId);
     QVariantMap index;
+
+    if (!options.index) {
+        result.insert(QStringLiteral("scan"), completed);
+        result.insert(QStringLiteral("issues"), accumulator.issues);
+        result.insert(QStringLiteral("index"), QVariantMap{});
+        return result;
+    }
 
     try {
         index = indexCatalog(database, libraryId, result.value(QStringLiteral("files")).toList());

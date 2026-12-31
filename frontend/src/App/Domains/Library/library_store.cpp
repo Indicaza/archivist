@@ -910,7 +910,9 @@ void LibraryStore::scanSelectedLibrary()
 
     core->run(
         [requestedLibraryId](CoreDatabase &database) {
-            QVariantMap scan = LibraryFiles::scan(database, requestedLibraryId);
+            // Catalog only: the files show at once and Preparation indexes them
+            // in the background (PREPARATION.md).
+            QVariantMap scan = LibraryFiles::scan(database, requestedLibraryId, {.index = false});
             scan.insert(
                 QStringLiteral("directories"),
                 QVariant(LibraryFiles::directories(database, requestedLibraryId))

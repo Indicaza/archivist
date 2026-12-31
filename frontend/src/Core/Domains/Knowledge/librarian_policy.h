@@ -39,6 +39,19 @@ struct Admission
 // expected output) to the model?
 [[nodiscard]] Admission admitModelCall(CoreDatabase &database, const QString &libraryId, const QString &runId, int estimatedTokens, const QDateTime &now);
 
+// Reserves the call's cost in the spending ledger (Spending::reserve) for a
+// librarian job of this run. The ledger, not the run's call caps, is what
+// governs preparation runs. A refusal comes back as an Admission with code
+// LIBRARIAN_SPENDING (a person must authorize more) or
+// LIBRARIAN_SPENDING_RENEWS (a daily or monthly limit makes room later).
+struct Reservation
+{
+    Admission admission;
+    QString id;
+};
+[[nodiscard]] Reservation reserveModelCall(CoreDatabase &database, const QString &libraryId, const QString &jobId, const Knowledge::ModelRequest &request,
+                                           const QDateTime &now);
+
 // Rough token count of a request: its text and the output it may produce.
 [[nodiscard]] int estimateTokens(const Knowledge::ModelRequest &request);
 // Estimated USD for a call, from published per-million-token prices of the

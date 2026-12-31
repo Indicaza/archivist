@@ -84,6 +84,7 @@
 #include "Core/Domains/Orchestration/task_service.h"
 #include "Core/Domains/Orchestration/task_tools.h"
 #include "Core/Domains/Orchestration/task_worktree_tools.h"
+#include "Core/Domains/Preparation/preparation_service.h"
 #include "Core/Domains/Retrieval/semantic_index_service.h"
 #include "Core/Domains/Ide/ide_server.h"
 #include "Core/Domains/Identity/auth_backend.h"
@@ -474,6 +475,41 @@ int main(int argc, char *argv[])
         }
     }
 
+    // Automatic Library preparation: catalog, keyword index, then semantic
+    // indexing and the initial librarian pass as the background policy
+    // allows (PREPARATION.md). Its own thread; drives the two services above.
+    Preparation::Hooks preparationHooks;
+    preparationHooks.embeddingDestination = semanticIndex.destination();
+    preparationHooks.embeddingModel = semanticIndex.model();
+    preparationHooks.enableSemantic = [&semanticIndex](const QString &id) { semanticIndex.enable(id); };
+    preparationHooks.syncSemantic = [&semanticIndex](const QString &id) { semanticIndex.sync(id); };
+    preparationHooks.pauseSemantic = [&semanticIndex](const QString &id) { semanticIndex.pause(id); };
+    preparationHooks.resumeSemantic = [&semanticIndex](const QString &id) { semanticIndex.resume(id); };
+    preparationHooks.cancelSemantic = [&semanticIndex](const QString &id) { semanticIndex.cancel(id); };
+    preparationHooks.retrySemantic = [&semanticIndex](const QString &id) {
+        semanticIndex.retrySkipped(id);
+        semanticIndex.resume(id);
+    };
+    preparationHooks.semanticStatus = [&semanticIndex](const QString &id) { return semanticIndex.status(id); };
+    preparationHooks.applySemanticSettings = [&semanticIndex]() { semanticIndex.applyBackgroundSettings(); };
+    preparationHooks.wikiSourcesChanged = [&wiki](const QString &id) { wiki.noteLibraryChanged(id); };
+    preparationHooks.wakeLibrarians = [&wiki]() { wiki.wake(); };
+    preparationHooks.pauseLibrarians = [&wiki](const QString &id) { wiki.pauseLibrarians(id); };
+    preparationHooks.resumeLibrarians = [&wiki](const QString &id) { wiki.resumeLibrarians(id); };
+    preparationHooks.cancelLibrarianRun = [&wiki](const QString &runId) { wiki.cancelLibrarianRun(runId); };
+    Preparation::PreparationService preparation(std::move(preparationHooks));
+    QObject::connect(&semanticIndex, &Retrieval::SemanticIndexService::statusChanged, &preparation, [&semanticIndex, &preparation](const QString &id) {
+        preparation.noteSemanticStatus(id, semanticIndex.status(id));
+    });
+
+    {
+        LiveEvents::Scope live(QStringLiteral("startup"), QStringLiteral("preparation"));
+        if (coreRuntime.ready() && !preparation.start(coreRuntime.databasePath())) {
+            live.setOk(false);
+            qWarning().noquote() << "[Preparation] Automatic preparation unavailable; scans still index when asked.";
+        }
+    }
+
     // OpenAI key (see SecretStore), local model server address and model lists for
     // the Agent editor.
     AISettings aiSettings;
@@ -650,7 +686,7 @@ int main(int argc, char *argv[])
     );
     // Scans, saves, moves, renames and AI edits keep the file list, the
     // semantic index and the Living Wiki in step (see library_updates.h).
-    LibraryUpdates libraryUpdates(libraryStore, chatStore, LibraryUpdates::targetsFor(wiki, semanticIndex));
+    LibraryUpdates libraryUpdates(libraryStore, chatStore, LibraryUpdates::targetsFor(wiki, semanticIndex, &preparation));
     libraryUpdates.watchKnowledge(wiki);
     // Idle mode needs to know when someone last used Archivist.
     app.installEventFilter(&wiki);
@@ -680,6 +716,7 @@ int main(int argc, char *argv[])
     registerQmlService(&liveRecorder);
     registerQmlService(&aiSettings);
     registerQmlService(&semanticIndex);
+    registerQmlService(&preparation);
     registerQmlService(&wiki);
     registerQmlService(&accountStore);
     registerQmlService(&agentStore);

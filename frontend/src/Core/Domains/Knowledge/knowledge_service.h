@@ -108,6 +108,8 @@ public:
     Q_INVOKABLE void noteLibraryChanged(const QString &libraryId);
     // From the app: a chat is streaming, so librarian jobs wait.
     void setInteractiveBusy(bool busy);
+    // Preparation queued librarian work on its own connection.
+    void wake() { pokeWorker(); }
 
 signals:
     void readyChanged();

@@ -187,6 +187,10 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Retrieval/embedding_config.h
     src/Core/Domains/Retrieval/embedding_index.cpp
     src/Core/Domains/Retrieval/embedding_index.h
+    src/Core/Domains/Preparation/preparation_service.cpp
+    src/Core/Domains/Preparation/preparation_service.h
+    src/Core/Domains/Preparation/preparation_store.cpp
+    src/Core/Domains/Preparation/preparation_store.h
     src/Core/Domains/Spending/background_settings.cpp
     src/Core/Domains/Spending/background_settings.h
     src/Core/Domains/Spending/spending_ledger.cpp
@@ -1458,6 +1462,10 @@ if(ARCHIVIST_BUILD_TESTS)
     )
     set_target_properties(core-library-files-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-library-files-test COMMAND core-library-files-test)
+    qt_add_executable(core-preparation-test tests/core_preparation_test.cpp)
+    target_link_libraries(core-preparation-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-preparation-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-preparation-test COMMAND core-preparation-test)
     qt_add_executable(core-library-path-lookup-test tests/core_library_path_lookup_test.cpp)
     target_link_libraries(core-library-path-lookup-test PRIVATE archivist-core Qt6::Test)
     set_target_properties(core-library-path-lookup-test PROPERTIES MACOSX_BUNDLE FALSE)

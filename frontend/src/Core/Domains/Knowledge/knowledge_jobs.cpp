@@ -411,6 +411,8 @@ void KnowledgeJobRunner::finishActive()
     m_activeRunId.clear();
     m_activeJobType.clear();
     m_embedTimer.stop();
+    // Cancelled or dropped while a request was out: it may have been billed.
+    settleSpending(nullptr);
 
     if (!jobId.isEmpty()) {
         emit jobChanged(libraryId, jobId);
@@ -694,6 +696,10 @@ void KnowledgeJobRunner::continueGeneration(const QString &jobId, const QVector<
 
         if (!admission.ok) {
             failOrRetry(jobId, admission.code, admission.message, false);
+            return;
+        }
+
+        if (!reserveSpending(jobId, prompt)) {
             return;
         }
     }

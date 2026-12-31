@@ -3,6 +3,9 @@
 #include "knowledge_model.h"
 #include "librarian_types.h"
 
+#include "Core/Domains/Spending/spending_ledger.h"
+#include "Core/Domains/Spending/spending_pricing.h"
+
 #include <QHash>
 
 #include <algorithm>
@@ -67,7 +70,17 @@ Admission admitModelCall(CoreDatabase &database, const QString &libraryId, const
         }
     }
 
+    // Preparation runs are bounded by the spending ledger (reserveModelCall)
+    // and their research plan, not by the run and day call caps.
+    bool preparation = false;
+
     if (!runId.isEmpty()) {
+        if (const auto run = LibrarianStore::run(database, runId)) {
+            preparation = run->value(QStringLiteral("trigger")).toString() == Librarian::Trigger::preparation;
+        }
+    }
+
+    if (!runId.isEmpty() && !preparation) {
         if (const auto run = LibrarianStore::run(database, runId)) {
             const int calls = run->value(QStringLiteral("modelCalls")).toInt();
             const int tokens = run->value(QStringLiteral("inputTokens")).toInt() + run->value(QStringLiteral("outputTokens")).toInt();
@@ -81,7 +94,7 @@ Admission admitModelCall(CoreDatabase &database, const QString &libraryId, const
 
     const auto today = LibrarianStore::dailyUsage(database, libraryId, LibrarianStore::usageDay(now));
 
-    if (today.calls >= settings.dailyCallBudget || today.tokens() + estimatedTokens > settings.dailyTokenBudget) {
+    if (!preparation && today.calls >= settings.dailyCallBudget || today.tokens() + estimatedTokens > settings.dailyTokenBudget) {
         return Admission::refuse(QStringLiteral("LIBRARIAN_DAILY_BUDGET"),
                                  QStringLiteral("Today's librarian budget is used up (%1 calls, %2 tokens). Work continues tomorrow (UTC).")
                                      .arg(settings.dailyCallBudget)
@@ -89,6 +102,28 @@ Admission admitModelCall(CoreDatabase &database, const QString &libraryId, const
     }
 
     return {};
+}
+
+Reservation reserveModelCall(CoreDatabase &database, const QString &libraryId, const QString &jobId, const Knowledge::ModelRequest &request,
+                             const QDateTime &now)
+{
+    SpendingLedger::Request spend;
+    spend.libraryId = libraryId;
+    spend.purpose = SpendingLedger::Purpose::librarian;
+    spend.destination = QStringLiteral("openai");
+    spend.model = request.model;
+    spend.price = Spending::generationPrice(spend.destination, request.model);
+    spend.inputTokens = Spending::estimateTokens(request.instructions) + Spending::estimateTokens(request.input);
+    // The whole output allowance: a reply may use all of it.
+    spend.outputTokens = request.maxOutputTokens;
+    spend.reference = jobId;
+    const SpendingLedger::Decision decision = SpendingLedger::reserve(database, spend, now);
+
+    if (decision.ok) {
+        return {{}, decision.reservationId};
+    }
+
+    return {Admission::refuse(decision.needsPerson() ? QStringLiteral("LIBRARIAN_SPENDING") : QStringLiteral("LIBRARIAN_SPENDING_RENEWS"), decision.message), {}};
 }
 
 int estimateTokens(const Knowledge::ModelRequest &request)

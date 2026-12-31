@@ -150,6 +150,12 @@ private:
     void completeJob(const QString &jobId, const QVariantMap &result, const QString &stage = QStringLiteral("done"));
     // Usage, provider health and the run's counters after a model reply.
     void accountModelCall(const ModelResult &result, const QString &model);
+    // Reserves a librarian call in the spending ledger; false (and the job
+    // failed with the refusal) when there is no room.
+    bool reserveSpending(const QString &jobId, const ModelRequest &prompt);
+    // Settles the open reservation: provider usage, or the estimate when the
+    // request may have reached the provider, or released when it did not.
+    void settleSpending(const ModelResult *result);
     void settleRunOf(const QString &libraryId, const QString &runId);
     [[nodiscard]] bool stillRunning(const QString &jobId);
     [[nodiscard]] QDateTime now() const;
@@ -167,6 +173,7 @@ private:
     QString m_activeLibraryId;
     QString m_activeLibrarian;
     QString m_activeRunId;
+    QString m_reservationId; // spending ledger, while a librarian call is out
     QString m_activeJobType;
     bool m_started = false;
     bool m_interactiveBusy = false;
