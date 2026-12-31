@@ -1,6 +1,6 @@
 {
   "description": "Frozen bytes of every shipped migration (M1 6a). A shipped migration never changes; add new versions after these.",
-  "latestVersion": 44,
+  "latestVersion": 45,
   "migrations": [
     {
       "version": 1,
@@ -353,6 +353,14 @@
       "sha256": "11b7f5750e45da4def95888674f41af60d17f25aacf399978cb0843d9849263d",
       "foreignKeysDisabled": true,
       "checkForeignKeys": true
+    },
+    {
+      "version": 45,
+      "file": "0045.sql",
+      "bytes": 3058,
+      "sha256": "8246268e41022b49fcec61d6ad0d62d4eb154b968680332a6e0988c6cfc89f25",
+      "foreignKeysDisabled": false,
+      "checkForeignKeys": false
     }
   ]
 }

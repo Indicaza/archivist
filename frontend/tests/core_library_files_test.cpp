@@ -313,6 +313,50 @@ private slots:
         QCOMPARE(LibraryFiles::keywordProgress(m_database, m_libraryId).value(QStringLiteral("failedFiles")).toInt(), 0);
     }
 
+    // Re-indexing one file read the whole keyword index once per deleted
+    // chunk (an UNINDEXED FTS column); in Zach's profile that held the write
+    // lock for 79 s (Dec 31 2026). Migration 45 deletes by rowid.
+    void replacingAFilesChunksDoesNotReadTheWholeIndex()
+    {
+        LibraryFiles::scan(m_database, m_libraryId, {.index = false});
+        const QString big = m_database.prepare(QStringLiteral("SELECT id FROM library_files WHERE relative_path = 'README.md'")).scalar().toString();
+        const QString small = m_database.prepare(QStringLiteral("SELECT id FROM library_files WHERE relative_path = 'src/main.cpp'")).scalar().toString();
+        auto insert = [&](const QString &fileId, int count, const QString &prefix) {
+            m_database.transaction([&]() {
+                LibraryFileRepository::markTextDocument(m_database, fileId, m_libraryId, QStringLiteral("indexed"), QString(), 0, QString());
+                auto statement = m_database.prepare(QStringLiteral(
+                    "INSERT INTO library_chunks (id, library_file_id, library_id, ordinal, start_line, end_line, content, estimated_tokens, content_hash) "
+                    "VALUES (?, ?, ?, ?, 1, 1, ?, 10, ?)"));
+                for (int index = 0; index < count; ++index) {
+                    statement.bind(1, prefix + QString::number(index)).bind(2, fileId).bind(3, m_libraryId).bind(4, index)
+                        .bind(5, QStringLiteral("passage %1 about archives and keyword search with some more words to index").arg(index))
+                        .bind(6, prefix + QString::number(index)).run();
+                    statement.reset();
+                }
+            });
+        };
+        insert(big, 40000, QStringLiteral("big-"));
+        insert(small, 2000, QStringLiteral("small-"));
+        QCOMPARE(m_database.prepare(QStringLiteral("SELECT COUNT(*) FROM library_chunk_search")).scalar().toInt(), 42000);
+
+        QElapsedTimer timer;
+        timer.start();
+        m_database.transaction([&]() { m_database.prepare(QStringLiteral("DELETE FROM library_chunks WHERE library_file_id = ?")).bind(1, small).run(); });
+        const qint64 elapsed = timer.elapsed();
+        qInfo().noquote() << QStringLiteral("PERF deleting 2000 of 42000 chunks: %1 ms").arg(elapsed);
+        QVERIFY2(elapsed < 3000, qPrintable(QString::number(elapsed)));
+
+        // Exactly that file's search rows went; the rest still match.
+        QCOMPARE(m_database.prepare(QStringLiteral("SELECT COUNT(*) FROM library_chunk_search")).scalar().toInt(), 40000);
+        QCOMPARE(m_database.prepare(QStringLiteral("SELECT COUNT(*) FROM library_chunk_search WHERE library_file_id = ?")).bind(1, small).scalar().toInt(), 0);
+        QCOMPARE(m_database.prepare(QStringLiteral("SELECT COUNT(*) FROM library_chunk_search WHERE library_chunk_search MATCH 'archives'")).scalar().toInt(), 40000);
+
+        // An edited chunk replaces its own row only.
+        m_database.prepare(QStringLiteral("UPDATE library_chunks SET content = 'changed zebra text' WHERE id = 'big-7'")).run();
+        QCOMPARE(m_database.prepare(QStringLiteral("SELECT chunk_id FROM library_chunk_search WHERE library_chunk_search MATCH 'zebra'")).scalar().toString(), QStringLiteral("big-7"));
+        QCOMPARE(m_database.prepare(QStringLiteral("SELECT COUNT(*) FROM library_chunk_search")).scalar().toInt(), 40000);
+    }
+
     // A crash during a scan left it "running", and every later scan of the
     // Library was refused as "already being scanned".
     void aScanCutOffByACrashDoesNotBlockTheNext()

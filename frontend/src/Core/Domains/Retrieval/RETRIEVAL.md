@@ -152,6 +152,12 @@ Activity shows the count and "Retry skipped passages". Chunks longer than
 the model's `maxInputTokens` (8,000 for OpenAI models) are shortened before
 sending.
 
+Keyword search rows (`library_chunk_search`, FTS5) are linked to their
+chunk by `library_chunks.search_rowid` (migration 45). The triggers delete
+by rowid: the `chunk_id` column is UNINDEXED, so deleting by it read the
+whole index once per chunk, which held the write lock for over a minute in a
+large profile.
+
 ## Hybrid search
 
 `searchLibrary(database, libraryId, query, queryVector, policy, limit)`:

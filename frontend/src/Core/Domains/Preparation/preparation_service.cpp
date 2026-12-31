@@ -314,7 +314,9 @@ private:
 
         // Assessment, once the keyword index is complete.
         if (current->assessedAt.isEmpty() || current->assessedAt < current->keywordCompletedAt) {
-            guard([&]() { m_database.transaction([&]() { assess(m_database, libraryId, m_destination, m_model, now()); }); });
+            // Reads every chunk: outside a transaction, so it never holds the
+            // write lock (its one write is a single statement).
+            guard([&]() { assess(m_database, libraryId, m_destination, m_model, now()); });
             return Unit::worked;
         }
 

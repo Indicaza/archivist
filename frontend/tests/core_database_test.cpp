@@ -599,6 +599,14 @@ private slots:
         QCOMPARE(database.prepare(QStringLiteral("SELECT library_id || ':' || purpose || ':' || initial_completed_at FROM spending_phases")).scalar().toString(),
                  QStringLiteral("lib-main:embeddings:2026-02-02T00:00:00.000Z"));
         QCOMPARE(countOf(database, QStringLiteral("SELECT count(*) FROM spending_ledger")), 0);
+        // Migration 45: every chunk's keyword search row survives and is
+        // found by rowid; deleting a chunk removes exactly its row.
+        const int chunks = countOf(database, QStringLiteral("SELECT count(*) FROM library_chunks"));
+        QVERIFY(chunks > 0);
+        QCOMPARE(countOf(database, QStringLiteral("SELECT count(*) FROM library_chunk_search")), chunks);
+        QCOMPARE(countOf(database, QStringLiteral("SELECT count(*) FROM library_chunks c JOIN library_chunk_search s ON s.rowid = c.search_rowid AND s.chunk_id = c.id")), chunks);
+        database.exec(QStringLiteral("DELETE FROM library_chunks WHERE rowid = (SELECT min(rowid) FROM library_chunks)"));
+        QCOMPARE(countOf(database, QStringLiteral("SELECT count(*) FROM library_chunk_search")), chunks - 1);
         database.close();
 
         CoreDatabase restarted;
