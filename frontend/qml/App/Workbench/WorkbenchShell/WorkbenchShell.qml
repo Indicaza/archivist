@@ -138,8 +138,7 @@ Rectangle {
         theme.messageHorizontalInset,
         (width - theme.transcriptContentWidth) / 2
     )
-    // Where the sidebar's edge is drawn. A bouncy close can overshoot past
-    // zero; the edge never goes behind the rail.
+    // Where the sidebar's edge is drawn; it never goes behind the rail.
     readonly property real explorerRight: theme.activityRailWidth + Math.max(0, explorerExtent)
     readonly property real attachedDockX: explorerRight
     // The compact composer floats over the conversation: centred on the
@@ -1094,6 +1093,7 @@ Rectangle {
         reveal: root.homeReveal
         leftInset: Math.max(0, root.homeSidebarExtent)
         sidebarShown: root.homeSidebarOpen
+        swayContent: root.springLayoutEdges
         enabled: Shell.homeActive
         z: 40
 

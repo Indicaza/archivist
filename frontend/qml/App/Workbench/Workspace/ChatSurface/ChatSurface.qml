@@ -1425,6 +1425,7 @@ Item {
 
     Column {
         anchors.centerIn: parent
+        transform: Translate { x: root.contentSway }
         width: Math.min(460, parent.width - 80)
         spacing: 8
         visible: !root.covered && !transcript.visible

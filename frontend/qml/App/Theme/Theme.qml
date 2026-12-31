@@ -229,13 +229,13 @@ QtObject {
     readonly property real modalSpawnScale: 0.12
     readonly property real modalOvershootScale: 1.025
     // ---- motion you can tune -------------------------------------------
-    // The feel of the app's movement, in one place. Ctrl+Alt+M opens the
-    // Motion panel to change these live; they're saved for next time.
+    // The feel of the app's movement, in one place. Ctrl+Alt+Shift+M opens
+    // the Motion panel to change these live; they're saved for next time.
     // motionSpeed scales every duration (0.5 is twice as quick). layout*
     // is how the sidebar and the bottom dock open and close (how long; their
     // edges never overshoot) and how far the content beside them trails
-    // before it catches up (layoutBounce, 0 for none). reflow* is the spring panels move on when they make room
-    // or are moved: stiffer is quicker, more damping is less wobble.
+    // before it catches up (layoutBounce, 0 for none). reflow* is the
+    // spring panels move on when they make room or are moved: stiffer is quicker, more damping is less wobble.
     readonly property var motionDefaults: ({
         speed: 1.0,
         layoutDuration: 200,
@@ -276,9 +276,7 @@ QtObject {
         }
     }
 
-    // The layout's own moves (sidebar, dock, Home): this long, on this
-    // curve. Anticipation draws back a touch before it goes; bounce carries
-    // it a little past its mark before it settles. Both 0 is a plain ease.
+    // About how long the sidebar and the bottom dock take to move.
     readonly property int layoutMotionDuration: Math.round(layoutDuration * motionSpeed)
 
     readonly property int motionFast: Math.round(150 * motionSpeed)

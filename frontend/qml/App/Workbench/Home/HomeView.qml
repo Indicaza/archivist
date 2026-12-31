@@ -26,6 +26,8 @@ Rectangle {
     property real reveal: 1
     // Room the shell's sidebar takes on the left, and whether it's open.
     property real leftInset: 0
+    // Off while the window first lays itself out, so Home starts in place.
+    property bool swayContent: true
     property bool sidebarShown: false
 
     signal startConversationRequested(string text, string libraryId, string agentId, var files)
@@ -461,7 +463,7 @@ Rectangle {
             theme: root.theme
             target: root.leftInset + (root.width - root.leftInset) / 2
             span: root.width - root.leftInset
-            active: !root.theme.reducedMotion && root.visible && root.width > 0
+            active: root.swayContent && !root.theme.reducedMotion && root.visible
         }
 
         // Top bar: restrained. The sidebar toggle when it's hidden; on the
