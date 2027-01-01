@@ -488,6 +488,39 @@ private slots:
         QVERIFY(backend->calls.first().first().startsWith(QStringLiteral("search_document: The vessel")));
     }
 
+    // Audit of 4f165f2: an automatic enable is authorized inside the
+    // transaction that records consent, with the indexer's destination.
+    void anAutomaticEnableIsAuthorizedWhereConsentIsWritten()
+    {
+        Fixture fixture;
+        fixture.open();
+        const QString libraryId = fixture.createLibrary();
+        writeFile(fixture.root(), QStringLiteral("harbour.md"), QStringLiteral("The vessel rests at anchor in the harbour.\n"));
+        fixture.scan(libraryId);
+        auto backend = fixture.backend;
+        EmbeddingConfig config = testConfig();
+        config.destination = QStringLiteral("openai");
+        EmbeddingIndexer indexer(fixture.database, [backend]() -> std::unique_ptr<EmbeddingClient> {
+            return std::make_unique<FakeEmbeddingClient>(backend);
+        }, fastPolicy(), config);
+        QString asked;
+        bool insideTransaction = false;
+        QVERIFY(!indexer.enable(libraryId, [&](CoreDatabase &database, const QString &destination) {
+            asked = destination;
+            insideTransaction = database.inTransaction();
+            return false;
+        }));
+        QCOMPARE(asked, QStringLiteral("openai"));
+        QVERIFY(insideTransaction);
+        QVERIFY(!EmbeddingIndex::isLibraryEnabled(fixture.database, libraryId));
+        QVERIFY(!EmbeddingIndex::hasConsent(fixture.database, libraryId, EmbeddingIndex::SourceClass::files, QStringLiteral("openai")));
+        QVERIFY(settle(indexer));
+        QVERIFY(backend->calls.isEmpty());
+
+        QVERIFY(indexer.enable(libraryId, [](CoreDatabase &, const QString &) { return true; }));
+        QVERIFY(EmbeddingIndex::hasConsent(fixture.database, libraryId, EmbeddingIndex::SourceClass::files, QStringLiteral("openai")));
+    }
+
     void embeddingSettingsAreStoredValidatedAndAppliedAtStart()
     {
         const QByteArray provider = qgetenv("ARCHIVIST_EMBEDDING_PROVIDER");

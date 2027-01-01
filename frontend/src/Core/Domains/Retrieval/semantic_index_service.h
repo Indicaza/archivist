@@ -6,6 +6,9 @@
 #include <QString>
 #include <QThread>
 #include <QVariantMap>
+#include <functional>
+
+class CoreDatabase;
 
 namespace Retrieval
 {
@@ -59,6 +62,9 @@ public:
     Q_INVOKABLE void refresh(const QString &libraryId);
 
     Q_INVOKABLE void enable(const QString &libraryId);
+    // Automatic enabling: `authorized` is checked in the transaction that
+    // records consent (EmbeddingIndexer::enable).
+    void enableAuthorized(const QString &libraryId, std::function<bool(CoreDatabase &database, const QString &destination)> authorized);
     Q_INVOKABLE void disable(const QString &libraryId);
     Q_INVOKABLE void pause(const QString &libraryId);
     Q_INVOKABLE void resume(const QString &libraryId);

@@ -135,11 +135,25 @@ int EmbeddingIndexer::recover()
     return recovered;
 }
 
-void EmbeddingIndexer::enable(const QString &libraryId)
+bool EmbeddingIndexer::enable(const QString &libraryId, const Authorizer &authorized)
 {
-    m_database.transaction([&]() { setLibraryEnabled(m_database, libraryId, true, m_config.destination); });
+    const bool granted = m_database.transaction([&]() {
+        if (authorized && !authorized(m_database, m_config.destination)) {
+            return false;
+        }
+
+        setLibraryEnabled(m_database, libraryId, true, m_config.destination);
+        return true;
+    });
+
+    if (!granted) {
+        qInfo().noquote() << "[Embeddings] Not enabled: the approval no longer covers this Library.";
+        return false;
+    }
+
     emit libraryChanged(libraryId);
     sync(libraryId);
+    return true;
 }
 
 void EmbeddingIndexer::disable(const QString &libraryId)

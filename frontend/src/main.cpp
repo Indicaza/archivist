@@ -482,7 +482,9 @@ int main(int argc, char *argv[])
     Preparation::Hooks preparationHooks;
     preparationHooks.embeddingDestination = semanticIndex.destination();
     preparationHooks.embeddingModel = semanticIndex.model();
-    preparationHooks.enableSemantic = [&semanticIndex](const QString &id) { semanticIndex.enable(id); };
+    preparationHooks.enableSemantic = [&semanticIndex](const QString &id, Preparation::Hooks::Authorizer authorized) {
+        semanticIndex.enableAuthorized(id, std::move(authorized));
+    };
     preparationHooks.syncSemantic = [&semanticIndex](const QString &id) { semanticIndex.sync(id); };
     preparationHooks.pauseSemantic = [&semanticIndex](const QString &id) { semanticIndex.pause(id); };
     preparationHooks.resumeSemantic = [&semanticIndex](const QString &id) { semanticIndex.resume(id); };

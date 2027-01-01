@@ -46,6 +46,9 @@ struct Calls
     QStringList wikiNoted;
     QStringList disabled;
     QStringList cancelledRuns;
+    QStringList refused;
+    bool holdEnables = false;
+    QList<std::function<void()>> held;
     int wakes = 0;
 };
 }
@@ -103,14 +106,33 @@ private:
         hooks.embeddingDestination = destination;
         hooks.embeddingModel = model;
         const std::shared_ptr<Calls> calls = m_calls;
-        // Like SemanticIndexService::enable: turning a Library on records
-        // consent for its files and Wiki text at the destination.
-        hooks.enableSemantic = [calls, path = m_databasePath, destination](const QString &id) {
-            calls->enabled.append(id);
-            CoreDatabase database;
-            database.open(path);
-            database.transaction([&]() { EmbeddingIndex::setLibraryEnabled(database, id, true, destination); });
-            database.close();
+        // Like SemanticIndexService::enableAuthorized: turning a Library on
+        // records consent for its files and Wiki text at the destination,
+        // if the authorizer agrees in the same transaction. With
+        // holdEnables, the request waits until the test releases it.
+        hooks.enableSemantic = [calls, path = m_databasePath, destination](const QString &id, Preparation::Hooks::Authorizer authorized) {
+            auto run = [calls, path, destination, id, authorized]() {
+                CoreDatabase database;
+                database.open(path);
+                const bool granted = database.transaction([&]() {
+                    if (authorized && !authorized(database, destination)) {
+                        return false;
+                    }
+                    EmbeddingIndex::setLibraryEnabled(database, id, true, destination);
+                    return true;
+                });
+                database.close();
+                if (granted) {
+                    calls->enabled.append(id);
+                } else {
+                    calls->refused.append(id);
+                }
+            };
+            if (calls->holdEnables) {
+                calls->held.append(run);
+            } else {
+                run();
+            }
         };
         hooks.disableSemantic = [calls](const QString &id) { calls->disabled.append(id); };
         hooks.cancelLibrarianRun = [calls](const QString &runId) { calls->cancelledRuns.append(runId); };
@@ -543,6 +565,66 @@ private slots:
         QVERIFY(m_service->saveSettings({{QStringLiteral("cloudScope"), QStringLiteral("new")}}).value(QStringLiteral("ok")).toBool());
         QVERIFY(!EmbeddingIndex::hasConsent(m_database, libraryId, EmbeddingIndex::SourceClass::files, QStringLiteral("openai")));
         QCOMPARE(m_calls->disabled, QStringList{libraryId});
+    }
+
+    // Audit of 4f165f2: preparation decided on settings it had read
+    // earlier, and the semantic index wrote consent later on its own
+    // thread, so an approval withdrawn in between was granted again.
+    // Every automatic grant is now decided on the stored settings inside
+    // the transaction that writes it.
+    void aWithdrawalWhileAGrantIsQueuedIsNeverUndone()
+    {
+        saveSettings({{QStringLiteral("cloudApproved"), true}, {QStringLiteral("cloudScope"), QStringLiteral("all")}});
+        const QString libraryId = makeLibrary(QStringLiteral("Racing"), 3);
+        m_calls->holdEnables = true;
+        startService(QStringLiteral("openai"), QStringLiteral("text-embedding-3-small"));
+        // Preparation decided and asked the semantic index; it hasn't run yet.
+        QTRY_COMPARE_WITH_TIMEOUT(m_calls->held.size(), 1, 10000);
+        QCOMPARE(stateOf(libraryId)->cloudEmbeddingsDestination, QStringLiteral("openai"));
+
+        QVERIFY(m_service->saveSettings({{QStringLiteral("cloudApproved"), false}}).value(QStringLiteral("ok")).toBool());
+        m_calls->held.takeFirst()();
+        QCOMPARE(m_calls->refused, QStringList{libraryId});
+        QVERIFY(m_calls->enabled.isEmpty());
+        QVERIFY(!EmbeddingIndex::hasConsent(m_database, libraryId, EmbeddingIndex::SourceClass::files, QStringLiteral("openai")));
+        QVERIFY(!EmbeddingIndex::isLibraryEnabled(m_database, libraryId));
+        QTest::qWait(300);
+        QVERIFY(m_calls->held.isEmpty());
+        QVERIFY(!LibrarianStore::settings(m_database, libraryId).consented());
+    }
+
+    // The same, one level down: grants refused when the stored settings no
+    // longer cover them, whatever a stale copy says.
+    void automaticGrantsUseTheStoredApproval()
+    {
+        saveSettings({{QStringLiteral("cloudApproved"), true}, {QStringLiteral("cloudScope"), QStringLiteral("all")}});
+        const QString libraryId = makeLibrary(QStringLiteral("Stale"), 2);
+        const QDateTime now = QDateTime::currentDateTimeUtc();
+        Preparation::ensureRows(m_database, now);
+        const BackgroundSettings::Settings stale = BackgroundSettings::load(m_database);
+        QVERIFY(Preparation::policyFor(*stateOf(libraryId), stale, QStringLiteral("openai")).value(QStringLiteral("librarian")).toBool());
+
+        saveSettings({{QStringLiteral("cloudApproved"), false}});
+        m_database.transaction([&]() {
+            QVERIFY(!Preparation::grantLibrariansIfCovered(m_database, libraryId, QStringLiteral("openai")));
+            QVERIFY(!Preparation::grantEmbeddingsIfCovered(m_database, libraryId, QStringLiteral("openai"), now));
+        });
+        QVERIFY(!Preparation::semanticGrantAllowed(m_database, libraryId, QStringLiteral("openai")));
+        QVERIFY(!LibrarianStore::settings(m_database, libraryId).consented());
+        QVERIFY(!stateOf(libraryId)->cloudLibrarian);
+        QVERIFY(stateOf(libraryId)->cloudEmbeddingsDestination.isEmpty());
+        QVERIFY(!LibrarianPolicy::admitModelCall(m_database, libraryId, {}, 10, now).ok);
+
+        // Approved again: granted, and recorded as the approval's.
+        saveSettings({{QStringLiteral("cloudApproved"), true}, {QStringLiteral("cloudScope"), QStringLiteral("all")}});
+        m_database.transaction([&]() {
+            QVERIFY(Preparation::grantLibrariansIfCovered(m_database, libraryId, QStringLiteral("openai")));
+            QVERIFY(Preparation::grantEmbeddingsIfCovered(m_database, libraryId, QStringLiteral("openai"), now));
+        });
+        QVERIFY(Preparation::semanticGrantAllowed(m_database, libraryId, QStringLiteral("openai")));
+        QVERIFY(stateOf(libraryId)->cloudLibrarian);
+        // A different destination than the one recorded is not.
+        QVERIFY(!Preparation::semanticGrantAllowed(m_database, libraryId, QStringLiteral("other-cloud")));
     }
 
     // Found checking the audit in the app: when a step's run ended and the

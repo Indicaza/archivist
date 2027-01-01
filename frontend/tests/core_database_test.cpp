@@ -645,14 +645,15 @@ private slots:
                 "INSERT INTO libraries (id, name, root_path, created_at, updated_at) VALUES "
                 "  ('lib-new', 'Added later', '/fixture/new', '2026-03-02T00:00:00.000Z', '2026-03-02T00:00:00.000Z'),"
                 "  ('lib-idle', 'Added, not reached yet', '/fixture/idle', '2026-03-03T00:00:00.000Z', '2026-03-03T00:00:00.000Z');"
-                "INSERT INTO library_preparation (library_id, origin, policy_applied_at, last_error) VALUES "
-                "  ('lib-main', 'existing', '2026-03-01T00:00:00.000Z', NULL),"
-                "  ('lib-tree', 'existing', NULL, 'Keyword indexing failed.'),"
-                "  ('lib-new', 'new', '2026-03-02T00:00:00.000Z', NULL),"
-                "  ('lib-idle', 'new', NULL, 'The folder is missing.');"
+                "INSERT INTO library_preparation (library_id, origin, policy_applied_at, last_error, created_at) VALUES "
+                "  ('lib-main', 'existing', '2026-03-01T00:00:00.000Z', NULL, '2026-02-01T00:00:00.000Z'),"
+                "  ('lib-tree', 'existing', NULL, 'Keyword indexing failed.', '2026-02-01T00:00:00.000Z'),"
+                "  ('lib-new', 'new', '2026-03-02T00:00:00.000Z', NULL, '2026-03-02T00:00:00.000Z'),"
+                "  ('lib-idle', 'new', NULL, 'The folder is missing.', '2026-03-03T00:00:00.000Z');"
                 // lib-main: a person's own consent (scope new never covered it).
-                "INSERT INTO semantic_source_consents (library_id, source_class, destination) VALUES "
-                "  ('lib-main', 'files', 'openai'), ('lib-new', 'files', 'openai'), ('lib-new', 'wiki', 'openai');"
+                "INSERT INTO semantic_source_consents (library_id, source_class, destination, consented_at) VALUES "
+                "  ('lib-main', 'files', 'openai', '2026-01-20T00:00:00.000Z'), ('lib-new', 'files', 'openai', '2026-03-02T00:00:01.000Z'),"
+                "  ('lib-new', 'wiki', 'openai', '2026-03-02T00:00:01.000Z');"
                 "INSERT INTO librarian_initial_passes (library_id, status) VALUES ('lib-new', 'running');"));
             before = tableDigests(old);
         }
@@ -683,6 +684,123 @@ private slots:
         database.close();
         restarted.open(path);
         QCOMPARE(restarted.runMigrations(), 0);
+    }
+
+    // Migration 47 (audit of 4f165f2): consent preparation gave before
+    // migration 46 recorded it, under an approval later withdrawn or
+    // narrowed, looked like a person's and kept sending Library text. Each
+    // scenario starts from a populated v45 and a v46 profile.
+    void migration47TakesBackConsentTheCurrentApprovalDoesNotCover()
+    {
+        struct Scenario
+        {
+            const char *name;
+            QString settings;
+            QString libraries;   // id:embeddings destination:librarian recorded:policy applied
+            QString consents;    // library:class:destination
+            QString librarians;  // libraries with librarian consent
+            QString enabled;     // libraries with semantic search on
+        };
+        const QList<Scenario> scenarios{
+            {"approved for every Library",
+             QStringLiteral(R"({"cloudApproved":true,"cloudScope":"all","cloudApprovedAt":"2026-02-05T00:00:00.000Z"})"),
+             QStringLiteral("lib-local:-:0:1,lib-main:-:0:1,lib-new:openai:1:1,lib-own:-:0:1,lib-tree:openai:1:1"),
+             QStringLiteral("lib-local:files:local,lib-local:wiki:local,lib-main:files:openai,lib-new:files:openai,lib-new:wiki:openai,lib-own:files:openai,lib-tree:files:openai,lib-tree:wiki:openai"),
+             QStringLiteral("lib-new,lib-tree"), QStringLiteral("lib-local,lib-main,lib-new,lib-own,lib-tree")},
+            {"withdrawn before the upgrade",
+             QStringLiteral(R"({"cloudApproved":false,"cloudScope":"all"})"),
+             QStringLiteral("lib-local:-:0:1,lib-main:-:0:1,lib-new:-:0:0,lib-own:-:0:1,lib-tree:-:0:0"),
+             QStringLiteral("lib-local:files:local,lib-local:wiki:local,lib-main:files:openai,lib-own:files:openai"),
+             QString(), QStringLiteral("lib-local,lib-main,lib-own")},
+            {"narrowed to Libraries added later",
+             QStringLiteral(R"({"cloudApproved":true,"cloudScope":"new","cloudApprovedAt":"2026-03-01T00:00:00.000Z"})"),
+             QStringLiteral("lib-local:-:0:1,lib-main:-:0:1,lib-new:openai:1:1,lib-own:-:0:1,lib-tree:-:0:0"),
+             QStringLiteral("lib-local:files:local,lib-local:wiki:local,lib-main:files:openai,lib-new:files:openai,lib-new:wiki:openai,lib-own:files:openai"),
+             QStringLiteral("lib-new"), QStringLiteral("lib-local,lib-main,lib-new,lib-own")},
+            {"librarians not approved",
+             QStringLiteral(R"({"cloudApproved":true,"cloudScope":"all","cloudLibrarian":false,"cloudApprovedAt":"2026-02-05T00:00:00.000Z"})"),
+             QStringLiteral("lib-local:-:0:1,lib-main:-:0:1,lib-new:openai:0:1,lib-own:-:0:1,lib-tree:openai:0:1"),
+             QStringLiteral("lib-local:files:local,lib-local:wiki:local,lib-main:files:openai,lib-new:files:openai,lib-new:wiki:openai,lib-own:files:openai,lib-tree:files:openai,lib-tree:wiki:openai"),
+             QString(), QStringLiteral("lib-local,lib-main,lib-new,lib-own,lib-tree")},
+        };
+
+        for (const int from : {45, 46}) {
+            for (const Scenario &scenario : scenarios) {
+                const QString label = QStringLiteral("v%1, %2").arg(from).arg(QLatin1String(scenario.name));
+                QTemporaryDir directory;
+                QVERIFY(directory.isValid());
+                const QString migrations = directory.filePath(QStringLiteral("migrations"));
+                QVERIFY(QDir().mkpath(migrations));
+                QVERIFY(copyMigrationsUpTo(from, migrations));
+                const QString path = directory.filePath(QStringLiteral("profile.db"));
+                QHash<QString, QString> before;
+                {
+                    CoreDatabase old;
+                    old.open(path);
+                    QCOMPARE(old.runMigrations(migrations), from);
+                    QFile fixture(QStringLiteral(ARCHIVIST_TEST_FIXTURES "/database-v23.sql"));
+                    QVERIFY(fixture.open(QIODevice::ReadOnly));
+                    old.exec(QString::fromUtf8(fixture.readAll()));
+                    old.prepare(QStringLiteral("INSERT INTO background_settings (id, settings) VALUES (1, ?1)")).bind(1, scenario.settings).run();
+                    old.exec(QStringLiteral(
+                        "INSERT INTO libraries (id, name, root_path, created_at, updated_at) VALUES "
+                        "  ('lib-new', 'Added', '/fixture/new', '2026-03-02T00:00:00.000Z', '2026-03-02T00:00:00.000Z'),"
+                        "  ('lib-own', 'Chosen', '/fixture/own', '2026-03-03T00:00:00.000Z', '2026-03-03T00:00:00.000Z'),"
+                        "  ('lib-local', 'On device', '/fixture/local', '2026-03-04T00:00:00.000Z', '2026-03-04T00:00:00.000Z');"
+                        // Rows as preparation left them: migration 44 ran on Feb 1.
+                        "INSERT INTO library_preparation (library_id, origin, policy_applied_at, created_at) VALUES "
+                        "  ('lib-main', 'existing', '2026-02-10T09:00:00.000Z', '2026-02-01T00:00:00.000Z'),"
+                        "  ('lib-tree', 'existing', '2026-02-10T10:00:00.000Z', '2026-02-01T00:00:00.000Z'),"
+                        "  ('lib-new', 'new', '2026-03-02T09:00:00.000Z', '2026-03-02T00:00:00.000Z'),"
+                        "  ('lib-own', 'new', '2026-03-03T08:00:00.000Z', '2026-03-03T00:00:00.000Z'),"
+                        "  ('lib-local', 'new', '2026-03-04T08:00:00.000Z', '2026-03-04T00:00:00.000Z');"
+                        "INSERT INTO semantic_source_consents (library_id, source_class, destination, consented_at) VALUES "
+                        // A person's, before preparation existed.
+                        "  ('lib-main', 'files', 'openai', '2026-01-15T00:00:00.000Z'),"
+                        // Preparation's: given as it applied the policy.
+                        "  ('lib-tree', 'files', 'openai', '2026-02-10T10:00:02.000Z'), ('lib-tree', 'wiki', 'openai', '2026-02-10T10:00:02.000Z'),"
+                        "  ('lib-new', 'files', 'openai', '2026-03-02T09:00:01.000Z'), ('lib-new', 'wiki', 'openai', '2026-03-02T09:00:01.000Z'),"
+                        // A person's, two days after the policy was applied.
+                        "  ('lib-own', 'files', 'openai', '2026-03-05T12:00:00.000Z'),"
+                        // On this computer: nothing leaves it.
+                        "  ('lib-local', 'files', 'local', '2026-03-04T08:00:01.000Z'), ('lib-local', 'wiki', 'local', '2026-03-04T08:00:01.000Z');"
+                        "INSERT OR REPLACE INTO semantic_library_settings (library_id, enabled, consented_at) VALUES "
+                        "  ('lib-main', 1, '2026-01-15T00:00:00.000Z'), ('lib-tree', 1, '2026-02-10T10:00:02.000Z'), ('lib-new', 1, '2026-03-02T09:00:01.000Z'),"
+                        "  ('lib-own', 1, '2026-03-05T12:00:00.000Z'), ('lib-local', 1, '2026-03-04T08:00:01.000Z');"
+                        "INSERT INTO knowledge_librarian_settings (library_id, enabled, ai_consented_at) VALUES "
+                        "  ('lib-tree', 1, '2026-02-10T10:05:00.000Z'), ('lib-new', 1, '2026-03-02T09:10:00.000Z');"
+                        "INSERT INTO librarian_initial_passes (library_id, status, created_at) VALUES "
+                        "  ('lib-tree', 'completed', '2026-02-10T10:05:00.010Z'), ('lib-new', 'running', '2026-03-02T09:10:00.004Z');"));
+                    before = tableDigests(old);
+                }
+
+                CoreDatabase database;
+                database.open(path);
+                QCOMPARE(database.runMigrations(), CoreDatabase::latestBundledVersion() - from);
+                QCOMPARE(database.prepare(QStringLiteral("PRAGMA integrity_check")).scalar().toString(), QStringLiteral("ok"));
+                QVERIFY(database.prepare(QStringLiteral("PRAGMA foreign_key_check")).all().isEmpty());
+                // Conversations, Libraries, knowledge and credentials are untouched.
+                const QHash<QString, QString> after = tableDigests(database, before);
+                static const QStringList touched{QStringLiteral("library_preparation"), QStringLiteral("semantic_source_consents"),
+                                                 QStringLiteral("semantic_library_settings"), QStringLiteral("knowledge_librarian_settings")};
+                for (auto it = before.cbegin(); it != before.cend(); ++it) {
+                    if (!touched.contains(it.key())) {
+                        QVERIFY2(after.value(it.key()) == it.value(), qPrintable(label + QStringLiteral(": ") + it.key()));
+                    }
+                }
+
+                const auto text = [&](const char *sql) { return database.prepare(QString::fromUtf8(sql)).scalar().toString(); };
+                QCOMPARE(text("SELECT group_concat(library_id || ':' || COALESCE(cloud_embeddings_destination, '-') || ':' || cloud_librarian || ':' || (policy_applied_at IS NOT NULL), ',') "
+                              "FROM (SELECT * FROM library_preparation ORDER BY library_id)"), scenario.libraries);
+                QCOMPARE(text("SELECT group_concat(library_id || ':' || source_class || ':' || destination, ',') "
+                              "FROM (SELECT * FROM semantic_source_consents ORDER BY library_id, source_class)"), scenario.consents);
+                QCOMPARE(text("SELECT group_concat(library_id, ',') FROM (SELECT library_id FROM knowledge_librarian_settings WHERE ai_consented_at IS NOT NULL ORDER BY library_id)"),
+                         scenario.librarians);
+                QCOMPARE(text("SELECT group_concat(library_id, ',') FROM (SELECT library_id FROM semantic_library_settings WHERE enabled = 1 ORDER BY library_id)"),
+                         scenario.enabled);
+                database.close();
+            }
+        }
     }
 
     // Audit §17. Migration 41 grew while its pull request was open, so a

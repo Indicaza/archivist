@@ -87,6 +87,25 @@ Consent a person gave a Library themselves is never recorded as a grant and
 is kept. Migration 46 records grants made before it existed; a librarian
 consent from that time is treated as the approval's and taken back too.
 
+Migration 46 recorded grants only while the approval was on, so consent
+preparation gave under an approval withdrawn or narrowed before the upgrade
+looked like a person's. Migration 47 decides by time. Files consent given
+from a minute before to an hour after `policy_applied_at`, and librarian
+consent given within a minute of the initial pass, is the approval's;
+consent from before the Library's preparation row existed, or well apart
+from it, is a person's and is kept (and no longer recorded as a grant).
+It then takes back, as withdrawing does, whatever the current approval
+doesn't cover. Local destinations are untouched.
+
+### Granting
+
+Automatic grants are decided inside the transaction that writes them, from
+the stored settings, never from a worker's copy
+(`grantEmbeddingsIfCovered`, `grantLibrariansIfCovered`). The semantic
+index's enable runs later on its own thread, so preparation passes an
+authorizer (`semanticGrantAllowed`) that `EmbeddingIndexer::enable` calls in
+its consent transaction; a withdrawal saved in between makes it refuse.
+
 Approving again re-stamps `cloudApprovedAt`. With scope `new`, a Library
 added before the new approval stays off; choose "Every Library" to resume
 it.
@@ -172,5 +191,5 @@ report without Library names, paths, file names or text
 | `../Spending/` | pricing, Background settings, the ledger |
 | `frontend/tests/core_preparation_test.cpp` | the journeys: new Library, approval, withdrawal and narrowing, a person's choice, pause across restart, yielding to chat, incremental changes, bounded librarian pass, truthful step and keyword states, archived Libraries, reservations, concurrency, a 2,000-file Library |
 | `frontend/tests/core_library_files_test.cpp` | catalog first, then keyword steps |
-| `frontend/tests/core_database_test.cpp` | a populated v43 profile through migrations 44 and 45, a populated v45 profile through 46 |
+| `frontend/tests/core_database_test.cpp` | a populated v43 profile through migrations 44 and 45, a populated v45 profile through 46, v45 and v46 profiles through 47 (approved, withdrawn, narrowed, librarians off, local) |
 | `scripts/test-diagnose-preparation.mjs` | the report leaks no names, paths or text |

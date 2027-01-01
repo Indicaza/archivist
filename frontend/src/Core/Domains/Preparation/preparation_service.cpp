@@ -349,15 +349,20 @@ private:
 
             if (enabled || policy.value(QStringLiteral("semantic")).toBool()) {
                 if (!enabled) {
+                    // The approval's consent, recorded so it is withdrawn
+                    // with it, and only if the stored settings still cover
+                    // it (m_settings may predate a withdrawal).
+                    bool granted = false;
+                    guard([&]() { granted = m_database.transaction([&]() { return grantEmbeddingsIfCovered(m_database, libraryId, m_destination, now()); }); });
+
+                    if (!granted) {
+                        reloadSettings();
+                        return Unit::worked;
+                    }
+
                     // Expected from now on: the semantic index reports in
                     // once it has turned this Library on.
                     m_semantic.insert(libraryId, QStringLiteral("queued"));
-
-                    if (m_destination != QStringLiteral("local")) {
-                        // The approval's consent: withdrawn with it.
-                        guard([&]() { m_database.transaction([&]() { recordCloudEmbeddings(m_database, libraryId, m_destination, now()); }); });
-                    }
-
                     emit enableSemantic(libraryId);
                     LiveEvents::marker(QStringLiteral("preparation"), QStringLiteral("semantic-enabled"), {{QStringLiteral("destination"), m_destination}});
                 }
@@ -375,10 +380,14 @@ private:
         if (!pass && policy.value(QStringLiteral("librarian")).toBool() && !semanticBusy(semantic)) {
             guard([&]() {
                 m_database.transaction([&]() {
-                    enableLibrarians(m_database, libraryId);
-                    planInitialPass(m_database, libraryId, current->assessment.value(QStringLiteral("textFiles")).toInt(), now());
+                    // Decided again on the stored settings, in the granting
+                    // transaction.
+                    if (grantLibrariansIfCovered(m_database, libraryId, m_destination)) {
+                        planInitialPass(m_database, libraryId, current->assessment.value(QStringLiteral("textFiles")).toInt(), now());
+                    }
                 });
             });
+            reloadSettings();
             return Unit::worked;
         }
 
@@ -390,8 +399,9 @@ private:
             if (status == QStringLiteral("waiting") && waitReason == QStringLiteral("approval") && policy.value(QStringLiteral("librarian")).toBool()) {
                 guard([&]() {
                     m_database.transaction([&]() {
-                        enableLibrarians(m_database, libraryId);
-                        retryInitialPass(m_database, libraryId, now());
+                        if (grantLibrariansIfCovered(m_database, libraryId, m_destination)) {
+                            retryInitialPass(m_database, libraryId, now());
+                        }
                     });
                 });
                 return Unit::worked;
@@ -577,7 +587,9 @@ bool PreparationService::start(const QString &databasePath)
         // Queued from the preparation thread: the approval may have been
         // withdrawn meanwhile, and enabling records consent.
         if (m_hooks.enableSemantic && semanticStillAllowed(libraryId)) {
-            m_hooks.enableSemantic(libraryId);
+            m_hooks.enableSemantic(libraryId, [libraryId](CoreDatabase &database, const QString &destination) {
+                return semanticGrantAllowed(database, libraryId, destination);
+            });
         }
     });
     connect(worker, &PreparationWorker::librariansQueued, this, [this](const QString &) {

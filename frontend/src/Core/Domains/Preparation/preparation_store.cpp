@@ -324,6 +324,52 @@ void recordCloudEmbeddings(CoreDatabase &database, const QString &libraryId, con
     touch(database, libraryId, QStringLiteral("cloud_embeddings_destination = ?3"), {nullable(destination)}, now);
 }
 
+namespace
+{
+bool policyAllowsNow(CoreDatabase &database, const QString &libraryId, const QString &destination, const QString &purpose)
+{
+    const auto current = state(database, libraryId);
+    return current && policyFor(*current, BackgroundSettings::load(database), destination).value(purpose).toBool();
+}
+}
+
+bool grantLibrariansIfCovered(CoreDatabase &database, const QString &libraryId, const QString &embeddingDestination)
+{
+    if (!policyAllowsNow(database, libraryId, embeddingDestination, QStringLiteral("librarian"))) {
+        return false;
+    }
+
+    enableLibrarians(database, libraryId);
+    return true;
+}
+
+bool grantEmbeddingsIfCovered(CoreDatabase &database, const QString &libraryId, const QString &destination, const QDateTime &now)
+{
+    if (!policyAllowsNow(database, libraryId, destination, QStringLiteral("semantic"))) {
+        return false;
+    }
+
+    if (destination != QStringLiteral("local")) {
+        recordCloudEmbeddings(database, libraryId, destination, now);
+    }
+
+    return true;
+}
+
+bool semanticGrantAllowed(CoreDatabase &database, const QString &libraryId, const QString &destination)
+{
+    if (!policyAllowsNow(database, libraryId, destination, QStringLiteral("semantic"))) {
+        return false;
+    }
+
+    if (destination == QStringLiteral("local")) {
+        return true;
+    }
+
+    const auto current = state(database, libraryId);
+    return current && current->cloudEmbeddingsDestination == destination;
+}
+
 std::optional<QVariantMap> initialPass(CoreDatabase &database, const QString &libraryId)
 {
     const auto row = database

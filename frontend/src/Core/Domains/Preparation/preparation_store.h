@@ -108,6 +108,21 @@ void enableLibrarians(CoreDatabase &database, const QString &libraryId);
 // `destination` (semantic indexing turned on by preparation).
 void recordCloudEmbeddings(CoreDatabase &database, const QString &libraryId, const QString &destination, const QDateTime &now);
 
+// Automatic grants, decided on the settings stored now rather than a copy
+// read earlier: call them inside the transaction that grants, so an
+// approval withdrawn meanwhile (saveSettings takes the same write lock) is
+// never granted again. Each returns whether it granted.
+//   librarians: enableLibrarians when the policy allows librarians.
+//   embeddings: recordCloudEmbeddings when it allows semantic indexing to
+//     a cloud `destination` (a local one records nothing and is allowed).
+//   semanticGrantAllowed: whether consent to `destination` may be written
+//     now for an enable preparation asked for (the approval's grant is
+//     recorded and still covered). The semantic index asks it in its own
+//     transaction.
+bool grantLibrariansIfCovered(CoreDatabase &database, const QString &libraryId, const QString &embeddingDestination);
+bool grantEmbeddingsIfCovered(CoreDatabase &database, const QString &libraryId, const QString &destination, const QDateTime &now);
+[[nodiscard]] bool semanticGrantAllowed(CoreDatabase &database, const QString &libraryId, const QString &destination);
+
 // After the background settings changed: every Library whose cloud work the
 // approval turned on, and which `settings` no longer cover, loses that
 // consent here (so no later request, queued or after a restart, may send

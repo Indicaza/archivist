@@ -116,10 +116,10 @@ public:
         m_database.close();
     }
 
-    void enable(const QString &libraryId)
+    void enable(const QString &libraryId, const EmbeddingIndexer::Authorizer &authorized = {})
     {
         m_providerConfig->invalidate();
-        guard([&]() { m_indexer->enable(libraryId); });
+        guard([&]() { m_indexer->enable(libraryId, authorized); });
         queueStatus(libraryId);
     }
     void disable(const QString &libraryId) { guard([&]() { m_indexer->disable(libraryId); }); queueStatus(libraryId); }
@@ -432,6 +432,13 @@ void SemanticIndexService::onStatus(const QString &libraryId, const QVariantMap 
             QMetaObject::invokeMethod(worker, [worker, libraryId]() { worker->method(libraryId); }); \
         }                                                                                          \
     }
+
+void SemanticIndexService::enableAuthorized(const QString &libraryId, std::function<bool(CoreDatabase &database, const QString &destination)> authorized)
+{
+    if (SemanticIndexWorker *worker = m_worker; worker && !libraryId.isEmpty()) {
+        QMetaObject::invokeMethod(worker, [worker, libraryId, authorized = std::move(authorized)]() { worker->enable(libraryId, authorized); });
+    }
+}
 
 SEMANTIC_FORWARD(refresh)
 SEMANTIC_FORWARD(enable)

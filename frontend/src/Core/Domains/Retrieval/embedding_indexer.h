@@ -80,7 +80,12 @@ public:
 
     // Consent. Enabling queues the first job; disabling stops work and
     // forgets every vector source of the Library.
-    void enable(const QString &libraryId);
+    // `authorized`, when given, is asked inside the transaction that
+    // records consent, with this indexer's destination: automatic
+    // enabling (Preparation) passes its approval check, so an approval
+    // withdrawn after the request was queued is never granted again.
+    using Authorizer = std::function<bool(CoreDatabase &database, const QString &destination)>;
+    bool enable(const QString &libraryId, const Authorizer &authorized = {});
     void disable(const QString &libraryId);
 
     // Pause keeps the job and stops sending; a person's pause is never

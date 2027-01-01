@@ -39,7 +39,12 @@ struct Hooks
 {
     QString embeddingDestination;
     QString embeddingModel;
-    std::function<void(const QString &libraryId)> enableSemantic;
+    // Turns semantic indexing on for the Library. The semantic index must
+    // call `authorized` inside the transaction that records consent and
+    // grant nothing when it answers false (the approval was withdrawn after
+    // the request was queued).
+    using Authorizer = std::function<bool(CoreDatabase &database, const QString &destination)>;
+    std::function<void(const QString &libraryId, Authorizer authorized)> enableSemantic;
     std::function<void(const QString &libraryId)> syncSemantic;
     std::function<void(const QString &libraryId)> pauseSemantic;
     std::function<void(const QString &libraryId)> resumeSemantic;
