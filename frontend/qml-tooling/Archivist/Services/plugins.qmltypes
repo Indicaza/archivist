@@ -2994,6 +2994,11 @@ Module {
         Property { name: "filePreviewError"; type: "QString"; isReadonly: true; notify: "filePreviewErrorChanged" }
         Property { name: "fileSaveError"; type: "QString"; isReadonly: true; notify: "fileSaveErrorChanged" }
         Signal {
+            name: "scanFinished"
+            Parameter { name: "libraryId"; type: "QString" }
+            Parameter { name: "ok"; type: "bool" }
+        }
+        Signal {
             name: "librariesChanged"
         }
         Signal {

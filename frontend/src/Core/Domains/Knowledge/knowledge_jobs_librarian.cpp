@@ -465,7 +465,7 @@ void KnowledgeJobRunner::runVerification(const QVariantMap &job)
     }
 
     m_model->generate(prompt, [this, jobId](const ModelResult &result) {
-        QMetaObject::invokeMethod(this, [this, jobId, result]() { onVerificationResult(jobId, result); }, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(this, [this, jobId, result]() { contain(jobId, [&]() { onVerificationResult(jobId, result); }); }, Qt::QueuedConnection);
     });
 }
 

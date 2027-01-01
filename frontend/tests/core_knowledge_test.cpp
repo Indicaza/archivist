@@ -63,6 +63,9 @@ struct Script
     std::function<ModelResult(const ModelRequest &)> respond;
     QList<ModelRequest> requests;
     bool hang = false;
+    // generate() throws, as a step of the job does when the database stays
+    // busy past its timeout.
+    int throws = 0;
 };
 
 class FakeModel final : public QObject, public KnowledgeModel
@@ -75,6 +78,11 @@ public:
 
     void generate(const ModelRequest &request, Callback done) override
     {
+        if (m_script->throws > 0) {
+            --m_script->throws;
+            throw CoreError(QStringLiteral("database is locked"));
+        }
+
         m_done = std::move(done);
         m_script->requests.append(request);
 
@@ -950,6 +958,32 @@ private slots:
 
         // Reserved librarian types are refused until implemented.
         QVERIFY_THROWS_EXCEPTION(CoreError, KnowledgeJobs::enqueue(fixture.database, libraryId, JobType::investigateGap, {}));
+    }
+
+    // Audit of 83c845b: an exception escaping a job step reached the
+    // application's crash guard, which dropped it and left the runner
+    // holding the job, so no Wiki or librarian job ran again until restart.
+    void anEscapedExceptionRetriesTheJobAndFreesTheRunner()
+    {
+        Fixture fixture;
+        const QString libraryId = fixture.standardLibrary();
+
+        fixture.script->throws = 1;
+        QVariantMap job = fixture.runJob(libraryId, JobType::generatePage, {{QStringLiteral("topic"), QStringLiteral("Release process")}});
+        QCOMPARE(job.value(QStringLiteral("status")).toString(), JobStatus::completed);
+        QCOMPARE(job.value(QStringLiteral("attemptCount")).toInt(), 2);
+        QVERIFY(fixture.runner->idle());
+
+        // Every attempt throws: it fails with the reason and the next job runs.
+        fixture.script->throws = 100;
+        job = fixture.runJob(libraryId, JobType::generatePage, {{QStringLiteral("topic"), QStringLiteral("Budget")}});
+        QCOMPARE(job.value(QStringLiteral("status")).toString(), JobStatus::failed);
+        QCOMPARE(job.value(QStringLiteral("errorCode")).toString(), QStringLiteral("internal"));
+        QVERIFY(job.value(QStringLiteral("errorMessage")).toString().contains(QStringLiteral("database is locked")));
+        QVERIFY(fixture.runner->activeJobId().isEmpty());
+        fixture.script->throws = 0;
+        job = fixture.runJob(libraryId, JobType::generatePage, {{QStringLiteral("topic"), QStringLiteral("Rollback")}});
+        QVERIFY(job.value(QStringLiteral("status")).toString() == JobStatus::completed || job.value(QStringLiteral("errorCode")).toString() == QStringLiteral("WIKI_NO_EVIDENCE"));
     }
 
     void providerFailuresAndOfflineBehaviour()

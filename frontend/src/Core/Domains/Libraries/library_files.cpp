@@ -17,6 +17,8 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QSet>
@@ -687,79 +689,89 @@ QVariantMap indexCatalog(CoreDatabase &database, const QString &libraryId, const
 
 namespace
 {
-// Files of the Library whose text index is missing, stale or disagrees with
-// the file's availability. Supported-format filtering happens in C++.
-const QString staleDocumentSql = QStringLiteral(
-    "SELECT f.id AS id, f.name AS name, f.extension AS extension, f.status AS fileStatus, d.status AS documentStatus, "
-    "CASE WHEN d.library_file_id IS NULL THEN 1 "
-    "WHEN f.status = 'available' AND d.status = 'unavailable' THEN 1 "
-    "WHEN f.status != 'available' AND d.status != 'unavailable' THEN 1 "
-    "WHEN f.status = 'available' AND (d.source_modified_at IS NOT f.modified_at OR d.source_size_bytes IS NOT f.size_bytes) THEN 1 "
+// A file of the Library whose text index is missing, stale or disagrees with
+// the file's availability.
+const QString staleCondition = QStringLiteral(
+    "(d.library_file_id IS NULL "
+    "OR (f.status = 'available' AND d.status = 'unavailable') "
+    "OR (f.status != 'available' AND d.status != 'unavailable') "
+    "OR (f.status = 'available' AND (d.source_modified_at IS NOT f.modified_at OR d.source_size_bytes IS NOT f.size_bytes)) "
     // Marked failed by an earlier version only because the database was busy.
-    "WHEN d.status = 'failed' AND d.error_message LIKE '%database is locked%' THEN 1 "
-    "ELSE 0 END AS stale "
-    "FROM library_files f LEFT JOIN library_documents d ON d.library_file_id = f.id "
-    "WHERE f.library_id = ?"
+    "OR (d.status = 'failed' AND d.error_message LIKE '%database is locked%'))"
 );
+
+// The supported text files of the Library, filtered in SQL so a large
+// catalog of photos or binaries isn't read row by row on every step.
+// Bind 1: library id, 2: extensions (JSON), 3: file names (JSON).
+const QString textFilesSql = QStringLiteral(
+    "FROM library_files f LEFT JOIN library_documents d ON d.library_file_id = f.id "
+    "WHERE f.library_id = ?1 "
+    "AND (lower(trim(f.extension)) IN (SELECT value FROM json_each(?2)) OR lower(trim(f.name)) IN (SELECT value FROM json_each(?3)))"
+);
+
+QString jsonList(const QStringList &values)
+{
+    return QString::fromUtf8(QJsonDocument(QJsonArray::fromStringList(values)).toJson(QJsonDocument::Compact));
+}
+
+SqliteStatement textFiles(CoreDatabase &database, const QString &libraryId, const QString &select, const QString &rest = {})
+{
+    static const QString extensions = jsonList(LibraryFilePolicy::supportedTextExtensions());
+    static const QString names = jsonList(LibraryFilePolicy::supportedTextFileNames());
+    SqliteStatement statement = database.prepare(QStringLiteral("SELECT ") + select + QLatin1Char(' ') + textFilesSql + rest);
+    statement.bind(1, libraryId).bind(2, extensions).bind(3, names);
+    return statement;
+}
 }
 
 QVariantMap keywordProgress(CoreDatabase &database, const QString &libraryId)
 {
-    int textFiles = 0;
-    int indexed = 0;
-    int pending = 0;
-    int failed = 0;
-
-    for (const QVariantMap &row : database.prepare(staleDocumentSql).bind(1, libraryId).all()) {
-        if (!LibraryFilePolicy::isSupportedTextFile(row.value(QStringLiteral("name")).toString(), row.value(QStringLiteral("extension")).toString())) {
-            continue;
-        }
-
-        const bool available = row.value(QStringLiteral("fileStatus")).toString() == QStringLiteral("available");
-
-        if (row.value(QStringLiteral("stale")).toInt() == 1) {
-            ++pending;
-        } else if (available) {
-            const QString status = row.value(QStringLiteral("documentStatus")).toString();
-            status == QStringLiteral("failed") ? ++failed : ++indexed;
-        }
-
-        if (available) {
-            ++textFiles;
-        }
-    }
+    const QVariantMap counts = textFiles(database, libraryId,
+        QStringLiteral(
+            "COUNT(*) FILTER (WHERE f.status = 'available') AS textFiles, "
+            "COUNT(*) FILTER (WHERE %1) AS pending, "
+            "COUNT(*) FILTER (WHERE NOT %1 AND f.status = 'available' AND d.status = 'failed') AS failed, "
+            "COUNT(*) FILTER (WHERE NOT %1 AND f.status = 'available' AND d.status != 'failed') AS indexed"
+        ).arg(staleCondition)).one().value_or(QVariantMap{});
 
     return {
-        {QStringLiteral("textFiles"), textFiles},
-        {QStringLiteral("indexedFiles"), indexed},
-        {QStringLiteral("pendingFiles"), pending},
-        {QStringLiteral("failedFiles"), failed},
+        {QStringLiteral("textFiles"), counts.value(QStringLiteral("textFiles")).toInt()},
+        {QStringLiteral("indexedFiles"), counts.value(QStringLiteral("indexed")).toInt()},
+        {QStringLiteral("pendingFiles"), counts.value(QStringLiteral("pending")).toInt()},
+        {QStringLiteral("failedFiles"), counts.value(QStringLiteral("failed")).toInt()},
     };
+}
+
+bool hasPendingKeyword(CoreDatabase &database, const QString &libraryId)
+{
+    return textFiles(database, libraryId, QStringLiteral("1"), QStringLiteral(" AND ") + staleCondition + QStringLiteral(" LIMIT 1")).one().has_value();
 }
 
 QVariantMap indexPending(CoreDatabase &database, const QString &libraryId, int maxFiles)
 {
+    const int limit = std::max(1, maxFiles);
     QVariantList batch;
-    int remaining = 0;
+    int skipped = 0;
 
-    for (const QVariantMap &row : database.prepare(staleDocumentSql + QStringLiteral(" ORDER BY f.relative_path COLLATE NOCASE")).bind(1, libraryId).all()) {
-        if (row.value(QStringLiteral("stale")).toInt() != 1
-            || !LibraryFilePolicy::isSupportedTextFile(row.value(QStringLiteral("name")).toString(), row.value(QStringLiteral("extension")).toString())) {
+    // Sorted by path so indexing walks the folder in a predictable order.
+    for (const QVariantMap &row : textFiles(database, libraryId, QStringLiteral("f.id AS id, f.name AS name, f.extension AS extension"),
+                                            QStringLiteral(" AND ") + staleCondition + QStringLiteral(" ORDER BY f.relative_path COLLATE NOCASE LIMIT ?4"))
+                                      .bind(4, limit)
+                                      .all()) {
+        // SQL lowercases ASCII only; the policy has the last word.
+        if (!LibraryFilePolicy::isSupportedTextFile(row.value(QStringLiteral("name")).toString(), row.value(QStringLiteral("extension")).toString())) {
+            ++skipped;
             continue;
         }
 
-        if (batch.size() < std::max(1, maxFiles)) {
-            if (const auto file = LibraryFileRepository::fileById(database, libraryId, row.value(QStringLiteral("id")).toString())) {
-                batch.append(*file);
-                continue;
-            }
+        if (const auto file = LibraryFileRepository::fileById(database, libraryId, row.value(QStringLiteral("id")).toString())) {
+            batch.append(*file);
         }
-
-        ++remaining;
     }
 
     QVariantMap summary = batch.isEmpty() ? QVariantMap{{QStringLiteral("processedFileCount"), 0}} : indexCatalog(database, libraryId, batch);
-    summary.insert(QStringLiteral("remaining"), remaining);
+    const int pending = textFiles(database, libraryId, QStringLiteral("COUNT(*)"), QStringLiteral(" AND ") + staleCondition).scalar().toInt();
+    summary.insert(QStringLiteral("remaining"), std::max(0, pending - skipped));
     return summary;
 }
 

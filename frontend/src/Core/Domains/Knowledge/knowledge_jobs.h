@@ -138,6 +138,10 @@ private:
     void onModelResult(const QString &jobId, const ModelResult &result);
     void failOrRetry(const QString &jobId, const QString &code, const QString &message, bool retryable, int retryAfterMs = 0);
     void finishActive();
+    // Runs one step of the active job. An exception that escapes it (the
+    // database stayed busy, a provider factory failed) retries or fails the
+    // job instead of leaving the runner holding it forever.
+    void contain(const QString &jobId, const std::function<void()> &work);
 
     // Librarian jobs (knowledge_jobs_librarian.cpp).
     void runMaintenance(const QVariantMap &job);

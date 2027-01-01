@@ -94,7 +94,8 @@ Admission admitModelCall(CoreDatabase &database, const QString &libraryId, const
 
     const auto today = LibrarianStore::dailyUsage(database, libraryId, LibrarianStore::usageDay(now));
 
-    if (!preparation && today.calls >= settings.dailyCallBudget || today.tokens() + estimatedTokens > settings.dailyTokenBudget) {
+    // Preparation runs are bounded by the spending ledger instead (both caps).
+    if (!preparation && (today.calls >= settings.dailyCallBudget || today.tokens() + estimatedTokens > settings.dailyTokenBudget)) {
         return Admission::refuse(QStringLiteral("LIBRARIAN_DAILY_BUDGET"),
                                  QStringLiteral("Today's librarian budget is used up (%1 calls, %2 tokens). Work continues tomorrow (UTC).")
                                      .arg(settings.dailyCallBudget)

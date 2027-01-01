@@ -29,6 +29,7 @@ private:
     QTemporaryDir m_directory;
     QString m_root;
     QString m_libraryId;
+    QString m_otherLibraryId;
     std::unique_ptr<CoreRuntime> m_core;
     std::unique_ptr<LibraryStore> m_library;
     std::unique_ptr<ChatStore> m_chat;
@@ -36,6 +37,7 @@ private:
     QStringList m_semantic;
     QStringList m_wiki;
     QList<bool> m_busy;
+    QStringList m_catalogs;
     int m_fileLoads = 0;
 
     static void writeFile(const QString &path, const QByteArray &content)
@@ -70,6 +72,7 @@ private:
         m_semantic.clear();
         m_wiki.clear();
         m_busy.clear();
+        m_catalogs.clear();
         m_fileLoads = 0;
     }
 
@@ -89,6 +92,11 @@ private slots:
             m_libraryId = LibraryRepository::createLibrary(database, {{QStringLiteral("rootPath"), m_root}})
                               .value(QStringLiteral("library")).toMap().value(QStringLiteral("id")).toString();
             LibraryFiles::scan(database, m_libraryId);
+            const QString other = m_directory.filePath(QStringLiteral("other"));
+            writeFile(QDir(other).filePath(QStringLiteral("other.md")), "other\n");
+            m_otherLibraryId = LibraryRepository::createLibrary(database, {{QStringLiteral("rootPath"), other}})
+                                   .value(QStringLiteral("library")).toMap().value(QStringLiteral("id")).toString();
+            LibraryFiles::scan(database, m_otherLibraryId);
         }
         QVERIFY(!m_libraryId.isEmpty());
 
@@ -101,7 +109,7 @@ private slots:
         m_library = std::make_unique<LibraryStore>();
         m_chat = std::make_unique<ChatStore>();
         m_library->refresh();
-        QTRY_COMPARE_WITH_TIMEOUT(m_library->libraries().size(), 1, 10000);
+        QTRY_COMPARE_WITH_TIMEOUT(m_library->libraries().size(), 2, 10000);
         m_library->selectLibrary(m_libraryId);
         QTRY_VERIFY_WITH_TIMEOUT(!fileId(QStringLiteral("notes.md")).isEmpty(), 10000);
         settle();
@@ -110,6 +118,7 @@ private slots:
             [this](const QString &libraryId) { m_semantic.append(libraryId); },
             [this](const QString &libraryId) { m_wiki.append(libraryId); },
             [this](bool busy) { m_busy.append(busy); },
+            [this](const QString &libraryId) { m_catalogs.append(libraryId); },
         });
         connect(m_library.get(), &LibraryStore::loadingFilesChanged, this, [this]() {
             if (m_library->loadingFiles()) {
@@ -157,6 +166,59 @@ private slots:
         QDir(QDir(m_root).filePath(QStringLiteral("bulk"))).removeRecursively();
         m_library->scanSelectedLibrary();
         settle();
+    }
+
+    // Audit of 83c845b: a scan that finished after the person switched
+    // Libraries marked the newly shown Library's catalog fresh (so its own
+    // walk was skipped) and synced the wrong Library.
+    void aScanReportsTheLibraryItScanned()
+    {
+        for (int index = 0; index < 1500; ++index) {
+            writeFile(QDir(m_root).filePath(QStringLiteral("bulk/%1.md").arg(index)), "bulk\n");
+        }
+        m_library->scanSelectedLibrary();
+        QVERIFY(m_library->scanning());
+        m_library->selectLibrary(m_otherLibraryId);
+        QTRY_COMPARE_WITH_TIMEOUT(m_library->selectedLibraryId(), m_otherLibraryId, 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!m_library->scanning(), 20000);
+        settle();
+        QCOMPARE(m_catalogs, QStringList{m_libraryId});
+        QVERIFY(m_semantic.contains(m_libraryId));
+        QVERIFY(!m_semantic.contains(m_otherLibraryId));
+
+        QDir(QDir(m_root).filePath(QStringLiteral("bulk"))).removeRecursively();
+        m_library->selectLibrary(m_libraryId);
+        QTRY_COMPARE_WITH_TIMEOUT(m_library->selectedLibraryId(), m_libraryId, 10000);
+        m_library->scanSelectedLibrary();
+        settle();
+    }
+
+    // Audit of 83c845b: scans never indexed, even when Preparation (which
+    // indexes in the background) wasn't running, so keyword search stopped.
+    void withoutPreparationAScanIndexesItself()
+    {
+        CoreDatabase database;
+        database.open(m_directory.filePath(QStringLiteral("archivist.db")));
+        auto pending = [&]() { return LibraryFiles::keywordProgress(database, m_libraryId).value(QStringLiteral("pendingFiles")).toInt(); };
+
+        m_library->setBackgroundIndexing(true);
+        writeFile(QDir(m_root).filePath(QStringLiteral("later.md")), "later\n");
+        m_library->scanSelectedLibrary();
+        settle();
+        QCOMPARE(pending(), 1); // left for Preparation
+
+        m_library->setBackgroundIndexing(false);
+        writeFile(QDir(m_root).filePath(QStringLiteral("now.md")), "now\n");
+        m_library->scanSelectedLibrary();
+        settle();
+        QCOMPARE(pending(), 0);
+        QCOMPARE(database.prepare(QStringLiteral("SELECT COUNT(*) FROM library_chunk_search WHERE library_chunk_search MATCH 'now'")).scalar().toInt(), 1);
+
+        QFile::remove(QDir(m_root).filePath(QStringLiteral("later.md")));
+        QFile::remove(QDir(m_root).filePath(QStringLiteral("now.md")));
+        m_library->scanSelectedLibrary();
+        settle();
+        database.close();
     }
 
     void saveSyncsIndexAndWikiOnce()

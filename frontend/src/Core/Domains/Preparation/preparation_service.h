@@ -28,6 +28,9 @@ struct ServicePolicy
     // While a chat streams (and yielding is on), keyword indexing waits.
     int yieldIntervalMs = 1500;
     int blockedIntervalMs = 3000; // after the database was busy
+    // A librarian step held by something passing (provider backoff, a
+    // pause, a failed run's one automatic retry) is tried again after this.
+    int librarianRetryIntervalMs = 10 * 60 * 1000;
 };
 
 // The other services preparation drives. main.cpp gives the real ones
@@ -41,6 +44,9 @@ struct Hooks
     std::function<void(const QString &libraryId)> pauseSemantic;
     std::function<void(const QString &libraryId)> resumeSemantic;
     std::function<void(const QString &libraryId)> cancelSemantic;
+    // Turns semantic search off (stops a request in flight): the approval
+    // that turned it on was withdrawn.
+    std::function<void(const QString &libraryId)> disableSemantic;
     std::function<void(const QString &libraryId)> retrySemantic;
     std::function<QVariantMap(const QString &libraryId)> semanticStatus;
     std::function<void()> applySemanticSettings;
@@ -118,6 +124,8 @@ signals:
 private:
     void onSnapshot(const QString &libraryId, const QVariantMap &snapshot);
     void poke(const QString &libraryId = {});
+    // Does the approval still cover turning this Library's semantic search on?
+    bool semanticStillAllowed(const QString &libraryId);
     [[nodiscard]] QDateTime now() const;
 
     Hooks m_hooks;

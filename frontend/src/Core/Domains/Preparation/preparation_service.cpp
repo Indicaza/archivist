@@ -65,6 +65,7 @@ public:
         m_timer->setSingleShot(true);
         connect(m_timer, &QTimer::timeout, this, &PreparationWorker::tick);
         reloadSettings();
+        guard([&]() { m_database.transaction([&]() { reopenMiscountedPasses(m_database, now()); }); });
         LiveEvents::marker(QStringLiteral("preparation"), QStringLiteral("started"), {{QStringLiteral("automatic"), m_settings.automatic}});
         schedule(0);
     }
@@ -175,6 +176,10 @@ private:
         bool yielded = false;
         QStringList libraries;
 
+        // One small read: a withdrawn approval is never acted on with the
+        // settings from before it.
+        reloadSettings();
+
         if (!guard([&]() { libraries = ensureRows(m_database, now()); })) {
             schedule(m_policy.idleIntervalMs);
             return;
@@ -273,6 +278,10 @@ private:
             return Unit::none; // e.g. the folder is gone; the next walk tries again
         }
 
+        if (!current->keywordError.isEmpty()) {
+            return Unit::none; // reported as failed; the next walk or Retry tries again
+        }
+
         // Keyword index: free and local, in bounded steps.
         if (current->keywordCompletedAt.isEmpty() || hasPendingKeyword(libraryId)) {
             if (m_busy && m_settings.yieldToChat) {
@@ -281,16 +290,25 @@ private:
 
             LiveEvents::Step span(QStringLiteral("preparation"), QStringLiteral("keyword-step"));
             QVariantMap result;
-            bool busy = false;
 
-            if (!guard([&]() { result = LibraryFiles::indexPending(m_database, libraryId, std::max(1, m_settings.keywordFilesPerStep)); }, &busy)) {
+            try {
+                result = LibraryFiles::indexPending(m_database, libraryId, std::max(1, m_settings.keywordFilesPerStep));
+            } catch (const std::exception &failure) {
                 span.done(0);
 
-                if (busy) {
+                if (CoreDatabase::isBusy(failure)) {
                     return Unit::blocked; // try again shortly; nothing failed
                 }
 
-                guard([&]() { m_database.transaction([&]() { setError(m_database, libraryId, QStringLiteral("Keyword indexing failed."), now()); }); });
+                const QString message = QStringLiteral("Keyword indexing stopped: %1").arg(messageOf(failure));
+                qWarning().noquote() << "[Preparation]" << message;
+                guard([&]() {
+                    m_database.transaction([&]() {
+                        setKeywordError(m_database, libraryId, message, now());
+                        // Not searchable as complete any more.
+                        markKeyword(m_database, libraryId, false, now());
+                    });
+                });
                 return Unit::worked;
             }
 
@@ -334,6 +352,12 @@ private:
                     // Expected from now on: the semantic index reports in
                     // once it has turned this Library on.
                     m_semantic.insert(libraryId, QStringLiteral("queued"));
+
+                    if (m_destination != QStringLiteral("local")) {
+                        // The approval's consent: withdrawn with it.
+                        guard([&]() { m_database.transaction([&]() { recordCloudEmbeddings(m_database, libraryId, m_destination, now()); }); });
+                    }
+
                     emit enableSemantic(libraryId);
                     LiveEvents::marker(QStringLiteral("preparation"), QStringLiteral("semantic-enabled"), {{QStringLiteral("destination"), m_destination}});
                 }
@@ -360,11 +384,31 @@ private:
 
         if (pass) {
             const QString status = pass->value(QStringLiteral("status")).toString();
+            const QString waitReason = pass->value(QStringLiteral("waitReason")).toString();
+
+            // The approval was withdrawn, then given again.
+            if (status == QStringLiteral("waiting") && waitReason == QStringLiteral("approval") && policy.value(QStringLiteral("librarian")).toBool()) {
+                guard([&]() {
+                    m_database.transaction([&]() {
+                        enableLibrarians(m_database, libraryId);
+                        retryInitialPass(m_database, libraryId, now());
+                    });
+                });
+                return Unit::worked;
+            }
+
+            // Something passing held the step: try it again after a while.
+            // (or a key may have been added since).
+            if (status == QStringLiteral("waiting") && (waitReason == QStringLiteral("retry") || waitReason == QStringLiteral("credential"))
+                && QDateTime::fromString(pass->value(QStringLiteral("updatedAt")).toString(), Qt::ISODateWithMs).msecsTo(now()) >= m_policy.librarianRetryIntervalMs) {
+                guard([&]() { m_database.transaction([&]() { retryInitialPass(m_database, libraryId, now(), false); }); });
+                return Unit::worked;
+            }
 
             // A daily or monthly limit renewed: try the waiting step again.
             if (status == QStringLiteral("waiting") && pass->value(QStringLiteral("waitReason")).toString() == QStringLiteral("budget")
                 && SpendingLedger::dayOf(QDateTime::fromString(pass->value(QStringLiteral("updatedAt")).toString(), Qt::ISODateWithMs)) != SpendingLedger::dayOf(now())) {
-                guard([&]() { m_database.transaction([&]() { retryInitialPass(m_database, libraryId, now()); }); });
+                guard([&]() { m_database.transaction([&]() { retryInitialPass(m_database, libraryId, now(), false); }); });
                 return Unit::worked;
             }
 
@@ -381,6 +425,13 @@ private:
                     guard([&]() {
                         m_database.transaction([&]() { SpendingLedger::completeInitialPhase(m_database, libraryId, SpendingLedger::Purpose::librarian, now()); });
                     });
+                    return Unit::worked;
+                }
+
+                // The step's run ended and the pass now waits (a failure, a
+                // refusal, no key): publish it, or the Library keeps showing
+                // "Running".
+                if (outcome.value(QStringLiteral("status")).toString() == QStringLiteral("waiting")) {
                     return Unit::worked;
                 }
             }
@@ -410,15 +461,24 @@ private:
 
     bool hasPendingKeyword(const QString &libraryId)
     {
-        int pending = 0;
-        guard([&]() { pending = LibraryFiles::keywordProgress(m_database, libraryId).value(QStringLiteral("pendingFiles")).toInt(); });
-        return pending > 0;
+        bool pending = false;
+        guard([&]() { pending = LibraryFiles::hasPendingKeyword(m_database, libraryId); });
+        return pending;
     }
 
     void publish(const QStringList &libraries)
     {
         const bool first = !m_published;
         m_published = true;
+
+        // A Library archived or deleted since the last pass leaves the list.
+        const QSet<QString> listed(libraries.cbegin(), libraries.cend());
+        for (const QString &libraryId : std::as_const(m_listed)) {
+            if (!listed.contains(libraryId)) {
+                emit snapshot(libraryId, {});
+            }
+        }
+        m_listed = listed;
 
         for (const QString &libraryId : libraries) {
             if (!first && !m_dirty.contains(libraryId)) {
@@ -455,6 +515,7 @@ private:
     QTimer *m_timer = nullptr;
     QHash<QString, QString> m_semantic;
     QSet<QString> m_dirty;
+    QSet<QString> m_listed;
     QString m_priority;
     qsizetype m_cursor = 0;
     bool m_busy = false;
@@ -513,7 +574,9 @@ bool PreparationService::start(const QString &databasePath)
         }
     });
     connect(worker, &PreparationWorker::enableSemantic, this, [this](const QString &libraryId) {
-        if (m_hooks.enableSemantic) {
+        // Queued from the preparation thread: the approval may have been
+        // withdrawn meanwhile, and enabling records consent.
+        if (m_hooks.enableSemantic && semanticStillAllowed(libraryId)) {
             m_hooks.enableSemantic(libraryId);
         }
     });
@@ -577,7 +640,14 @@ void PreparationService::poke(const QString &libraryId)
 
 void PreparationService::onSnapshot(const QString &libraryId, const QVariantMap &snapshot)
 {
-    m_snapshots.insert(libraryId, snapshot);
+    // An empty snapshot: the Library was archived or deleted.
+    if (snapshot.isEmpty()) {
+        if (m_snapshots.remove(libraryId) == 0) {
+            return;
+        }
+    } else {
+        m_snapshots.insert(libraryId, snapshot);
+    }
     ++m_revision;
     emit changed(libraryId);
 }
@@ -628,7 +698,8 @@ QVariantMap stageOf(const QString &id, const QString &label, const QString &stat
 // "off" or "completed").
 bool unfinished(const QString &status)
 {
-    return status != QStringLiteral("completed") && status != QStringLiteral("off") && status != QStringLiteral("cancelled");
+    return status != QStringLiteral("completed") && status != QStringLiteral("partial") && status != QStringLiteral("off")
+        && status != QStringLiteral("cancelled");
 }
 
 bool needsPerson(const QString &status)
@@ -661,18 +732,30 @@ QVariantMap PreparationService::library(const QString &libraryId)
     stages.append(stageOf(Stage::catalog, QStringLiteral("Files"), !catalogError.isEmpty() ? QStringLiteral("failed") : (cataloged ? QStringLiteral("completed") : QStringLiteral("running")),
                           !catalogError.isEmpty() ? catalogError : QStringLiteral("%1 files").arg(snapshot.value(QStringLiteral("assessment")).toMap().value(QStringLiteral("files"), keyword.value(QStringLiteral("textFiles"))).toInt())));
 
-    // Keyword index.
+    // Keyword index. Files that couldn't be read are counted, never hidden:
+    // "partial" when some are searchable and some not, "failed" when the
+    // indexing itself stopped.
     const int textFiles = keyword.value(QStringLiteral("textFiles")).toInt();
     const int pending = keyword.value(QStringLiteral("pendingFiles")).toInt();
-    const bool keywordDone = snapshot.value(QStringLiteral("keywordCompletedAt")).typeId() == QMetaType::QString && pending == 0;
-    QString keywordStatus = keywordDone ? QStringLiteral("completed") : QStringLiteral("running");
+    const int failedFiles = keyword.value(QStringLiteral("failedFiles")).toInt();
+    const int indexedFiles = keyword.value(QStringLiteral("indexedFiles"), textFiles - pending - failedFiles).toInt();
+    const QString keywordError = snapshot.value(QStringLiteral("keywordError")).toString();
+    const bool keywordDone = keywordError.isEmpty() && snapshot.value(QStringLiteral("keywordCompletedAt")).typeId() == QMetaType::QString && pending == 0;
+    QString keywordStatus = keywordDone ? (failedFiles > 0 ? QStringLiteral("partial") : QStringLiteral("completed")) : QStringLiteral("running");
+    QString keywordDetail = keywordDone ? QStringLiteral("%1 text files").arg(textFiles) : QStringLiteral("%1 of %2 files").arg(textFiles - pending).arg(textFiles);
 
-    if (!keywordDone && snapshot.value(QStringLiteral("yielding")).toBool()) {
+    if (!keywordError.isEmpty()) {
+        keywordStatus = QStringLiteral("failed");
+        keywordDetail = keywordError;
+    } else if (failedFiles > 0) {
+        keywordDetail = QStringLiteral("%1 of %2 text files searchable · %3 couldn't be read").arg(indexedFiles).arg(textFiles).arg(failedFiles);
+    }
+
+    if (!keywordDone && keywordError.isEmpty() && snapshot.value(QStringLiteral("yielding")).toBool()) {
         keywordStatus = QStringLiteral("waiting-chat");
     }
 
-    stages.append(stageOf(Stage::keyword, QStringLiteral("Keyword search"), cataloged ? keywordStatus : QStringLiteral("queued"),
-                          keywordDone ? QStringLiteral("%1 text files").arg(textFiles) : QStringLiteral("%1 of %2 files").arg(textFiles - pending).arg(textFiles),
+    stages.append(stageOf(Stage::keyword, QStringLiteral("Keyword search"), cataloged ? keywordStatus : QStringLiteral("queued"), keywordDetail,
                           textFiles > 0 ? double(textFiles - pending) / textFiles : (keywordDone ? 1.0 : 0.0)));
 
     // Semantic index.
@@ -715,7 +798,15 @@ QVariantMap PreparationService::library(const QString &libraryId)
         librarianDetail = QStringLiteral("%1 of %2 steps").arg(done).arg(total);
 
         if (passStatus == QStringLiteral("waiting")) {
-            librarianStatus = pass.value(QStringLiteral("waitReason")).toString() == QStringLiteral("authorization") ? QStringLiteral("needs-authorization") : QStringLiteral("waiting-budget");
+            static const QHash<QString, QString> statuses{
+                {QStringLiteral("authorization"), QStringLiteral("needs-authorization")},
+                {QStringLiteral("budget"), QStringLiteral("waiting-budget")},
+                {QStringLiteral("approval"), QStringLiteral("needs-approval")},
+                {QStringLiteral("retry"), QStringLiteral("waiting-retry")},
+                {QStringLiteral("credential"), QStringLiteral("needs-credential")},
+                {QStringLiteral("failed"), QStringLiteral("failed")},
+            };
+            librarianStatus = statuses.value(pass.value(QStringLiteral("waitReason")).toString(), QStringLiteral("failed"));
             librarianDetail = pass.value(QStringLiteral("message")).toString();
         } else if (passStatus == QStringLiteral("completed")) {
             librarianStatus = QStringLiteral("completed");
@@ -761,8 +852,12 @@ QVariantMap PreparationService::library(const QString &libraryId)
 
     if (paused) {
         headline = QStringLiteral("Paused");
+    } else if (!catalogError.isEmpty()) {
+        headline = QStringLiteral("Couldn't read the folder");
     } else if (!cataloged) {
         headline = QStringLiteral("Finding files");
+    } else if (!keywordError.isEmpty()) {
+        headline = QStringLiteral("Browsable · keyword search failed");
     } else if (stage == Stage::keyword) {
         headline = QStringLiteral("Ready to browse · indexing %1%").arg(textFiles > 0 ? (100 * (textFiles - pending)) / textFiles : 0);
     } else if (stage == Stage::semantic) {
@@ -773,6 +868,10 @@ QVariantMap PreparationService::library(const QString &libraryId)
         headline = semanticLifecycle == QStringLiteral("completed") ? QStringLiteral("Ready") : QStringLiteral("Ready · keyword search");
     }
 
+    if (keywordStatus == QStringLiteral("partial") && !paused && catalogError.isEmpty()) {
+        headline += QStringLiteral(" · %1 %2 couldn't be read").arg(failedFiles).arg(failedFiles == 1 ? QStringLiteral("file") : QStringLiteral("files"));
+    }
+
     result.insert(QStringLiteral("stages"), stages);
     result.insert(QStringLiteral("stage"), stage);
     result.insert(QStringLiteral("status"), status);
@@ -781,7 +880,10 @@ QVariantMap PreparationService::library(const QString &libraryId)
     result.insert(QStringLiteral("initialComplete"), initialDone);
     // Browsing and reading never wait for preparation.
     result.insert(QStringLiteral("usable"), true);
+    // Searchable once the index is complete, even if some files couldn't
+    // be read (they are counted in the keyword stage).
     result.insert(QStringLiteral("searchable"), keywordDone);
+    result.insert(QStringLiteral("unreadableFiles"), failedFiles);
     result.insert(QStringLiteral("semantic"), semantic);
 
     try {
@@ -914,6 +1016,7 @@ void PreparationService::retry(const QString &libraryId)
     try {
         m_database.transaction([&]() {
             setError(m_database, libraryId, {}, now());
+            setKeywordError(m_database, libraryId, {}, now());
             retryInitialPass(m_database, libraryId, now());
         });
     } catch (const std::exception &error) {
@@ -960,6 +1063,22 @@ QVariantMap PreparationService::approveMore(const QString &libraryId, const QStr
     return {{QStringLiteral("ok"), true}, {QStringLiteral("grant"), grant}};
 }
 
+bool PreparationService::semanticStillAllowed(const QString &libraryId)
+{
+    if (m_hooks.embeddingDestination == QStringLiteral("local")) {
+        return true;
+    }
+
+    try {
+        const auto current = state(m_database, libraryId);
+        return current && current->cloudEmbeddingsDestination == m_hooks.embeddingDestination
+            && policyFor(*current, BackgroundSettings::load(m_database), m_hooks.embeddingDestination).value(QStringLiteral("semantic")).toBool();
+    } catch (const std::exception &error) {
+        qWarning().noquote() << "[Preparation]" << messageOf(error);
+        return false;
+    }
+}
+
 QVariantMap PreparationService::settings()
 {
     try {
@@ -972,11 +1091,44 @@ QVariantMap PreparationService::settings()
 QVariantMap PreparationService::saveSettings(const QVariantMap &changes)
 {
     QVariantMap result;
+    Withdrawal withdrawal;
 
     try {
-        result = m_database.transaction([&]() { return BackgroundSettings::save(m_database, changes); });
+        result = m_database.transaction([&]() {
+            QVariantMap saved = BackgroundSettings::save(m_database, changes);
+
+            if (saved.value(QStringLiteral("ok")).toBool()) {
+                // In the same transaction: once the new settings are stored,
+                // no Library keeps consent they no longer give.
+                withdrawal = withdrawUncovered(m_database, BackgroundSettings::load(m_database), m_hooks.embeddingDestination, now());
+            }
+
+            return saved;
+        });
     } catch (const std::exception &error) {
         return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), messageOf(error)}};
+    }
+
+    // Stop what is in flight: an embedding request or a librarian call.
+    for (const QString &libraryId : std::as_const(withdrawal.semantic)) {
+        if (m_hooks.disableSemantic) {
+            m_hooks.disableSemantic(libraryId);
+        } else if (m_hooks.cancelSemantic) {
+            m_hooks.cancelSemantic(libraryId);
+        }
+    }
+
+    for (const QString &runId : std::as_const(withdrawal.runIds)) {
+        if (m_hooks.cancelLibrarianRun) {
+            m_hooks.cancelLibrarianRun(runId);
+        }
+    }
+
+    if (!withdrawal.isEmpty()) {
+        result.insert(QStringLiteral("withdrawn"), QVariantMap{
+            {QStringLiteral("semantic"), withdrawal.semantic},
+            {QStringLiteral("librarian"), withdrawal.librarian},
+        });
     }
 
     if (result.value(QStringLiteral("ok")).toBool()) {

@@ -38,6 +38,9 @@ const chunks = {
 if (mode === "no-svg") {
   console.error("qrc:/qt/qml/Archivist/qml/App/Icons/AppIcon.qml:25:5: QML QQuickImage: Error decoding: qrc:/qt/qml/Archivist/qml/App/Icons/Assets/ui/muted/file.svg: Unsupported image format");
 }
+if (mode === "escaped-exception") {
+  console.error("[Crash guard] An exception escaped an event handler and was dropped: database is locked");
+}
 if (mode === "missing-library") {
   console.error(`${process.argv[1]}: error while loading shared libraries: libQt6WebEngineQuick.so.6: cannot open shared object file: No such file or directory`);
   process.exit(127);

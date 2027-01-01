@@ -159,6 +159,15 @@ test("icons that fail to decode fail the run", async (t) => {
   assert.match(formatResult(result), /Hint: Qt's image plugins are missing/);
 });
 
+test("an exception caught by the crash guard fails the run", async (t) => {
+  const box = sandbox(t);
+  const result = await runSmoke({ ...box.options, env: environment({ FAKE_SMOKE_MODE: "escaped-exception" }) });
+  assert.equal(result.ok, false);
+  const checks = byName(result);
+  assert.equal(checks["No escaped exceptions"].ok, false);
+  assert.match(checks["No escaped exceptions"].detail, /database is locked/);
+});
+
 test("a start that hangs is stopped within the ready timeout", async (t) => {
   const box = sandbox(t);
   const started = Date.now();

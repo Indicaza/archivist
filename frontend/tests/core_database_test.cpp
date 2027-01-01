@@ -615,6 +615,76 @@ private slots:
         QCOMPARE(schemaOf(restarted), schemaOf(fresh));
     }
 
+    // Migration 46 (audit of 83c845b): a profile that already approved
+    // cloud processing learns which consent preparation granted under that
+    // approval, so withdrawing it takes back exactly that; a keyword failure
+    // recorded as the folder walk's error moves to its own column.
+    void aPopulatedV45DatabaseRecordsWhatTheApprovalGranted()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString v45 = directory.filePath(QStringLiteral("migrations-v45"));
+        QVERIFY(QDir().mkpath(v45));
+        QVERIFY(copyMigrationsUpTo(45, v45));
+        CoreDatabase fresh;
+        fresh.open(directory.filePath(QStringLiteral("fresh.db")));
+        fresh.runMigrations();
+
+        const QString path = directory.filePath(QStringLiteral("profile.db"));
+        QHash<QString, QString> before;
+        {
+            CoreDatabase old;
+            old.open(path);
+            QCOMPARE(old.runMigrations(v45), 45);
+            QFile fixture(QStringLiteral(ARCHIVIST_TEST_FIXTURES "/database-v23.sql"));
+            QVERIFY(fixture.open(QIODevice::ReadOnly));
+            old.exec(QString::fromUtf8(fixture.readAll()));
+            old.exec(QStringLiteral(
+                // Approved for new Libraries only.
+                "INSERT INTO background_settings (id, settings) VALUES (1, '{\"cloudApproved\":true,\"cloudScope\":\"new\",\"cloudApprovedAt\":\"2026-03-01T00:00:00.000Z\"}');"
+                "INSERT INTO libraries (id, name, root_path, created_at, updated_at) VALUES "
+                "  ('lib-new', 'Added later', '/fixture/new', '2026-03-02T00:00:00.000Z', '2026-03-02T00:00:00.000Z'),"
+                "  ('lib-idle', 'Added, not reached yet', '/fixture/idle', '2026-03-03T00:00:00.000Z', '2026-03-03T00:00:00.000Z');"
+                "INSERT INTO library_preparation (library_id, origin, policy_applied_at, last_error) VALUES "
+                "  ('lib-main', 'existing', '2026-03-01T00:00:00.000Z', NULL),"
+                "  ('lib-tree', 'existing', NULL, 'Keyword indexing failed.'),"
+                "  ('lib-new', 'new', '2026-03-02T00:00:00.000Z', NULL),"
+                "  ('lib-idle', 'new', NULL, 'The folder is missing.');"
+                // lib-main: a person's own consent (scope new never covered it).
+                "INSERT INTO semantic_source_consents (library_id, source_class, destination) VALUES "
+                "  ('lib-main', 'files', 'openai'), ('lib-new', 'files', 'openai'), ('lib-new', 'wiki', 'openai');"
+                "INSERT INTO librarian_initial_passes (library_id, status) VALUES ('lib-new', 'running');"));
+            before = tableDigests(old);
+        }
+        CoreDatabase database;
+        database.open(path);
+        QCOMPARE(database.runMigrations(), CoreDatabase::latestBundledVersion() - 45);
+        QCOMPARE(schemaOf(database), schemaOf(fresh));
+        QCOMPARE(database.prepare(QStringLiteral("PRAGMA integrity_check")).scalar().toString(), QStringLiteral("ok"));
+        QVERIFY(database.prepare(QStringLiteral("PRAGMA foreign_key_check")).all().isEmpty());
+        const QHash<QString, QString> after = tableDigests(database, before);
+        for (auto it = before.cbegin(); it != before.cend(); ++it) {
+            if (it.key() != QStringLiteral("library_preparation")) {
+                QVERIFY2(after.value(it.key()) == it.value(), qPrintable(it.key()));
+            }
+        }
+
+        QCOMPARE(database.prepare(QStringLiteral(
+                     "SELECT group_concat(library_id || ':' || COALESCE(cloud_embeddings_destination, '-') || ':' || cloud_librarian || ':' || COALESCE(keyword_error, '-') || ':' || COALESCE(last_error, '-'), ',') "
+                     "FROM (SELECT * FROM library_preparation ORDER BY library_id)")).scalar().toString(),
+                 QStringLiteral("lib-idle:-:0:-:The folder is missing.,"
+                                "lib-main:-:0:-:-,"
+                                "lib-new:openai:1:-:-,"
+                                "lib-tree:-:0:Keyword indexing failed.:-"));
+        // Consent itself is untouched.
+        QCOMPARE(countOf(database, QStringLiteral("SELECT count(*) FROM semantic_source_consents")), 3);
+
+        CoreDatabase restarted;
+        database.close();
+        restarted.open(path);
+        QCOMPARE(restarted.runMigrations(), 0);
+    }
+
     // Audit §17. Migration 41 grew while its pull request was open, so a
     // development profile can be at version 41 with only an early draft
     // applied (tests/fixtures/migration-0041-draft.sql: tool_jobs alone).

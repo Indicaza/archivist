@@ -82,6 +82,8 @@ AppDialog {
         case "waiting-chat": return "Waiting for chat"
         case "waiting-provider": return "Waiting for provider"
         case "waiting-budget": return "Waiting for budget"
+        case "waiting-retry": return "Retrying soon"
+        case "partial": return "Partly done"
         case "needs-authorization": return "Needs approval to spend"
         case "needs-approval": return "Off until approved"
         case "needs-credential": return "Needs an API key"
@@ -101,7 +103,7 @@ AppDialog {
             return root.theme.danger
         if (status === "needs-approval")
             return root.theme.mutedText
-        if (String(status).indexOf("needs-") === 0 || status === "paused" || status === "waiting-budget")
+        if (String(status).indexOf("needs-") === 0 || status === "paused" || status === "waiting-budget" || status === "partial")
             return root.theme.warning
         if (status === "off" || status === "cancelled")
             return root.theme.mutedText

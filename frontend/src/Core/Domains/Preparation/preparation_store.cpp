@@ -5,7 +5,9 @@
 #include "Core/Domains/Knowledge/librarian_store.h"
 #include "Core/Domains/Knowledge/librarian_types.h"
 #include "Core/Domains/Libraries/library_files.h"
+#include "Core/Domains/Retrieval/embedding_index.h"
 #include "Core/Domains/Observatory/live_events.h"
+#include "Core/Domains/Spending/spending_ledger.h"
 #include "Core/Domains/Spending/spending_pricing.h"
 #include "Core/Support/js_compat.h"
 #include "Core/Support/json_values.h"
@@ -88,6 +90,9 @@ QVariantMap State::toVariant() const
         {QStringLiteral("lastCatalogAt"), nullable(lastCatalogAt)},
         {QStringLiteral("policyAppliedAt"), nullable(policyAppliedAt)},
         {QStringLiteral("lastError"), nullable(lastError)},
+        {QStringLiteral("keywordError"), nullable(keywordError)},
+        {QStringLiteral("cloudEmbeddingsDestination"), nullable(cloudEmbeddingsDestination)},
+        {QStringLiteral("cloudLibrarian"), cloudLibrarian},
     };
 }
 
@@ -100,7 +105,9 @@ QStringList ensureRows(CoreDatabase &database, const QDateTime &now)
         .run();
     QStringList ids;
 
-    for (const QVariantMap &row : database.prepare(QStringLiteral("SELECT id FROM libraries ORDER BY created_at ASC, id ASC")).all()) {
+    // An archived Library can't be scanned, so it isn't prepared (or shown)
+    // until it is restored. Its row stays, with its origin.
+    for (const QVariantMap &row : database.prepare(QStringLiteral("SELECT id FROM libraries WHERE archived_at IS NULL ORDER BY created_at ASC, id ASC")).all()) {
         ids.append(row.value(QStringLiteral("id")).toString());
     }
 
@@ -114,7 +121,8 @@ std::optional<State> state(CoreDatabase &database, const QString &libraryId)
                              "SELECT l.id, l.name, l.root_path AS rootPath, l.created_at AS createdAt, p.origin, p.paused, p.paused_at AS pausedAt, "
                              "p.assessment, p.assessed_at AS assessedAt, p.initial_started_at AS initialStartedAt, "
                              "p.initial_completed_at AS initialCompletedAt, p.keyword_completed_at AS keywordCompletedAt, "
-                             "p.last_catalog_at AS lastCatalogAt, p.policy_applied_at AS policyAppliedAt, p.last_error AS lastError "
+                             "p.last_catalog_at AS lastCatalogAt, p.policy_applied_at AS policyAppliedAt, p.last_error AS lastError, "
+                             "p.cloud_embeddings_destination AS cloudEmbeddingsDestination, p.cloud_librarian AS cloudLibrarian, p.keyword_error AS keywordError "
                              "FROM libraries l JOIN library_preparation p ON p.library_id = l.id WHERE l.id = ?1"))
                          .bind(1, libraryId)
                          .one();
@@ -139,6 +147,9 @@ std::optional<State> state(CoreDatabase &database, const QString &libraryId)
     result.lastCatalogAt = row->value(QStringLiteral("lastCatalogAt")).toString();
     result.policyAppliedAt = row->value(QStringLiteral("policyAppliedAt")).toString();
     result.lastError = row->value(QStringLiteral("lastError")).toString();
+    result.keywordError = row->value(QStringLiteral("keywordError")).toString();
+    result.cloudEmbeddingsDestination = row->value(QStringLiteral("cloudEmbeddingsDestination")).toString();
+    result.cloudLibrarian = row->value(QStringLiteral("cloudLibrarian")).toInt() != 0;
     return result;
 }
 
@@ -149,7 +160,8 @@ void setPaused(CoreDatabase &database, const QString &libraryId, bool paused, co
 
 void markCatalog(CoreDatabase &database, const QString &libraryId, const QDateTime &now, const QString &error)
 {
-    touch(database, libraryId, QStringLiteral("last_catalog_at = ?3, last_error = ?4"), {iso(now), nullable(error)}, now);
+    // A fresh walk gives keyword indexing another try.
+    touch(database, libraryId, QStringLiteral("last_catalog_at = ?3, last_error = ?4, keyword_error = NULL"), {iso(now), nullable(error)}, now);
 }
 
 void markKeyword(CoreDatabase &database, const QString &libraryId, bool done, const QDateTime &now)
@@ -170,6 +182,11 @@ void markInitialComplete(CoreDatabase &database, const QString &libraryId, const
 void setError(CoreDatabase &database, const QString &libraryId, const QString &error, const QDateTime &now)
 {
     touch(database, libraryId, QStringLiteral("last_error = ?3"), {nullable(error)}, now);
+}
+
+void setKeywordError(CoreDatabase &database, const QString &libraryId, const QString &error, const QDateTime &now)
+{
+    touch(database, libraryId, QStringLiteral("keyword_error = ?3"), {nullable(error)}, now);
 }
 
 int researchSubjects(int textFiles)
@@ -298,7 +315,13 @@ void enableLibrarians(CoreDatabase &database, const QString &libraryId)
 
     if (!LibrarianStore::settings(database, libraryId).consented()) {
         LibrarianStore::setConsent(database, libraryId, true);
+        database.prepare(QStringLiteral("UPDATE library_preparation SET cloud_librarian = 1 WHERE library_id = ?1")).bind(1, libraryId).run();
     }
+}
+
+void recordCloudEmbeddings(CoreDatabase &database, const QString &libraryId, const QString &destination, const QDateTime &now)
+{
+    touch(database, libraryId, QStringLiteral("cloud_embeddings_destination = ?3"), {nullable(destination)}, now);
 }
 
 std::optional<QVariantMap> initialPass(CoreDatabase &database, const QString &libraryId)
@@ -353,7 +376,7 @@ void savePass(CoreDatabase &database, const QString &libraryId, const QString &s
 
     for (const QVariant &value : plan) {
         const QString stepStatus = value.toMap().value(QStringLiteral("status")).toString();
-        done += stepStatus == QStringLiteral("completed") || stepStatus == QStringLiteral("failed") ? 1 : 0;
+        done += stepStatus == QStringLiteral("completed") ? 1 : 0;
     }
 
     database.prepare(QStringLiteral(
@@ -371,36 +394,89 @@ void savePass(CoreDatabase &database, const QString &libraryId, const QString &s
         .run();
 }
 
-// Did a job of the run stop at a spending limit? "authorization" (a person
-// must allow more) or "budget" (a daily or monthly limit renews).
-QString spendingStop(CoreDatabase &database, const QString &runId, QString *message)
+// Why a step's run did not do its research, if it didn't:
+//   "authorization"  a person must allow more spending
+//   "budget"         a daily or monthly limit renews
+//   "approval"       consent to send text to OpenAI is missing (withdrawn)
+//   "credential"     there is no OpenAI key
+//   "retry"          something passing (provider backoff, a pause, a chat)
+// Empty when the run's model work happened (or needed none).
+QString stopOf(CoreDatabase &database, const QString &runId, QString *message)
 {
+    static const QHash<QString, QString> reasons{
+        {QStringLiteral("LIBRARIAN_SPENDING"), QStringLiteral("authorization")},
+        {QStringLiteral("LIBRARIAN_SPENDING_RENEWS"), QStringLiteral("budget")},
+        {QStringLiteral("LIBRARIAN_DAILY_BUDGET"), QStringLiteral("budget")},
+        {QStringLiteral("LIBRARIAN_NO_CONSENT"), QStringLiteral("approval")},
+        {QStringLiteral("LIBRARIAN_DISABLED"), QStringLiteral("approval")},
+        {QStringLiteral("LIBRARIAN_BACKOFF"), QStringLiteral("retry")},
+        {QStringLiteral("LIBRARIAN_PAUSED"), QStringLiteral("retry")},
+        {QStringLiteral("LIBRARIAN_INTERACTIVE"), QStringLiteral("retry")},
+        {QStringLiteral("LIBRARIAN_RUN_BUDGET"), QStringLiteral("retry")},
+        // No OpenAI key: nothing was sent.
+        {QStringLiteral("not-configured"), QStringLiteral("credential")},
+    };
+    // The reason that needs the most from a person wins.
+    static const QStringList rank{QStringLiteral("approval"), QStringLiteral("credential"), QStringLiteral("authorization"), QStringLiteral("budget"),
+                                  QStringLiteral("retry")};
     QString reason;
 
     for (const QVariant &value : KnowledgeJobs::runJobs(database, runId)) {
         const QVariantMap job = value.toMap();
+        const QVariantMap result = job.value(QStringLiteral("result")).toMap();
         QString code = job.value(QStringLiteral("errorCode")).toString();
 
         if (code.isEmpty()) {
-            code = job.value(QStringLiteral("result")).toMap().value(QStringLiteral("modelSkipped")).toString();
+            code = result.value(QStringLiteral("modelSkipped")).toString();
         }
 
-        if (code == QStringLiteral("LIBRARIAN_SPENDING")) {
-            reason = QStringLiteral("authorization");
-        } else if (code == QStringLiteral("LIBRARIAN_SPENDING_RENEWS") && reason.isEmpty()) {
-            reason = QStringLiteral("budget");
-        } else {
+        QString found = reasons.value(code);
+
+        // Verification that needed the model but had no consent.
+        if (found.isEmpty() && result.value(QStringLiteral("consentNeeded")).toBool()) {
+            found = QStringLiteral("approval");
+        }
+
+        if (found.isEmpty() || (!reason.isEmpty() && rank.indexOf(found) >= rank.indexOf(reason))) {
             continue;
         }
 
+        reason = found;
+
         if (message) {
             const QString text = job.value(QStringLiteral("errorMessage")).toString();
-            *message = text.isEmpty() ? job.value(QStringLiteral("result")).toMap().value(QStringLiteral("reason")).toString() : text;
+            *message = text.isEmpty() ? result.value(QStringLiteral("reason")).toString() : text;
         }
     }
 
     return reason;
 }
+
+// Jobs of the run that failed. A topic with nothing in the Library to say
+// about it (WIKI_NO_EVIDENCE) is an answer, not a failure. Sets `message`
+// to the first failure's message.
+int failedJobs(CoreDatabase &database, const QString &runId, QString *message = nullptr)
+{
+    int failed = 0;
+
+    for (const QVariant &value : KnowledgeJobs::runJobs(database, runId)) {
+        const QVariantMap job = value.toMap();
+
+        if (job.value(QStringLiteral("status")).toString() != QStringLiteral("failed")
+            || job.value(QStringLiteral("errorCode")).toString() == QStringLiteral("WIKI_NO_EVIDENCE")) {
+            continue;
+        }
+
+        if (failed++ == 0 && message) {
+            *message = job.value(QStringLiteral("errorMessage")).toString();
+        }
+    }
+
+    return failed;
+}
+
+// A failed step is tried once more on its own before it waits for a person.
+constexpr int automaticStepAttempts = 2;
 }
 
 QVariantMap advanceInitialPass(CoreDatabase &database, const QString &libraryId, const QDateTime &now)
@@ -442,28 +518,61 @@ QVariantMap advanceInitialPass(CoreDatabase &database, const QString &libraryId,
         }
 
         QString stopMessage;
-        const QString stop = run ? spendingStop(database, run->value(QStringLiteral("id")).toString(), &stopMessage) : QString();
+        const QString stop = run ? stopOf(database, run->value(QStringLiteral("id")).toString(), &stopMessage) : QString();
 
         if (!stop.isEmpty()) {
-            // Waiting for money is not failure: the step runs again once
-            // a person allows more or the limit renews.
+            // The research didn't happen, but nothing is wrong with it:
+            // the step runs again once a person allows more, the limit
+            // renews, consent is given again or the hold passes.
             step.insert(QStringLiteral("status"), QStringLiteral("pending"));
             step.insert(QStringLiteral("stoppedBy"), stop);
+            step.remove(QStringLiteral("runId"));
             value = step;
             savePass(database, libraryId, QStringLiteral("waiting"), plan, {}, stop, stopMessage, now);
             LiveEvents::marker(QStringLiteral("preparation"), QStringLiteral("librarian-waiting"), {{QStringLiteral("reason"), stop}});
             return {{QStringLiteral("status"), QStringLiteral("waiting")}, {QStringLiteral("completed"), false}, {QStringLiteral("waitReason"), stop}};
         }
 
-        step.insert(QStringLiteral("status"), runStatus == Librarian::RunStatus::completed ? QStringLiteral("completed") : QStringLiteral("failed"));
         step.insert(QStringLiteral("runStatus"), runStatus);
 
         if (run) {
             step.insert(QStringLiteral("proposals"), run->value(QStringLiteral("proposalsCreated")));
             step.insert(QStringLiteral("findings"), run->value(QStringLiteral("findingsCreated")));
             step.insert(QStringLiteral("calls"), run->value(QStringLiteral("modelCalls")));
+            step.insert(QStringLiteral("jobsFailed"), failedJobs(database, run->value(QStringLiteral("id")).toString()));
         }
 
+        // A run "completes" when any of its jobs did; a research run whose
+        // investigations failed did not do its research.
+        const int jobsFailed = step.value(QStringLiteral("jobsFailed")).toInt();
+
+        if (runStatus != Librarian::RunStatus::completed || jobsFailed > 0) {
+            // Failed (or cancelled by something other than a person): not
+            // done. Tried once more on its own, then it waits for Retry.
+            const int attempts = step.value(QStringLiteral("attempts"), 1).toInt();
+            QString error = run ? run->value(QStringLiteral("errorMessage")).toString() : QString();
+
+            if (error.isEmpty() && run) {
+                failedJobs(database, run->value(QStringLiteral("id")).toString(), &error);
+            }
+
+            if (runStatus == Librarian::RunStatus::completed) {
+                error = QStringLiteral("%1 of the %2 librarian's jobs failed%3").arg(jobsFailed).arg(step.value(QStringLiteral("librarian")).toString(),
+                                                                                    error.isEmpty() ? QStringLiteral(".") : QStringLiteral(": ") + error);
+            }
+
+            step.insert(QStringLiteral("error"), error.isEmpty() ? QStringLiteral("The %1 librarian's run %2.").arg(step.value(QStringLiteral("librarian")).toString(), runStatus) : error);
+            step.insert(QStringLiteral("status"), attempts < automaticStepAttempts ? QStringLiteral("pending") : QStringLiteral("failed"));
+            step.insert(QStringLiteral("attempts"), attempts + 1);
+            step.remove(QStringLiteral("runId"));
+            value = step;
+            const QString reason = attempts < automaticStepAttempts ? QStringLiteral("retry") : QStringLiteral("failed");
+            savePass(database, libraryId, QStringLiteral("waiting"), plan, {}, reason, step.value(QStringLiteral("error")).toString(), now);
+            LiveEvents::marker(QStringLiteral("preparation"), QStringLiteral("librarian-waiting"), {{QStringLiteral("reason"), reason}}, 0);
+            return {{QStringLiteral("status"), QStringLiteral("waiting")}, {QStringLiteral("completed"), false}, {QStringLiteral("waitReason"), reason}};
+        }
+
+        step.insert(QStringLiteral("status"), QStringLiteral("completed"));
         value = step;
         runId.clear();
     }
@@ -491,10 +600,13 @@ QVariantMap advanceInitialPass(CoreDatabase &database, const QString &libraryId,
             runId = run.value(QStringLiteral("id")).toString();
             outcome.insert(QStringLiteral("started"), librarian);
         } catch (const CoreError &error) {
-            // The librarian was turned off for this Library: the step is
-            // skipped, not retried.
+            // The librarian was turned off for this Library since: the pass
+            // waits for a person (Retry) instead of counting the step done.
             step.insert(QStringLiteral("status"), QStringLiteral("failed"));
             step.insert(QStringLiteral("error"), error.message());
+            value = step;
+            savePass(database, libraryId, QStringLiteral("waiting"), plan, {}, QStringLiteral("failed"), error.message(), now);
+            return {{QStringLiteral("status"), QStringLiteral("waiting")}, {QStringLiteral("completed"), false}, {QStringLiteral("waitReason"), QStringLiteral("failed")}};
         }
 
         value = step;
@@ -536,7 +648,52 @@ QStringList cancelInitialPass(CoreDatabase &database, const QString &libraryId, 
     return cancelled;
 }
 
-void retryInitialPass(CoreDatabase &database, const QString &libraryId, const QDateTime &now)
+int reopenMiscountedPasses(CoreDatabase &database, const QDateTime &now)
+{
+    int reopened = 0;
+
+    for (const QVariantMap &row : database.prepare(QStringLiteral("SELECT library_id AS libraryId FROM librarian_initial_passes WHERE status = 'completed'")).all()) {
+        const QString libraryId = row.value(QStringLiteral("libraryId")).toString();
+        const auto pass = initialPass(database, libraryId);
+
+        if (!pass) {
+            continue;
+        }
+
+        QVariantList plan = pass->value(QStringLiteral("plan")).toList();
+        bool changed = false;
+
+        for (QVariant &value : plan) {
+            QVariantMap step = value.toMap();
+            const auto run = LibrarianStore::run(database, step.value(QStringLiteral("runId")).toString());
+            const bool completed = run && run->value(QStringLiteral("status")).toString() == Librarian::RunStatus::completed
+                                   && failedJobs(database, run->value(QStringLiteral("id")).toString()) == 0
+                                   && stopOf(database, run->value(QStringLiteral("id")).toString(), nullptr).isEmpty();
+
+            if (step.value(QStringLiteral("status")).toString() == QStringLiteral("completed") && !completed) {
+                step.insert(QStringLiteral("status"), QStringLiteral("pending"));
+                step.insert(QStringLiteral("reopened"), true);
+                step.remove(QStringLiteral("runId"));
+                value = step;
+                changed = true;
+            }
+        }
+
+        if (changed) {
+            savePass(database, libraryId, QStringLiteral("waiting"), plan, {}, QStringLiteral("retry"),
+                     QStringLiteral("Some research steps didn't finish; they run again."), now);
+            ++reopened;
+        }
+    }
+
+    if (reopened > 0) {
+        LiveEvents::marker(QStringLiteral("preparation"), QStringLiteral("librarian-reopened"), {{QStringLiteral("passes"), reopened}});
+    }
+
+    return reopened;
+}
+
+void retryInitialPass(CoreDatabase &database, const QString &libraryId, const QDateTime &now, bool byPerson)
 {
     const auto pass = initialPass(database, libraryId);
 
@@ -554,6 +711,10 @@ void retryInitialPass(CoreDatabase &database, const QString &libraryId, const QD
         if (stepStatus != QStringLiteral("completed")) {
             step.insert(QStringLiteral("status"), QStringLiteral("pending"));
             step.remove(QStringLiteral("runId"));
+
+            if (byPerson) {
+                step.remove(QStringLiteral("attempts"));
+            }
             value = step;
             any = true;
         }
@@ -562,5 +723,100 @@ void retryInitialPass(CoreDatabase &database, const QString &libraryId, const QD
     if (any) {
         savePass(database, libraryId, QStringLiteral("planned"), plan, {}, {}, {}, now);
     }
+}
+
+Withdrawal withdrawUncovered(CoreDatabase &database, const BackgroundSettings::Settings &settings, const QString &embeddingDestination,
+                             const QDateTime &now)
+{
+    Withdrawal withdrawal;
+    QStringList granted;
+
+    for (const QVariantMap &row : database
+                                      .prepare(QStringLiteral("SELECT library_id FROM library_preparation "
+                                                              "WHERE cloud_embeddings_destination IS NOT NULL OR cloud_librarian = 1"))
+                                      .all()) {
+        granted.append(row.value(QStringLiteral("library_id")).toString());
+    }
+
+    for (const QString &libraryId : std::as_const(granted)) {
+        const auto current = state(database, libraryId);
+
+        if (!current) {
+            continue;
+        }
+
+        const QVariantMap policy = policyFor(*current, settings, embeddingDestination);
+        const QString destination = current->cloudEmbeddingsDestination;
+
+        // Semantic indexing the approval turned on: still covered only if the
+        // approval still covers this destination for embeddings and this
+        // Library is still in its scope.
+        if (!destination.isEmpty()
+            && !(policy.value(QStringLiteral("semantic")).toBool() && destination == embeddingDestination && settings.cloudCovers(SpendingLedger::Purpose::embeddings, destination))) {
+            EmbeddingIndex::setConsent(database, libraryId, EmbeddingIndex::SourceClass::files, destination, false);
+            EmbeddingIndex::setConsent(database, libraryId, EmbeddingIndex::SourceClass::wiki, destination, false);
+            EmbeddingIndex::setLibraryEnabled(database, libraryId, false);
+            // Applied again if the approval comes back.
+            touch(database, libraryId, QStringLiteral("cloud_embeddings_destination = NULL, policy_applied_at = NULL"), {}, now);
+            withdrawal.semantic.append(libraryId);
+        }
+
+        if (current->cloudLibrarian && !policy.value(QStringLiteral("librarian")).toBool()) {
+            LibrarianStore::setConsent(database, libraryId, false);
+            touch(database, libraryId, QStringLiteral("cloud_librarian = 0"), {}, now);
+
+            if (const auto pass = initialPass(database, libraryId)) {
+                const QString status = pass->value(QStringLiteral("status")).toString();
+                QVariantList plan = pass->value(QStringLiteral("plan")).toList();
+                const QString runId = pass->value(QStringLiteral("runId")).toString();
+
+                if (!runId.isEmpty()) {
+                    withdrawal.jobIds.append(LibrarianRuns::cancelRun(database, runId));
+                    withdrawal.runIds.append(runId);
+                }
+
+                if (status != QStringLiteral("completed") && status != QStringLiteral("cancelled")) {
+                    // The step that was out runs again once approved.
+                    for (QVariant &value : plan) {
+                        QVariantMap step = value.toMap();
+
+                        if (step.value(QStringLiteral("status")).toString() == QStringLiteral("running")) {
+                            step.insert(QStringLiteral("status"), QStringLiteral("pending"));
+                            step.remove(QStringLiteral("runId"));
+                            value = step;
+                        }
+                    }
+
+                    savePass(database, libraryId, QStringLiteral("waiting"), plan, {}, QStringLiteral("approval"),
+                             QStringLiteral("Cloud processing approval was withdrawn. Nothing more is sent to OpenAI."), now);
+                }
+            }
+
+            // Maintenance runs the librarians queued under the approval.
+            for (const QVariantMap &row : database
+                                              .prepare(QStringLiteral("SELECT id FROM knowledge_librarian_runs WHERE library_id = ?1 AND status = 'running'"))
+                                              .bind(1, libraryId)
+                                              .all()) {
+                const QString runId = row.value(QStringLiteral("id")).toString();
+
+                if (!withdrawal.runIds.contains(runId)) {
+                    withdrawal.jobIds.append(LibrarianRuns::cancelRun(database, runId));
+                    withdrawal.runIds.append(runId);
+                }
+            }
+
+            withdrawal.librarian.append(libraryId);
+        }
+    }
+
+    if (!withdrawal.isEmpty()) {
+        LiveEvents::marker(QStringLiteral("preparation"), QStringLiteral("cloud-withdrawn"), {
+            {QStringLiteral("semantic"), withdrawal.semantic.size()},
+            {QStringLiteral("librarian"), withdrawal.librarian.size()},
+            {QStringLiteral("runs"), withdrawal.runIds.size()},
+        });
+    }
+
+    return withdrawal;
 }
 }

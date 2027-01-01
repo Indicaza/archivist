@@ -9,6 +9,7 @@
 #include "librarian_store.h"
 
 #include "Core/Domains/Observatory/live_events.h"
+#include "Core/Domains/Spending/spending_ledger.h"
 #include "Core/Domains/Retrieval/embedding_config.h"
 #include "Core/Domains/Retrieval/hybrid_retrieval.h"
 #include "Core/Support/core_values.h"
@@ -330,7 +331,13 @@ void KnowledgeJobRunner::start()
 {
     if (!m_started) {
         m_started = true;
-        m_database.transaction([&]() { KnowledgeJobs::recoverInterrupted(m_database); });
+        m_database.transaction([&]() {
+            KnowledgeJobs::recoverInterrupted(m_database);
+            // A request the previous process had out counts at its
+            // estimate. The semantic index does the same when it starts;
+            // this covers a profile where it doesn't.
+            SpendingLedger::settleInterrupted(m_database, now());
+        });
     }
 
     schedule();
@@ -373,11 +380,18 @@ bool KnowledgeJobRunner::stillRunning(const QString &jobId)
 void KnowledgeJobRunner::cancelJob(const QString &jobId)
 {
     QString libraryId;
-    m_database.transaction([&]() {
-        const auto job = KnowledgeJobs::job(m_database, jobId);
-        libraryId = job ? job->value(QStringLiteral("libraryId")).toString() : QString();
-        KnowledgeJobs::cancel(m_database, jobId);
-    });
+
+    try {
+        m_database.transaction([&]() {
+            const auto job = KnowledgeJobs::job(m_database, jobId);
+            libraryId = job ? job->value(QStringLiteral("libraryId")).toString() : QString();
+            KnowledgeJobs::cancel(m_database, jobId);
+        });
+    } catch (const std::exception &error) {
+        // Not cancelled, so its request carries on and the job stays as it was.
+        qWarning().noquote() << "[Knowledge] Couldn't cancel job" << jobId << ":" << messageOf(error);
+        return;
+    }
 
     if (jobId == m_activeJobId) {
         // The callbacks see the job is no longer running and drop the result.
@@ -395,8 +409,30 @@ void KnowledgeJobRunner::cancelJob(const QString &jobId)
     }
 
     if (jobId != m_activeJobId) {
-        const auto job = KnowledgeJobs::job(m_database, jobId);
+        std::optional<QVariantMap> job;
+
+        try {
+            job = KnowledgeJobs::job(m_database, jobId);
+        } catch (const std::exception &) {
+            // The run settles with its next job.
+        }
+
         settleRunOf(libraryId, job ? job->value(QStringLiteral("runId")).toString() : QString());
+    }
+}
+
+void KnowledgeJobRunner::contain(const QString &jobId, const std::function<void()> &work)
+{
+    try {
+        work();
+    } catch (const std::exception &error) {
+        qWarning().noquote() << "[Knowledge] Job" << jobId << "stopped:" << messageOf(error);
+
+        if (!jobId.isEmpty() && jobId == m_activeJobId) {
+            failOrRetry(jobId, QStringLiteral("internal"), messageOf(error), true);
+        } else {
+            schedule(1000);
+        }
     }
 }
 
@@ -438,7 +474,14 @@ void KnowledgeJobRunner::processNext()
     }
 
     if (due.isEmpty()) {
-        const QDateTime next = KnowledgeJobs::nextAttempt(m_database);
+        QDateTime next;
+
+        try {
+            next = KnowledgeJobs::nextAttempt(m_database);
+        } catch (const std::exception &) {
+            schedule(1000);
+            return;
+        }
 
         if (next.isValid()) {
             m_timer.start(static_cast<int>(std::clamp<qint64>(now().msecsTo(next), 0, m_policy.maxBackoffMs)));
@@ -478,19 +521,21 @@ void KnowledgeJobRunner::processNext()
     m_activeRunId = job.value(QStringLiteral("runId")).toString();
     m_activeJobType = job.value(QStringLiteral("jobType")).toString();
 
-    if (m_activeJobType == JobType::reconcileSources) {
-        if (m_activeLibrarian == Librarian::Kind::maintenance) {
-            runMaintenance(job);
+    contain(m_activeJobId, [&]() {
+        if (m_activeJobType == JobType::reconcileSources) {
+            if (m_activeLibrarian == Librarian::Kind::maintenance) {
+                runMaintenance(job);
+            } else {
+                runReconcile(job);
+            }
+        } else if (m_activeJobType == JobType::discoverRelated) {
+            runDiscovery(job);
+        } else if (m_activeJobType == JobType::identifyContradictions) {
+            runVerification(job);
         } else {
-            runReconcile(job);
+            runGeneration(job);
         }
-    } else if (m_activeJobType == JobType::discoverRelated) {
-        runDiscovery(job);
-    } else if (m_activeJobType == JobType::identifyContradictions) {
-        runVerification(job);
-    } else {
-        runGeneration(job);
-    }
+    });
 }
 
 void KnowledgeJobRunner::runReconcile(const QVariantMap &job)
@@ -577,7 +622,7 @@ void KnowledgeJobRunner::runGeneration(const QVariantMap &job)
                 const QVector<float> vector = ok ? result.vectors.first() : QVector<float>();
                 QMetaObject::invokeMethod(this, [this, jobId, vector, ok, message = result.message]() {
                     m_embedder.reset();
-                    continueGeneration(jobId, vector, ok ? QString() : QStringLiteral("Semantic search was unavailable (%1); keyword search was used.").arg(message));
+                    contain(jobId, [&]() { continueGeneration(jobId, vector, ok ? QString() : QStringLiteral("Semantic search was unavailable (%1); keyword search was used.").arg(message)); });
                 }, Qt::QueuedConnection);
             });
             return;
@@ -705,7 +750,7 @@ void KnowledgeJobRunner::continueGeneration(const QString &jobId, const QVector<
     }
 
     m_model->generate(prompt, [this, jobId](const ModelResult &result) {
-        QMetaObject::invokeMethod(this, [this, jobId, result]() { onModelResult(jobId, result); }, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(this, [this, jobId, result]() { contain(jobId, [&]() { onModelResult(jobId, result); }); }, Qt::QueuedConnection);
     });
 }
 

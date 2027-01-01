@@ -45,6 +45,8 @@ QVariantMap indexCatalog(CoreDatabase &database, const QString &libraryId, const
 // (modified time or size), or whose availability changed. A file that
 // failed to index is not pending again until it changes.
 [[nodiscard]] QVariantMap keywordProgress(CoreDatabase &database, const QString &libraryId);
+// Whether any supported text file is pending (one indexed row, no count).
+[[nodiscard]] bool hasPendingKeyword(CoreDatabase &database, const QString &libraryId);
 // Indexes up to `maxFiles` pending files (indexCatalog's summary plus
 // `remaining`). Cheap when nothing is pending.
 QVariantMap indexPending(CoreDatabase &database, const QString &libraryId, int maxFiles);

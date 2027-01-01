@@ -12,14 +12,19 @@ LibraryUpdates::LibraryUpdates(LibraryStore &library, ChatStore &chat, Targets t
     , m_chat(chat)
     , m_targets(std::move(targets))
 {
-    // A finished scan may have changed any indexed chunk.
-    connect(&m_library, &LibraryStore::scanningChanged, this, [this]() {
-        if (!m_library.scanning()) {
-            if (m_targets.noteCatalogChanged && !m_library.selectedLibraryId().isEmpty()) {
-                m_targets.noteCatalogChanged(m_library.selectedLibraryId());
-            }
-            filesChanged(m_library.selectedLibraryId(), true);
+    // A finished scan may have changed any indexed chunk of the Library it
+    // scanned, which is not the one shown if the person switched meanwhile.
+    connect(&m_library, &LibraryStore::scanFinished, this, [this](const QString &libraryId, bool ok) {
+        if (libraryId.isEmpty()) {
+            return;
         }
+
+        // Only a scan that finished makes the catalog fresh.
+        if (ok && m_targets.noteCatalogChanged) {
+            m_targets.noteCatalogChanged(libraryId);
+        }
+
+        filesChanged(libraryId, true);
     });
     connect(&m_library, &LibraryStore::fileSaved, this, [this](const QString &libraryId) {
         filesChanged(libraryId, true);

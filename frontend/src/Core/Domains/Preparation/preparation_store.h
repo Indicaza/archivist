@@ -51,7 +51,14 @@ struct State
     QString keywordCompletedAt;
     QString lastCatalogAt;
     QString policyAppliedAt;
-    QString lastError;
+    QString lastError;    // the folder walk failed (e.g. the folder is gone)
+    QString keywordError; // keyword indexing stopped (migration 46)
+    // What the reusable cloud approval turned on (migration 46): the
+    // destination its files and Wiki text were consented to, and whether
+    // it gave librarians their consent. Empty/false for consent a person
+    // gave the Library themselves.
+    QString cloudEmbeddingsDestination;
+    bool cloudLibrarian = false;
 
     [[nodiscard]] QVariantMap toVariant() const;
 };
@@ -67,6 +74,7 @@ void markKeyword(CoreDatabase &database, const QString &libraryId, bool done, co
 void markPolicyApplied(CoreDatabase &database, const QString &libraryId, const QDateTime &now);
 void markInitialComplete(CoreDatabase &database, const QString &libraryId, const QDateTime &now);
 void setError(CoreDatabase &database, const QString &libraryId, const QString &error, const QDateTime &now);
+void setKeywordError(CoreDatabase &database, const QString &libraryId, const QString &error, const QDateTime &now);
 
 // What indexing the Library would cost: {files, textFiles, chunks,
 // characters, tokensLow, tokensHigh, embedding{destination, model,
@@ -91,14 +99,39 @@ QVariantMap assess(CoreDatabase &database, const QString &libraryId, const QStri
 
 // Turns librarians on with consent for OpenAI, as the policy allows. A
 // Library whose librarians a person turned off since keeps them off: this
-// only runs once per Library (policy_applied_at).
+// only runs once per Library (policy_applied_at). When the consent is new,
+// it is recorded as the approval's (cloud_librarian), so withdrawing the
+// approval takes it back.
 void enableLibrarians(CoreDatabase &database, const QString &libraryId);
+
+// The approval consented this Library's files and Wiki text to
+// `destination` (semantic indexing turned on by preparation).
+void recordCloudEmbeddings(CoreDatabase &database, const QString &libraryId, const QString &destination, const QDateTime &now);
+
+// After the background settings changed: every Library whose cloud work the
+// approval turned on, and which `settings` no longer cover, loses that
+// consent here (so no later request, queued or after a restart, may send
+// its text), its librarian runs are cancelled and its initial research pass
+// waits for approval. The caller then stops what is in flight.
+struct Withdrawal
+{
+    QStringList semantic;  // Libraries whose embeddings consent was withdrawn
+    QStringList librarian; // Libraries whose librarian consent was withdrawn
+    QStringList runIds;    // librarian runs cancelled
+    QStringList jobIds;    // their jobs
+    [[nodiscard]] bool isEmpty() const { return semantic.isEmpty() && librarian.isEmpty(); }
+};
+Withdrawal withdrawUncovered(CoreDatabase &database, const BackgroundSettings::Settings &settings, const QString &embeddingDestination,
+                             const QDateTime &now);
 
 // The initial research pass: maintenance (sources and citations), research
 // (up to researchSubjects() topics, each a sourced proposal for review) and
-// verification (contradictions, unsupported claims). It is complete when
-// every step's run has finished; the plan and progress are on
-// librarian_initial_passes, so a restart continues it.
+// verification (contradictions, unsupported claims). It is complete only
+// when every step's run completed; the plan and progress are on
+// librarian_initial_passes, so a restart continues it. A step whose run
+// failed, or whose research was refused (spending, consent, a provider
+// backoff), is never counted done: the pass waits, with wait_reason
+// "authorization", "budget", "approval", "credential", "retry" or "failed".
 [[nodiscard]] std::optional<QVariantMap> initialPass(CoreDatabase &database, const QString &libraryId);
 QVariantMap planInitialPass(CoreDatabase &database, const QString &libraryId, int textFiles, const QDateTime &now);
 // Starts the next step when the one before has finished. Returns
@@ -106,6 +139,11 @@ QVariantMap planInitialPass(CoreDatabase &database, const QString &libraryId, in
 QVariantMap advanceInitialPass(CoreDatabase &database, const QString &libraryId, const QDateTime &now);
 // Cancels the pass (its active run too). Returns the cancelled job ids.
 QStringList cancelInitialPass(CoreDatabase &database, const QString &libraryId, const QDateTime &now);
-// Steps that failed or waited for budget are tried again.
-void retryInitialPass(CoreDatabase &database, const QString &libraryId, const QDateTime &now);
+// Steps that failed or waited are tried again. A person's retry also
+// renews a failed step's automatic attempt.
+void retryInitialPass(CoreDatabase &database, const QString &libraryId, const QDateTime &now, bool byPerson = true);
+// Versions before migration 46 counted a step done when its run ended,
+// even if its research failed or was refused. Such passes wait to run those
+// steps again (wait_reason "retry"). Returns how many were reopened.
+int reopenMiscountedPasses(CoreDatabase &database, const QDateTime &now);
 }

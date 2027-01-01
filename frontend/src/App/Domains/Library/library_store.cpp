@@ -921,10 +921,11 @@ void LibraryStore::scanSelectedLibrary()
     }
 
     core->run(
-        [requestedLibraryId](CoreDatabase &database) {
+        [requestedLibraryId, index = !m_backgroundIndexing](CoreDatabase &database) {
             // Catalog only: the files show at once and Preparation indexes them
-            // in the background (PREPARATION.md).
-            QVariantMap scan = LibraryFiles::scan(database, requestedLibraryId, {.index = false});
+            // in the background (PREPARATION.md). Without Preparation the
+            // scan indexes them itself.
+            QVariantMap scan = LibraryFiles::scan(database, requestedLibraryId, {.index = index});
             scan.insert(
                 QStringLiteral("directories"),
                 QVariant(LibraryFiles::directories(database, requestedLibraryId))
@@ -943,6 +944,7 @@ void LibraryStore::scanSelectedLibrary()
             const bool refreshAfterScan = m_refreshAfterScan && requestedLibraryId == m_selectedLibraryId;
             m_scanLibraryId.clear();
             m_refreshAfterScan = false;
+            emit scanFinished(requestedLibraryId, result.ok);
             setScanning(false);
 
             if (refreshAfterScan) {

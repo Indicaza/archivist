@@ -266,6 +266,54 @@ private slots:
         QCOMPARE(LibraryFiles::keywordProgress(m_database, m_libraryId).value(QStringLiteral("pendingFiles")).toInt(), 0);
     }
 
+    // Audit of 83c845b: every indexing step and every idle check read the
+    // whole catalog into C++ to find a few text files, so a Library of
+    // photos made each small batch cost a full walk of the catalog.
+    void keywordIndexingFiltersTheCatalogInSql()
+    {
+        writeFile(QStringLiteral("Makefile"), "all:\n\techo make\n");
+        writeFile(QStringLiteral("docs/UPPER.MD"), "# Upper\n");
+        LibraryFiles::scan(m_database, m_libraryId, {.index = false});
+        const int before = LibraryFiles::keywordProgress(m_database, m_libraryId).value(QStringLiteral("textFiles")).toInt();
+        QCOMPARE(before, 7); // the 5 above, the Makefile and the upper-case .MD
+
+        m_database.transaction([&]() {
+            auto insert = m_database.prepare(QStringLiteral(
+                "INSERT INTO library_files (id, library_id, relative_path, name, extension, size_bytes, modified_at) VALUES (?, ?, ?, ?, '.jpg', 1, '2026-01-01T00:00:00.000Z')"));
+            for (int index = 0; index < 60000; ++index) {
+                const QString name = QStringLiteral("photo-%1.jpg").arg(index);
+                insert.bind(1, QStringLiteral("photo-%1").arg(index)).bind(2, m_libraryId).bind(3, QStringLiteral("photos/") + name).bind(4, name).run();
+                insert.reset();
+            }
+        });
+        QCOMPARE(LibraryFiles::keywordProgress(m_database, m_libraryId).value(QStringLiteral("textFiles")).toInt(), before);
+        QVERIFY(LibraryFiles::hasPendingKeyword(m_database, m_libraryId));
+
+        // Indexing in steps of 2 the way Preparation does, then idle checks.
+        QElapsedTimer timer;
+        timer.start();
+        int steps = 0;
+        while (LibraryFiles::hasPendingKeyword(m_database, m_libraryId)) {
+            const QVariantMap step = LibraryFiles::indexPending(m_database, m_libraryId, 2);
+            QVERIFY(step.value(QStringLiteral("processedFileCount")).toInt() > 0);
+            QVERIFY(++steps < 10);
+        }
+        for (int check = 0; check < 20; ++check) {
+            QVERIFY(!LibraryFiles::hasPendingKeyword(m_database, m_libraryId));
+            (void)LibraryFiles::keywordProgress(m_database, m_libraryId);
+        }
+        const qint64 elapsed = timer.elapsed();
+        qInfo().noquote() << QStringLiteral("PERF %1 steps and 20 idle checks over a 60,000-file catalog: %2 ms").arg(steps).arg(elapsed);
+        QCOMPARE(steps, 4);
+        QVERIFY2(elapsed < 2500, qPrintable(QString::number(elapsed)));
+
+        const QVariantMap progress = LibraryFiles::keywordProgress(m_database, m_libraryId);
+        QCOMPARE(progress.value(QStringLiteral("pendingFiles")).toInt(), 0);
+        QCOMPARE(progress.value(QStringLiteral("indexedFiles")).toInt() + progress.value(QStringLiteral("failedFiles")).toInt(), before);
+        QCOMPARE(m_database.prepare(QStringLiteral("SELECT COUNT(*) FROM library_chunk_search WHERE library_chunk_search MATCH 'make'")).scalar().toInt(), 1);
+        QCOMPARE(m_database.prepare(QStringLiteral("SELECT COUNT(*) FROM library_chunk_search WHERE library_chunk_search MATCH 'upper'")).scalar().toInt(), 1);
+    }
+
     // Zach's crash (Dec 31 2026): another connection held the write lock
     // while files were indexed, and each file was marked failed for good.
     void aLockedDatabaseNeverMarksFilesFailed()

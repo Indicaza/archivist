@@ -487,6 +487,7 @@ int main(int argc, char *argv[])
     preparationHooks.pauseSemantic = [&semanticIndex](const QString &id) { semanticIndex.pause(id); };
     preparationHooks.resumeSemantic = [&semanticIndex](const QString &id) { semanticIndex.resume(id); };
     preparationHooks.cancelSemantic = [&semanticIndex](const QString &id) { semanticIndex.cancel(id); };
+    preparationHooks.disableSemantic = [&semanticIndex](const QString &id) { semanticIndex.disable(id); };
     preparationHooks.retrySemantic = [&semanticIndex](const QString &id) {
         semanticIndex.retrySkipped(id);
         semanticIndex.resume(id);
@@ -594,6 +595,10 @@ int main(int argc, char *argv[])
     });
     CollectionStore collectionStore;
     LibraryStore libraryStore;
+    // Scans index files themselves only while Preparation isn't running.
+    libraryStore.setBackgroundIndexing(preparation.ready());
+    QObject::connect(&preparation, &Preparation::PreparationService::readyChanged, &libraryStore,
+                     [&libraryStore, &preparation]() { libraryStore.setBackgroundIndexing(preparation.ready()); });
     MarkdownDocumentBridge markdownDocumentBridge;
     ChatStore chatStore;
     // Unsent composer text, one draft per conversation.
