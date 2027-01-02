@@ -4348,6 +4348,26 @@ private slots:
         }
     }
 
+    // Told to "answer from the excerpts when they are enough", Qwen3-4B met
+    // "move plan.md into a new folder" with a proposal written as text. A
+    // plain change request is told to call the tools it names; a request
+    // for a plan, or not to change files, is left to the model.
+    void aPlainChangeRequestIsToldToCallItsTools()
+    {
+        const auto reply = textTurn(QStringLiteral("resp_1"), QStringLiteral("Proposed."));
+        const auto sent = [](const ProviderTurn &turn) { return QString::fromUtf8(QJsonDocument(turn.requests.value(0)).toJson(QJsonDocument::Compact)); };
+        const QString told = QStringLiteral("Carry it out now by calling");
+        const QString moved = sent(providerTurn(QStringLiteral("Yes, please propose it: move notes.txt into a new archive folder. Leave everything else alone."), {reply}));
+        QVERIFY2(moved.contains(told + QStringLiteral(" move_file, create_directory")), qPrintable(moved.left(3000)));
+        QVERIFY(!moved.contains(QStringLiteral("Answer directly from supplied evidence")));
+        for (const QString &restrained : {QStringLiteral("Give me a plan to move notes.txt into an archive folder."),
+                                          QStringLiteral("I don't want you to change any files. How would you move notes.txt?")}) {
+            const QString request = sent(providerTurn(restrained, {reply}));
+            QVERIFY2(!request.contains(told), qPrintable(restrained));
+            QVERIFY(request.contains(QStringLiteral("Answer directly from supplied evidence")));
+        }
+    }
+
     void aRequestedChangeCanNeedClarification()
     {
         const auto turn = providerTurn(QStringLiteral("Change the config file without losing the original."),
