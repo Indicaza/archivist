@@ -284,7 +284,9 @@ const QList<Rule> &rules()
     static const QList<Rule> list{
         // Explicitly asked to remember: the strongest signal.
         {QStringLiteral("explicit"),
-         QRE(QStringLiteral("^(?:please\\s+)?(?:remember|note|keep\\s+in\\s+mind|don'?t\\s+forget|for\\s+the\\s+record|fyi|for\\s+future\\s+reference|important)"
+         // "Correction for the record: ..." and "Update: remember that ..."
+         // say it just as plainly.
+         QRE(QStringLiteral("^(?:(?:correction|update|actually)\\s*[:,\\-]?\\s*)?(?:please\\s+)?(?:remember|note|keep\\s+in\\s+mind|don'?t\\s+forget|for\\s+the\\s+record|fyi|for\\s+future\\s+reference|important)"
                             "(?:\\s+that)?\\s*[:,\\-]?\\s+(.{6,})$"),
              QRE::CaseInsensitiveOption),
          Memory::Kind::semantic,

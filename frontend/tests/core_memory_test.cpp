@@ -855,6 +855,7 @@ private slots:
         add(QStringLiteral("user"), QStringLiteral("The plan is to finish chapter two first."));
         add(QStringLiteral("user"), QStringLiteral("Big news from tonight: after the refit, the party's ship is now called the Swift."));
         add(QStringLiteral("user"), QStringLiteral("Please call me Captain from now on."));
+        add(QStringLiteral("user"), QStringLiteral("Correction for the record: the Old Grove burned in 813, not 814. Remember that."));
         add(QStringLiteral("user"), QStringLiteral("Keep replies under five sentences going forward."));
         add(QStringLiteral("user"), QStringLiteral("I'm allergic to peanuts, so keep that in mind for any recipes."));
 
@@ -873,6 +874,8 @@ private slots:
         // How to address and work with the person, said at the end.
         QVERIFY2(contents.contains(QStringLiteral("Please call me Captain from now on.")), qPrintable(contents.join(QLatin1Char('|'))));
         QVERIFY(contents.contains(QStringLiteral("Keep replies under five sentences going forward.")));
+        // A correction said "for the record" after a prefix.
+        QVERIFY2(contents.contains(QStringLiteral("The Old Grove burned in 813, not 814.")), qPrintable(contents.join(QLatin1Char('|'))));
         // Not remembered: the assistant's claim, small talk, a guess, a credential, a question.
         for (const QString &content : contents) {
             QVERIFY(!content.contains(QStringLiteral("Vexil")));
