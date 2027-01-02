@@ -1384,7 +1384,7 @@
                 "error": {
                     "code": "invalid_input",
                     "details": {
-                        "example": "{\"path\":\"src\",\"limit\":50}",
+                        "example": "{\"path\":\"src\",\"limit\":50,\"depth\":1}",
                         "issues": [
                             {
                                 "code": "custom",
@@ -1421,7 +1421,7 @@
                 "error": {
                     "code": "invalid_input",
                     "details": {
-                        "example": "{\"path\":\"src\",\"limit\":50}",
+                        "example": "{\"path\":\"src\",\"limit\":50,\"depth\":1}",
                         "issues": [
                             {
                                 "code": "custom",
@@ -3070,6 +3070,7 @@
                     "path": ""
                 },
                 "output": {
+                    "depth": 1,
                     "entries": [
                         {
                             "file": null,
@@ -4461,11 +4462,16 @@
             }
         },
         {
-            "description": "List the immediate files and folders beneath one directory in the active Library catalog.",
+            "description": "List the files and folders beneath one directory in the active Library catalog; depth 2-4 shows nested folders too, as a tree.",
             "name": "list_directory",
             "parameters": {
                 "additionalProperties": false,
                 "properties": {
+                    "depth": {
+                        "maximum": 4,
+                        "minimum": 1,
+                        "type": "integer"
+                    },
                     "limit": {
                         "maximum": 200,
                         "minimum": 1,
@@ -4478,7 +4484,8 @@
                 },
                 "required": [
                     "path",
-                    "limit"
+                    "limit",
+                    "depth"
                 ],
                 "type": "object"
             }
