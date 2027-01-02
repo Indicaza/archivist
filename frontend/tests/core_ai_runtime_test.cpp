@@ -4281,6 +4281,27 @@ private slots:
                                             "I created a reviewable Library edit proposal containing the requested changes. No file changes have been applied yet."));
     }
 
+    // A small model's tool budget (10) keeps the file action the message
+    // names. Qwen3-4B asked to "move" a file was offered create_file and
+    // create_directory but no move_file, and said it couldn't move files.
+    void aSmallBudgetKeepsTheNamedFileAction()
+    {
+        qputenv("ARCHIVIST_TOOL_PROFILE", "compact");
+        const auto reply = textTurn(QStringLiteral("resp_1"), QStringLiteral("Proposed."));
+        const auto moved = providerTurn(QStringLiteral("Move notes.txt to archive/notes.txt, leave everything else alone."), {reply});
+        const auto renamed = providerTurn(QStringLiteral("Rename notes.txt to harbour.txt please."), {reply});
+        const auto edited = providerTurn(QStringLiteral("Change the first line of notes.txt to say red."), {reply});
+        qunsetenv("ARCHIVIST_TOOL_PROFILE");
+        QVERIFY2(moved.tools().contains(QStringLiteral("move_file")), qPrintable(moved.tools().join(QLatin1Char(','))));
+        QVERIFY2(moved.tools().contains(QStringLiteral("create_directory")), qPrintable(moved.tools().join(QLatin1Char(','))));
+        QVERIFY2(renamed.tools().contains(QStringLiteral("rename_file")), qPrintable(renamed.tools().join(QLatin1Char(','))));
+        QVERIFY2(edited.tools().contains(QStringLiteral("edit_file")), qPrintable(edited.tools().join(QLatin1Char(','))));
+        for (const auto *turn : {&moved, &renamed, &edited}) {
+            QVERIFY(turn->tools().contains(QStringLiteral("tools_find")));
+            QVERIFY2(turn->tools().size() <= 11, qPrintable(turn->tools().join(QLatin1Char(','))));
+        }
+    }
+
     void aRequestedChangeCanNeedClarification()
     {
         const auto turn = providerTurn(QStringLiteral("Change the config file without losing the original."),

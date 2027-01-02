@@ -241,11 +241,16 @@ Resolution resolve(const ResolveRequest &request)
         if (best < 0) {
             break; // only core and activated tools left: those stay
         }
+        // Within the family: a tool the message named stays longest, then a
+        // lead tool; among equals the last in catalog order goes first.
+        const auto keep = [&](qsizetype index) {
+            return (request.preferred.contains(candidates.at(index)->id) ? 2 : 0) + (candidates.at(index)->traits.lead ? 1 : 0);
+        };
         qsizetype victim = -1;
         for (qsizetype index = resolution.offers.size() - 1; index >= 0; --index) {
             const Offer &offer = resolution.offers.at(index);
             if (offer.state == QStringLiteral("offered") && offer.reason == QStringLiteral("asked") && offer.family == family
-                && (victim < 0 || (candidates.at(victim)->traits.lead && !candidates.at(index)->traits.lead))) {
+                && (victim < 0 || keep(index) < keep(victim))) {
                 victim = index;
             }
         }

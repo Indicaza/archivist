@@ -273,6 +273,10 @@ struct ResolveRequest
     // Tools the prompt tells the model to call (listed skills need
     // skills_load): offered whenever permitted, never deferred for budget.
     QSet<QString> required;
+    // Tools the message names by their action ("move", "rename"): over
+    // budget, the rest of their family is deferred before them. A hint,
+    // never authority.
+    QSet<QString> preferred;
     int maxTools = 24;
     int toolBudgetBytes = 24000;
 };

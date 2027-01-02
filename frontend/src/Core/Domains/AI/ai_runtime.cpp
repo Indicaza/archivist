@@ -2838,6 +2838,23 @@ ChatRunJob::ToolPlan ChatRunJob::planTools(int initialRetrievalSourceCount, cons
     request.toolBudgetBytes = m_profile.toolBudgetBytes;
     if (mutationAsked) {
         request.askedFamilies.insert(QStringLiteral("edit"));
+        // Under a small tool budget (compact profile, 10 tools) the edit
+        // family was cut in catalog order, so "move X to Y" got create_file
+        // and no move_file, and the model said it couldn't move files.
+        static const QList<std::pair<QRegularExpression, QStringList>> named{
+            {QRegularExpression(QStringLiteral("\\b(?:move|moving|relocate|put)\\b"), QRegularExpression::CaseInsensitiveOption), {QStringLiteral("move_file"), QStringLiteral("create_directory")}},
+            {QRegularExpression(QStringLiteral("\\b(?:rename|renaming|call\\s+it)\\b"), QRegularExpression::CaseInsensitiveOption), {QStringLiteral("rename_file")}},
+            {QRegularExpression(QStringLiteral("\\b(?:edit|change|update|fix|replace|append|rewrite)\\b"), QRegularExpression::CaseInsensitiveOption), {QStringLiteral("edit_file"), QStringLiteral("patch_file")}},
+            {QRegularExpression(QStringLiteral("\\b(?:folders?|director(?:y|ies))\\b"), QRegularExpression::CaseInsensitiveOption), {QStringLiteral("create_directory")}},
+            {QRegularExpression(QStringLiteral("\\b(?:create|new|write|add|make)\\b"), QRegularExpression::CaseInsensitiveOption), {QStringLiteral("create_file")}},
+        };
+        for (const auto &[pattern, tools] : named) {
+            if (pattern.match(userContent).hasMatch()) {
+                for (const QString &tool : tools) {
+                    request.preferred.insert(tool);
+                }
+            }
+        }
     }
     // A question only about Git history or changes doesn't ask for
     // commands, so they don't crowd Git out under a small tool budget. A
