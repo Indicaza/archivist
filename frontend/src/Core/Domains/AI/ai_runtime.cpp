@@ -124,8 +124,12 @@ const QRegularExpression &workspaceRequestPattern()
             "maximi[sz]e|enlarge|shrink|resize|widen|focus|switch\\s+to)\\b[\\s\\S]{0,120}"
             "\\b(?:files?|tabs?|panels?|panes?|areas?|editors?|code|terminals?|diffs?|chats?|conversation|docs?|documentation|references?|"
             "previews?|side|left|right|top|bottom|beside|next\\s+to|window|workspace|layout|here|there)\\b"
+            // Content nouns (files, code, docs, chats) are left out here:
+            // "change any files", "clean up the docs" and "organize my
+            // files" are about the Library, not the screen. "Open", "show"
+            // and "put ... beside" above still place them.
             "|\\b(?:set\\s*up|organi[sz]e|make|create|build|give\\s+me|change|swap|switch|clean\\s+up|tidy|split)\\b[\\s\\S]{0,80}"
-            "\\b(?:files?|tabs?|panels?|panes?|code|terminals?|chats?|docs?|documentation|workspace|layouts?|screen|views?|side\\s+by\\s+side|columns?|rows?|sidebar)\\b"
+            "\\b(?:tabs?|panels?|panes?|terminals?|workspace|layouts?|screen|views?|side\\s+by\\s+side|columns?|rows?|sidebar)\\b"
             "|\\bside\\s+by\\s+side\\b|\\bsplit\\s+(?:screen|view)\\b"
             // "4 panes, chat bottom-left", "a 2x2 grid", "three columns"
             "|\\b(?:two|three|four|five|six|[2-6])\\s+(?:panes|panels|columns|rows)\\b"

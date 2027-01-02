@@ -4246,6 +4246,8 @@ private slots:
     {
         for (const auto &prompt : {
             QStringLiteral("I don't want you to change any files. I just want you to take a look at the structure and report back on a game plan to clean this up."),
+            QStringLiteral("I don't want you to change any files. I just want you to look at the structure and report back with a game plan."),
+            QStringLiteral("Clean up the docs folder and give me a plan for the code."),
             QStringLiteral("Audit how we change config files."),
             QStringLiteral("Don\u2019t edit the files. Give me a plan."),
             QStringLiteral("Plan how to reorganize the folders."),
@@ -4255,6 +4257,9 @@ private slots:
             const auto turn = providerTurn(prompt, {textTurn(QStringLiteral("resp_1"), QStringLiteral("Here is the analysis."))});
             QCOMPARE(turn.reply, QStringLiteral("Here is the analysis."));
             QVERIFY(!turn.events.contains(QStringLiteral("edit.proposed")));
+            // About the Library, not the screen: never routed to the
+            // workspace tools (which skipped Library retrieval entirely).
+            QVERIFY2(!turn.tools().contains(QStringLiteral("workspace_compose")), qPrintable(prompt));
             const QString instructions = turn.requests.value(0).value(QStringLiteral("instructions")).toString();
             if (turn.payload(QStringLiteral("model.started")).value(QStringLiteral("mutationProposalRequested")).toBool()) {
                 QVERIFY2(instructions.contains(QStringLiteral("answer in text and call no proposal tool")), qPrintable(prompt));
