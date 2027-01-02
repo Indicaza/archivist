@@ -4291,12 +4291,15 @@ private slots:
         const auto moved = providerTurn(QStringLiteral("Move notes.txt to archive/notes.txt, leave everything else alone."), {reply});
         const auto renamed = providerTurn(QStringLiteral("Rename notes.txt to harbour.txt please."), {reply});
         const auto edited = providerTurn(QStringLiteral("Change the first line of notes.txt to say red."), {reply});
+        // A move into a new folder is a move and a folder, not a new file.
+        const auto intoNew = providerTurn(QStringLiteral("Try again with your tools: move 'Project Alpha stuff/plan.md' into a new folder alpha/archive/. Leave everything else alone."), {reply});
         qunsetenv("ARCHIVIST_TOOL_PROFILE");
         QVERIFY2(moved.tools().contains(QStringLiteral("move_file")), qPrintable(moved.tools().join(QLatin1Char(','))));
         QVERIFY2(moved.tools().contains(QStringLiteral("create_directory")), qPrintable(moved.tools().join(QLatin1Char(','))));
         QVERIFY2(renamed.tools().contains(QStringLiteral("rename_file")), qPrintable(renamed.tools().join(QLatin1Char(','))));
         QVERIFY2(edited.tools().contains(QStringLiteral("edit_file")), qPrintable(edited.tools().join(QLatin1Char(','))));
-        for (const auto *turn : {&moved, &renamed, &edited}) {
+        QVERIFY2(intoNew.tools().contains(QStringLiteral("move_file")) && intoNew.tools().contains(QStringLiteral("create_directory")), qPrintable(intoNew.tools().join(QLatin1Char(','))));
+        for (const auto *turn : {&moved, &renamed, &edited, &intoNew}) {
             QVERIFY(turn->tools().contains(QStringLiteral("tools_find")));
             QVERIFY2(turn->tools().size() <= 11, qPrintable(turn->tools().join(QLatin1Char(','))));
         }

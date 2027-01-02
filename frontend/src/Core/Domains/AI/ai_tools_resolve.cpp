@@ -244,7 +244,7 @@ Resolution resolve(const ResolveRequest &request)
         // Within the family: a tool the message named stays longest, then a
         // lead tool; among equals the last in catalog order goes first.
         const auto keep = [&](qsizetype index) {
-            return (request.preferred.contains(candidates.at(index)->id) ? 2 : 0) + (candidates.at(index)->traits.lead ? 1 : 0);
+            return request.preferred.value(candidates.at(index)->id, 0) * 2 + (candidates.at(index)->traits.lead ? 1 : 0);
         };
         qsizetype victim = -1;
         for (qsizetype index = resolution.offers.size() - 1; index >= 0; --index) {

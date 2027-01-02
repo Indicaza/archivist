@@ -2841,17 +2841,19 @@ ChatRunJob::ToolPlan ChatRunJob::planTools(int initialRetrievalSourceCount, cons
         // Under a small tool budget (compact profile, 10 tools) the edit
         // family was cut in catalog order, so "move X to Y" got create_file
         // and no move_file, and the model said it couldn't move files.
-        static const QList<std::pair<QRegularExpression, QStringList>> named{
-            {QRegularExpression(QStringLiteral("\\b(?:move|moving|relocate|put)\\b"), QRegularExpression::CaseInsensitiveOption), {QStringLiteral("move_file"), QStringLiteral("create_directory")}},
-            {QRegularExpression(QStringLiteral("\\b(?:rename|renaming|call\\s+it)\\b"), QRegularExpression::CaseInsensitiveOption), {QStringLiteral("rename_file")}},
-            {QRegularExpression(QStringLiteral("\\b(?:edit|change|update|fix|replace|append|rewrite)\\b"), QRegularExpression::CaseInsensitiveOption), {QStringLiteral("edit_file"), QStringLiteral("patch_file")}},
-            {QRegularExpression(QStringLiteral("\\b(?:folders?|director(?:y|ies))\\b"), QRegularExpression::CaseInsensitiveOption), {QStringLiteral("create_directory")}},
-            {QRegularExpression(QStringLiteral("\\b(?:create|new|write|add|make)\\b"), QRegularExpression::CaseInsensitiveOption), {QStringLiteral("create_file")}},
+        // The most specific action wins a slot first: "move it into a new
+        // folder" is a move (and a folder), not a new file.
+        static const QList<std::tuple<QRegularExpression, QStringList, int>> named{
+            {QRegularExpression(QStringLiteral("\\b(?:move|moving|relocate)\\b"), QRegularExpression::CaseInsensitiveOption), {QStringLiteral("move_file")}, 4},
+            {QRegularExpression(QStringLiteral("\\b(?:rename|renaming)\\b"), QRegularExpression::CaseInsensitiveOption), {QStringLiteral("rename_file")}, 4},
+            {QRegularExpression(QStringLiteral("\\b(?:edit|change|update|fix|replace|append|rewrite)\\b"), QRegularExpression::CaseInsensitiveOption), {QStringLiteral("edit_file"), QStringLiteral("patch_file")}, 3},
+            {QRegularExpression(QStringLiteral("\\b(?:folders?|director(?:y|ies))\\b"), QRegularExpression::CaseInsensitiveOption), {QStringLiteral("create_directory")}, 3},
+            {QRegularExpression(QStringLiteral("\\b(?:create|write|add|make)\\b"), QRegularExpression::CaseInsensitiveOption), {QStringLiteral("create_file")}, 2},
         };
-        for (const auto &[pattern, tools] : named) {
+        for (const auto &[pattern, tools, rank] : named) {
             if (pattern.match(userContent).hasMatch()) {
                 for (const QString &tool : tools) {
-                    request.preferred.insert(tool);
+                    request.preferred.insert(tool, std::max(rank, request.preferred.value(tool, 0)));
                 }
             }
         }
