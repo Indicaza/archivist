@@ -448,6 +448,24 @@ std::optional<QVariantMap> latestCompletedByLibrary(CoreDatabase &database, cons
     return row ? std::optional<QVariantMap>(mapProposal(database, *row)) : std::nullopt;
 }
 
+QStringList plannedDirectories(CoreDatabase &database, const QString &runId)
+{
+    QStringList directories;
+    for (const QVariant &value : proposalsByRun(database, runId)) {
+        const QVariantMap proposal = value.toMap();
+        if (proposal.value(QStringLiteral("status")).toString() != QStringLiteral("proposed")) {
+            continue;
+        }
+        for (const QVariant &operation : proposal.value(QStringLiteral("operations")).toList()) {
+            const QVariantMap map = operation.toMap();
+            if (map.value(QStringLiteral("type")).toString() == QStringLiteral("create_directory")) {
+                directories.append(map.value(QStringLiteral("destinationPath")).toString());
+            }
+        }
+    }
+    return directories;
+}
+
 QVariantMap propose(CoreDatabase &database, const QString &runId, const QString &rawSummary, const QVariantList &drafts, const QString &rawSkillId)
 {
     const QVariantMap run = AIRunRepository::requireRun(database, runId);

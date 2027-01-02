@@ -603,8 +603,20 @@ private slots:
         CoreDatabase database;
         database.open(directory.filePath(QStringLiteral("agents.db")));
         database.runMigrations();
+        // The seed Agent assembles its context (migration 48); a saved
+        // Agent keeps whichever compiler it chose, older ones included.
         const QVariantMap saved = AgentRepository::agentById(database, AgentDefaults::defaultAgentId).value();
-        QCOMPARE(saved.value(QStringLiteral("context")).toMap().value(QStringLiteral("compiler")).toMap().value(QStringLiteral("id")).toString(), QStringLiteral("recent-history"));
+        QCOMPARE(saved.value(QStringLiteral("context")).toMap().value(QStringLiteral("compiler")).toMap().value(QStringLiteral("id")).toString(), assemblyCompilerId);
+
+        const QVariantMap legacy = AgentRepository::updateAgent(database, AgentDefaults::defaultAgentId, {
+            {QStringLiteral("context"), QVariantMap{
+                {QStringLiteral("compiler"), QVariantMap{{QStringLiteral("id"), QStringLiteral("recent-history")}, {QStringLiteral("version"), 1}}},
+                {QStringLiteral("config"), QVariantMap{{QStringLiteral("totalTokens"), 32000}, {QStringLiteral("responseTokenReserve"), 4000}}},
+            }},
+        });
+        QCOMPARE(legacy.value(QStringLiteral("context")).toMap().value(QStringLiteral("compiler")).toMap().value(QStringLiteral("id")).toString(), QStringLiteral("recent-history"));
+        database.runMigrations();
+        QCOMPARE(AgentRepository::agentById(database, AgentDefaults::defaultAgentId)->value(QStringLiteral("context")).toMap().value(QStringLiteral("compiler")).toMap().value(QStringLiteral("id")).toString(), QStringLiteral("recent-history"));
 
         const QVariantMap updated = AgentRepository::updateAgent(database, AgentDefaults::defaultAgentId, {
             {QStringLiteral("context"), QVariantMap{

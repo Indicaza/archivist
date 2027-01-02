@@ -360,10 +360,17 @@ and the UI state it must `expect`. No randomness (`seed` is null).
   Driver ops for these: `scrollChat` (moves the transcript `pixels` toward
   older messages; a direct contentY write, because synthetic wheel bursts
   become timing-dependent flicks), `rememberChatPosition`,
-  `refreshCollections` and `selectSeededCollection`. Expectations:
+  `refreshCollections` and `selectSeededCollection`. `wheelChat` sends real
+  wheel bursts (`UiLab.wheelBurst`) for frame gaps while scrolling fast; the
+  `workspace-wheel` scenario uses it on a 1,600-message chat (#265). Expectations:
   `workspaceMode` (always `"dock"` now), `chatSurfaceShown`, `shown` (`{objectName: bool}`),
   `chatAtEnd`, `chatAwayFromEnd`, `chatPositionNear`, `collectionListed`,
   `collectionSelected`. `seedChats` takes an optional `collection` name.
+
+`chat-preparing` is `chat` with a 2,000-file UI Lab Library seeded first, so its
+background preparation (scan, keyword index, chunks, embeddings when
+configured) runs during the measured switches. Compare the two runs to see
+what preparation costs the UI thread.
 
 ### Operations inside each action
 

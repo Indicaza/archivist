@@ -51,11 +51,14 @@ inline QVariantMap contextConfig()
     };
 }
 
+// New Agents start on Context Assembly v3, the compiler that reads
+// memories, the Wiki and approved notes (recent-history never did; see
+// migration 48).
 inline QVariantMap context()
 {
     return {
         {QStringLiteral("compiler"),
-         QVariantMap{{QStringLiteral("id"), QStringLiteral("recent-history")}, {QStringLiteral("version"), 1}}},
+         QVariantMap{{QStringLiteral("id"), QStringLiteral("context-assembly")}, {QStringLiteral("version"), 3}}},
         {QStringLiteral("config"), contextConfig()},
     };
 }

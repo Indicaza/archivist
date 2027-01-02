@@ -78,9 +78,10 @@ private slots:
         QCOMPARE(agent.value(QStringLiteral("id")).toString(), AgentDefaults::defaultAgentId);
         QVERIFY(agent.value(QStringLiteral("isBuiltIn")).toBool());
         QCOMPARE(agent.value(QStringLiteral("archivedAt")).typeId(), QMetaType::Nullptr);
+        // Migration 48: the seed Agent reads its memory and the Library.
         QCOMPARE(
             agent.value(QStringLiteral("context")).toMap().value(QStringLiteral("compiler")).toMap().value(QStringLiteral("id")).toString(),
-            QStringLiteral("recent-history")
+            QStringLiteral("context-assembly")
         );
         QVERIFY(agent.value(QStringLiteral("generation")).toMap().contains(QStringLiteral("model")));
     }

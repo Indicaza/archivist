@@ -110,6 +110,11 @@ public:
     // Sends a left-button mouse event ("press", "move", "release") to the
     // window at a scene position, as the windowing system would.
     Q_INVOKABLE bool mouse(const QString &type, double sceneX, double sceneY);
+    // A mouse-wheel burst at a scene position: `count` notches of
+    // `angleDelta` (120 = one notch; positive scrolls toward the start),
+    // one every `intervalMs`, the first at once, as a fast flick of the wheel
+    // arrives. Returns at once; the events follow on the event loop.
+    Q_INVOKABLE bool wheelBurst(double sceneX, double sceneY, int angleDelta, int count, int intervalMs);
 
     // Writes the results (ARCHIVIST_UI_LAB_OUTPUT), replacing the file
     // atomically, so a crash leaves the last complete copy.

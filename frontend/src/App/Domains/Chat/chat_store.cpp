@@ -1540,6 +1540,19 @@ void ChatStore::setCancellingRun(bool cancelling)
     emit activeRunChanged();
 }
 
+// Opening another chat while a reply streams: the run goes on in Core and
+// finishes on its own (Activity says when it is ready). Opening its chat
+// again picks it up live (resumeActiveRunForSelectedChat). Replies used to
+// hold the person on their chat until they ended, minutes with a local model.
+void ChatStore::leaveActiveRun()
+{
+    if (!m_responding && m_activeRunId.isEmpty()) {
+        return;
+    }
+
+    clearActiveRun();
+}
+
 void ChatStore::clearActiveRun()
 {
     const bool hadRun = !m_activeRunId.isEmpty()
@@ -1716,6 +1729,22 @@ void ChatStore::refreshMessageWork(const QString &messageId)
     );
 }
 
+void ChatStore::searchMessages(const QString &query)
+{
+    CoreRuntime *core = CoreRuntime::active();
+    if (!core) {
+        emit messageSearchFinished(query, {}, coreUnavailableMessage());
+        return;
+    }
+    core->read(
+        [query](CoreDatabase &database) { return QVariant(ChatRepository::searchMessages(database, query, 20)); },
+        this,
+        [this, query](const CoreResult &result) {
+            emit messageSearchFinished(query, result.ok ? result.value.toList() : QVariantList{}, result.ok ? QString() : result.errorMessage);
+        }
+    );
+}
+
 void ChatStore::refresh()
 {
     if (m_loadingChats) {
@@ -1803,11 +1832,11 @@ void ChatStore::createChatWithMessage(
     const QString &firstMessage, const QStringList &files
 )
 {
-    // An empty libraryId starts a conversation with no folder.
+    // An empty libraryId starts a conversation with no folder. A reply
+    // streaming in the current chat goes on without it (leaveActiveRun).
     if (
         m_mutating
         || m_mutatingAttachment
-        || m_responding
         || m_assigningAgent
     ) {
         return;
@@ -1848,6 +1877,7 @@ void ChatStore::createChatWithMessage(
             const QString chatId = chat.value(QStringLiteral("id")).toString();
 
             upsertActiveChat(chat);
+            leaveActiveRun();
             setMessages({});
             resetMessagePageState();
             setSelectedChatId(chatId);
@@ -1905,8 +1935,7 @@ void ChatStore::fetchAppState()
 void ChatStore::selectChat(const QString &chatId)
 {
     if (
-        m_responding
-        || m_assigningAgent
+        m_assigningAgent
         || m_mutating
         || m_mutatingAttachment
         || m_mutatingEditProposal
@@ -1929,6 +1958,7 @@ void ChatStore::selectChat(const QString &chatId)
         return;
     }
 
+    leaveActiveRun();
     setErrorMessage({});
     setMessages({});
     setAttachments({});
@@ -2705,14 +2735,18 @@ void ChatStore::clearInspectedContext()
 
 void ChatStore::updateChat(const QString &chatId, const QVariantMap &input)
 {
-    if (
-        m_mutating
-        || m_mutatingAttachment
-        || m_responding
-        || m_assigningAgent
-        || chatId.isEmpty()
-        || input.isEmpty()
-    ) {
+    if (chatId.isEmpty() || input.isEmpty()) {
+        return;
+    }
+
+    // Busy: keep the change and apply it when the reply or the other change
+    // ends (a source change waits for the current response, 0005). It used
+    // to be dropped without a word.
+    if (m_mutating || m_mutatingAttachment || m_responding || m_assigningAgent) {
+        QVariantMap pending = m_pendingChatUpdates.value(chatId).toMap();
+        pending.insert(input);
+        m_pendingChatUpdates.insert(chatId, pending);
+        emit pendingChatUpdatesChanged();
         return;
     }
 
@@ -2742,6 +2776,23 @@ void ChatStore::updateChat(const QString &chatId, const QVariantMap &input)
             emit chatUpdated(chat);
         }
     );
+}
+
+void ChatStore::applyPendingChatUpdates()
+{
+    if (m_pendingChatUpdates.isEmpty()) {
+        return;
+    }
+    QTimer::singleShot(0, this, [this]() {
+        if (m_pendingChatUpdates.isEmpty() || m_mutating || m_mutatingAttachment || m_responding || m_assigningAgent) {
+            return;
+        }
+        const QString chatId = m_pendingChatUpdates.firstKey();
+        const QVariantMap input = m_pendingChatUpdates.take(chatId).toMap();
+        emit pendingChatUpdatesChanged();
+        // Applies one; its completion applies the next.
+        updateChat(chatId, input);
+    });
 }
 
 void ChatStore::archiveChat(const QString &chatId)
@@ -3009,6 +3060,9 @@ void ChatStore::setResponding(bool responding)
 
     m_responding = responding;
     emit respondingChanged();
+    if (!responding) {
+        applyPendingChatUpdates();
+    }
 }
 
 void ChatStore::setAssigningAgent(bool assigning)
@@ -3019,6 +3073,9 @@ void ChatStore::setAssigningAgent(bool assigning)
 
     m_assigningAgent = assigning;
     emit assigningAgentChanged();
+    if (!assigning) {
+        applyPendingChatUpdates();
+    }
 }
 
 void ChatStore::setMutating(bool mutating)
@@ -3029,6 +3086,9 @@ void ChatStore::setMutating(bool mutating)
 
     m_mutating = mutating;
     emit mutatingChanged();
+    if (!mutating) {
+        applyPendingChatUpdates();
+    }
 }
 
 void ChatStore::setMutatingAttachment(bool mutating)
@@ -3039,6 +3099,9 @@ void ChatStore::setMutatingAttachment(bool mutating)
 
     m_mutatingAttachment = mutating;
     emit mutatingAttachmentChanged();
+    if (!mutating) {
+        applyPendingChatUpdates();
+    }
 }
 
 void ChatStore::setMutatingEditProposal(

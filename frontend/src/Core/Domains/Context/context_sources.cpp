@@ -580,6 +580,13 @@ Retrieval memories(CoreDatabase &database, const QString &query, const Memory::R
     return result;
 }
 
+Retrieval standingPreferences(CoreDatabase &database, const Memory::Reader &reader, int limit)
+{
+    Retrieval result;
+    result.candidates = memoryCandidates(Memory::standingPreferences(database, reader, limit), QStringLiteral("memory-standing"));
+    return result;
+}
+
 Retrieval conversationMemories(CoreDatabase &database, const QStringList &omittedMessageIds, const QStringList &includedMessageIds, const Memory::Reader &reader, int limit)
 {
     Retrieval result;

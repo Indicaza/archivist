@@ -354,6 +354,58 @@ private slots:
         QCOMPARE(readFile(QStringLiteral("alpha.txt")), QByteArray("alpha harbour\n"));
     }
 
+    // Daily-driver sprint: reorganising means new folders and files moved
+    // into them. move_file refused a folder the same proposal creates, so
+    // "move plan.md into a new archive folder" could never be proposed.
+    void aFolderAndWhatGoesIntoItAreOneProposal()
+    {
+        const auto folder = [](const QString &path) { return QPair<QString, QVariantMap>{QStringLiteral("create_directory"), {{QStringLiteral("path"), path}}}; };
+        const QList<QPair<QString, QVariantMap>> steps{
+            folder(QStringLiteral("Archive")),
+            folder(QStringLiteral("Archive/2026")),
+            relocate(QStringLiteral("move_file"), QStringLiteral("alpha.txt"), QStringLiteral("Archive/2026/alpha.txt")),
+            create(QStringLiteral("Archive/index.md"), QStringLiteral("index\n")),
+        };
+        const QString partial = propose(steps);
+        QCOMPARE(proposal(partial).value(QStringLiteral("operations")).toList().size(), 4);
+        QVERIFY(!QDir(m_root).exists(QStringLiteral("Archive")));
+
+        // A move approved without its folder fails before any write.
+        const QStringList partialIds = operationIds(partial);
+        (void)errorFrom([&]() { AIEditTransactions::approve(m_database, partial, QStringList{partialIds.at(2)}, sink()); });
+        QCOMPARE(proposal(partial).value(QStringLiteral("status")).toString(), QStringLiteral("stale"));
+        QCOMPARE(readFile(QStringLiteral("alpha.txt")), QByteArray("alpha harbour\n"));
+        QVERIFY(!QDir(m_root).exists(QStringLiteral("Archive")));
+
+        const QString whole = propose(steps);
+        AIEditTransactions::approve(m_database, whole, std::nullopt, sink());
+        QCOMPARE(proposal(whole).value(QStringLiteral("status")).toString(), QStringLiteral("completed"));
+        QCOMPARE(readFile(QStringLiteral("Archive/2026/alpha.txt")), QByteArray("alpha harbour\n"));
+        QCOMPARE(readFile(QStringLiteral("Archive/index.md")), QByteArray("index\n"));
+        QCOMPARE(readFile(QStringLiteral("alpha.txt")), QByteArray("<missing>"));
+
+        // The person's own file in the new folder keeps the undo from running.
+        writeFile(QStringLiteral("Archive/mine.md"), "mine\n");
+        QCOMPARE(errorFrom([&]() { AIEditTransactions::undo(m_database, whole, sink()); }), QStringLiteral("The completed AI edit transaction is stale and was not undone."));
+        QCOMPARE(readFile(QStringLiteral("Archive/2026/alpha.txt")), QByteArray("alpha harbour\n"));
+        QVERIFY(QFile::remove(QDir(m_root).filePath(QStringLiteral("Archive/mine.md"))));
+
+        AIEditTransactions::undo(m_database, whole, sink());
+        QCOMPARE(readFile(QStringLiteral("alpha.txt")), QByteArray("alpha harbour\n"));
+        QVERIFY(!QDir(m_root).exists(QStringLiteral("Archive")));
+
+        // Without the folder step, a missing folder is still refused.
+        bool refused = false;
+        try {
+            (void)propose({relocate(QStringLiteral("move_file"), QStringLiteral("alpha.txt"), QStringLiteral("Nowhere/alpha.txt"))});
+        } catch (const std::exception &error) {
+            refused = QString::fromUtf8(error.what()).contains(QStringLiteral("Propose create_directory for it first"));
+        }
+        QVERIFY(refused);
+        QCOMPARE(readFile(QStringLiteral("alpha.txt")), QByteArray("alpha harbour\n"));
+
+    }
+
     // G16: only the latest completed transaction in a Library can be undone.
     void undoGoesNewestFirst()
     {

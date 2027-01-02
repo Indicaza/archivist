@@ -14,6 +14,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMouseEvent>
+#include <QTimer>
+#include <QWheelEvent>
 #include <QMutexLocker>
 #include <QQmlContext>
 #include <QQmlEngine>
@@ -618,6 +620,27 @@ bool UiLab::mouse(const QString &type, double sceneX, double sceneY)
     event.setTimestamp(static_cast<quint64>(m_clock.elapsed()));
     QCoreApplication::sendEvent(m_window, &event);
     return event.isAccepted();
+}
+
+bool UiLab::wheelBurst(double sceneX, double sceneY, int angleDelta, int count, int intervalMs)
+{
+    if (!m_window || count <= 0) {
+        return false;
+    }
+    const QPointF scene(sceneX, sceneY);
+    const QPointer<QQuickWindow> window = m_window;
+    for (int n = 0; n < count; ++n) {
+        QTimer::singleShot(std::max(0, intervalMs) * n, this, [this, window, scene, angleDelta]() {
+            if (!window) {
+                return;
+            }
+            QWheelEvent event(scene, window->mapToGlobal(scene), QPoint(), QPoint(0, angleDelta), Qt::NoButton, Qt::NoModifier,
+                              Qt::NoScrollPhase, false);
+            event.setTimestamp(static_cast<quint64>(m_clock.elapsed()));
+            QCoreApplication::sendEvent(window, &event);
+        });
+    }
+    return true;
 }
 
 bool UiLab::writeResult(const QVariantMap &result)

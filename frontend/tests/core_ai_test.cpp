@@ -45,6 +45,7 @@ private:
     void writeFile(const QString &relativePath, const QByteArray &content)
     {
         QFile file(QDir(m_root).filePath(relativePath));
+        QDir().mkpath(QFileInfo(file.fileName()).absolutePath());
         QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
         file.write(content);
     }
@@ -464,6 +465,36 @@ private slots:
             QVERIFY2(all.contains(QStringLiteral("stairs blue")), qPrintable(QString::number(version)));
             QCOMPARE(compiled.providerMessages.last().content, QStringLiteral("What colour did the lighthouse keeper paint?"));
         }
+    }
+
+    // A structure review can see the Library's shape in one call: depth 2-4
+    // lists nested folders as a tree (each folder's contents after it,
+    // folders first). Depth 1 stays the immediate listing.
+    void listDirectoryShowsATreeToTheDepthAsked()
+    {
+        writeFile(QStringLiteral("README.md"), "top\n");
+        writeFile(QStringLiteral("alpha/plan.md"), "v2\n");
+        writeFile(QStringLiteral("alpha/old/plan.md"), "v1\n");
+        writeFile(QStringLiteral("beta/notes.md"), "b\n");
+        LibraryFiles::scan(m_database, m_libraryId);
+        const QString runId = newRun().value(QStringLiteral("id")).toString();
+        const auto paths = [&](int depth) {
+            const QVariantMap listed = tool(runId, QStringLiteral("list_directory"),
+                {{QStringLiteral("path"), QString()}, {QStringLiteral("limit"), 50}, {QStringLiteral("depth"), depth}});
+            QStringList result;
+            for (const QVariant &entry : listed.value(QStringLiteral("output")).toMap().value(QStringLiteral("entries")).toList()) {
+                const QVariantMap map = entry.toMap();
+                result.append(map.value(QStringLiteral("relativePath")).toString() + (map.value(QStringLiteral("type")).toString() == QStringLiteral("directory") ? QStringLiteral("/") : QString()));
+            }
+            return result;
+        };
+        QCOMPARE(paths(1), (QStringList{QStringLiteral("alpha/"), QStringLiteral("beta/"), QStringLiteral("README.md")}));
+        QCOMPARE(paths(2), (QStringList{
+            QStringLiteral("alpha/"), QStringLiteral("alpha/old/"), QStringLiteral("alpha/plan.md"),
+            QStringLiteral("beta/"), QStringLiteral("beta/notes.md"), QStringLiteral("README.md")}));
+        QVERIFY(paths(3).contains(QStringLiteral("alpha/old/plan.md")));
+        QCOMPARE(toolErrorCode(runId, QStringLiteral("list_directory"),
+            {{QStringLiteral("path"), QString()}, {QStringLiteral("limit"), 10}, {QStringLiteral("depth"), 9}}), QStringLiteral("invalid_input"));
     }
 
     void toolsRecordExecutionsAndEvents()

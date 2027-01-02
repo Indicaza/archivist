@@ -719,6 +719,9 @@ private slots:
             }}}),
         }));
         openai.gapMs = 30;
+        // The nesting below is the recent-history pipeline's (retrieval.select
+        // under ai.retrieval); assembled context traces its own steps.
+        useRecentHistory();
 
         Live::Session session;
         session.reset(LiveEvents::nowNs());
@@ -1048,6 +1051,18 @@ private slots:
         QVERIFY(turn.streamed.contains(QStringLiteral("exit 2")));
         turn = runTurn(runtime, QStringLiteral("What colour are the harbour lights?"));
         QVERIFY(turn.events.contains(QStringLiteral("run.failed")));
+        // The failed reply carries why, for the transcript to show.
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            const QVariantList messages = ChatRepository::messages(database, m_chatId);
+            const QVariantMap failed = messages.last().toMap();
+            QCOMPARE(failed.value(QStringLiteral("status")).toString(), QStringLiteral("failed"));
+            const QString reason = turn.payloads.value(QStringLiteral("run.failed")).value(QStringLiteral("message")).toString();
+            QVERIFY(!reason.isEmpty());
+            QCOMPARE(failed.value(QStringLiteral("failureReason")).toString(), reason);
+            QVERIFY(!messages.first().toMap().contains(QStringLiteral("failureReason")));
+        }
         qputenv("OPENAI_API_KEY", "test-key");
     }
 
@@ -1850,6 +1865,20 @@ private slots:
 
 private:
     // Context Assembly v3 is chosen per Agent, never by migration.
+    // The seed Agent uses assembled context since migration 48; tests of the
+    // older pipeline choose it the way a saved Agent would have.
+    void useRecentHistory()
+    {
+        CoreDatabase database;
+        database.open(m_databasePath);
+        AgentRepository::updateAgent(database, AgentDefaults::defaultAgentId, {
+            {QStringLiteral("context"), QVariantMap{
+                {QStringLiteral("compiler"), QVariantMap{{QStringLiteral("id"), QStringLiteral("recent-history")}, {QStringLiteral("version"), 1}}},
+                {QStringLiteral("config"), QVariantMap{{QStringLiteral("totalTokens"), 32000}, {QStringLiteral("responseTokenReserve"), 4000}}},
+            }},
+        });
+    }
+
     void useContextAssembly(const QVariantMap &extra = {})
     {
         CoreDatabase database;
@@ -1894,6 +1923,7 @@ private slots:
         qputenv("OPENAI_API_KEY", "test-key");
         qputenv("OPENAI_BASE_URL", openai.baseUrl().toUtf8());
         openai.responses.append(textTurn(QStringLiteral("resp_legacy"), QStringLiteral("Green.")));
+        useRecentHistory();
         AIRuntime runtime;
         QVERIFY(runtime.start(m_databasePath));
 
@@ -2212,6 +2242,49 @@ private slots:
     // computer, never does, through search, history, a replacement quoted
     // for a historical result, reranking or a planned query. Ordinary
     // memories still go; another Agent's never do.
+    // "Please call me Captain from now on" shares no word with "What should
+    // you call me?" or "Plan my week", yet it holds for both: a standing
+    // preference reaches every request the Agent answers, and only its own.
+    void standingPreferencesReachEveryRequest()
+    {
+        FakeOpenAI server;
+        useContextAssembly();
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            const QString hatId = UserHats::defaultHatId(database);
+            const auto remember = [&](const QString &agent, const QString &content, const QString &kind, const QString &statementType, const QString &origin) {
+                Memory::NewMemory memory;
+                memory.kind = kind;
+                memory.statementType = statementType;
+                memory.origin = origin;
+                memory.agentId = agent;
+                memory.hatId = hatId;
+                memory.content = content;
+                memory.personAuthored = origin == Memory::Origin::person;
+                QVERIFY2(!Memory::remember(database, memory).memory.isEmpty(), qPrintable(content));
+            };
+            remember(AgentDefaults::defaultAgentId, QStringLiteral("Please call me Captain from now on."), Memory::Kind::procedural, Memory::StatementType::preference, Memory::Origin::person);
+            remember(QStringLiteral("another-agent"), QStringLiteral("Always sign replies as the Quartermaster."), Memory::Kind::procedural, Memory::StatementType::preference, Memory::Origin::person);
+            remember(AgentDefaults::defaultAgentId, QStringLiteral("The ferry to Ilse leaves at noon."), Memory::Kind::semantic, Memory::StatementType::fact, Memory::Origin::person);
+        }
+        qputenv("OPENAI_API_KEY", "test-key");
+        qputenv("OPENAI_BASE_URL", server.baseUrl().toUtf8());
+        AIRuntime runtime;
+        QVERIFY(runtime.start(m_databasePath));
+        for (const QString &question : {QStringLiteral("What should you use for my name?"), QStringLiteral("Plan my week.")}) {
+            const qsizetype before = server.requests.size();
+            server.responses.append(textTurn(QStringLiteral("r"), QStringLiteral("Aye.")));
+            const Turn turn = runTurn(runtime, question);
+            QVERIFY2(turn.events.contains(QStringLiteral("run.completed")), qPrintable(turn.events.join(QLatin1Char(','))));
+            const QString sent = QString::fromUtf8(QJsonDocument(server.requests.at(before)).toJson());
+            QVERIFY2(sent.contains(QStringLiteral("call me Captain")), qPrintable(question + QLatin1Char('\n') + sent.left(1500)));
+            // Another Agent's preference, and a fact the request doesn't touch, stay out.
+            QVERIFY(!sent.contains(QStringLiteral("Quartermaster")));
+            QVERIFY(!sent.contains(QStringLiteral("ferry")));
+        }
+    }
+
     void personalMemoriesNeverReachAnOffDeviceModel()
     {
         FakeOpenAI server;
@@ -3522,6 +3595,7 @@ private slots:
         qputenv("OPENAI_BASE_URL", openai.baseUrl().toUtf8());
         openai.responses.append(textTurn(QStringLiteral("resp_legacy_semantic"), QStringLiteral("Green.")));
         openai.responses.append(textTurn(QStringLiteral("resp_off"), QStringLiteral("Green.")));
+        useRecentHistory();
         AIRuntime runtime;
         QVERIFY(runtime.start(m_databasePath));
 
@@ -3965,16 +4039,19 @@ private slots:
         setSkills({});
     }
 
-    // M1 7b (G8): after retrieval the tool limit is one round. Calls made at
+    // M1 7b (G8): after retrieval the tool limit is three rounds (one was
+    // too few to follow excerpts into the files they point at). Calls made at
     // the limit still run, and the round after must answer without tools.
     // (The legacy backend failed the turn at that point instead.)
     void verificationAfterRetrievalIsCapped()
     {
-        const QString ranges = QStringLiteral(R"({"ranges":[{"fileId":"notes.txt","startLine":1,"endLine":1}]})");
+        const auto ranges = [](int endLine) {
+            return QStringLiteral(R"({"ranges":[{"fileId":"notes.txt","startLine":1,"endLine":%1}]})").arg(endLine);
+        };
         ProviderTurn turn = providerTurn(
             QStringLiteral("What colour are the harbour lights? Verify it in the library."),
             {
-                toolCall(QStringLiteral("read_file_ranges"), ranges),
+                toolCall(QStringLiteral("read_file_ranges"), ranges(1)),
                 textTurn(QStringLiteral("resp_2"), QStringLiteral("Green, as the notes say.")),
             }
         );
@@ -3982,20 +4059,24 @@ private slots:
         QCOMPARE(turn.toolExecutions, 1);
         QCOMPARE(turn.reply, QStringLiteral("Green, as the notes say."));
 
+        // Each read differs: an identical one is answered from the transcript
+        // (aRepeatedReadIsAnsweredFromTheTranscript).
         turn = providerTurn(
             QStringLiteral("What colour are the harbour lights? Verify it in the library."),
             {
-                toolCall(QStringLiteral("read_file_ranges"), ranges, QStringLiteral("resp_1")),
-                // A different read: an identical one is answered from the
-                // transcript (aRepeatedReadIsAnsweredFromTheTranscript).
-                toolCall(QStringLiteral("read_file_ranges"), QStringLiteral(R"({"ranges":[{"fileId":"notes.txt","startLine":1,"endLine":2}]})"), QStringLiteral("resp_2")),
-                textTurn(QStringLiteral("resp_3"), QStringLiteral("Green.")),
+                toolCall(QStringLiteral("read_file_ranges"), ranges(1), QStringLiteral("resp_1")),
+                toolCall(QStringLiteral("read_file_ranges"), ranges(2), QStringLiteral("resp_2")),
+                toolCall(QStringLiteral("read_file_ranges"), ranges(3), QStringLiteral("resp_3")),
+                toolCall(QStringLiteral("read_file_ranges"), ranges(4), QStringLiteral("resp_4")),
+                textTurn(QStringLiteral("resp_5"), QStringLiteral("Green.")),
             }
         );
-        QCOMPARE(turn.requests.size(), 3);
-        QCOMPARE(turn.toolExecutions, 2);
-        QCOMPARE(turn.requests.at(1).value(QStringLiteral("tool_choice")).toString(), QStringLiteral("auto"));
-        QCOMPARE(turn.requests.at(2).value(QStringLiteral("tool_choice")).toString(), QStringLiteral("none"));
+        QCOMPARE(turn.requests.size(), 5);
+        QCOMPARE(turn.toolExecutions, 4);
+        for (int round = 1; round <= 3; ++round) {
+            QCOMPARE(turn.requests.at(round).value(QStringLiteral("tool_choice")).toString(), QStringLiteral("auto"));
+        }
+        QCOMPARE(turn.requests.at(4).value(QStringLiteral("tool_choice")).toString(), QStringLiteral("none"));
         QCOMPARE(turn.reply, QStringLiteral("Green."));
     }
 
@@ -4208,6 +4289,8 @@ private slots:
     {
         for (const auto &prompt : {
             QStringLiteral("I don't want you to change any files. I just want you to take a look at the structure and report back on a game plan to clean this up."),
+            QStringLiteral("I don't want you to change any files. I just want you to look at the structure and report back with a game plan."),
+            QStringLiteral("Clean up the docs folder and give me a plan for the code."),
             QStringLiteral("Audit how we change config files."),
             QStringLiteral("Don\u2019t edit the files. Give me a plan."),
             QStringLiteral("Plan how to reorganize the folders."),
@@ -4217,6 +4300,9 @@ private slots:
             const auto turn = providerTurn(prompt, {textTurn(QStringLiteral("resp_1"), QStringLiteral("Here is the analysis."))});
             QCOMPARE(turn.reply, QStringLiteral("Here is the analysis."));
             QVERIFY(!turn.events.contains(QStringLiteral("edit.proposed")));
+            // About the Library, not the screen: never routed to the
+            // workspace tools (which skipped Library retrieval entirely).
+            QVERIFY2(!turn.tools().contains(QStringLiteral("workspace_compose")), qPrintable(prompt));
             const QString instructions = turn.requests.value(0).value(QStringLiteral("instructions")).toString();
             if (turn.payload(QStringLiteral("model.started")).value(QStringLiteral("mutationProposalRequested")).toBool()) {
                 QVERIFY2(instructions.contains(QStringLiteral("answer in text and call no proposal tool")), qPrintable(prompt));
@@ -4226,7 +4312,7 @@ private slots:
     }
 
     // A proposal the model made keeps its explanation, followed by the
-    // fixed status line; only a claim that files changed is dropped.
+    // fixed status line.
     void aProposalKeepsTheModelsExplanation()
     {
         const auto turn = providerTurn(QStringLiteral("Create a file called plan.md with the harbour notes."), {
@@ -4238,6 +4324,50 @@ private slots:
                                             "I created a reviewable Library edit proposal containing the requested changes. No file changes have been applied yet."));
     }
 
+    // A small model's tool budget (10) keeps the file action the message
+    // names. Qwen3-4B asked to "move" a file was offered create_file and
+    // create_directory but no move_file, and said it couldn't move files.
+    void aSmallBudgetKeepsTheNamedFileAction()
+    {
+        qputenv("ARCHIVIST_TOOL_PROFILE", "compact");
+        const auto reply = textTurn(QStringLiteral("resp_1"), QStringLiteral("Proposed."));
+        const auto moved = providerTurn(QStringLiteral("Move notes.txt to archive/notes.txt, leave everything else alone."), {reply});
+        const auto renamed = providerTurn(QStringLiteral("Rename notes.txt to harbour.txt please."), {reply});
+        const auto edited = providerTurn(QStringLiteral("Change the first line of notes.txt to say red."), {reply});
+        // A move into a new folder is a move and a folder, not a new file.
+        const auto intoNew = providerTurn(QStringLiteral("Try again with your tools: move 'Project Alpha stuff/plan.md' into a new folder alpha/archive/. Leave everything else alone."), {reply});
+        qunsetenv("ARCHIVIST_TOOL_PROFILE");
+        QVERIFY2(moved.tools().contains(QStringLiteral("move_file")), qPrintable(moved.tools().join(QLatin1Char(','))));
+        QVERIFY2(moved.tools().contains(QStringLiteral("create_directory")), qPrintable(moved.tools().join(QLatin1Char(','))));
+        QVERIFY2(renamed.tools().contains(QStringLiteral("rename_file")), qPrintable(renamed.tools().join(QLatin1Char(','))));
+        QVERIFY2(edited.tools().contains(QStringLiteral("edit_file")), qPrintable(edited.tools().join(QLatin1Char(','))));
+        QVERIFY2(intoNew.tools().contains(QStringLiteral("move_file")) && intoNew.tools().contains(QStringLiteral("create_directory")), qPrintable(intoNew.tools().join(QLatin1Char(','))));
+        for (const auto *turn : {&moved, &renamed, &edited, &intoNew}) {
+            QVERIFY(turn->tools().contains(QStringLiteral("tools_find")));
+            QVERIFY2(turn->tools().size() <= 11, qPrintable(turn->tools().join(QLatin1Char(','))));
+        }
+    }
+
+    // Told to "answer from the excerpts when they are enough", Qwen3-4B met
+    // "move plan.md into a new folder" with a proposal written as text. A
+    // plain change request is told to call the tools it names; a request
+    // for a plan, or not to change files, is left to the model.
+    void aPlainChangeRequestIsToldToCallItsTools()
+    {
+        const auto reply = textTurn(QStringLiteral("resp_1"), QStringLiteral("Proposed."));
+        const auto sent = [](const ProviderTurn &turn) { return QString::fromUtf8(QJsonDocument(turn.requests.value(0)).toJson(QJsonDocument::Compact)); };
+        const QString told = QStringLiteral("Carry it out now by calling");
+        const QString moved = sent(providerTurn(QStringLiteral("Go ahead: move Project Alpha stuff/plan.md into a new archive folder. Leave everything else alone."), {reply}));
+        QVERIFY2(moved.contains(told + QStringLiteral(" move_file, create_directory")), qPrintable(moved.left(3000)));
+        QVERIFY(!moved.contains(QStringLiteral("Answer directly from supplied evidence")));
+        for (const QString &restrained : {QStringLiteral("Give me a plan to move notes.txt into an archive folder."),
+                                          QStringLiteral("I don't want you to change any files. How would you move notes.txt?")}) {
+            const QString request = sent(providerTurn(restrained, {reply}));
+            QVERIFY2(!request.contains(told), qPrintable(restrained));
+            QVERIFY(request.contains(QStringLiteral("Answer directly from supplied evidence")));
+        }
+    }
+
     void aRequestedChangeCanNeedClarification()
     {
         const auto turn = providerTurn(QStringLiteral("Change the config file without losing the original."),
@@ -4246,13 +4376,16 @@ private slots:
         QCOMPARE(turn.reply, QStringLiteral("Which setting should be changed?"));
     }
 
+    // A claim that files changed is never left standing: no proposal gets
+    // a correction after the model's words, a proposal gets the fixed
+    // status line. The model's words stay (they streamed as written).
     void fileChangeTurnsNeverClaimWrites()
     {
         ProviderTurn turn = providerTurn(
             QStringLiteral("Create a file called plan.md with the harbour notes."),
             {textTurn(QStringLiteral("resp_1"), QStringLiteral("Done! I saved plan.md to your Library."))}
         );
-        QCOMPARE(turn.reply, QStringLiteral("I could not create a reviewable Library edit proposal in this run, so no Library files were changed."));
+        QCOMPARE(turn.reply, QStringLiteral("Done! I saved plan.md to your Library.\n\n_No files were changed in this reply._"));
 
         turn = providerTurn(
             QStringLiteral("Create a file called plan.md with the harbour notes."),
@@ -4261,7 +4394,7 @@ private slots:
                 textTurn(QStringLiteral("resp_2"), QStringLiteral("I wrote plan.md for you.")),
             }
         );
-        QCOMPARE(turn.reply, QStringLiteral("I created a reviewable Library edit proposal containing the requested changes. No file changes have been applied yet."));
+        QCOMPARE(turn.reply, QStringLiteral("I wrote plan.md for you.\n\nI created a reviewable Library edit proposal containing the requested changes. No file changes have been applied yet."));
         QVERIFY(turn.events.contains(QStringLiteral("edit.proposed")));
         CoreDatabase database;
         database.open(m_databasePath);
@@ -4269,8 +4402,56 @@ private slots:
         QVERIFY(!QFile::exists(QDir(root).filePath(QStringLiteral("plan.md"))));
     }
 
+    // Daily-driver sprint: Retry after a failed reply sends the question
+    // again as a new message. The model read it twice; now once.
+    void aQuestionRetriedAfterAFailureReachesTheModelOnce()
+    {
+        const QString question = QStringLiteral("Which harbour light is green?");
+        providerTurn(question, {textTurn(QStringLiteral("resp_1"), QStringLiteral("(lost)"))});
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            database.prepare(QStringLiteral("UPDATE messages SET status = 'failed', content = '' WHERE chat_id = ? AND role = 'assistant'"))
+                .bind(1, m_chatId)
+                .run();
+        }
+        const auto turn = providerTurn(question, {textTurn(QStringLiteral("resp_2"), QStringLiteral("The north one."))});
+        const QString request = QString::fromUtf8(QJsonDocument(turn.requests.value(0)).toJson(QJsonDocument::Compact));
+        QCOMPARE(request.count(question), 1);
+        QCOMPARE(turn.reply, QStringLiteral("The north one."));
+    }
+
+    // Daily-driver sprint, Scenario D: "give me a plan to organize the
+    // folders" looks like a change request to the routing hint. The plan
+    // streams as it is written and is kept whole, even when it says "done"
+    // or describes past moves; it was held back and then replaced by "I
+    // could not create a reviewable Library edit proposal".
+    void aPlanThatSoundsLikeAChangeStreamsAndStays()
+    {
+        const QString plan = QStringLiteral("Here is the plan. Once this is done, the alpha files that were moved into Old Stuff go back under alpha/.");
+        const auto turn = providerTurn(QStringLiteral("It's a mess. Give me a plan to organize the folders and clean up the directory structure."),
+                                       {textTurn(QStringLiteral("resp_1"), plan)});
+        QVERIFY(turn.payload(QStringLiteral("model.started")).value(QStringLiteral("mutationProposalRequested")).toBool());
+        QCOMPARE(turn.reply, plan);
+        QString streamed;
+        int deltasBeforeCompletion = 0;
+        for (qsizetype index = 0; index < turn.events.size(); ++index) {
+            if (turn.events.at(index) == QStringLiteral("model.delta")) {
+                streamed += turn.payloads.at(index).value(QStringLiteral("delta")).toString();
+                ++deltasBeforeCompletion;
+            }
+            if (turn.events.at(index) == QStringLiteral("model.completed")) {
+                break;
+            }
+        }
+        QCOMPARE(streamed, plan);
+        QVERIFY(deltasBeforeCompletion >= 1);
+    }
+
     // M1 7b (G9): retrieval keeps evidence for each subject the question
-    // names, and a standalone question gets a focused slice of history.
+    // names. Daily-driver sprint: a question the Library answers keeps the
+    // conversation before it (it used to get only the last four messages,
+    // so "call me Captain" three turns ago was gone).
     void retrievalCoversEveryNamedSubject()
     {
         CoreDatabase database;
@@ -4289,6 +4470,7 @@ private slots:
         write(QStringLiteral("dwarves.md"), "The dwarves of the mountain forge iron.\n");
         LibraryFiles::scan(database, libraryId);
 
+        providerTurn(QStringLiteral("Please call me Captain from now on."), {textTurn(QStringLiteral("resp_1"), QStringLiteral("Aye."))});
         for (int index = 0; index < 3; ++index) {
             providerTurn(QStringLiteral("Tell me a joke."), {textTurn(QStringLiteral("resp_1"), QStringLiteral("A joke."))});
         }
@@ -4303,8 +4485,9 @@ private slots:
         QVERIFY2(paths.contains(QStringLiteral("elves")), qPrintable(paths.join(QLatin1Char(','))));
 
         const QVariantMap plan = turn.payload(QStringLiteral("model.started"));
-        QCOMPARE(plan.value(QStringLiteral("focusedHistory")).toBool(), true);
-        QVERIFY(plan.value(QStringLiteral("omittedHistoryMessageCount")).toInt() > 0);
+        QCOMPARE(plan.value(QStringLiteral("focusedHistory")).toBool(), false);
+        QCOMPARE(plan.value(QStringLiteral("omittedHistoryMessageCount")).toInt(), 0);
+        QVERIFY(QString::fromUtf8(QJsonDocument(turn.requests.value(0)).toJson()).contains(QStringLiteral("call me Captain")));
     }
 
     // M1 7b (G6): the Run records the files the person attached and whether

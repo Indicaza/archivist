@@ -854,6 +854,10 @@ private slots:
         add(QStringLiteral("user"), QStringLiteral("The ship was renamed to the Heron."));
         add(QStringLiteral("user"), QStringLiteral("The plan is to finish chapter two first."));
         add(QStringLiteral("user"), QStringLiteral("Big news from tonight: after the refit, the party's ship is now called the Swift."));
+        add(QStringLiteral("user"), QStringLiteral("Please call me Captain from now on."));
+        add(QStringLiteral("user"), QStringLiteral("Correction for the record: the Old Grove burned in 813, not 814. Remember that."));
+        add(QStringLiteral("user"), QStringLiteral("Keep replies under five sentences going forward."));
+        add(QStringLiteral("user"), QStringLiteral("I'm allergic to peanuts, so keep that in mind for any recipes."));
 
         const QList<Memory::Candidate> kept = Memory::extract(conversation);
         QStringList contents;
@@ -867,6 +871,11 @@ private slots:
         QVERIFY(contents.contains(QStringLiteral("We decided to skip the swamp arc.")));
         QVERIFY(contents.contains(QStringLiteral("The ship was renamed to the Heron.")));
         QVERIFY(contents.contains(QStringLiteral("The plan is to finish chapter two first.")));
+        // How to address and work with the person, said at the end.
+        QVERIFY2(contents.contains(QStringLiteral("Please call me Captain from now on.")), qPrintable(contents.join(QLatin1Char('|'))));
+        QVERIFY(contents.contains(QStringLiteral("Keep replies under five sentences going forward.")));
+        // A correction said "for the record" after a prefix.
+        QVERIFY2(contents.contains(QStringLiteral("The Old Grove burned in 813, not 814.")), qPrintable(contents.join(QLatin1Char('|'))));
         // Not remembered: the assistant's claim, small talk, a guess, a credential, a question.
         for (const QString &content : contents) {
             QVERIFY(!content.contains(QStringLiteral("Vexil")));
@@ -874,6 +883,8 @@ private slots:
             QVERIFY(!content.contains(QStringLiteral("traitor")));
             QVERIFY(!content.contains(QStringLiteral("duke's name")));
             QVERIFY(!content.contains(QStringLiteral("How are you")));
+            // Health is a sensitive trait: never stored by the rules.
+            QVERIFY(!content.contains(QStringLiteral("peanuts")));
         }
         for (const auto &candidate : kept) {
             if (candidate.memory.content.contains(QStringLiteral("Heron"))) {
@@ -882,6 +893,9 @@ private slots:
             // A clause before the subject is not part of it.
             if (candidate.memory.content.contains(QStringLiteral("Swift"))) {
                 QCOMPARE(candidate.memory.subject, QStringLiteral("party ship"));
+            }
+            if (candidate.memory.content.startsWith(QStringLiteral("Please call me"))) {
+                QCOMPARE(candidate.memory.kind, Memory::Kind::procedural);
             }
             if (candidate.memory.content.startsWith(QStringLiteral("From now on"))) {
                 QCOMPARE(candidate.memory.kind, Memory::Kind::procedural);
@@ -1049,6 +1063,28 @@ private slots:
         Memory::forget(database, heronId);
         QCOMPARE(database.prepare(QStringLiteral("SELECT COUNT(*) FROM embedding_sources WHERE source_type = 'memory'")).scalar().toInt(), 0);
         Q_UNUSED(elsewhereId);
+
+        // A memory with no subject has an empty locator, which its index row
+        // stores as NULL. Once indexed it is no longer pending; before the
+        // fix it stayed pending for ever and the indexer spun on it.
+        Memory::NewMemory grove = fact(QStringLiteral("The Old Grove burned in 813, not 814."), QString());
+        grove.libraryId = libraryId;
+        const QString groveId = Memory::remember(database, grove).memory.value(QStringLiteral("id")).toString();
+        QVERIFY(!groveId.isEmpty());
+        QVector<float> groveVector(config.dimensions, 0.0f);
+        groveVector[5] = 1.0f;
+        int groveSeen = 0;
+        for (const EmbeddingIndex::SourceText &source : EmbeddingIndex::pendingLibrarySources(database, libraryId, config, 100)) {
+            if (source.sourceId == groveId) {
+                ++groveSeen;
+                EmbeddingIndex::storeVector(database, source.contentHash, config, groveVector, 12);
+                EmbeddingIndex::upsertSource(database, source);
+            }
+        }
+        QCOMPARE(groveSeen, 1);
+        for (const EmbeddingIndex::SourceText &source : EmbeddingIndex::pendingLibrarySources(database, libraryId, config, 100)) {
+            QVERIFY2(source.sourceId != groveId, "an indexed memory with no subject is still pending");
+        }
     }
 
     void aLocalEmbeddingModelHasItsOwnIdentity()

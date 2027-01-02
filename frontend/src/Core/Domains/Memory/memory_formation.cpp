@@ -284,7 +284,9 @@ const QList<Rule> &rules()
     static const QList<Rule> list{
         // Explicitly asked to remember: the strongest signal.
         {QStringLiteral("explicit"),
-         QRE(QStringLiteral("^(?:please\\s+)?(?:remember|note|keep\\s+in\\s+mind|don'?t\\s+forget|for\\s+the\\s+record|fyi|for\\s+future\\s+reference|important)"
+         // "Correction for the record: ..." and "Update: remember that ..."
+         // say it just as plainly.
+         QRE(QStringLiteral("^(?:(?:correction|update|actually)\\s*[:,\\-]?\\s*)?(?:please\\s+)?(?:remember|note|keep\\s+in\\s+mind|don'?t\\s+forget|for\\s+the\\s+record|fyi|for\\s+future\\s+reference|important)"
                             "(?:\\s+that)?\\s*[:,\\-]?\\s+(.{6,})$"),
              QRE::CaseInsensitiveOption),
          Memory::Kind::semantic,
@@ -292,6 +294,15 @@ const QList<Rule> &rules()
         // Rules for how to work from now on.
         {QStringLiteral("procedure"),
          QRE(QStringLiteral("^((?:from\\s+now\\s+on|going\\s+forward|in\\s+the\\s+future|whenever|every\\s+time|always|never)\\b.{6,})$"),
+             QRE::CaseInsensitiveOption),
+         Memory::Kind::procedural,
+         0.75},
+        // How the person wants to be addressed or worked with, said at the
+        // end ("Please call me Captain from now on."): the rule above only
+        // caught a sentence that starts with "from now on".
+        {QStringLiteral("procedure"),
+         QRE(QStringLiteral("^((?:please\\s+)?(?:call\\s+me|address\\s+me\\s+as|refer\\s+to\\s+me\\s+as)\\s+\\S.{0,60}"
+                            "|(?:please\\s+)?(?!(?:it|this|that|there|he|she|they|which|what|who)\\b).{6,120}?\\s+(?:from\\s+now\\s+on|going\\s+forward)[.!]*)$"),
              QRE::CaseInsensitiveOption),
          Memory::Kind::procedural,
          0.75},

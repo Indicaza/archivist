@@ -237,10 +237,35 @@ private slots:
         QVERIFY(store.errorMessage().isEmpty());
     }
 
-    // While a reply streams, the store stays on its chat (selectChat is
-    // refused). A reply started elsewhere (another window, Home's composer)
-    // for a chat this store isn't showing changes nothing here, and is there
-    // when the chat is opened.
+    // A Library chosen (here: removed) while a reply streams waits for the
+    // reply to end, shows as pending meanwhile, then applies. It used to be
+    // dropped without a word.
+    void aSourceChangeDuringAReplyAppliesAfterIt()
+    {
+        m_openai->gapMs = 40;
+        m_openai->responses.append(reply(QStringLiteral("resp_wait"), words(8)));
+
+        ChatStore store;
+        open(store, m_chatA);
+        QVERIFY(!store.selectedChat().value(QStringLiteral("libraryId")).toString().isEmpty());
+        store.sendMessage(QStringLiteral("first"));
+        QTRY_VERIFY_WITH_TIMEOUT(store.responding() && !store.activeRunContent().isEmpty(), 15000);
+
+        store.updateChat(m_chatA, {{QStringLiteral("contextLibraryId"), QString()}});
+        QVERIFY(store.pendingChatUpdates().contains(m_chatA));
+        QVERIFY(!store.selectedChat().value(QStringLiteral("libraryId")).toString().isEmpty());
+
+        QTRY_VERIFY_WITH_TIMEOUT(!store.responding(), 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(store.pendingChatUpdates().isEmpty() && !store.mutating(), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(store.selectedChat().value(QStringLiteral("libraryId")).toString().isEmpty(), 10000);
+        CoreDatabase database;
+        database.open(m_databasePath);
+        QVERIFY(ChatRepository::chatById(database, m_chatA)->value(QStringLiteral("libraryId")).toString().isEmpty());
+    }
+
+    // A reply started elsewhere (another window, Home's composer) for a
+    // chat this store isn't showing changes nothing here, and is there when
+    // the chat is opened.
     void aBackgroundReplyUpdatesOnlyItsChat()
     {
         m_openai->gapMs = 40;
@@ -251,9 +276,6 @@ private slots:
         open(store, m_chatA);
         store.sendMessage(QStringLiteral("first"));
         QTRY_VERIFY_WITH_TIMEOUT(!store.activeRunContent().isEmpty(), 15000);
-        store.selectChat(m_chatB);
-        QTest::qWait(50);
-        QCOMPARE(store.selectedChatId(), m_chatA);
         QTRY_VERIFY_WITH_TIMEOUT(!store.responding(), 15000);
 
         store.selectChat(m_chatB);
@@ -286,6 +308,77 @@ private slots:
         QCOMPARE(replies.first().toMap().value(QStringLiteral("content")).toString(), words(8).join(QString()));
         QCOMPARE(replies.last().toMap().value(QStringLiteral("content")).toString(), words(12).join(QString()));
         QVERIFY(!store.responding());
+    }
+
+    // Opening another chat while a reply streams opens it at once: the store
+    // stops following the reply, which goes on in Core and never touches the
+    // other chat. Opening the first chat again while the reply is still
+    // going picks it up live, and it settles once with its whole text. The
+    // store used to refuse the switch until the reply ended, minutes with a
+    // local model.
+    void switchingAwayMidReplyLetsItFinish()
+    {
+        m_openai->gapMs = 60;
+        m_openai->responses.append(reply(QStringLiteral("resp_away"), words(50)));
+
+        ChatStore store;
+        open(store, m_chatA);
+        store.sendMessage(QStringLiteral("take your time"));
+        QTRY_VERIFY_WITH_TIMEOUT(!store.activeRunContent().isEmpty(), 15000);
+
+        store.selectChat(m_chatB);
+        QTRY_COMPARE_WITH_TIMEOUT(store.selectedChatId(), m_chatB, 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!store.loadingMessages(), 10000);
+        QVERIFY(!store.responding());
+        QVERIFY(store.activeRunId().isEmpty());
+        QVERIFY(store.activeRunContent().isEmpty());
+        QVERIFY(store.messages().isEmpty());
+        QCOMPARE(runStatus(m_chatA), QStringLiteral("running"));
+
+        Settles settles;
+        settles.watch(store);
+        store.selectChat(m_chatA);
+        QTRY_COMPARE_WITH_TIMEOUT(store.selectedChatId(), m_chatA, 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(store.responding(), 10000);
+        QVERIFY(runStatus(m_chatA) == QStringLiteral("running"));
+        QTRY_COMPARE_WITH_TIMEOUT(runStatus(m_chatA), QStringLiteral("completed"), 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(!store.responding(), 10000);
+        QTest::qWait(200);
+
+        QCOMPARE(settles.count, 1);
+        const QVariantList replies = assistantMessages(store.messages());
+        QCOMPARE(replies.size(), 1);
+        QCOMPARE(replies.first().toMap().value(QStringLiteral("content")).toString(), words(50).join(QString()));
+        QCOMPARE(replies.first().toMap().value(QStringLiteral("status")).toString(), QStringLiteral("complete"));
+        QVERIFY(storedMessages(m_chatB).isEmpty());
+        QVERIFY(store.errorMessage().isEmpty());
+    }
+
+    // New chat while a reply streams opens the new chat at once; the reply
+    // finishes in its own chat.
+    void aNewChatDuringAReplyOpensAtOnce()
+    {
+        m_openai->gapMs = 60;
+        m_openai->responses.append(reply(QStringLiteral("resp_new"), words(30)));
+
+        ChatStore store;
+        open(store, m_chatA);
+        store.sendMessage(QStringLiteral("keep going"));
+        QTRY_VERIFY_WITH_TIMEOUT(!store.activeRunContent().isEmpty(), 15000);
+
+        store.createChat(QString(), QString());
+        QTRY_VERIFY_WITH_TIMEOUT(!store.selectedChatId().isEmpty() && store.selectedChatId() != m_chatA, 10000);
+        const QString created = store.selectedChatId();
+        QVERIFY(!store.responding());
+        QVERIFY(store.messages().isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(runStatus(m_chatA), QStringLiteral("completed"), 15000);
+        QTest::qWait(200);
+        QCOMPARE(store.selectedChatId(), created);
+        QVERIFY(store.messages().isEmpty());
+        QVERIFY(storedMessages(created).isEmpty());
+        const QVariantList replies = assistantMessages(storedMessages(m_chatA));
+        QCOMPARE(replies.size(), 1);
+        QCOMPARE(replies.first().toMap().value(QStringLiteral("content")).toString(), words(30).join(QString()));
     }
 
     // Cancel mid-reply: the run settles cancelled, and late events for it

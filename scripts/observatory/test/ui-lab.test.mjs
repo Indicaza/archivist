@@ -87,7 +87,7 @@ test("an unknown scenario is a usage error", async () => {
       (error, stdout, stderr) => resolve({ code: error ? error.code : 0, stderr }));
   });
   assert.equal(result.code, 2);
-  assert.match(result.stderr, /Available: ai-pipeline, ai-provider, ai-turn, chat, sidebar, startup, workspace/);
+  assert.match(result.stderr, /Available: ai-pipeline, ai-provider, ai-turn, chat-preparing, chat, sidebar, startup, workspace/);
 });
 
 test("smoke scenario is shorter and never mutates the canonical workload", () => {
@@ -164,7 +164,7 @@ test("statistics use measured actions only and leave p95 out for small samples",
 
 test("scenario definitions are complete and use known operations", async () => {
   const dir = path.join(HERE, "..", "ui-scenarios");
-  const ops = new Set(["click", "dragSidebarEdge", "returnToWorkspace", "setPanelOpen", "openView", "applyLayout", "activateView", "minimizeView", "restoreView", "noop", "seedChats", "refreshChats", "selectChat", "sendChatMessage", "cancelChatRun", "scrollChat", "rememberChatPosition", "selectSeededCollection", "refreshCollections", "refreshLibraries", "previewSeededFile", "pressTab", "cancelDrag", "rememberLayout"]);
+  const ops = new Set(["click", "dragSidebarEdge", "returnToWorkspace", "setPanelOpen", "openView", "applyLayout", "activateView", "minimizeView", "restoreView", "noop", "seedChats", "refreshChats", "selectChat", "sendChatMessage", "cancelChatRun", "scrollChat", "wheelChat", "rememberChatPosition", "selectSeededCollection", "refreshCollections", "refreshLibraries", "previewSeededFile", "pressTab", "cancelDrag", "rememberLayout"]);
   const expectations = new Set(["panelOpen", "panelId", "homeActive", "sidebarSettled", "explorerWidth", "currentLayoutId", "focusedView", "minimized", "viewsOpen", "genieIdle", "seeded", "chatsListed", "chatShown", "runSettled", "runStreaming", "workspaceMode", "chatSurfaceShown", "shown", "chatAtEnd", "chatAwayFromEnd", "chatPositionNear", "collectionSelected", "collectionListed", "libraryListed", "filePreviewShown", "dragActive", "layoutUnchanged"]);
   for (const file of await readdir(dir)) {
     const scenario = JSON.parse(await readFile(path.join(dir, file), "utf8"));

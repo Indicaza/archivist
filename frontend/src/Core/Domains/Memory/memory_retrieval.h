@@ -86,6 +86,12 @@ struct SearchResult
 // takes their place (compaction without losing the details).
 [[nodiscard]] QList<Hit> formedFrom(CoreDatabase &database, const QStringList &messageIds, const QStringList &excluded, const Reader &reader, int limit);
 
+// The person's standing preferences ("Please call me Captain from now on",
+// "always answer in metric"): active procedural preferences they stated
+// themselves, readable by `reader`, newest first. They hold for every
+// request, so they are offered whatever the request's words are.
+[[nodiscard]] QList<Hit> standingPreferences(CoreDatabase &database, const Reader &reader, int limit);
+
 // The text a model receives for one memory: what it is, where it came from,
 // and when it held. Never phrased as an instruction.
 [[nodiscard]] QString render(const Hit &hit);

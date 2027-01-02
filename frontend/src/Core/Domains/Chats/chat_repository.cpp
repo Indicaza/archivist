@@ -14,6 +14,9 @@
 
 #include <QJsonDocument>
 #include <QRegularExpression>
+#include <QSet>
+
+#include <algorithm>
 #include <QJsonObject>
 
 using namespace CoreValues;
@@ -28,7 +31,11 @@ const QString chatSelect = QStringLiteral(
     "FROM chats LEFT JOIN libraries ON libraries.id = chats.library_id "
 );
 
-const QString messageColumns = QStringLiteral("id, chat_id, role, content, status, created_at, updated_at, turn_sources");
+// failure_reason: what the failed AI Run said, so a failed reply can say why.
+const QString messageColumns = QStringLiteral(
+    "id, chat_id, role, content, status, created_at, updated_at, turn_sources, "
+    "(SELECT ai_runs.error_message FROM ai_runs WHERE ai_runs.assistant_message_id = messages.id "
+    "AND ai_runs.status = 'failed') AS failure_reason");
 
 const QString attachmentSelect = QStringLiteral(
     "SELECT chat_file_attachments.id, chat_file_attachments.chat_id, library_files.library_id, "
@@ -104,6 +111,10 @@ QVariantMap mapMessage(const QVariantMap &row)
         {QStringLiteral("createdAt"), row.value(QStringLiteral("created_at"))},
         {QStringLiteral("updatedAt"), row.value(QStringLiteral("updated_at"))},
     };
+    const QString failure = row.value(QStringLiteral("failure_reason")).toString().trimmed();
+    if (!failure.isEmpty() && row.value(QStringLiteral("status")).toString() == QStringLiteral("failed")) {
+        message.insert(QStringLiteral("failureReason"), failure);
+    }
     // Only messages that had one-turn files carry the key.
     const QString sources = row.value(QStringLiteral("turn_sources")).toString();
     if (!sources.isEmpty()) {
@@ -293,6 +304,52 @@ QVariantList archivedChats(CoreDatabase &database)
                                  "ORDER BY chats.archived_at DESC"))
             .all()
     );
+}
+
+QVariantList searchMessages(CoreDatabase &database, const QString &query, int limit)
+{
+    static const QRegularExpression word(QStringLiteral("[\\p{L}\\p{N}_]+"));
+    QStringList terms;
+    for (auto it = word.globalMatch(query); it.hasNext() && terms.size() < 12;) {
+        const QString token = it.next().captured(0);
+        terms.append(QLatin1Char('"') + token + QStringLiteral("\"*"));
+    }
+    if (terms.isEmpty()) {
+        return {};
+    }
+    const int bounded = std::clamp(limit, 1, 100);
+    // Every word must appear; the newest matching message of each
+    // conversation stands for it.
+    const QList<QVariantMap> rows = database
+        .prepare(QStringLiteral(
+            "SELECT message_search.message_id AS messageId, message_search.chat_id AS chatId, message_search.role AS role, "
+            "message_search.created_at AS createdAt, snippet(message_search, 3, '[', ']', ' … ', 12) AS excerpt "
+            "FROM message_search INNER JOIN chats ON chats.id = message_search.chat_id "
+            "WHERE message_search MATCH ? AND chats.type = 'standard' AND chats.archived_at IS NULL "
+            "ORDER BY message_search.created_at DESC, message_search.rowid DESC LIMIT ?"))
+        .bind(1, terms.join(QLatin1Char(' ')))
+        .bind(2, bounded * 8)
+        .all();
+    QVariantList results;
+    QSet<QString> seen;
+    for (const QVariantMap &row : rows) {
+        const QString chatId = row.value(QStringLiteral("chatId")).toString();
+        if (seen.contains(chatId)) {
+            continue;
+        }
+        seen.insert(chatId);
+        results.append(QVariantMap{
+            {QStringLiteral("chatId"), chatId},
+            {QStringLiteral("messageId"), row.value(QStringLiteral("messageId"))},
+            {QStringLiteral("role"), row.value(QStringLiteral("role"))},
+            {QStringLiteral("createdAt"), row.value(QStringLiteral("createdAt"))},
+            {QStringLiteral("excerpt"), row.value(QStringLiteral("excerpt")).toString().simplified()},
+        });
+        if (results.size() >= bounded) {
+            break;
+        }
+    }
+    return results;
 }
 
 std::optional<QVariantMap> chatById(CoreDatabase &database, const QString &chatId)

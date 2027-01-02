@@ -21,6 +21,19 @@ FocusScope {
     // [{ id, name }] the conversation can be started in.
     property var libraries: []
     property string libraryId: ""
+    // Libraries to offer with one click when the conversation reads none
+    // (its project's). Choosing one is the person's choice (0005); nothing
+    // is linked until they click it.
+    property var suggestedLibraries: []
+    property var dismissedSuggestions: ({})
+    readonly property var suggestion: {
+        if (libraryId.length > 0 || ChatStore.responding) return null
+        for (var index = 0; index < suggestedLibraries.length; index += 1) {
+            var candidate = suggestedLibraries[index]
+            if (!dismissedSuggestions[hatChatId + ":" + String(candidate.id)]) return candidate
+        }
+        return null
+    }
     property string libraryName: ""
     property string projectName: ""
     // [{ id, name, generation }] who can answer; empty hides the chip.
@@ -260,7 +273,7 @@ FocusScope {
             x: 12
             y: 10
             width: parent.width - 24
-            height: root.files.length || root.libraryId || root.notice ? 28 : 0
+            height: root.files.length || root.libraryId || root.notice || root.suggestion ? 28 : 0
             clip: true
             contentWidth: chips.width
             contentHeight: height
@@ -278,6 +291,24 @@ FocusScope {
                     removeLabel: "Stop using"
                     toolTipText: "This chat can read " + root.sourceLabel + " until you remove it."
                     onRemoveRequested: root.libraryChosen("")
+                }
+                ComposerSourceChip {
+                    visible: root.suggestion !== null
+                    theme: root.theme
+                    suggestion: true
+                    iconName: "library"
+                    label: root.suggestion ? "Read " + String(root.suggestion.name || "this Library") : ""
+                    removeLabel: "Not now"
+                    toolTipText: root.suggestion
+                        ? "Let this chat read " + String(root.suggestion.name || "the Library") + ", from this project. Nothing is linked until you click."
+                        : ""
+                    onActivated: if (root.suggestion) root.libraryChosen(String(root.suggestion.id))
+                    onRemoveRequested: {
+                        if (!root.suggestion) return
+                        var next = Object.assign({}, root.dismissedSuggestions)
+                        next[root.hatChatId + ":" + String(root.suggestion.id)] = true
+                        root.dismissedSuggestions = next
+                    }
                 }
                 Repeater {
                     model: root.files

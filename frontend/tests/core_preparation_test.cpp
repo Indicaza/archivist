@@ -207,9 +207,11 @@ private slots:
         QCOMPARE(stateOf(libraryId)->origin, QStringLiteral("new"));
         QCOMPARE(LibraryFiles::keywordProgress(m_database, libraryId).value(QStringLiteral("pendingFiles")).toInt(), 0);
         QCOMPARE(m_database.prepare(QStringLiteral("SELECT COUNT(*) FROM library_chunk_search WHERE library_chunk_search MATCH 'background'")).scalar().toInt(), 30);
-        // Each indexed step reached the semantic index and the Wiki.
-        QVERIFY(m_calls->synced.contains(libraryId));
-        QVERIFY(m_calls->wikiNoted.contains(libraryId));
+        // Each indexed step reached the semantic index and the Wiki. The
+        // worker signals that across threads just before it marks the pass
+        // complete, so the calls can land a moment after the state does.
+        QTRY_VERIFY_WITH_TIMEOUT(m_calls->synced.contains(libraryId), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(m_calls->wikiNoted.contains(libraryId), 5000);
 
         // A model on this computer costs nothing: semantic search goes on,
         // once.
@@ -332,6 +334,36 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(isSet(libraryId, &Preparation::State::keywordCompletedAt), 10000);
         // Nothing indexed twice: every document is the one made first.
         QCOMPARE(m_database.prepare(QStringLiteral("SELECT COUNT(*) FROM library_documents WHERE library_id = ?1")).bind(1, libraryId).scalar().toInt(), 400);
+    }
+
+    // Daily-driver sprint: a file added or edited while Archivist was closed
+    // waited up to ten minutes (the catalog interval) after the next start,
+    // and only the shown Library was scanned sooner.
+    void whatChangedWhileClosedIsFoundAtStart()
+    {
+        const QString libraryId = makeLibrary(QStringLiteral("Closed"), 5);
+        startService();
+        QTRY_VERIFY_WITH_TIMEOUT(isSet(libraryId, &Preparation::State::keywordCompletedAt), 10000);
+        stopService();
+
+        writeFile(rootOf(libraryId), QStringLiteral("docs/while-closed.md"), "# While closed\n\nThe zephyrine lantern.\n");
+        startService();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            m_database.prepare(QStringLiteral("SELECT COUNT(*) FROM library_files WHERE library_id = ?1 AND relative_path = 'docs/while-closed.md'"))
+                    .bind(1, libraryId)
+                    .scalar()
+                    .toInt()
+                == 1,
+            5000
+        );
+        QTRY_VERIFY_WITH_TIMEOUT(
+            m_database.prepare(QStringLiteral("SELECT COUNT(*) FROM library_chunk_search WHERE library_id = ?1 AND library_chunk_search MATCH 'zephyrine'"))
+                    .bind(1, libraryId)
+                    .scalar()
+                    .toInt()
+                >= 1,
+            10000
+        );
     }
 
     // Journey 15: background keyword work waits while a chat streams.

@@ -235,18 +235,19 @@ void renameCaseOnly(const QString &from, const QString &to)
 
 // ---- forward execution ----
 
-void inspectOperation(CoreDatabase &database, const QVariantMap &proposal, const QVariantMap &operation)
+// `planned`: folders the approved steps before this one create.
+void inspectOperation(CoreDatabase &database, const QVariantMap &proposal, const QVariantMap &operation, const QStringList &planned = {})
 {
     const QString libraryId = proposal.value(QStringLiteral("libraryId")).toString();
     const QString type = operation.value(QStringLiteral("type")).toString();
 
     if (type == QStringLiteral("create_file")) {
-        (void)Inspection::createTarget(database, libraryId, destinationPath(operation));
+        (void)Inspection::createTarget(database, libraryId, destinationPath(operation), {}, planned);
         return;
     }
 
     if (type == QStringLiteral("create_directory")) {
-        (void)Inspection::directoryCreateTarget(database, libraryId, destinationPath(operation));
+        (void)Inspection::directoryCreateTarget(database, libraryId, destinationPath(operation), planned);
         return;
     }
 
@@ -274,7 +275,7 @@ void inspectOperation(CoreDatabase &database, const QVariantMap &proposal, const
             throw StaleError{QStringLiteral("The approved %1 source \"%2\" changed after proposal review.").arg(type, source)};
         }
 
-        (void)Inspection::createTarget(database, libraryId, destination, source);
+        (void)Inspection::createTarget(database, libraryId, destination, source, planned);
         requireWritableParent(absolutePath(canonicalRoot(database, libraryId), source));
         return;
     }
@@ -396,7 +397,8 @@ QStringList runRollbacks(const QList<Rollback> &rollbacks)
 
 // ---- undo ----
 
-void inspectUndoOperation(CoreDatabase &database, const QVariantMap &proposal, const QVariantMap &operation)
+// `leaving`: what the undo steps before this one take away.
+void inspectUndoOperation(CoreDatabase &database, const QVariantMap &proposal, const QVariantMap &operation, const QStringList &leaving = {})
 {
     const QString libraryId = proposal.value(QStringLiteral("libraryId")).toString();
     const QString type = operation.value(QStringLiteral("type")).toString();
@@ -419,7 +421,7 @@ void inspectUndoOperation(CoreDatabase &database, const QVariantMap &proposal, c
     }
 
     if (type == QStringLiteral("create_directory")) {
-        (void)Inspection::emptyDirectory(database, libraryId, destinationPath(operation));
+        (void)Inspection::emptyDirectory(database, libraryId, destinationPath(operation), leaving);
         return;
     }
 
@@ -881,8 +883,16 @@ QVariantMap approve(CoreDatabase &database, const QString &proposalId, const std
             throw CoreError(QStringLiteral("This AI edit proposal has no approved operations."));
         }
 
+        // Before the first write every step is checked against the disk
+        // as it will be when its turn comes: a folder an approved step
+        // before it creates counts as there.
+        QStringList planned;
         for (const QVariant &operation : approved) {
-            staleOnFailure([&]() { inspectOperation(database, executing, operation.toMap()); });
+            const QVariantMap map = operation.toMap();
+            staleOnFailure([&]() { inspectOperation(database, executing, map, planned); });
+            if (map.value(QStringLiteral("type")).toString() == QStringLiteral("create_directory")) {
+                planned.append(map.value(QStringLiteral("destinationPath")).toString());
+            }
         }
 
         rootPath = canonicalRoot(database, libraryId);
@@ -1077,8 +1087,15 @@ QVariantMap undo(CoreDatabase &database, const QString &proposalId, const EventS
             throw CoreError(QStringLiteral("This AI edit transaction has no completed operations to undo."));
         }
 
+        // Newest first: a folder the transaction made may still hold what
+        // it put there, which the steps before it in this order take away.
+        QStringList leaving;
         for (const QVariant &operation : operations) {
-            staleOnFailure([&]() { inspectUndoOperation(database, executing, operation.toMap()); });
+            const QVariantMap map = operation.toMap();
+            staleOnFailure([&]() { inspectUndoOperation(database, executing, map, leaving); });
+            if (map.value(QStringLiteral("type")).toString() != QStringLiteral("patch_file") && hasText(map, "destinationPath")) {
+                leaving.append(map.value(QStringLiteral("destinationPath")).toString());
+            }
         }
 
         rootPath = canonicalRoot(database, libraryId);

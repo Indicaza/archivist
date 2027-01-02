@@ -141,6 +141,7 @@ void OpenAIEmbeddingClient::embed(const QStringList &inputs, const EmbeddingConf
 
         if (status == 0) {
             result.error = EmbeddingResult::Error::Network;
+            result.timedOut = reply->error() == QNetworkReply::TimeoutError || reply->error() == QNetworkReply::OperationCanceledError;
             result.message = AIProvider::networkFailureFor(reply);
             deliver(result);
             return;

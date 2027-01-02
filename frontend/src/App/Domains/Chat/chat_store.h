@@ -22,6 +22,9 @@ class ChatStore final : public QObject
     Q_PROPERTY(QVariantList archivedChats READ archivedChats NOTIFY archivedChatsChanged)
     Q_PROPERTY(QString selectedChatId READ selectedChatId NOTIFY selectedChatIdChanged)
     Q_PROPERTY(QVariantMap selectedChat READ selectedChat NOTIFY selectedChatChanged)
+    // Chat changes asked for while a reply ran or another change was saving
+    // ({chatId: input}). They apply once it ends; the composer shows them.
+    Q_PROPERTY(QVariantMap pendingChatUpdates READ pendingChatUpdates NOTIFY pendingChatUpdatesChanged)
     Q_PROPERTY(QVariantList messages READ messages NOTIFY messagesChanged)
     Q_PROPERTY(QAbstractItemModel *messageModel READ messageModel CONSTANT)
     Q_PROPERTY(QVariantList attachments READ attachments NOTIFY attachmentsChanged)
@@ -131,12 +134,17 @@ public:
     Q_INVOKABLE void loadMessageContext(const QString &messageId);
     Q_INVOKABLE void clearInspectedContext();
     Q_INVOKABLE void updateChat(const QString &chatId, const QVariantMap &input);
+    [[nodiscard]] QVariantMap pendingChatUpdates() const { return m_pendingChatUpdates; }
     Q_INVOKABLE void archiveChat(const QString &chatId);
     Q_INVOKABLE void restoreChat(const QString &chatId);
     Q_INVOKABLE void deleteChat(const QString &chatId);
     Q_INVOKABLE void clearError();
+    // Words of every active conversation (ChatRepository::searchMessages),
+    // off the UI thread; answers with messageSearchFinished.
+    Q_INVOKABLE void searchMessages(const QString &query);
 
 signals:
+    void messageSearchFinished(const QString &query, const QVariantList &results, const QString &error);
     // An organizing action was applied: refresh projects; createdChatId is
     // set when it started a new chat (already selected).
     // A message couldn't start (nothing was stored). Composers restore it.
@@ -157,6 +165,7 @@ signals:
     void loadingOlderMessagesChanged();
     void hasOlderMessagesChanged();
     void respondingChanged();
+    void pendingChatUpdatesChanged();
     void activeRunChanged();
     void activeRunContentChanged();
     void assigningAgentChanged();
@@ -211,6 +220,7 @@ private:
     void refreshMessageWork(const QString &messageId);
     void setCancellingRun(bool cancelling);
     void clearActiveRun();
+    void leaveActiveRun();
     void flushPendingRunDelta();
     void updateMessageContent(const QString &messageId, const QString &content);
     void updateMessageStatus(const QString &messageId, const QString &status);
@@ -282,6 +292,8 @@ private:
     bool m_loadingOlderMessages = false;
     bool m_hasOlderMessages = false;
     bool m_responding = false;
+    QVariantMap m_pendingChatUpdates;
+    void applyPendingChatUpdates();
     bool m_cancellingRun = false;
     bool m_runSnapshotPending = false;
     QString m_activeRunId;

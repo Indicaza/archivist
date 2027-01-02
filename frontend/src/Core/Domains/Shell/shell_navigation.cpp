@@ -74,7 +74,7 @@ const QList<RailItem> &railItems()
             panel(RailIds::Archive, QStringLiteral("Archived Libraries"), QStringLiteral("archive"),
                   QStringLiteral("Libraries put away from this project."), 1, true),
             panel(RailIds::Search, QStringLiteral("Library Search"), QStringLiteral("search"),
-                  QStringLiteral("Search the project's libraries."), 2, true),
+                  QStringLiteral("Search file names and the words inside the project's Libraries."), 2, false),
             panel(RailIds::Plugins, QStringLiteral("Plugins"), QStringLiteral("plugin"),
                   QStringLiteral("Installed plugins."), 3, true),
             panel(RailIds::Tools, QStringLiteral("Tools"), QStringLiteral("tools"),

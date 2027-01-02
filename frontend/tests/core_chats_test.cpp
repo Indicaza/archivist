@@ -72,6 +72,36 @@ private slots:
         m_database.close();
     }
 
+    // Conversation search finds a chat by the words in its messages, not
+    // only its title: every word, as a prefix, one result per chat, newest
+    // first, and never an archived chat.
+    void conversationSearchMatchesMessageWords()
+    {
+        const QString harbour = newChat(QStringLiteral("Harbour"));
+        const QString garden = newChat(QStringLiteral("Garden"));
+        const QString archived = newChat(QStringLiteral("Old"));
+        message(harbour, QStringLiteral("The harbour lights are green on Tuesdays."));
+        message(harbour, QStringLiteral("Harbour lights again, brighter now."));
+        message(garden, QStringLiteral("Plant the tulips where the lights reach."));
+        message(archived, QStringLiteral("The harbour lights were red once."));
+        ChatRepository::archiveChat(m_database, archived);
+
+        QVariantList results = ChatRepository::searchMessages(m_database, QStringLiteral("harb light"));
+        QCOMPARE(results.size(), 1);
+        const QVariantMap hit = results.first().toMap();
+        QCOMPARE(hit.value(QStringLiteral("chatId")).toString(), harbour);
+        QCOMPARE(hit.value(QStringLiteral("role")).toString(), QStringLiteral("user"));
+        QVERIFY2(hit.value(QStringLiteral("excerpt")).toString().contains(QStringLiteral("[lights]")), qPrintable(hit.value(QStringLiteral("excerpt")).toString()));
+
+        results = ChatRepository::searchMessages(m_database, QStringLiteral("lights"));
+        QCOMPARE(results.size(), 2);
+        QCOMPARE(results.first().toMap().value(QStringLiteral("chatId")).toString(), garden);
+
+        QVERIFY(ChatRepository::searchMessages(m_database, QStringLiteral("tulips harbour")).isEmpty());
+        QVERIFY(ChatRepository::searchMessages(m_database, QStringLiteral("  \"*() ")).isEmpty());
+        QCOMPARE(ChatRepository::searchMessages(m_database, QStringLiteral("lights"), 1).size(), 1);
+    }
+
     void createsListsAndSelects()
     {
         const QVariantMap chat = ChatRepository::createChat(

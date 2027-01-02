@@ -15,6 +15,9 @@
 #include <algorithm>
 #include <limits>
 
+// How deep list_directory reaches in one call.
+constexpr int maximumDirectoryDepth = 4;
+
 namespace AITools::ReadTools
 {
 namespace
@@ -178,12 +181,14 @@ void forEachCatalogFile(CoreDatabase &database, const QString &libraryId, const 
 }
 }
 
+
 QVariantMap listDirectory(const QVariantMap &input, Context &context)
 {
     throwIfCancelled(context);
     const QString libraryId = requireLibraryId(context);
     const QString directory = normalizeRelativeDirectory(input.value(QStringLiteral("path")).toString());
     const QString prefix = directory.isEmpty() ? QString() : directory + QLatin1Char('/');
+    const int depth = std::clamp(input.value(QStringLiteral("depth"), 1).toInt(), 1, maximumDirectoryDepth);
     QList<QVariantMap> entries;
     QSet<QString> keys;
 
@@ -200,11 +205,12 @@ QVariantMap listDirectory(const QVariantMap &input, Context &context)
             return;
         }
 
-        const qsizetype separator = remainder.indexOf(QLatin1Char('/'));
-
-        if (separator >= 0) {
-            const QString name = remainder.left(separator);
-            const QString path = directory.isEmpty() ? name : directory + QLatin1Char('/') + name;
+        // Folders down to `depth` levels, then the file if it is that shallow.
+        const QStringList segments = remainder.split(QLatin1Char('/'));
+        for (int level = 1; level < segments.size() && level <= depth; ++level) {
+            const QString name = segments.at(level - 1);
+            const QString relative = QStringList(segments.mid(0, level)).join(QLatin1Char('/'));
+            const QString path = directory.isEmpty() ? relative : directory + QLatin1Char('/') + relative;
             const QString key = QStringLiteral("directory:") + path;
 
             if (!keys.contains(key)) {
@@ -216,7 +222,9 @@ QVariantMap listDirectory(const QVariantMap &input, Context &context)
                     {QStringLiteral("file"), QVariant::fromValue(nullptr)},
                 });
             }
+        }
 
+        if (segments.size() > depth) {
             return;
         }
 
@@ -236,6 +244,31 @@ QVariantMap listDirectory(const QVariantMap &input, Context &context)
     QCollator collator;
     collator.setCaseSensitivity(Qt::CaseInsensitive);
     std::stable_sort(entries.begin(), entries.end(), [&](const QVariantMap &first, const QVariantMap &second) {
+        // Deeper listings read as a tree: each folder's contents follow it,
+        // folders before files at every level.
+        if (depth > 1) {
+            const auto treeKey = [](const QVariantMap &entry) {
+                QStringList parts = entry.value(QStringLiteral("relativePath")).toString().split(QLatin1Char('/'));
+                const bool file = entry.value(QStringLiteral("type")).toString() == QStringLiteral("file");
+                return std::make_pair(parts, file);
+            };
+            const auto [firstParts, firstFile] = treeKey(first);
+            const auto [secondParts, secondFile] = treeKey(second);
+            const qsizetype common = std::min(firstParts.size(), secondParts.size());
+            for (qsizetype index = 0; index < common; ++index) {
+                if (firstParts.at(index) == secondParts.at(index)) {
+                    continue;
+                }
+                // A file sits after the folders beside it.
+                const bool firstIsFile = firstFile && index == firstParts.size() - 1;
+                const bool secondIsFile = secondFile && index == secondParts.size() - 1;
+                if (firstIsFile != secondIsFile) {
+                    return secondIsFile;
+                }
+                return collator.compare(firstParts.at(index), secondParts.at(index)) < 0;
+            }
+            return firstParts.size() < secondParts.size();
+        }
         const QString firstType = first.value(QStringLiteral("type")).toString();
         const QString secondType = second.value(QStringLiteral("type")).toString();
 
@@ -255,6 +288,7 @@ QVariantMap listDirectory(const QVariantMap &input, Context &context)
 
     return {
         {QStringLiteral("path"), directory},
+        {QStringLiteral("depth"), depth},
         {QStringLiteral("entries"), limited},
         {QStringLiteral("totalEntries"), entries.size()},
         {QStringLiteral("truncated"), entries.size() > limit},
@@ -492,15 +526,17 @@ QList<Definition> libraryReadTools()
     tools.append({
         QStringLiteral("list_directory"),
         QStringLiteral("List Library Directory"),
-        QStringLiteral("List the immediate files and folders beneath one directory in the active Library catalog."),
+        QStringLiteral("List the files and folders beneath one directory in the active Library catalog; depth 2-4 shows nested folders too, as a tree."),
         readOnly, direct,
-        objectSchema({{QStringLiteral("path"), stringSchema(0, 1024)}, {QStringLiteral("limit"), integerSchema(1, maximumDirectoryEntries)}},
-                     {QStringLiteral("path"), QStringLiteral("limit")}),
+        objectSchema({{QStringLiteral("path"), stringSchema(0, 1024)}, {QStringLiteral("limit"), integerSchema(1, maximumDirectoryEntries)},
+                      {QStringLiteral("depth"), integerSchema(1, maximumDirectoryDepth)}},
+                     {QStringLiteral("path"), QStringLiteral("limit"), QStringLiteral("depth")}),
         [](const QVariant &input) {
-            const QVariantMap map = strictObject(input, {QStringLiteral("path"), QStringLiteral("limit")});
+            const QVariantMap map = strictObject(input, {QStringLiteral("path"), QStringLiteral("limit"), QStringLiteral("depth")});
             return QVariantMap{
                 {QStringLiteral("path"), stringField(map, QStringLiteral("path"), 0, 1024, false, QString())},
                 {QStringLiteral("limit"), intField(map, QStringLiteral("limit"), 1, maximumDirectoryEntries, 100)},
+                {QStringLiteral("depth"), intField(map, QStringLiteral("depth"), 1, maximumDirectoryDepth, 1)},
             };
         },
         ReadTools::listDirectory,
@@ -700,7 +736,7 @@ QList<Definition> libraryReadTools()
     });
 
     AITools::applyTraits(tools, {
-        {QStringLiteral("list_directory"), AITools::Traits{.family = QStringLiteral("read"), .useWhen = QStringLiteral("You need the files and folders directly inside one Library folder."), .avoidWhen = QStringLiteral("Looking for text inside files: use search_library."), .example = QStringLiteral("{\"path\":\"src\",\"limit\":50}"), .core = true}},
+        {QStringLiteral("list_directory"), AITools::Traits{.family = QStringLiteral("read"), .useWhen = QStringLiteral("You need the files and folders inside one Library folder, or the shape of the whole Library (path \"\", depth 3) for a structure review."), .avoidWhen = QStringLiteral("Looking for text inside files: use search_library."), .example = QStringLiteral("{\"path\":\"src\",\"limit\":50,\"depth\":1}"), .core = true}},
         {QStringLiteral("search_filenames"), AITools::Traits{.family = QStringLiteral("search"), .useWhen = QStringLiteral("You know part of a file name or path."), .avoidWhen = QStringLiteral("You need lines that mention something: use search_library."), .example = QStringLiteral("{\"query\":\"network\",\"limit\":10}"), .core = true}},
         {QStringLiteral("search_library"), AITools::Traits{.family = QStringLiteral("search"), .useWhen = QStringLiteral("Find where something is mentioned or defined in the Library text."), .avoidWhen = QStringLiteral("You already know the file and lines: read them with read_file_range."), .example = QStringLiteral("{\"query\":\"retry limit\",\"limit\":8}"), .core = true}},
         {QStringLiteral("read_file"), AITools::Traits{.family = QStringLiteral("read"), .useWhen = QStringLiteral("You need all of a small file."), .avoidWhen = QStringLiteral("A large file: read only the lines you need with read_file_range."), .example = QStringLiteral("{\"fileId\":\"README.md\"}"), .core = true}},

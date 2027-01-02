@@ -43,7 +43,7 @@ bool pathExists(const QString &path)
     return info.exists() || info.isSymbolicLink();
 }
 
-QString canonicalParent(const QString &rootPath, const QString &relativePath);
+QString canonicalParent(const QString &rootPath, const QString &relativePath, const QStringList &plannedDirectories = {});
 
 // "notes.txt" -> "Notes.txt" where the volume ignores case: the target
 // "exists" only because it is the source itself.
@@ -62,7 +62,7 @@ bool isCaseOnlyRename(const QString &rootPath, const QString &source, const QStr
     return FileIdentity::sameFile(joined(canonicalParent(rootPath, sourceRelative), baseName(sourceRelative)), destination);
 }
 
-QString canonicalParent(const QString &rootPath, const QString &relativePath)
+QString canonicalParent(const QString &rootPath, const QString &relativePath, const QStringList &plannedDirectories)
 {
     const QString requestedParent = joined(rootPath, parentOf(relativePath));
 
@@ -70,10 +70,28 @@ QString canonicalParent(const QString &rootPath, const QString &relativePath)
         throw CoreError(escapedRoot);
     }
 
-    const QString canonical = QFileInfo(requestedParent).canonicalFilePath();
+    QString canonical = QFileInfo(requestedParent).canonicalFilePath();
+    // Folders an earlier step of the same proposal creates: the nearest one
+    // that exists is checked like any parent (inside the root, a writable
+    // folder, symlinks resolved), and every missing one below it must be
+    // planned. A step left out of the approval leaves its folder missing,
+    // so what depends on it fails before the first write.
+    QString planned;
+    if (canonical.isEmpty() && !plannedDirectories.isEmpty()) {
+        QString missing = parentOf(relativePath);
+        while (!missing.isEmpty() && plannedDirectories.contains(missing) && !pathExists(joined(rootPath, missing))) {
+            planned = planned.isEmpty() ? baseName(missing) : baseName(missing) + QLatin1Char('/') + planned;
+            missing = parentOf(missing);
+        }
+        if (!planned.isEmpty() && (missing.isEmpty() || pathExists(joined(rootPath, missing)))) {
+            canonical = QFileInfo(joined(rootPath, missing)).canonicalFilePath();
+        } else {
+            planned.clear();
+        }
+    }
 
     if (canonical.isEmpty()) {
-        throw CoreError(QStringLiteral("The destination folder does not exist."));
+        throw CoreError(QStringLiteral("The destination folder does not exist. Propose create_directory for it first; a file can then go into it in the same proposal."));
     }
 
     if (!LibraryEditInspection::isInsideRoot(rootPath, canonical)) {
@@ -90,7 +108,7 @@ QString canonicalParent(const QString &rootPath, const QString &relativePath)
         throw CoreError(QStringLiteral("Archivist cannot write to the destination folder."));
     }
 
-    return canonical;
+    return planned.isEmpty() ? canonical : joined(canonical, planned);
 }
 }
 
@@ -161,11 +179,11 @@ QString canonicalLibraryRoot(CoreDatabase &database, const QString &libraryId)
     return root;
 }
 
-CreateTarget createTarget(CoreDatabase &database, const QString &libraryId, const QString &requestedPath, const QString &renamedFrom)
+CreateTarget createTarget(CoreDatabase &database, const QString &libraryId, const QString &requestedPath, const QString &renamedFrom, const QStringList &plannedDirectories)
 {
     const QString relativePath = normalizeRelativePath(requestedPath, unsafePath);
     const QString rootPath = canonicalLibraryRoot(database, libraryId);
-    const QString parent = canonicalParent(rootPath, relativePath);
+    const QString parent = canonicalParent(rootPath, relativePath, plannedDirectories);
     const QString name = baseName(relativePath);
 
     if (!LibraryFilePolicy::isCatalogableFile(name)
@@ -186,11 +204,11 @@ CreateTarget createTarget(CoreDatabase &database, const QString &libraryId, cons
     return {relativePath, parentOf(relativePath), name, QStringLiteral("absent")};
 }
 
-CreateTarget directoryCreateTarget(CoreDatabase &database, const QString &libraryId, const QString &requestedPath)
+CreateTarget directoryCreateTarget(CoreDatabase &database, const QString &libraryId, const QString &requestedPath, const QStringList &plannedDirectories)
 {
     const QString relativePath = normalizeRelativePath(requestedPath, unsafePath);
     const QString rootPath = canonicalLibraryRoot(database, libraryId);
-    const QString parent = canonicalParent(rootPath, relativePath);
+    const QString parent = canonicalParent(rootPath, relativePath, plannedDirectories);
     const QString name = baseName(relativePath);
 
     if (!LibraryFilePolicy::isCatalogableDirectory(name)) {
@@ -210,7 +228,7 @@ CreateTarget directoryCreateTarget(CoreDatabase &database, const QString &librar
     return {relativePath, parentOf(relativePath), name, QStringLiteral("absent")};
 }
 
-EmptyDirectory emptyDirectory(CoreDatabase &database, const QString &libraryId, const QString &requestedPath)
+EmptyDirectory emptyDirectory(CoreDatabase &database, const QString &libraryId, const QString &requestedPath, const QStringList &leaving)
 {
     const QString relativePath = normalizeRelativePath(requestedPath, unsafePath);
     const QString rootPath = canonicalLibraryRoot(database, libraryId);
@@ -252,8 +270,10 @@ EmptyDirectory emptyDirectory(CoreDatabase &database, const QString &libraryId, 
         throw CoreError(QStringLiteral("Archivist cannot inspect the AI edit directory."));
     }
 
-    if (!directory.entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot).isEmpty()) {
-        throw CoreError(QStringLiteral("The AI edit directory is no longer empty."));
+    for (const QString &entry : directory.entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot)) {
+        if (!leaving.contains(relativePath + QLatin1Char('/') + entry)) {
+            throw CoreError(QStringLiteral("The AI edit directory is no longer empty."));
+        }
     }
 
     return {relativePath, name, QStringLiteral("empty-directory")};

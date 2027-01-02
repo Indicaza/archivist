@@ -721,11 +721,8 @@ Rectangle {
         if (!chat || !chat.id) {
             return
         }
-        if (ChatStore.responding && String(chat.id) !== String(ChatStore.selectedChatId)) {
-            // A reply is streaming; switching now would cut it off screen.
-            root.showConversation()
-            return
-        }
+        // A reply streaming in the current chat goes on without it and is
+        // picked up again when its chat is opened (ChatStore.leaveActiveRun).
         var libraryId = String(chat.libraryId || "")
         if (libraryId.length > 0 && libraryId !== String(LibraryStore.selectedLibraryId)) {
             LibraryStore.selectLibrary(libraryId)

@@ -65,6 +65,7 @@ public:
         m_timer->setSingleShot(true);
         connect(m_timer, &QTimer::timeout, this, &PreparationWorker::tick);
         reloadSettings();
+        m_startedAt = now();
         guard([&]() { m_database.transaction([&]() { reopenMiscountedPasses(m_database, now()); }); });
         LiveEvents::marker(QStringLiteral("preparation"), QStringLiteral("started"), {{QStringLiteral("automatic"), m_settings.automatic}});
         schedule(0);
@@ -141,6 +142,7 @@ signals:
 
 private:
     [[nodiscard]] QDateTime now() const { return m_clock ? m_clock() : QDateTime::currentDateTimeUtc(); }
+    QDateTime m_startedAt;
 
     template<typename Work>
     bool guard(Work &&work, bool *busy = nullptr)
@@ -250,7 +252,10 @@ private:
         // Catalog: a directory walk, so the files can be browsed at once.
         const QDateTime catalogAt = QDateTime::fromString(current->lastCatalogAt, Qt::ISODateWithMs);
 
-        if (!catalogAt.isValid() || catalogAt.msecsTo(now()) >= m_policy.catalogIntervalMs) {
+        // A walk from before this start missed what changed while Archivist
+        // was closed: every Library is walked once at start, so a file
+        // added or edited meanwhile is found in seconds, not ten minutes.
+        if (!catalogAt.isValid() || catalogAt < m_startedAt || catalogAt.msecsTo(now()) >= m_policy.catalogIntervalMs) {
             LiveEvents::Step span(QStringLiteral("preparation"), QStringLiteral("catalog"));
             QString error;
             int files = 0;

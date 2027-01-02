@@ -89,6 +89,18 @@ int countOf(CoreDatabase &database, const QString &sql)
 // Each table's row count and a digest of its rows, value for value, over
 // the columns it had in `columnsOf` (all of them when empty): what an
 // upgrade must keep.
+// Columns a later migration deliberately rewrites, so a digest of every record
+// kept through the upgrade leaves them out. Migration 48 moves Agents still on
+// the untouched seed context (recent history) to assembled context, and
+// migration48MovesOnlyUntouchedAgentsToAssembledContext checks those rows.
+const QHash<QString, QStringList> &deliberatelyMigratedColumns()
+{
+    static const QHash<QString, QStringList> columns{
+        {QStringLiteral("agents"), {QStringLiteral("context_compiler_id"), QStringLiteral("context_compiler_version"), QStringLiteral("updated_at")}},
+    };
+    return columns;
+}
+
 QHash<QString, QString> tableDigests(CoreDatabase &database, const QHash<QString, QString> &columnsOf = {})
 {
     QHash<QString, QString> digests;
@@ -99,7 +111,10 @@ QHash<QString, QString> tableDigests(CoreDatabase &database, const QHash<QString
             columns = columnsOf.value(table).section(QLatin1Char(' '), 2).split(QLatin1Char(','));
         } else {
             for (const QVariantMap &column : database.prepare(QStringLiteral("SELECT name FROM pragma_table_info(?)")).bind(1, table).all()) {
-                columns.append(column.value(QStringLiteral("name")).toString());
+                const QString name = column.value(QStringLiteral("name")).toString();
+                if (!deliberatelyMigratedColumns().value(table).contains(name)) {
+                    columns.append(name);
+                }
             }
         }
         if (columns.isEmpty() || columns.first().isEmpty()) {
@@ -893,6 +908,43 @@ private slots:
         QCOMPARE(database.prepare(QStringLiteral(
             "SELECT generation_config FROM agents WHERE id = 'agent-mine'")).scalar().toString(),
                  QStringLiteral("{\"provider\":\"openai\",\"model\":\"gpt-5-mini\"}"));
+    }
+
+    // Migration 48: an Agent still on the untouched seed context (recent
+    // history, which never reads memories) moves to assembled context. An
+    // Agent a person configured keeps what they chose.
+    void migration48MovesOnlyUntouchedAgentsToAssembledContext()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString v47 = directory.filePath(QStringLiteral("migrations-v47"));
+        QVERIFY(QDir().mkpath(v47));
+        QVERIFY(copyMigrationsUpTo(47, v47));
+
+        CoreDatabase database;
+        database.open(directory.filePath(QStringLiteral("upgraded.db")));
+        QCOMPARE(database.runMigrations(v47), 47);
+        database.exec(QStringLiteral(
+            "INSERT INTO agents (id, name, context_compiler_id, context_compiler_version, context_compiler_config) VALUES "
+            "('agent-seed', 'Seed', 'recent-history', 1, '{\"totalTokens\":32000,\"responseTokenReserve\":4000}'),"
+            "('agent-tuned', 'Tuned', 'recent-history', 1, '{\"totalTokens\":16000,\"responseTokenReserve\":4000}'),"
+            "('agent-extra', 'Extra', 'recent-history', 1, '{\"totalTokens\":32000,\"responseTokenReserve\":4000,\"historyMessages\":8}'),"
+            "('agent-auto', 'Auto', 'auto-balanced', 2, '{\"totalTokens\":32000,\"responseTokenReserve\":4000}')"));
+        const auto compilerOf = [&database](const char *id) {
+            const QVariantMap row = database.prepare(QStringLiteral(
+                "SELECT context_compiler_id AS id, context_compiler_version AS version FROM agents WHERE id = ?"))
+                .bind(1, QString::fromLatin1(id)).one().value_or(QVariantMap{});
+            return QStringLiteral("%1 v%2").arg(row.value(QStringLiteral("id")).toString()).arg(row.value(QStringLiteral("version")).toInt());
+        };
+        QCOMPARE(compilerOf("00000000-0000-4000-8000-000000000001"), QStringLiteral("recent-history v1"));
+
+        QCOMPARE(database.runMigrations(), CoreDatabase::latestBundledVersion() - 47);
+
+        QCOMPARE(compilerOf("00000000-0000-4000-8000-000000000001"), QStringLiteral("context-assembly v3"));
+        QCOMPARE(compilerOf("agent-seed"), QStringLiteral("context-assembly v3"));
+        QCOMPARE(compilerOf("agent-tuned"), QStringLiteral("recent-history v1"));
+        QCOMPARE(compilerOf("agent-extra"), QStringLiteral("recent-history v1"));
+        QCOMPARE(compilerOf("agent-auto"), QStringLiteral("auto-balanced v2"));
     }
 
     // M1 6b: every broken migration set is refused before a database is

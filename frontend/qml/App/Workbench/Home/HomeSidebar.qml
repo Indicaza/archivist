@@ -93,6 +93,65 @@ Rectangle {
         chatLimits = next
     }
 
+    // Conversations whose words match (ChatStore.searchMessages), shown
+    // after the title matches. Asked for a moment after typing stops.
+    property var messageMatches: []
+    property string messageMatchesQuery: ""
+
+    function escapeHtml(text) {
+        return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    }
+
+    // "… the raven [Quill] carries …" → the match in the row's text colour.
+    function excerptMarkup(excerpt) {
+        return escapeHtml(excerpt).replace(/\[([^\]]*)\]/g, "<b>$1</b>")
+    }
+
+    function contentResults() {
+        if (messageMatchesQuery !== query.trim()) return []
+        var byId = {}
+        var chats = root.home.allChats
+        for (var index = 0; index < chats.length; index += 1) {
+            byId[String(chats[index].chat.id)] = chats[index]
+        }
+        var titled = {}
+        var named = searchResults()
+        for (var t = 0; t < named.length; t += 1) titled[String(named[t].chat.id)] = true
+        var result = []
+        for (var m = 0; m < messageMatches.length; m += 1) {
+            var entry = byId[String(messageMatches[m].chatId)]
+            if (entry && !titled[String(entry.chat.id)]) {
+                result.push({ entry: entry, match: messageMatches[m] })
+            }
+        }
+        return result
+    }
+
+    onQueryChanged: {
+        if (query.trim().length === 0) {
+            messageMatches = []
+            messageMatchesQuery = ""
+            messageSearchTimer.stop()
+        } else {
+            messageSearchTimer.restart()
+        }
+    }
+
+    Timer {
+        id: messageSearchTimer
+        interval: 180
+        onTriggered: ChatStore.searchMessages(root.query.trim())
+    }
+
+    Connections {
+        target: ChatStore
+        function onMessageSearchFinished(query, results, error) {
+            if (query !== root.query.trim()) return
+            root.messageMatches = results
+            root.messageMatchesQuery = query
+        }
+    }
+
     function matches(chat) {
         var needle = query.trim().toLowerCase()
         return needle.length === 0 || String(chat.title || "").toLowerCase().indexOf(needle) >= 0
@@ -323,6 +382,7 @@ Rectangle {
                         onTextChanged: root.query = text
                         onAccepted: {
                             var first = root.searchResults()[0]
+                            if (!first && root.contentResults().length > 0) first = root.contentResults()[0].entry
                             if (first) root.chatRequested(first.chat, first.collectionId)
                         }
                         placeholderText: "Search conversations"
@@ -413,7 +473,7 @@ Rectangle {
                     theme: root.theme
                     title: "RESULTS"
                     iconName: "search"
-                    count: resultsRepeater.count
+                    count: resultsRepeater.count + contentRepeater.count
                     expanded: true
                 }
 
@@ -422,9 +482,9 @@ Rectangle {
 
                     HomeSidebarRow {
                         Layout.fillWidth: true
-                        visible: resultsRepeater.count === 0
+                        visible: resultsRepeater.count === 0 && contentRepeater.count === 0
                         theme: root.theme
-                        label: "No conversations match"
+                        label: root.messageMatchesQuery === root.query.trim() ? "No conversations match" : "Searching…"
                         enabled: false
                     }
 
@@ -444,6 +504,27 @@ Rectangle {
                             trailing: modelData.projectName
                             current: String(modelData.chat.id) === String(ChatStore.selectedChatId)
                             onClicked: root.chatRequested(modelData.chat, modelData.collectionId)
+                        }
+                    }
+
+                    // Conversations that mention the words, with where.
+                    Repeater {
+                        id: contentRepeater
+
+                        model: root.searching ? root.contentResults() : []
+
+                        delegate: HomeSidebarRow {
+                            required property var modelData
+
+                            Layout.fillWidth: true
+                            theme: root.theme
+                            iconName: "chat"
+                            label: String(modelData.entry.chat.title || "Untitled conversation")
+                            detail: (modelData.match.role === "assistant" ? "Archivist: " : "You: ") + root.excerptMarkup(modelData.match.excerpt)
+                            trailing: modelData.entry.projectName
+                            onContextMenuRequested: root.chatMenu(modelData.entry)
+                            current: String(modelData.entry.chat.id) === String(ChatStore.selectedChatId)
+                            onClicked: root.chatRequested(modelData.entry.chat, modelData.entry.collectionId)
                         }
                     }
                 }

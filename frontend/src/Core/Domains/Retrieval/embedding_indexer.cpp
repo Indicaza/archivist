@@ -624,7 +624,8 @@ bool EmbeddingIndexer::advance(const QVariantMap &startingJob)
             const QString input = embeddingInput(m_config, source.content, EmbeddingRole::Document, refusals.value(source.contentHash));
             const qint64 tokens = std::max<qint64>(1, Spending::estimateTokens(input));
 
-            if (batch->hashes.size() >= m_policy.batchSize
+            const int batchSize = m_batchLimit > 0 ? std::min(m_batchLimit, m_policy.batchSize) : m_policy.batchSize;
+            if (batch->hashes.size() >= batchSize
                 || (!batch->hashes.isEmpty() && batch->estimatedTokens + tokens > m_policy.maxBatchTokens)) {
                 continue;
             }
@@ -816,6 +817,16 @@ void EmbeddingIndexer::handleResult(const QString &libraryId, const EmbeddingRes
             return;
         default:
             break;
+        }
+
+        // No answer in time for several inputs: the next requests carry half
+        // as many, down to one. Resending the same batch timed out for ever
+        // on a slow computer, and no file was ever embedded.
+        if (result.timedOut && batch->hashes.size() > 1) {
+            m_batchLimit = static_cast<int>(batch->hashes.size()) / 2;
+            qInfo().noquote() << QStringLiteral("[Embeddings] No answer in time for %1 inputs; sending %2 at a time.")
+                                     .arg(batch->hashes.size())
+                                     .arg(m_batchLimit);
         }
 
         // Offline, rate limited, a server error or a malformed reply: wait

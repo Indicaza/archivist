@@ -524,6 +524,40 @@ SearchResult search(CoreDatabase &database, const QString &query, const Reader &
     return result;
 }
 
+namespace
+{
+// One stored row (the columns formedFrom and standingPreferences select) as a Hit.
+Hit hitFromRow(const QVariantMap &row)
+{
+    Hit hit;
+    hit.memory = QVariantMap{
+        {QStringLiteral("id"), row.value(QStringLiteral("id"))},
+        {QStringLiteral("kind"), row.value(QStringLiteral("kind"))},
+        {QStringLiteral("scope"), row.value(QStringLiteral("scope"))},
+        {QStringLiteral("agentId"), row.value(QStringLiteral("agent_id"))},
+        {QStringLiteral("hatId"), row.value(QStringLiteral("hat_id"))},
+        {QStringLiteral("libraryId"), row.value(QStringLiteral("library_id"))},
+        {QStringLiteral("chatId"), row.value(QStringLiteral("chat_id"))},
+        {QStringLiteral("subject"), row.value(QStringLiteral("subject"))},
+        {QStringLiteral("property"), row.value(QStringLiteral("property"))},
+        {QStringLiteral("statementType"), row.value(QStringLiteral("statement_type"))},
+        {QStringLiteral("sensitivity"), row.value(QStringLiteral("sensitivity"))},
+        {QStringLiteral("expiresAt"), row.value(QStringLiteral("expires_at"))},
+        {QStringLiteral("content"), row.value(QStringLiteral("content"))},
+        {QStringLiteral("origin"), row.value(QStringLiteral("origin"))},
+        {QStringLiteral("status"), row.value(QStringLiteral("status"))},
+        {QStringLiteral("reviewStatus"), row.value(QStringLiteral("review_status"))},
+        {QStringLiteral("importance"), row.value(QStringLiteral("importance")).toDouble()},
+        {QStringLiteral("confidence"), row.value(QStringLiteral("confidence")).toDouble()},
+        {QStringLiteral("validFrom"), row.value(QStringLiteral("valid_from"))},
+        {QStringLiteral("validUntil"), row.value(QStringLiteral("valid_until"))},
+        {QStringLiteral("createdAt"), row.value(QStringLiteral("created_at"))},
+        {QStringLiteral("sources"), QJsonDocument::fromJson(row.value(QStringLiteral("sources_json")).toString().toUtf8()).array().toVariantList()},
+    };
+    return hit;
+}
+}
+
 QList<Hit> formedFrom(CoreDatabase &database, const QStringList &messageIds, const QStringList &excluded, const Reader &reader, int limit)
 {
     QList<Hit> hits;
@@ -549,31 +583,7 @@ QList<Hit> formedFrom(CoreDatabase &database, const QStringList &messageIds, con
     statement.bind(QStringLiteral(":limit"), std::max(1, limit));
     bindReader(statement, reader);
     for (const QVariantMap &row : statement.all()) {
-        Hit hit;
-        hit.memory = QVariantMap{
-            {QStringLiteral("id"), row.value(QStringLiteral("id"))},
-            {QStringLiteral("kind"), row.value(QStringLiteral("kind"))},
-            {QStringLiteral("scope"), row.value(QStringLiteral("scope"))},
-            {QStringLiteral("agentId"), row.value(QStringLiteral("agent_id"))},
-            {QStringLiteral("hatId"), row.value(QStringLiteral("hat_id"))},
-            {QStringLiteral("libraryId"), row.value(QStringLiteral("library_id"))},
-            {QStringLiteral("chatId"), row.value(QStringLiteral("chat_id"))},
-            {QStringLiteral("subject"), row.value(QStringLiteral("subject"))},
-            {QStringLiteral("property"), row.value(QStringLiteral("property"))},
-            {QStringLiteral("statementType"), row.value(QStringLiteral("statement_type"))},
-            {QStringLiteral("sensitivity"), row.value(QStringLiteral("sensitivity"))},
-            {QStringLiteral("expiresAt"), row.value(QStringLiteral("expires_at"))},
-            {QStringLiteral("content"), row.value(QStringLiteral("content"))},
-            {QStringLiteral("origin"), row.value(QStringLiteral("origin"))},
-            {QStringLiteral("status"), row.value(QStringLiteral("status"))},
-            {QStringLiteral("reviewStatus"), row.value(QStringLiteral("review_status"))},
-            {QStringLiteral("importance"), row.value(QStringLiteral("importance")).toDouble()},
-            {QStringLiteral("confidence"), row.value(QStringLiteral("confidence")).toDouble()},
-            {QStringLiteral("validFrom"), row.value(QStringLiteral("valid_from"))},
-            {QStringLiteral("validUntil"), row.value(QStringLiteral("valid_until"))},
-            {QStringLiteral("createdAt"), row.value(QStringLiteral("created_at"))},
-            {QStringLiteral("sources"), QJsonDocument::fromJson(row.value(QStringLiteral("sources_json")).toString().toUtf8()).array().toVariantList()},
-        };
+        Hit hit = hitFromRow(row);
         if (!readable(hit.memory, reader)) {
             continue;
         }
@@ -581,6 +591,35 @@ QList<Hit> formedFrom(CoreDatabase &database, const QStringList &messageIds, con
         // otherwise have read.
         hit.score = 1.0 + 0.1 * hit.memory.value(QStringLiteral("importance")).toDouble();
         hit.reason = QStringLiteral("formed from earlier messages of this conversation that did not fit");
+        hits.append(hit);
+    }
+    return hits;
+}
+
+QList<Hit> standingPreferences(CoreDatabase &database, const Reader &reader, int limit)
+{
+    QList<Hit> hits;
+    if (limit <= 0) {
+        return hits;
+    }
+    // What the person asked for themselves, current and readable: an
+    // inferred or imported rule never becomes standing.
+    auto statement = database.prepare(QStringLiteral(
+        "SELECT m.id, m.kind, m.scope, m.agent_id, m.hat_id, m.library_id, m.chat_id, m.subject, m.property, m.content, m.statement_type, "
+        "m.sensitivity, m.expires_at, m.origin, m.status, "
+        "m.review_status, m.importance, m.confidence, m.valid_from, m.valid_until, m.sources_json, m.created_at "
+        "FROM memories m WHERE m.kind = 'procedural' AND m.statement_type = 'preference' AND m.origin = 'person' "
+        "AND m.status = 'active' AND %1 ORDER BY m.valid_from DESC, m.id LIMIT :limit"
+    ).arg(readableSql()));
+    statement.bind(QStringLiteral(":limit"), limit);
+    bindReader(statement, reader);
+    for (const QVariantMap &row : statement.all()) {
+        Hit hit = hitFromRow(row);
+        if (!readable(hit.memory, reader)) {
+            continue;
+        }
+        hit.score = 0.5 + 0.1 * hit.memory.value(QStringLiteral("importance")).toDouble();
+        hit.reason = QStringLiteral("a standing preference the person gave");
         hits.append(hit);
     }
     return hits;

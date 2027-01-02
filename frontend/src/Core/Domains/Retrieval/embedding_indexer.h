@@ -167,6 +167,10 @@ private:
     QHash<QString, QString> m_refusedCredential;
     // This configuration produced at least one vector.
     bool m_configurationWorks = false;
+    // Inputs per request after a timeout: an embeddings endpoint answers
+    // only when the whole batch is done, and a local server on a busy CPU
+    // can take longer than the timeout for a full one. 0 = the policy's.
+    int m_batchLimit = 0;
     QDateTime m_lastRequestAt;
     bool m_ticking = false;
     bool m_interactiveBusy = false;
