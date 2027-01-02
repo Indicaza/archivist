@@ -41,6 +41,7 @@ struct EmbeddingResult
     int retryAfterMs = 0;   // a hint from the server, 0 when it gave none
     int status = 0;         // HTTP status, 0 without one
     int promptTokens = 0;   // as the provider reported them
+    bool timedOut = false;  // Network: no answer in time (the batch may be too big for the server)
     QList<QVector<float>> vectors; // one unit vector per input, in input order
 
     [[nodiscard]] bool ok() const { return error == Error::None; }

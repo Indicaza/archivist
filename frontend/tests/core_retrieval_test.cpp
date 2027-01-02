@@ -73,6 +73,7 @@ struct FakeBackend
     bool hang = false;                  // never answer (until cancelled)
     int tokensPerInput = 7;
     int maxInputCharacters = 0;          // >0: reject a request holding a longer input
+    int timeoutAbove = 0;                // >0: a request with more inputs gets no answer in time
     EmbeddingResult::Error oversizeError = EmbeddingResult::Error::InvalidRequest;
 
     int inputCount() const
@@ -105,6 +106,10 @@ public:
         }
 
         EmbeddingResult::Error error = m_backend->script.isEmpty() ? EmbeddingResult::Error::None : m_backend->script.takeFirst();
+        const bool timedOut = m_backend->timeoutAbove > 0 && inputs.size() > m_backend->timeoutAbove;
+        if (timedOut) {
+            error = EmbeddingResult::Error::Network;
+        }
         if (m_backend->maxInputCharacters > 0) {
             for (const QString &input : inputs) {
                 if (input.size() > m_backend->maxInputCharacters) {
@@ -112,9 +117,10 @@ public:
                 }
             }
         }
-        QTimer::singleShot(0, this, [this, inputs, config, error]() {
+        QTimer::singleShot(0, this, [this, inputs, config, error, timedOut]() {
             EmbeddingResult result;
             result.error = error;
+            result.timedOut = timedOut;
 
             if (error == EmbeddingResult::Error::None) {
                 for (const QString &input : inputs) {
@@ -1034,6 +1040,36 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(fixture.jobStatus(libraryId), EmbeddingIndex::JobStatus::completed, 5000);
     }
 
+
+    // A server that takes longer than the timeout for a full batch (a local
+    // model on a busy CPU) gets smaller requests until they fit. The same
+    // batch used to be resent for ever, and nothing was ever embedded.
+    void aBatchThatTimesOutIsSplitUntilItFits()
+    {
+        Fixture fixture;
+        fixture.open();
+        const QString libraryId = fixture.createLibrary();
+        for (int index = 0; index < 12; ++index) {
+            writeFile(fixture.root(), QStringLiteral("note-%1.md").arg(index), QStringLiteral("Harbour note %1 about the tide.\n").arg(index));
+        }
+        fixture.scan(libraryId);
+        IndexerPolicy policy = fastPolicy();
+        policy.batchSize = 8;
+        fixture.backend->timeoutAbove = 2;
+        auto indexer = fixture.indexer(policy);
+
+        indexer->enable(libraryId);
+        QTRY_COMPARE_WITH_TIMEOUT(fixture.jobStatus(libraryId), EmbeddingIndex::JobStatus::completed, 5000);
+        const QList<QStringList> &calls = fixture.backend->calls;
+        QCOMPARE(calls.first().size(), 8);
+        QCOMPARE(calls.at(1).size(), 4);
+        QCOMPARE(calls.at(2).size(), 2);
+        for (qsizetype index = 2; index < calls.size(); ++index) {
+            QVERIFY(calls.at(index).size() <= 2);
+        }
+        QCOMPARE(fixture.count(QStringLiteral("SELECT COUNT(*) FROM embedding_sources")), 12);
+        QVERIFY(calls.size() <= 2 + 6);
+    }
 
     // Before migration 44, Resume after a budget pause kept the job's own
     // token count, so the job paused again at once without sending
