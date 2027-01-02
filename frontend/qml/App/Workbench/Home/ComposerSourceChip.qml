@@ -17,13 +17,17 @@ FocusScope {
     property bool removable: true
     // A note rather than a source (why a file wasn't added): warning tone.
     property bool warning: false
+    // An offer rather than a source ("Read rpg"): quieter, and a click
+    // takes it (activated); remove dismisses it.
+    property bool suggestion: false
 
     signal removeRequested()
+    signal activated()
 
     implicitHeight: 26
     implicitWidth: Math.min(260, row.implicitWidth + 18)
     activeFocusOnTab: true
-    Accessible.role: Accessible.StaticText
+    Accessible.role: suggestion ? Accessible.Button : Accessible.StaticText
     Accessible.name: label + (detail.length > 0 ? ", " + detail : "")
 
     Keys.onDeletePressed: if (root.removable) root.removeRequested()
@@ -36,7 +40,15 @@ FocusScope {
 
     HoverHandler {
         id: hover
+        cursorShape: root.suggestion ? Qt.PointingHandCursor : Qt.ArrowCursor
     }
+
+    TapHandler {
+        enabled: root.suggestion
+        onTapped: root.activated()
+    }
+    Keys.onReturnPressed: if (root.suggestion) root.activated()
+    Keys.onSpacePressed: if (root.suggestion) root.activated()
 
     ToolTip.visible: hover.hovered && !removeButton.hovered && toolTipText.length > 0
     ToolTip.delay: 650
@@ -47,7 +59,7 @@ FocusScope {
         radius: 8
         color: root.warning
             ? root.theme.withAlpha(root.theme.danger, 0.1)
-            : hover.hovered ? root.theme.hoverBg : root.theme.withAlpha(root.theme.appText, 0.045)
+            : hover.hovered ? root.theme.hoverBg : root.suggestion ? "transparent" : root.theme.withAlpha(root.theme.appText, 0.045)
         border.width: 1
         border.color: root.activeFocus
             ? root.theme.withAlpha(root.theme.accent, 0.6)
@@ -80,7 +92,7 @@ FocusScope {
             width: Math.min(implicitWidth, 170)
             text: root.label
             elide: Text.ElideMiddle
-            color: root.theme.appText
+            color: root.suggestion && !hover.hovered ? root.theme.mutedText : root.theme.appText
             font.family: root.theme.chatFontFamily
             font.pixelSize: root.theme.textCaptionSize
         }

@@ -237,6 +237,32 @@ private slots:
         QVERIFY(store.errorMessage().isEmpty());
     }
 
+    // A Library chosen (here: removed) while a reply streams waits for the
+    // reply to end, shows as pending meanwhile, then applies. It used to be
+    // dropped without a word.
+    void aSourceChangeDuringAReplyAppliesAfterIt()
+    {
+        m_openai->gapMs = 40;
+        m_openai->responses.append(reply(QStringLiteral("resp_wait"), words(8)));
+
+        ChatStore store;
+        open(store, m_chatA);
+        QVERIFY(!store.selectedChat().value(QStringLiteral("libraryId")).toString().isEmpty());
+        store.sendMessage(QStringLiteral("first"));
+        QTRY_VERIFY_WITH_TIMEOUT(store.responding() && !store.activeRunContent().isEmpty(), 15000);
+
+        store.updateChat(m_chatA, {{QStringLiteral("contextLibraryId"), QString()}});
+        QVERIFY(store.pendingChatUpdates().contains(m_chatA));
+        QVERIFY(!store.selectedChat().value(QStringLiteral("libraryId")).toString().isEmpty());
+
+        QTRY_VERIFY_WITH_TIMEOUT(!store.responding(), 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(store.pendingChatUpdates().isEmpty() && !store.mutating(), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(store.selectedChat().value(QStringLiteral("libraryId")).toString().isEmpty(), 10000);
+        CoreDatabase database;
+        database.open(m_databasePath);
+        QVERIFY(ChatRepository::chatById(database, m_chatA)->value(QStringLiteral("libraryId")).toString().isEmpty());
+    }
+
     // While a reply streams, the store stays on its chat (selectChat is
     // refused). A reply started elsewhere (another window, Home's composer)
     // for a chat this store isn't showing changes nothing here, and is there

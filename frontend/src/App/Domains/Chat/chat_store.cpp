@@ -2721,14 +2721,18 @@ void ChatStore::clearInspectedContext()
 
 void ChatStore::updateChat(const QString &chatId, const QVariantMap &input)
 {
-    if (
-        m_mutating
-        || m_mutatingAttachment
-        || m_responding
-        || m_assigningAgent
-        || chatId.isEmpty()
-        || input.isEmpty()
-    ) {
+    if (chatId.isEmpty() || input.isEmpty()) {
+        return;
+    }
+
+    // Busy: keep the change and apply it when the reply or the other change
+    // ends (a source change waits for the current response, 0005). It used
+    // to be dropped without a word.
+    if (m_mutating || m_mutatingAttachment || m_responding || m_assigningAgent) {
+        QVariantMap pending = m_pendingChatUpdates.value(chatId).toMap();
+        pending.insert(input);
+        m_pendingChatUpdates.insert(chatId, pending);
+        emit pendingChatUpdatesChanged();
         return;
     }
 
@@ -2758,6 +2762,23 @@ void ChatStore::updateChat(const QString &chatId, const QVariantMap &input)
             emit chatUpdated(chat);
         }
     );
+}
+
+void ChatStore::applyPendingChatUpdates()
+{
+    if (m_pendingChatUpdates.isEmpty()) {
+        return;
+    }
+    QTimer::singleShot(0, this, [this]() {
+        if (m_pendingChatUpdates.isEmpty() || m_mutating || m_mutatingAttachment || m_responding || m_assigningAgent) {
+            return;
+        }
+        const QString chatId = m_pendingChatUpdates.firstKey();
+        const QVariantMap input = m_pendingChatUpdates.take(chatId).toMap();
+        emit pendingChatUpdatesChanged();
+        // Applies one; its completion applies the next.
+        updateChat(chatId, input);
+    });
 }
 
 void ChatStore::archiveChat(const QString &chatId)
@@ -3025,6 +3046,9 @@ void ChatStore::setResponding(bool responding)
 
     m_responding = responding;
     emit respondingChanged();
+    if (!responding) {
+        applyPendingChatUpdates();
+    }
 }
 
 void ChatStore::setAssigningAgent(bool assigning)
@@ -3035,6 +3059,9 @@ void ChatStore::setAssigningAgent(bool assigning)
 
     m_assigningAgent = assigning;
     emit assigningAgentChanged();
+    if (!assigning) {
+        applyPendingChatUpdates();
+    }
 }
 
 void ChatStore::setMutating(bool mutating)
@@ -3045,6 +3072,9 @@ void ChatStore::setMutating(bool mutating)
 
     m_mutating = mutating;
     emit mutatingChanged();
+    if (!mutating) {
+        applyPendingChatUpdates();
+    }
 }
 
 void ChatStore::setMutatingAttachment(bool mutating)
@@ -3055,6 +3085,9 @@ void ChatStore::setMutatingAttachment(bool mutating)
 
     m_mutatingAttachment = mutating;
     emit mutatingAttachmentChanged();
+    if (!mutating) {
+        applyPendingChatUpdates();
+    }
 }
 
 void ChatStore::setMutatingEditProposal(

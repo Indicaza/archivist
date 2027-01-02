@@ -148,7 +148,26 @@ FocusScope {
         floating: true
         showAdd: true
         libraries: LibraryStore.libraries || []
-        libraryId: root.hasChat ? String(ChatStore.selectedChat.libraryId || "") : root.libraryId
+        // A Library chosen while a reply runs shows at once; it applies
+        // when the reply ends (ChatStore.pendingChatUpdates).
+        libraryId: {
+            if (!root.hasChat) return root.libraryId
+            var pending = (ChatStore.pendingChatUpdates || {})[root.chatId]
+            return pending && pending.contextLibraryId !== undefined
+                ? String(pending.contextLibraryId || "")
+                : String(ChatStore.selectedChat.libraryId || "")
+        }
+        // The open project's Libraries, offered when the chat reads none.
+        suggestedLibraries: {
+            if (String(CollectionStore.selectedCollectionId || "").length === 0) return []
+            var ids = (CollectionStore.scope || {}).libraryIds || []
+            var all = LibraryStore.libraries || []
+            var offered = []
+            for (var index = 0; index < all.length; index += 1) {
+                if (ids.indexOf(String(all[index].id)) >= 0) offered.push(all[index])
+            }
+            return offered
+        }
         onLibraryChosen: function(id) {
             if (root.hasChat) ChatStore.updateChat(root.chatId, {contextLibraryId: id})
             else root.libraryId = id
