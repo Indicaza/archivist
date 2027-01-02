@@ -272,6 +272,17 @@ Use `npm run observatory:build` to capture build timings or `npm run observatory
 
 For UI timings, run `npm run observatory:ui` on macOS or open **Observatory Here** from a panel menu. See the [Observatory guide](../scripts/observatory/README.md) for recording, baselines, and the dashboard.
 
+## See what the model received
+
+When a reply looks uninformed, read the request before changing prompts. Put a recording proxy in front of a **local** OpenAI-compatible server (llama.cpp, Ollama) on a disposable profile:
+
+```sh
+npm run observatory:provider-capture -- --upstream http://127.0.0.1:8091/v1 --port 8190 --out /tmp/capture
+ARCHIVIST_PROFILE_DIR=/tmp/archivist-profile ARCHIVIST_LOCAL_AI_URL=http://127.0.0.1:8190/v1 npm run dev
+```
+
+Each request is kept whole in `NNNN-request.json` (system text, evidence, memories, history, tools), its streamed answer in `NNNN-response.txt`, and one summary line per request in `index.jsonl` (roles and sizes, tool names). It refuses any upstream that isn't on this computer, because it records everything the app sends; use synthetic data. The UI Lab's provider proxy ([ai-provider.mjs](../scripts/observatory/ai-provider.mjs)) keeps only counts.
+
 ## Run an intelligence experiment
 
 `npm run lab -- capabilities` lists what can vary and how it is measured, and `npm run lab -- run lab/experiments/evidence-retrieval.yaml` runs the example (scripted models, no API key, about 15 s). The same experiments run from the **Intelligence Lab** panel (Studio menu, a panel's **Intelligence Lab Here**, or Ctrl+Alt+Shift+L). Records go to `$ARCHIVIST_LAB_DIR`, else the Observatory folder's `lab/`. See the [Lab guide](../frontend/src/Core/Domains/Lab/LAB.md) for experiment files, limits and the AI-facing commands. `npm run lab:acceptance` runs the Lab's acceptance scenarios (verdicts, an incomplete run, an isolation regression, concurrent exhaustion, cancelling during judging, crash recovery, reproducibility and the AI command-line flow) with scripted models in temporary folders, about a minute; `-- 3 7` runs only those. `npm run lab -- perf --check-budgets` measures memory storage, retrieval, context assembly, formation and curation at 1,000, 10,000 and 100,000 synthetic memories in disposable profiles (about 5 minutes; `--scales 1000` for a quick pass) and fails when a measurement is over its budget ([Performance benchmark](../frontend/src/Core/Domains/Lab/LAB.md#performance-benchmark)).

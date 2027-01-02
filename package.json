@@ -95,6 +95,7 @@
     "observatory:ui": "npm run check-node && node scripts/observatory/cli.mjs ui",
     "observatory:dashboard": "npm run check-node && node scripts/observatory/cli.mjs dashboard",
     "observatory:check": "npm run check-node && node scripts/observatory/cli.mjs check",
+    "observatory:provider-capture": "npm run check-node && node scripts/observatory/provider-capture.mjs",
     "test:observatory": "node --test \"scripts/observatory/test/*.test.mjs\"",
     "check:migrations": "node scripts/check-migrations.mjs",
     "check:tutorials": "node scripts/check-tutorials.mjs",
