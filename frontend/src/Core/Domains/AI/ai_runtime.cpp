@@ -691,7 +691,10 @@ QString toolAwareInstructions(const QString &base, const InstructionFlags &input
 
     if (input.mutationProposalRequested) {
         lines << QStringLiteral("The message may ask for a Library file change. Decide from the message itself: when the person asks you to look, review, audit, plan, explain or suggest, or says not to change files, answer in text and call no proposal tool.")
-              << QStringLiteral("Any edit tool exposed in this turn is proposal-only: it may create a reviewable edit proposal but must not write, rename, move, or delete files.")
+              // "must not write, rename, move, or delete files" read to a small
+              // model as "you may not move files": asked to move one, Qwen3-4B
+              // refused twice with move_file offered. Say what the tools do.
+              << QStringLiteral("The edit tools never touch the disk themselves: each call adds a step to a proposal that the person reviews and approves before any file changes. When the person asks for a change, calling them is how you carry it out; you are allowed to.")
               << QStringLiteral("Use mutation proposal tools only for changes the person actually asked for, and describe the result as proposed rather than completed. If what to change is unclear, ask.")
               << QStringLiteral("Never claim a Library file was created, written, saved, edited, renamed, moved, or otherwise changed unless a successful tool result from this turn proves that exact filesystem state. A proposal-only result proves only that a proposal exists.");
     }
