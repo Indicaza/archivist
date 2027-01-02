@@ -59,8 +59,12 @@ using ContextCompilers::SourceMessage;
 
 namespace
 {
-// Tool rounds for a question retrieval already answered.
-constexpr int groundedToolRounds = 1;
+// Tool rounds for a question retrieval already found passages for. One
+// round was too few: excerpts often only point at the right files (a
+// structure audit, a question spanning several documents), and the model
+// was cut off after its first look. The instructions still say to answer
+// from the excerpts when they suffice.
+constexpr int groundedToolRounds = 3;
 
 AIRuntime *activeAIRuntime = nullptr;
 constexpr int deltaFlushIntervalMs = 33;
@@ -82,15 +86,6 @@ QString errorText(const std::exception &error)
     }
 
     return QString::fromUtf8(error.what());
-}
-
-const QRegularExpression &conversationReferencePattern()
-{
-    static const QRegularExpression pattern(
-        QStringLiteral("\\b(?:above|earlier|previous|continue|continuing|again|same|your last|you said|we discussed|as discussed|follow[- ]?up)\\b"),
-        QRegularExpression::CaseInsensitiveOption
-    );
-    return pattern;
 }
 
 const QRegularExpression &explicitToolRequestPattern()
@@ -762,6 +757,31 @@ QString toolAwareInstructions(const QString &base, const InstructionFlags &input
           << QStringLiteral("Keep the response proportional to the request and prefer concise synthesis over exhaustive category-by-category filler.");
 
     return lines.join(QLatin1Char('\n'));
+}
+
+// A question asked again after a failed reply (Retry, or the person
+// sending it once more) is stored twice, with no answer between them. The
+// model should read it once: the earlier copy is left out.
+template <typename Message>
+QList<Message> withoutUnansweredRepeats(const QList<Message> &messages)
+{
+    QList<Message> kept;
+    kept.reserve(messages.size());
+    for (qsizetype index = 0; index < messages.size(); ++index) {
+        const Message &message = messages.at(index);
+        if (message.role == QStringLiteral("user")) {
+            qsizetype next = index + 1;
+            while (next < messages.size() && messages.at(next).role == QStringLiteral("system")) {
+                ++next;
+            }
+            if (next < messages.size() && messages.at(next).role == QStringLiteral("user")
+                && messages.at(next).content.trimmed() == message.content.trimmed()) {
+                continue;
+            }
+        }
+        kept.append(message);
+    }
+    return kept;
 }
 
 double roundedMs(const QElapsedTimer &timer)
@@ -1892,9 +1912,14 @@ ChatRunJob::PreparedContext ChatRunJob::prepareCompiled(
         }
     }
 
-    // Layout requests only need the recent conversation.
-    const bool focused = completeMessages.size() > maximumFocusedConversationMessages + 2
-        && (skipRetrieval || (!retrieval.manifestSources.isEmpty() && !conversationReferencePattern().match(userContent).hasMatch()));
+    completeMessages = withoutUnansweredRepeats(completeMessages);
+
+    // Layout requests only need the recent conversation. Every other turn
+    // keeps the whole conversation (the budget decides what fits): cutting
+    // it whenever Library search found something lost what the person said
+    // a few turns earlier (their preferences, who "she" is), because only a
+    // few words ("earlier", "above") counted as referring back.
+    const bool focused = completeMessages.size() > maximumFocusedConversationMessages + 2 && skipRetrieval;
     QList<SourceMessage> sourceMessages;
     int omittedHistoryMessageCount = 0;
 
@@ -2385,9 +2410,8 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
         {QStringLiteral("reason"), skipRetrieval ? QVariant(QStringLiteral("workspace request")) : QVariant()},
     });
 
-    // The same focusing as the older compilers: a layout request, or a
-    // question the Library answers that does not refer back to the
-    // conversation, only needs the last few messages.
+    // The same focusing as the older compilers: only a layout request gets
+    // just the last few messages.
     QList<ContextSources::StoredMessage> complete;
     ContextSources::StoredMessage current;
 
@@ -2412,9 +2436,9 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
     if (current.id.isEmpty()) {
         current = {userMessageId, QStringLiteral("user"), userContent, m_userMessage.value(QStringLiteral("createdAt")).toString()};
     }
+    complete = withoutUnansweredRepeats(complete);
 
-    const bool focused = complete.size() > maximumFocusedConversationMessages + 2
-        && (skipRetrieval || (!library.candidates.isEmpty() && !conversationReferencePattern().match(userContent).hasMatch()));
+    const bool focused = complete.size() > maximumFocusedConversationMessages + 2 && skipRetrieval;
 
     Context::ContextRequest request;
     request.chatId = m_chatId;
@@ -2929,8 +2953,8 @@ ChatRunJob::ToolPlan ChatRunJob::planTools(int initialRetrievalSourceCount, cons
 
     const bool verificationToolsAvailable = initialRetrievalAvailable && verificationRequested;
     m_maximumToolRounds = m_workspaceIntent.layoutOnly ? 4 : m_profile.maxToolRounds;
-    // A question retrieval already answered gets a short leash: one round of
-    // checks, then the answer (M1 7b, G8). Asking for changes,
+    // A question retrieval already found passages for gets a shorter leash:
+    // a few rounds of checks, then the answer (M1 7b, G8). Asking for changes,
     // engineering work, the workspace or a tool test keeps the full budget.
     if (initialRetrievalAvailable && !toolTestingRequested && !mutationAsked && !m_workspaceRequested
         && !request.askedFamilies.contains(QStringLiteral("execute")) && !request.askedFamilies.contains(QStringLiteral("skills"))) {
@@ -3149,11 +3173,6 @@ void ChatRunJob::openStream(const QJsonObject &body)
         guarded([this, &delta]() {
             m_text += delta;
             m_roundText += delta;
-
-            if (m_mutationProposalRequested) {
-                return;
-            }
-
             m_streamedText += delta;
             emitEvent(QStringLiteral("model.delta"), {{QStringLiteral("delta"), delta}});
         });
@@ -3503,35 +3522,40 @@ void ChatRunJob::recordTurnFiles(const QVariantList &outcomes)
 void ChatRunJob::finish(const QString &text)
 {
     const double providerDurationMs = roundedMs(m_providerTimer);
-    // The reply says what the tools really did. A proposal (or a failed
-    // one) gets the fixed status line after the model's own words; a reply
-    // that claims a write no tool made is replaced. Anything else, such as
-    // an audit, a plan or a question back, is the model's answer as written.
+    // The reply says what the tools really did, after the model's own
+    // words, which stream as they are written and are never replaced: a
+    // proposal (or a failed one) gets the fixed status line, and a reply
+    // that claims a file change no tool made gets a correction. An audit,
+    // a plan or a question back is the model's answer as written. (Holding
+    // the text back, or swapping it for a canned status, hid read-only
+    // answers whenever a message merely sounded like a change request.)
     static const QRegularExpression writeClaim(
-        QStringLiteral(R"(\b(?:done|(?:I|we)(?:'ve| have)?\s+(?:successfully\s+)?(?:saved|created|wrote|modified|edited|deleted|renamed|applied|changed|updated|patched|moved)|(?:was|were|has been|have been)\s+(?:saved|created|modified|edited|deleted|renamed|applied|changed|updated|patched|moved))\b)"),
+        QStringLiteral(R"(\b(?:(?:I|we)(?:'ve| have)?\s+(?:now\s+|successfully\s+)?(?:saved|created|wrote|modified|edited|deleted|renamed|applied|changed|updated|patched|moved)|(?:has|have)\s+been\s+(?:saved|created|modified|edited|deleted|renamed|applied|changed|updated|patched|moved))\b)"),
         QRegularExpression::CaseInsensitiveOption);
     const bool claimsWrite = writeClaim.match(text).hasMatch();
-    const QString modelText = text.trimmed().isEmpty() || claimsWrite ? QString() : text.trimmed() + QStringLiteral("\n\n");
-    QString finalText = text;
+    QString finalText = text.trimmed();
+    QString appended;
     if (m_successfulMutationProposals > 0 || !m_proposalErrors.isEmpty()) {
-        finalText = modelText + mutationTurnResponse(m_successfulMutationProposals > 0);
+        appended = (finalText.isEmpty() ? QString() : QStringLiteral("\n\n")) + mutationTurnResponse(m_successfulMutationProposals > 0);
         for (const QString &error : std::as_const(m_proposalErrors)) {
             if (!error.isEmpty()) {
-                finalText += QStringLiteral("\n\n") + error;
+                appended += QStringLiteral("\n\n") + error;
             }
         }
-    } else if (m_mutationProposalRequested && modelText.isEmpty()) {
-        finalText = mutationTurnResponse(false);
+    } else if (m_mutationProposalRequested && finalText.isEmpty()) {
+        appended = mutationTurnResponse(false);
+    } else if (m_mutationProposalRequested && claimsWrite) {
+        appended = QStringLiteral("\n\n_No files were changed in this reply._");
     }
-
-    if (m_mutationProposalRequested) {
-        m_streamedText = finalText;
-        emitEvent(QStringLiteral("model.delta"), {{QStringLiteral("delta"), finalText}});
+    if (!appended.isEmpty()) {
+        finalText += appended;
+        m_streamedText += appended;
+        emitEvent(QStringLiteral("model.delta"), {{QStringLiteral("delta"), appended}});
     }
 
     // Never let a reply claim a workspace change that didn't happen.
     const bool workspaceTouched = m_workspaceApplied + m_workspaceStaged + m_workspaceErrors.size() > 0;
-    if (!m_mutationProposalRequested && (m_workspaceRequested || workspaceTouched) && m_workspaceApplied == 0
+    if (m_successfulMutationProposals == 0 && (m_workspaceRequested || workspaceTouched) && m_workspaceApplied == 0
         && workspaceClaimPattern().match(finalText).hasMatch()) {
         const QString correction = !m_workspaceErrors.isEmpty()
             ? QStringLiteral("\n\n_The workspace didn't change: %1_").arg(m_workspaceErrors.last())
