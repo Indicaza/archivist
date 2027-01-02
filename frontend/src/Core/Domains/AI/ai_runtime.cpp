@@ -761,12 +761,15 @@ QString toolAwareInstructions(const QString &base, const InstructionFlags &input
     }
 
     if (input.initialRetrievalAvailable) {
-        lines << QStringLiteral("Archivist already ran Library retrieval for this request and supplied %1 relevant <source> excerpt%2, each with file-id, path, start-line and end-line handles.")
+        // They matched the request's words, which doesn't make them the
+        // answer. Told only to "answer from them when they are enough", a
+        // small model said "the materials don't say" without searching.
+        lines << QStringLiteral("Archivist already ran Library retrieval for this request and supplied %1 <source> excerpt%2 that matched its words, each with file-id, path, start-line and end-line handles.")
                      .arg(input.initialRetrievalSourceCount)
                      .arg(input.initialRetrievalSourceCount == 1 ? QString() : QStringLiteral("s"));
         if (input.toolsAvailable) {
             lines << (input.fileChangeTools.isEmpty()
-                          ? QStringLiteral("Answer from them when they are enough. Use tools only for what they don't cover, and don't search for what a <source> block already shows.")
+                          ? QStringLiteral("Answer from them when they are enough. When they don't answer the question, search the Library with your tools before saying it isn't there; don't search for what a <source> block already shows.")
                           : QStringLiteral("Use them to find the exact paths for the change, and don't search for what a <source> block already shows."));
         }
         if (input.verificationToolsAvailable) {

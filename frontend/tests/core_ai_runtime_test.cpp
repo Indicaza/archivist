@@ -4368,6 +4368,18 @@ private slots:
         }
     }
 
+    // Retrieved excerpts matched the question's words; when they don't
+    // answer it, the model is told to search before saying the Library
+    // doesn't say. Without that line a small model gave up at once.
+    void weakExcerptsAreNotTheLastWord()
+    {
+        const auto turn = providerTurn(QStringLiteral("Which harbour light is green?"), {textTurn(QStringLiteral("resp_1"), QStringLiteral("Green."))});
+        const QString request = QString::fromUtf8(QJsonDocument(turn.requests.value(0)).toJson(QJsonDocument::Compact));
+        QVERIFY2(request.contains(QStringLiteral("Archivist already ran Library retrieval")), qPrintable(request.left(3000)));
+        QVERIFY(request.contains(QStringLiteral("search the Library with your tools before saying it isn't there")));
+        QVERIFY(!request.contains(QStringLiteral("relevant <source>")));
+    }
+
     void aRequestedChangeCanNeedClarification()
     {
         const auto turn = providerTurn(QStringLiteral("Change the config file without losing the original."),
