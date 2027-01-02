@@ -87,7 +87,7 @@ test("an unknown scenario is a usage error", async () => {
       (error, stdout, stderr) => resolve({ code: error ? error.code : 0, stderr }));
   });
   assert.equal(result.code, 2);
-  assert.match(result.stderr, /Available: ai-pipeline, ai-provider, ai-turn, chat, sidebar, startup, workspace/);
+  assert.match(result.stderr, /Available: ai-pipeline, ai-provider, ai-turn, chat-preparing, chat, sidebar, startup, workspace/);
 });
 
 test("smoke scenario is shorter and never mutates the canonical workload", () => {

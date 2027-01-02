@@ -367,6 +367,11 @@ and the UI state it must `expect`. No randomness (`seed` is null).
   `chatAtEnd`, `chatAwayFromEnd`, `chatPositionNear`, `collectionListed`,
   `collectionSelected`. `seedChats` takes an optional `collection` name.
 
+`chat-preparing` is `chat` with a 2,000-file UI Lab Library seeded first, so its
+background preparation (scan, keyword index, chunks, embeddings when
+configured) runs during the measured switches. Compare the two runs to see
+what preparation costs the UI thread.
+
 ### Operations inside each action
 
 The app reports its own work through `LiveEvents` (the same spans and
