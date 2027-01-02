@@ -32,7 +32,7 @@ instructions: |
   - Cite the file you read.
   - Say when you didn't find something.
 generation: {provider: openai, model: gpt-6.1-terra, maxOutputTokens: 4000}
-context: {compiler: {id: recent-history, version: 1}, config: {...}}
+context: {compiler: {id: context-assembly, version: 3}, config: {...}}
 policy: {permissions: [library.read, models.paid], taskBudgetMicros: null, maxAttempts: 2, ...}
 ```
 
@@ -42,7 +42,7 @@ Blank text is stored as `""`, never null. Extensions this build doesn't know are
 
 ### Defaults
 
-A new Agent is neutral: no role, personality or instructions, extensions off. It inherits nothing from the built-in Agent. The built-in **Archivist Default Agent** has its own explicit definition (`AgentLegacy::builtInRole`, `builtInPersonality`, `builtInInstructions`), shown and editable like any other.
+A new Agent is neutral: no role, personality or instructions, extensions off. It inherits nothing from the built-in Agent. Its context is assembled (context-assembly v3: memories, Wiki claims, recalled messages and Library evidence within the budget). Until migration 48 every Agent, the built-in one included, started on recent-history v1, which reads no memory at all; the migration moves Agents still on that untouched seed context and leaves any context a person changed. The built-in **Archivist Default Agent** has its own explicit definition (`AgentLegacy::builtInRole`, `builtInPersonality`, `builtInInstructions`), shown and editable like any other.
 
 Starters (`AgentStarters`) are ordinary definitions with original text: Blank, Research assistant, Critical reviewer, Creative collaborator, Dungeon master and Fictional companion. Choosing one fills a new draft; nothing links the Agent back to it.
 
