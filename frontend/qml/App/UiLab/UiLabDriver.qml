@@ -370,6 +370,20 @@ Item {
             flick.contentY = Math.max(top, flick.contentY - Number(step.pixels || 120))
             return { ok: true, method: "ui-function" }
         }
+        case "wheelChat": {
+            // A real wheel burst over the transcript (input): `notches`
+            // events of 120 one every `intervalMs`; `direction` "up" goes
+            // toward older messages. For frame gaps while scrolling fast,
+            // not for a repeatable position (scrollChat is that).
+            var shownList = findShown("workspace.transcript")
+            if (!shownList.item) {
+                return { ok: false, method: "input", error: shownList.error }
+            }
+            var at = sceneCenter(shownList.item)
+            var sent = UiLab.wheelBurst(at.x, at.y, (String(step.direction || "up") === "up" ? 1 : -1) * 120,
+                                        Number(step.notches || 30), Number(step.intervalMs || 8))
+            return sent ? { ok: true, method: "input" } : { ok: false, method: "input", error: "no window" }
+        }
         case "rememberChatPosition": {
             var shown = transcript()
             if (!shown) {
