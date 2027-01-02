@@ -87,7 +87,11 @@ const QString knowledgePending = QStringLiteral(
     "SELECT w.* , (v.id IS NULL) AS needsVector FROM (%1) w "
     "LEFT JOIN embedding_sources s ON s.source_type = w.sourceType AND s.source_id = w.sourceId "
     "LEFT JOIN embedding_vectors v ON v.content_hash = w.contentHash AND v.model = ?1 AND v.dimensions = ?2 AND v.input_version = ?3 "
-    "WHERE (s.source_id IS NULL OR s.content_hash != w.contentHash OR s.locator IS NOT w.locator OR v.id IS NULL) "
+    // upsertSource stores an empty locator (a memory with no subject) as NULL,
+    // so the comparison treats the two alike; otherwise such a source stays
+    // pending for ever and the indexer rewrites it in back-to-back write
+    // transactions that lock every other writer out.
+    "WHERE (s.source_id IS NULL OR s.content_hash != w.contentHash OR s.locator IS NOT NULLIF(w.locator, '') OR v.id IS NULL) "
     "AND NOT (v.id IS NULL AND EXISTS (SELECT 1 FROM embedding_input_failures x WHERE x.content_hash = w.contentHash "
     "AND x.model = ?1 AND x.dimensions = ?2 AND x.input_version = ?3 AND x.attempts >= 5)) "
 ).arg(knowledgeSources);

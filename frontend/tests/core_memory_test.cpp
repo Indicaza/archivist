@@ -1063,6 +1063,28 @@ private slots:
         Memory::forget(database, heronId);
         QCOMPARE(database.prepare(QStringLiteral("SELECT COUNT(*) FROM embedding_sources WHERE source_type = 'memory'")).scalar().toInt(), 0);
         Q_UNUSED(elsewhereId);
+
+        // A memory with no subject has an empty locator, which its index row
+        // stores as NULL. Once indexed it is no longer pending; before the
+        // fix it stayed pending for ever and the indexer spun on it.
+        Memory::NewMemory grove = fact(QStringLiteral("The Old Grove burned in 813, not 814."), QString());
+        grove.libraryId = libraryId;
+        const QString groveId = Memory::remember(database, grove).memory.value(QStringLiteral("id")).toString();
+        QVERIFY(!groveId.isEmpty());
+        QVector<float> groveVector(config.dimensions, 0.0f);
+        groveVector[5] = 1.0f;
+        int groveSeen = 0;
+        for (const EmbeddingIndex::SourceText &source : EmbeddingIndex::pendingLibrarySources(database, libraryId, config, 100)) {
+            if (source.sourceId == groveId) {
+                ++groveSeen;
+                EmbeddingIndex::storeVector(database, source.contentHash, config, groveVector, 12);
+                EmbeddingIndex::upsertSource(database, source);
+            }
+        }
+        QCOMPARE(groveSeen, 1);
+        for (const EmbeddingIndex::SourceText &source : EmbeddingIndex::pendingLibrarySources(database, libraryId, config, 100)) {
+            QVERIFY2(source.sourceId != groveId, "an indexed memory with no subject is still pending");
+        }
     }
 
     void aLocalEmbeddingModelHasItsOwnIdentity()
