@@ -207,9 +207,11 @@ private slots:
         QCOMPARE(stateOf(libraryId)->origin, QStringLiteral("new"));
         QCOMPARE(LibraryFiles::keywordProgress(m_database, libraryId).value(QStringLiteral("pendingFiles")).toInt(), 0);
         QCOMPARE(m_database.prepare(QStringLiteral("SELECT COUNT(*) FROM library_chunk_search WHERE library_chunk_search MATCH 'background'")).scalar().toInt(), 30);
-        // Each indexed step reached the semantic index and the Wiki.
-        QVERIFY(m_calls->synced.contains(libraryId));
-        QVERIFY(m_calls->wikiNoted.contains(libraryId));
+        // Each indexed step reached the semantic index and the Wiki. The
+        // worker signals that across threads just before it marks the pass
+        // complete, so the calls can land a moment after the state does.
+        QTRY_VERIFY_WITH_TIMEOUT(m_calls->synced.contains(libraryId), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(m_calls->wikiNoted.contains(libraryId), 5000);
 
         // A model on this computer costs nothing: semantic search goes on,
         // once.
