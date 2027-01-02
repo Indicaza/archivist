@@ -196,7 +196,6 @@ Rectangle {
         if (
             !chat
             || !chat.id
-            || ChatStore.responding
         ) {
             return
         }
@@ -218,7 +217,6 @@ Rectangle {
     function createChat() {
         if (
             ChatStore.mutating
-            || ChatStore.responding
         ) {
             return
         }
@@ -1322,7 +1320,6 @@ Rectangle {
                                 enabled:
                                     root.activePanel === "chats"
                                         ? !ChatStore.mutating
-                                            && !ChatStore.responding
                                         : ChatStore.selectedChatId.length > 0
                                             && !AgentStore.mutating
                                             && !ChatStore.assigningAgent
@@ -1568,8 +1565,6 @@ Rectangle {
                                         TapHandler {
                                             id: chatTap
 
-                                            enabled:
-                                                !ChatStore.responding
                                             onTapped:
                                                 root.selectChat(
                                                     chatRow.modelData

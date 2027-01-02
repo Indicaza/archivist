@@ -1540,6 +1540,19 @@ void ChatStore::setCancellingRun(bool cancelling)
     emit activeRunChanged();
 }
 
+// Opening another chat while a reply streams: the run goes on in Core and
+// finishes on its own (Activity says when it is ready). Opening its chat
+// again picks it up live (resumeActiveRunForSelectedChat). Replies used to
+// hold the person on their chat until they ended, minutes with a local model.
+void ChatStore::leaveActiveRun()
+{
+    if (!m_responding && m_activeRunId.isEmpty()) {
+        return;
+    }
+
+    clearActiveRun();
+}
+
 void ChatStore::clearActiveRun()
 {
     const bool hadRun = !m_activeRunId.isEmpty()
@@ -1819,11 +1832,11 @@ void ChatStore::createChatWithMessage(
     const QString &firstMessage, const QStringList &files
 )
 {
-    // An empty libraryId starts a conversation with no folder.
+    // An empty libraryId starts a conversation with no folder. A reply
+    // streaming in the current chat goes on without it (leaveActiveRun).
     if (
         m_mutating
         || m_mutatingAttachment
-        || m_responding
         || m_assigningAgent
     ) {
         return;
@@ -1864,6 +1877,7 @@ void ChatStore::createChatWithMessage(
             const QString chatId = chat.value(QStringLiteral("id")).toString();
 
             upsertActiveChat(chat);
+            leaveActiveRun();
             setMessages({});
             resetMessagePageState();
             setSelectedChatId(chatId);
@@ -1921,8 +1935,7 @@ void ChatStore::fetchAppState()
 void ChatStore::selectChat(const QString &chatId)
 {
     if (
-        m_responding
-        || m_assigningAgent
+        m_assigningAgent
         || m_mutating
         || m_mutatingAttachment
         || m_mutatingEditProposal
@@ -1945,6 +1958,7 @@ void ChatStore::selectChat(const QString &chatId)
         return;
     }
 
+    leaveActiveRun();
     setErrorMessage({});
     setMessages({});
     setAttachments({});

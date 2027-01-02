@@ -220,6 +220,7 @@ private:
     void refreshMessageWork(const QString &messageId);
     void setCancellingRun(bool cancelling);
     void clearActiveRun();
+    void leaveActiveRun();
     void flushPendingRunDelta();
     void updateMessageContent(const QString &messageId, const QString &content);
     void updateMessageStatus(const QString &messageId, const QString &status);
