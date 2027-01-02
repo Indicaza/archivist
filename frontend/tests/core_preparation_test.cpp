@@ -334,6 +334,36 @@ private slots:
         QCOMPARE(m_database.prepare(QStringLiteral("SELECT COUNT(*) FROM library_documents WHERE library_id = ?1")).bind(1, libraryId).scalar().toInt(), 400);
     }
 
+    // Daily-driver sprint: a file added or edited while Archivist was closed
+    // waited up to ten minutes (the catalog interval) after the next start,
+    // and only the shown Library was scanned sooner.
+    void whatChangedWhileClosedIsFoundAtStart()
+    {
+        const QString libraryId = makeLibrary(QStringLiteral("Closed"), 5);
+        startService();
+        QTRY_VERIFY_WITH_TIMEOUT(isSet(libraryId, &Preparation::State::keywordCompletedAt), 10000);
+        stopService();
+
+        writeFile(rootOf(libraryId), QStringLiteral("docs/while-closed.md"), "# While closed\n\nThe zephyrine lantern.\n");
+        startService();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            m_database.prepare(QStringLiteral("SELECT COUNT(*) FROM library_files WHERE library_id = ?1 AND relative_path = 'docs/while-closed.md'"))
+                    .bind(1, libraryId)
+                    .scalar()
+                    .toInt()
+                == 1,
+            5000
+        );
+        QTRY_VERIFY_WITH_TIMEOUT(
+            m_database.prepare(QStringLiteral("SELECT COUNT(*) FROM library_chunk_search WHERE library_id = ?1 AND library_chunk_search MATCH 'zephyrine'"))
+                    .bind(1, libraryId)
+                    .scalar()
+                    .toInt()
+                >= 1,
+            10000
+        );
+    }
+
     // Journey 15: background keyword work waits while a chat streams.
     void backgroundWorkYieldsToAChat()
     {
