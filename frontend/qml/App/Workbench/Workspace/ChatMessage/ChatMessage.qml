@@ -122,6 +122,11 @@ Item {
         || richContent.revealing
     readonly property bool failedMessage: status === "failed"
     readonly property bool cancelledMessage: status === "cancelled"
+    // What the failed AI Run said ("Archivist stopped before…", a provider
+    // error), so a failed reply says why and offers Retry in the open.
+    readonly property string failureReason: failedMessage
+        ? String(root.message && root.message.failureReason || "The reply failed before it finished.")
+        : ""
     readonly property string activityLabel: progressLabel.trim().length > 0
         ? progressLabel
         : "Working…"
@@ -752,10 +757,50 @@ Item {
                 }
             }
 
+            Item {
+                id: failureLine
+
+                y: workLine.visible
+                    ? workLine.y + workLine.height
+                    : messageColumn.below(surfaceFrame, surfaceFrame.y) - messageColumn.spacing + 2
+                visible: root.assistantMessage && root.failedMessage && !root.diagnosticPlainContent
+                x: ChatViewportPolicy.messageTextInset(root.role)
+                width: Math.min(parent.width - x, root.theme.chatReadingMeasure)
+                height: visible ? Math.max(failureText.implicitHeight, failureRetry.visible ? failureRetry.height : 0) + messageColumn.spacing - 2 : 0
+
+                Text {
+                    id: failureText
+
+                    width: Math.min(implicitWidth, parent.width - (failureRetry.visible ? failureRetry.width + 6 : 0))
+                    text: root.failureReason
+                    color: root.theme.danger
+                    opacity: 0.86
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 4
+                    elide: Text.ElideRight
+                    font.family: root.theme.chatFontFamily
+                    font.pixelSize: root.theme.textMetadataSize
+                }
+
+                MessageAction {
+                    id: failureRetry
+
+                    // Beside the reason, where the eye already is.
+                    x: failureText.width + 6
+                    y: Math.max(0, (failureText.implicitHeight - height) / 2) - 2
+                    visible: root.retryAvailable
+                    label: "Retry"
+                    tint: root.hueBright
+                    onActivated: root.retryRequested(root.messageId)
+                }
+            }
+
             Loader {
                 id: editProposalLoader
 
-                y: workLine.visible ? workLine.y + workLine.height : messageColumn.below(surfaceFrame, surfaceFrame.y)
+                y: failureLine.visible
+                    ? failureLine.y + failureLine.height
+                    : workLine.visible ? workLine.y + workLine.height : messageColumn.below(surfaceFrame, surfaceFrame.y)
                 active: !root.diagnosticPlainContent
                     && !root.userMessage
                     && !root.systemMessage

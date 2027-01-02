@@ -31,7 +31,11 @@ const QString chatSelect = QStringLiteral(
     "FROM chats LEFT JOIN libraries ON libraries.id = chats.library_id "
 );
 
-const QString messageColumns = QStringLiteral("id, chat_id, role, content, status, created_at, updated_at, turn_sources");
+// failure_reason: what the failed AI Run said, so a failed reply can say why.
+const QString messageColumns = QStringLiteral(
+    "id, chat_id, role, content, status, created_at, updated_at, turn_sources, "
+    "(SELECT ai_runs.error_message FROM ai_runs WHERE ai_runs.assistant_message_id = messages.id "
+    "AND ai_runs.status = 'failed') AS failure_reason");
 
 const QString attachmentSelect = QStringLiteral(
     "SELECT chat_file_attachments.id, chat_file_attachments.chat_id, library_files.library_id, "
@@ -107,6 +111,10 @@ QVariantMap mapMessage(const QVariantMap &row)
         {QStringLiteral("createdAt"), row.value(QStringLiteral("created_at"))},
         {QStringLiteral("updatedAt"), row.value(QStringLiteral("updated_at"))},
     };
+    const QString failure = row.value(QStringLiteral("failure_reason")).toString().trimmed();
+    if (!failure.isEmpty() && row.value(QStringLiteral("status")).toString() == QStringLiteral("failed")) {
+        message.insert(QStringLiteral("failureReason"), failure);
+    }
     // Only messages that had one-turn files carry the key.
     const QString sources = row.value(QStringLiteral("turn_sources")).toString();
     if (!sources.isEmpty()) {

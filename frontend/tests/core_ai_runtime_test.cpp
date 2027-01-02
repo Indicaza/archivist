@@ -1051,6 +1051,18 @@ private slots:
         QVERIFY(turn.streamed.contains(QStringLiteral("exit 2")));
         turn = runTurn(runtime, QStringLiteral("What colour are the harbour lights?"));
         QVERIFY(turn.events.contains(QStringLiteral("run.failed")));
+        // The failed reply carries why, for the transcript to show.
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            const QVariantList messages = ChatRepository::messages(database, m_chatId);
+            const QVariantMap failed = messages.last().toMap();
+            QCOMPARE(failed.value(QStringLiteral("status")).toString(), QStringLiteral("failed"));
+            const QString reason = turn.payloads.value(QStringLiteral("run.failed")).value(QStringLiteral("message")).toString();
+            QVERIFY(!reason.isEmpty());
+            QCOMPARE(failed.value(QStringLiteral("failureReason")).toString(), reason);
+            QVERIFY(!messages.first().toMap().contains(QStringLiteral("failureReason")));
+        }
         qputenv("OPENAI_API_KEY", "test-key");
     }
 
