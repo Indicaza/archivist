@@ -3,6 +3,7 @@
 #include "Core/Database/core_database.h"
 
 #include <QString>
+#include <QStringList>
 
 // Native port of backend/src/api/libraries/services/LibraryEditInspection.ts.
 // Each check throws CoreError with the Node message when the target is unsafe.
@@ -41,8 +42,12 @@ struct EmptyDirectory
 
 // `renamedFrom`, for a rename: a target that only differs from it in letter
 // case and is the very same file (a case-insensitive volume) is allowed.
-[[nodiscard]] CreateTarget createTarget(CoreDatabase &database, const QString &libraryId, const QString &relativePath, const QString &renamedFrom = {});
-[[nodiscard]] CreateTarget directoryCreateTarget(CoreDatabase &database, const QString &libraryId, const QString &relativePath);
-[[nodiscard]] EmptyDirectory emptyDirectory(CoreDatabase &database, const QString &libraryId, const QString &relativePath);
+// `plannedDirectories`: Library-relative folders that earlier steps of the
+// same proposal create, so a target may go into one that doesn't exist yet.
+[[nodiscard]] CreateTarget createTarget(CoreDatabase &database, const QString &libraryId, const QString &relativePath, const QString &renamedFrom = {}, const QStringList &plannedDirectories = {});
+[[nodiscard]] CreateTarget directoryCreateTarget(CoreDatabase &database, const QString &libraryId, const QString &relativePath, const QStringList &plannedDirectories = {});
+// `leaving`: Library-relative paths that steps undone before this one take
+// away (what the transaction put in the folder); only they may be inside.
+[[nodiscard]] EmptyDirectory emptyDirectory(CoreDatabase &database, const QString &libraryId, const QString &relativePath, const QStringList &leaving = {});
 [[nodiscard]] TextFile textFile(CoreDatabase &database, const QString &libraryId, const QString &relativePath);
 }

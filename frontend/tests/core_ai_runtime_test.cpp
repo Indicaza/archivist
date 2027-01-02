@@ -4357,7 +4357,7 @@ private slots:
         const auto reply = textTurn(QStringLiteral("resp_1"), QStringLiteral("Proposed."));
         const auto sent = [](const ProviderTurn &turn) { return QString::fromUtf8(QJsonDocument(turn.requests.value(0)).toJson(QJsonDocument::Compact)); };
         const QString told = QStringLiteral("Carry it out now by calling");
-        const QString moved = sent(providerTurn(QStringLiteral("Yes, please propose it: move notes.txt into a new archive folder. Leave everything else alone."), {reply}));
+        const QString moved = sent(providerTurn(QStringLiteral("Go ahead: move Project Alpha stuff/plan.md into a new archive folder. Leave everything else alone."), {reply}));
         QVERIFY2(moved.contains(told + QStringLiteral(" move_file, create_directory")), qPrintable(moved.left(3000)));
         QVERIFY(!moved.contains(QStringLiteral("Answer directly from supplied evidence")));
         for (const QString &restrained : {QStringLiteral("Give me a plan to move notes.txt into an archive folder."),

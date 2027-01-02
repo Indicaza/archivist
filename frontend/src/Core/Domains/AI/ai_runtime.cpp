@@ -678,12 +678,13 @@ struct InstructionFlags
 
 // A message that asks to look, plan or review, or says not to change
 // something, leaves the choice of a change to the model; only a plain
-// request ("move X into Y") is told to call the edit tools.
+// request ("move X into Y") is told to call the edit tools. A file name
+// ("plan.md", "review-notes.txt") is not a request for a plan or a review.
 bool asksForRestraint(const QString &text)
 {
     static const QRegularExpression pattern(
         QStringLiteral("\\b(?:don'?t|do\\s+not|never|without|no)\\b[^.?!]{0,30}\\b(?:change|touch|modify|move|edit|rename|delete|write)"
-                       "|\\b(?:plan|planning|suggest|suggestions?|review|audit|look\\s+(?:over|at)|explain|report|recommend|ideas?|what\\s+would|how\\s+would|should\\s+i|could\\s+we)\\b"),
+                       "|\\b(?:plan|planning|suggest|suggestions?|review|audit|look\\s+(?:over|at)|explain|report|recommend|ideas?|what\\s+would|how\\s+would|should\\s+i|could\\s+we)\\b(?![.\\-_/]\\w)"),
         QRegularExpression::CaseInsensitiveOption);
     return pattern.match(text).hasMatch();
 }

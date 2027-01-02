@@ -159,7 +159,8 @@ QVariantMap createFileTool(const QVariantMap &input, Context &context)
 {
     throwIfCancelled(context);
     const QString libraryId = requireLibraryId(context);
-    const auto target = LibraryEditInspection::createTarget(*context.database, libraryId, input.value(QStringLiteral("path")).toString());
+    const auto target = LibraryEditInspection::createTarget(*context.database, libraryId, input.value(QStringLiteral("path")).toString(), {},
+                                                             AIEditProposals::plannedDirectories(*context.database, context.runId));
     throwIfCancelled(context);
     const QString content = input.value(QStringLiteral("content")).toString();
     if (context.isolatedWorktree) {
@@ -395,7 +396,8 @@ QVariantMap createDirectoryTool(const QVariantMap &input, Context &context)
     throwIfCancelled(context);
     const QString libraryId = requireLibraryId(context);
     const auto target =
-        LibraryEditInspection::directoryCreateTarget(*context.database, libraryId, input.value(QStringLiteral("path")).toString());
+        LibraryEditInspection::directoryCreateTarget(*context.database, libraryId, input.value(QStringLiteral("path")).toString(),
+                                                     AIEditProposals::plannedDirectories(*context.database, context.runId));
     throwIfCancelled(context);
     const QVariantMap proposed = proposeAndAnnounce(
         context,
@@ -417,7 +419,8 @@ QVariantMap relocateTool(const QVariantMap &input, Context &context, const QStri
     const QString libraryId = requireLibraryId(context);
     const auto source = LibraryEditInspection::textFile(*context.database, libraryId, input.value(QStringLiteral("sourcePath")).toString());
     const auto destination =
-        LibraryEditInspection::createTarget(*context.database, libraryId, input.value(QStringLiteral("destinationPath")).toString(), source.relativePath);
+        LibraryEditInspection::createTarget(*context.database, libraryId, input.value(QStringLiteral("destinationPath")).toString(), source.relativePath,
+                                            AIEditProposals::plannedDirectories(*context.database, context.runId));
     throwIfCancelled(context);
     const bool rename = type == QStringLiteral("rename_file");
     const QVariantMap proposed = proposeAndAnnounce(

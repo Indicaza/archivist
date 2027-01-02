@@ -22,6 +22,10 @@ QVariantMap requireProposal(CoreDatabase &database, const QString &proposalId);
 [[nodiscard]] QVariantList proposalsByChat(CoreDatabase &database, const QString &chatId);
 [[nodiscard]] std::optional<QVariantMap> latestCompletedByLibrary(CoreDatabase &database, const QString &libraryId);
 
+// The folders the run's open proposal creates (its create_directory steps),
+// so a later step may put a file into one of them.
+[[nodiscard]] QStringList plannedDirectories(CoreDatabase &database, const QString &runId);
+
 // proposeAIEdit: validates the drafts and creates a proposal, or appends to
 // the run's open proposal.
 QVariantMap propose(

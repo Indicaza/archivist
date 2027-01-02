@@ -67,6 +67,8 @@ a failed rollback is kept as a failed transaction, never hidden
 only the latest completed transaction in a Library can be undone
 undo checks Archivist's recorded post-state before reversing anything
 directories Archivist created are removed by undo only while still empty
+a step may go into a folder an earlier step of the same proposal creates; approving it without that step fails before any write
+undo counts a folder as empty when all it holds is what the same transaction put there
 a warning while syncing after the write does not mark the transaction failed
 there is no delete-file or arbitrary-shell operation, on purpose
 ```
