@@ -51,6 +51,7 @@ public:
     void open()
     {
         m_database.open(m_databasePath);
+        m_database.setBusyTimeout(CoreDatabase::backgroundBusyTimeoutMs);
         m_network = new QNetworkAccessManager(this);
         QNetworkAccessManager *network = m_network;
         const QString path = m_databasePath;

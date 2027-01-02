@@ -123,7 +123,16 @@ public:
     Q_INVOKABLE void includeLibrary(const QVariantMap &library);
     Q_INVOKABLE void clearFilePreview();
 
+    // Automatic preparation indexes scanned files in the background. While
+    // it is not running (it failed to start), a scan indexes them itself so
+    // keyword search keeps working. Off until main.cpp says it runs.
+    void setBackgroundIndexing(bool enabled) { m_backgroundIndexing = enabled; }
+    [[nodiscard]] bool backgroundIndexing() const { return m_backgroundIndexing; }
+
 signals:
+    // A scan of `libraryId` finished (the Library shown when it started,
+    // which may no longer be the one shown).
+    void scanFinished(const QString &libraryId, bool ok);
     void librariesChanged();
     void selectedLibraryIdChanged();
     void selectedLibraryChanged();
@@ -238,6 +247,11 @@ private:
     bool m_loadingGitStatus = false;
     bool m_loadingFilePreview = false;
     bool m_scanning = false;
+    // The Library the running scan catalogs, and whether a file-list refresh
+    // asked for while it ran must still happen once it lands.
+    QString m_scanLibraryId;
+    bool m_refreshAfterScan = false;
+    bool m_backgroundIndexing = false;
     bool m_movingFile = false;
     bool m_mutatingEntry = false;
     bool m_savingFile = false;

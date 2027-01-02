@@ -574,11 +574,17 @@ void repairSearchIndex(CoreDatabase &database)
             "chunk_id UNINDEXED, library_id UNINDEXED, library_file_id UNINDEXED, "
             "relative_path, file_name, content, tokenize = 'unicode61')"
         ));
+        // Each chunk records its search row (migration 45), so a deleted
+        // chunk's row is found by rowid rather than by reading the table.
         database.exec(QStringLiteral(
-            "INSERT INTO library_chunk_search (chunk_id, library_id, library_file_id, relative_path, file_name, content) "
-            "SELECT library_chunks.id, library_chunks.library_id, library_chunks.library_file_id, "
+            "INSERT INTO library_chunk_search (rowid, chunk_id, library_id, library_file_id, relative_path, file_name, content) "
+            "SELECT library_chunks.rowid, library_chunks.id, library_chunks.library_id, library_chunks.library_file_id, "
             "library_files.relative_path, library_files.name, library_chunks.content "
             "FROM library_chunks INNER JOIN library_files ON library_files.id = library_chunks.library_file_id"
+        ));
+        database.exec(QStringLiteral(
+            "UPDATE library_chunks SET search_rowid = CASE WHEN EXISTS (SELECT 1 FROM library_files WHERE library_files.id = library_chunks.library_file_id) "
+            "THEN rowid END"
         ));
     });
 }

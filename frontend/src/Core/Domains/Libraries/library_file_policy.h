@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QString>
+#include <QStringList>
 
 // Native copy of backend/src/api/libraries/services/LibraryFilePolicy.ts plus
 // the ignore lists the scanner and directory catalog share.
@@ -12,6 +13,10 @@ constexpr qint64 maxTextPreviewBytes = 512 * 1024;
 [[nodiscard]] bool isManagedPhotoLibraryDirectory(const QString &directoryName);
 [[nodiscard]] bool isCatalogableDirectory(const QString &directoryName);
 [[nodiscard]] bool isSupportedTextFile(const QString &fileName, const QString &extension);
+// The lists isSupportedTextFile checks (lowercased), so a query can filter
+// on them in SQL.
+[[nodiscard]] QStringList supportedTextExtensions();
+[[nodiscard]] QStringList supportedTextFileNames();
 
 // Directory names the scanner skips (compared lowercased). The directory
 // catalog also skips .archivist-trash.

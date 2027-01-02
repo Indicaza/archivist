@@ -7,7 +7,7 @@
 
 namespace
 {
-const QSet<QString> &supportedTextExtensions()
+const QSet<QString> &supportedTextExtensionSet()
 {
     static const QSet<QString> values{
         QStringLiteral(".md"),   QStringLiteral(".markdown"), QStringLiteral(".txt"),  QStringLiteral(".log"),
@@ -22,7 +22,7 @@ const QSet<QString> &supportedTextExtensions()
     return values;
 }
 
-const QSet<QString> &supportedTextFileNames()
+const QSet<QString> &supportedTextFileNameSet()
 {
     static const QSet<QString> values{
         QStringLiteral(".editorconfig"), QStringLiteral(".gitattributes"), QStringLiteral(".gitignore"),
@@ -117,7 +117,21 @@ bool isCatalogableDirectory(const QString &directoryName)
 
 bool isSupportedTextFile(const QString &fileName, const QString &extension)
 {
-    return supportedTextExtensions().contains(normalized(extension)) || supportedTextFileNames().contains(normalized(fileName));
+    return supportedTextExtensionSet().contains(normalized(extension)) || supportedTextFileNameSet().contains(normalized(fileName));
+}
+
+QStringList supportedTextExtensions()
+{
+    QStringList values = supportedTextExtensionSet().values();
+    values.sort();
+    return values;
+}
+
+QStringList supportedTextFileNames()
+{
+    QStringList values = supportedTextFileNameSet().values();
+    values.sort();
+    return values;
 }
 
 bool isIgnoredScanDirectory(const QString &directoryName)

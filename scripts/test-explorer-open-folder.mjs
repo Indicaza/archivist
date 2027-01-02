@@ -99,3 +99,32 @@ test("with no project open the sidebar explains itself instead of showing empty 
   const filter = dock.slice(dock.indexOf("Layout.preferredHeight: 34"), dock.indexOf("id: libraryFilter"));
   assert.match(filter, /visible: !root\.noProjectOpen/);
 });
+
+test("with no project open, a Library left selected earlier does not hide Open a folder", () => {
+  // The tree, Git line and readiness line follow browsingLibrary, which needs
+  // an open project; the empty state with "Open a folder" shows otherwise.
+  assert.match(dock, /readonly property bool browsingLibrary: !noProjectOpen\s*&& LibraryStore\.selectedLibraryId\.length > 0/);
+  const list = dock.slice(dock.indexOf("id: libraryList"), dock.indexOf("model: visibleTree"));
+  assert.match(list, /visible: root\.browsingLibrary/);
+  const state = dock.slice(dock.indexOf("id: emptyState"), dock.indexOf("id: openFolderButton"));
+  assert.match(state, /visible: visibleTree\.count === 0 \|\| !root\.browsingLibrary/);
+  assert.doesNotMatch(dock, /visible: LibraryStore\.selectedLibraryId\.length > 0/);
+});
+
+test("project and Library pickers never show an entry that isn't selected", () => {
+  // ComboBox jumps to its first entry when its model changes, and a Binding
+  // on currentIndex doesn't undo that: the project picker showed a project
+  // while none was open, and the add-Library button stayed hidden.
+  const files = [
+    "../frontend/qml/App/Workbench/WorkbenchShell/ExplorerDock/ExplorerDock.qml",
+    "../frontend/qml/App/Workbench/WorkbenchShell/ExplorerDock/WorkspaceNavigator/WorkspaceNavigator.qml",
+    "../frontend/qml/App/Workbench/WorkbenchShell/ExplorerDock/WorkspaceNavigator/CollectionEditor/CollectionMembershipCard.qml",
+  ];
+  for (const file of files) {
+    const source = readFileSync(new URL(file, import.meta.url), "utf8");
+    const bindings = source.split('property: "currentIndex"').length - 1;
+    assert.ok(bindings > 0, `${file} binds a picker's currentIndex`);
+    assert.equal(source.split("onCountChanged: syncCurrentIndex()").length - 1, bindings, `${file} re-syncs when the model changes`);
+    assert.equal(source.split("onCurrentIndexChanged: Qt.callLater(syncCurrentIndex)").length - 1, bindings, `${file} undoes a drift`);
+  }
+});

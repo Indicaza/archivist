@@ -11,6 +11,7 @@
 #include "librarian_types.h"
 
 #include "Core/Domains/Observatory/live_events.h"
+#include "Core/Domains/Spending/spending_ledger.h"
 #include "Core/Support/js_compat.h"
 #include "Core/core_error.h"
 
@@ -131,8 +132,60 @@ void KnowledgeJobRunner::completeJob(const QString &jobId, const QVariantMap &re
     });
 }
 
+bool KnowledgeJobRunner::reserveSpending(const QString &jobId, const ModelRequest &prompt)
+{
+    LibrarianPolicy::Reservation reservation;
+
+    try {
+        reservation = m_database.transaction([&]() { return LibrarianPolicy::reserveModelCall(m_database, m_activeLibraryId, jobId, prompt, now()); });
+    } catch (const std::exception &error) {
+        failOrRetry(jobId, QStringLiteral("database"), messageOf(error), true);
+        return false;
+    }
+
+    if (!reservation.admission.ok) {
+        LiveEvents::marker(QStringLiteral("librarian"), QStringLiteral("spending-refused"),
+                           {{QStringLiteral("code"), reservation.admission.code}, {QStringLiteral("runId"), m_activeRunId}});
+        failOrRetry(jobId, reservation.admission.code, reservation.admission.message, false);
+        return false;
+    }
+
+    m_reservationId = reservation.id;
+    return true;
+}
+
+void KnowledgeJobRunner::settleSpending(const ModelResult *result)
+{
+    if (m_reservationId.isEmpty()) {
+        return;
+    }
+
+    const QString id = std::exchange(m_reservationId, QString());
+
+    try {
+        m_database.transaction([&]() {
+            if (!result) {
+                SpendingLedger::commit(m_database, id, 0, 0, QStringLiteral("interrupted"), now());
+            } else if (result->ok() || result->error == ModelResult::Error::InvalidRequest || result->error == ModelResult::Error::Server) {
+                // The provider answered: what it reported, or the estimate.
+                const bool reported = result->inputTokens > 0 || result->outputTokens > 0;
+                SpendingLedger::commit(m_database, id, result->inputTokens, result->outputTokens,
+                                       reported ? QStringLiteral("provider") : QStringLiteral("estimate"), now());
+            } else if (result->error == ModelResult::Error::Network || result->error == ModelResult::Error::Cancelled) {
+                SpendingLedger::commit(m_database, id, 0, 0, QStringLiteral("interrupted"), now());
+            } else {
+                // Not sent, refused before work (no key, 401/403, 429).
+                SpendingLedger::release(m_database, id, now());
+            }
+        });
+    } catch (const std::exception &) {
+    }
+}
+
 void KnowledgeJobRunner::accountModelCall(const ModelResult &result, const QString &model)
 {
+    settleSpending(&result);
+
     if (m_activeLibrarian.isEmpty() || result.error == ModelResult::Error::Cancelled || result.error == ModelResult::Error::NotConfigured) {
         return;
     }
@@ -268,8 +321,13 @@ void KnowledgeJobRunner::runDiscovery(const QVariantMap &job)
             const auto run = LibrarianStore::run(m_database, context.runId);
             const auto today = LibrarianStore::dailyUsage(m_database, context.libraryId, LibrarianStore::usageDay(now()));
             // Never plan more investigations than the run and the day can pay for.
-            const int room = std::max(0, std::min(context.settings.maxCallsPerRun - (run ? run->value(QStringLiteral("modelCalls")).toInt() : 0),
-                                                  context.settings.dailyCallBudget - today.calls));
+            int room = std::max(0, std::min(context.settings.maxCallsPerRun - (run ? run->value(QStringLiteral("modelCalls")).toInt() : 0),
+                                            context.settings.dailyCallBudget - today.calls));
+            // Preparation: the research plan sets the number of subjects;
+            // each investigation still reserves its cost before it is sent.
+            if (run && run->value(QStringLiteral("trigger")).toString() == Trigger::preparation && job.value(QStringLiteral("request")).toMap().contains(QStringLiteral("maxTopics"))) {
+                room = job.value(QStringLiteral("request")).toMap().value(QStringLiteral("maxTopics")).toInt();
+            }
             const QString manualTopic = job.value(QStringLiteral("request")).toMap().value(QStringLiteral("topic")).toString();
             const LibrarianAnalysis::Discovery discovery = LibrarianAnalysis::discover(m_database, context, manualTopic, room);
             int queued = 0;
@@ -354,7 +412,16 @@ void KnowledgeJobRunner::runVerification(const QVariantMap &job)
             }
 
             prompt = LibrarianAnalysis::verificationPrompt(m_plan, m_verificationModel);
-            const auto admission = LibrarianPolicy::admitModelCall(m_database, m_context.libraryId, m_context.runId, LibrarianPolicy::estimateTokens(prompt), now());
+            auto admission = LibrarianPolicy::admitModelCall(m_database, m_context.libraryId, m_context.runId, LibrarianPolicy::estimateTokens(prompt), now());
+
+            if (admission.ok) {
+                const auto reservation = LibrarianPolicy::reserveModelCall(m_database, m_context.libraryId, jobId, prompt, now());
+                if (reservation.admission.ok) {
+                    m_reservationId = reservation.id;
+                } else {
+                    admission = reservation.admission;
+                }
+            }
 
             if (!admission.ok) {
                 // The local checks stand; the model check waits for budget.
@@ -398,7 +465,7 @@ void KnowledgeJobRunner::runVerification(const QVariantMap &job)
     }
 
     m_model->generate(prompt, [this, jobId](const ModelResult &result) {
-        QMetaObject::invokeMethod(this, [this, jobId, result]() { onVerificationResult(jobId, result); }, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(this, [this, jobId, result]() { contain(jobId, [&]() { onVerificationResult(jobId, result); }); }, Qt::QueuedConnection);
     });
 }
 

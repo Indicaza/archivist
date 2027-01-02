@@ -110,23 +110,53 @@ request, then sends one request with up to `batchSize` distinct texts and
 written in one short transaction, and only for chunks whose hash is still the
 one that was sent.
 
-Safeguards (`IndexerPolicy`):
+Safeguards (`IndexerPolicy`, filled from Background settings by
+`policyFromSettings`):
 
 | Setting | Default | Effect |
 | --- | --- | --- |
-| `batchSize` | 64 | inputs per request |
+| `batchSize` | 64 | inputs per request (Settings > Background) |
 | `maxBatchTokens` | 60,000 | estimated tokens per request |
-| `maxConcurrentRequests` | 2 | across Libraries, at most one per Library |
+| `maxConcurrentRequests` | 2 | across Libraries, at most one per Library (Settings > Background) |
 | `minRequestIntervalMs` | 250 | between request starts |
-| `maxAttempts` | 6 | consecutive retryable failures before `failed` |
-| backoff | 2 s doubling to 5 min | honors `retry-after` |
-| `maxJobTokens` | 5,000,000 | job pauses (reason `budget`) before sending past it |
-| `dailyTokenBudget` | 20,000,000 | all Libraries per UTC day; pauses before sending past it |
+| `maxAttempts` | 6 | consecutive malformed replies before `failed` |
+| backoff | 2 s doubling to 15 min | honors `retry-after`; offline, 429 and 5xx wait, never fail |
+| `yieldToChat` | on | no new request starts while a chat streams |
 
-At $0.02 per million tokens for `text-embedding-3-small`, the defaults cap a
-job at about $0.10 and a day at about $0.40. Errors are classified: offline,
-429 and 5xx retry with backoff; 401/403 pause (`unauthorized`); a missing key
-pauses (`not-configured`); other 4xx fail the job with the message.
+There are no token budgets in the indexer any more. Money is the limit: before
+each request the indexer reserves its estimated cost (estimated tokens ×
+model price × 1.25) in the spending ledger
+(`Spending/spending_ledger.h`), and commits the provider's reported usage
+when it returns, or releases the reservation when nothing was sent. The
+reservation is refused, and the job waits, when it would pass the Library's
+allowance for its phase (initial or monthly maintenance) or the profile's
+daily or monthly limit. Prices come from `Spending/spending_pricing.cpp`;
+local providers are free. A model with no known price is refused unless the
+person set an unpriced token limit. Estimates are not bills: the ledger
+shows estimated, reserved and committed amounts separately.
+
+A job's `lifecycle` (in `EmbeddingIndex::status`) is one of `queued`,
+`running`, `waiting-provider` (offline, rate limited, server errors; retries
+by itself), `waiting-budget` (allowance or limit reached; resumes when the
+month or day turns or the person approves more), `waiting-authorization`
+(cloud embeddings not approved for this Library), `waiting-credentials`
+(no key or a refused key; resumes when the key changes), `paused` (by the
+person; never resumed automatically), `failed`, `completed`. `failed` is kept
+for a broken configuration or repeated malformed replies.
+
+One bad input no longer stops a job. When the provider refuses a batch as
+too large or invalid, the indexer splits it to find the inputs it refuses,
+records them in `embedding_input_failures` and goes on with the rest. An
+input refused five times is quarantined until its text changes; Background
+Activity shows the count and "Retry skipped passages". Chunks longer than
+the model's `maxInputTokens` (8,000 for OpenAI models) are shortened before
+sending.
+
+Keyword search rows (`library_chunk_search`, FTS5) are linked to their
+chunk by `library_chunks.search_rowid` (migration 45). The triggers delete
+by rowid: the `chunk_id` column is UNINDEXED, so deleting by it read the
+whole index once per chunk, which held the write lock for over a minute in a
+large profile.
 
 ## Hybrid search
 

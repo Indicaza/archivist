@@ -6,6 +6,10 @@
 
 #include "Core/Database/core_database.h"
 #include "Core/Domains/AI/ai_provider.h"
+#include "Core/Domains/Spending/background_settings.h"
+#include "Core/Domains/Spending/spending_ledger.h"
+
+#include <QCryptographicHash>
 
 #include <QDebug>
 #include <QElapsedTimer>
@@ -63,14 +67,28 @@ public:
     void open()
     {
         m_database.open(m_databasePath);
+        m_database.setBusyTimeout(CoreDatabase::backgroundBusyTimeoutMs);
         m_network = new QNetworkAccessManager(this);
         m_providerConfig = std::make_shared<CachedOpenAIConfig>(m_databasePath);
         QNetworkAccessManager *network = m_network;
         const std::shared_ptr<CachedOpenAIConfig> providerConfig = m_providerConfig;
         m_indexer = new EmbeddingIndexer(m_database, [network, providerConfig]() -> std::unique_ptr<EmbeddingClient> {
             return std::make_unique<OpenAIEmbeddingClient>(network, [providerConfig]() { return providerConfig->get(); });
-        }, IndexerPolicy{}, currentEmbeddingConfig(), this);
+        }, policyFromSettings(), currentEmbeddingConfig(), this);
+        // A fingerprint of the key, never the key: lets a job paused for a
+        // missing or refused key go on once it is added or changed.
+        const bool local = currentEmbeddingConfig().provider == localEmbeddingProvider;
+        m_indexer->setCredentialProbe([providerConfig, local]() -> QString {
+            if (local) {
+                return QStringLiteral("local");
+            }
+            providerConfig->invalidate();
+            const QString key = providerConfig->get().apiKey;
+            return key.isEmpty() ? QString()
+                                 : QString::fromLatin1(QCryptographicHash::hash(key.toUtf8(), QCryptographicHash::Sha256).toHex().left(16));
+        });
         connect(m_indexer, &EmbeddingIndexer::libraryChanged, this, &SemanticIndexWorker::queueStatus);
+        connect(m_indexer, &EmbeddingIndexer::libraryCompleted, this, &SemanticIndexWorker::libraryIndexed);
 
         m_statusTimer = new QTimer(this);
         m_statusTimer->setSingleShot(true);
@@ -98,10 +116,10 @@ public:
         m_database.close();
     }
 
-    void enable(const QString &libraryId)
+    void enable(const QString &libraryId, const EmbeddingIndexer::Authorizer &authorized = {})
     {
         m_providerConfig->invalidate();
-        guard([&]() { m_indexer->enable(libraryId); });
+        guard([&]() { m_indexer->enable(libraryId, authorized); });
         queueStatus(libraryId);
     }
     void disable(const QString &libraryId) { guard([&]() { m_indexer->disable(libraryId); }); queueStatus(libraryId); }
@@ -113,6 +131,18 @@ public:
         queueStatus(libraryId);
     }
     void cancel(const QString &libraryId) { guard([&]() { m_indexer->cancel(libraryId); }); queueStatus(libraryId); }
+    void retrySkipped(const QString &libraryId) { guard([&]() { m_indexer->retrySkipped(libraryId); }); queueStatus(libraryId); }
+    void setInteractiveBusy(bool busy)
+    {
+        m_interactiveBusy = busy;
+        guard([&]() { m_indexer->setInteractiveBusy(busy); });
+    }
+    // Background Activity > Settings changed: concurrency, batch size and
+    // yielding apply to the next request.
+    void applySettings()
+    {
+        guard([&]() { m_indexer->setPolicy(policyFromSettings()); });
+    }
     void sync(const QString &libraryId) { guard([&]() { m_indexer->sync(libraryId); }); }
     void refresh(const QString &libraryId) { queueStatus(libraryId); }
     // Settings > Embeddings, on this thread's connection.
@@ -136,8 +166,23 @@ public:
 
 signals:
     void status(const QString &libraryId, const QVariantMap &status);
+    void libraryIndexed(const QString &libraryId);
 
 private:
+    IndexerPolicy policyFromSettings()
+    {
+        IndexerPolicy policy;
+        try {
+            const BackgroundSettings::Settings settings = BackgroundSettings::load(m_database);
+            policy.maxConcurrentRequests = std::max(1, settings.embeddingConcurrency);
+            policy.batchSize = std::max(1, settings.embeddingBatchSize);
+            policy.yieldToChat = settings.yieldToChat;
+        } catch (const std::exception &error) {
+            qWarning().noquote() << "[Embeddings] Background settings unreadable; using defaults:" << error.what();
+        }
+        return policy;
+    }
+
     template<typename Work>
     void guard(Work &&work)
     {
@@ -174,8 +219,14 @@ private:
                 value.insert(QStringLiteral("memoriesIncluded"), allowed.memories);
                 value.insert(QStringLiteral("memoryConsent"),
                              config.staysOnDevice() || EmbeddingIndex::hasConsent(m_database, libraryId, EmbeddingIndex::SourceClass::memories, config.destination));
-                value.insert(QStringLiteral("dailyTokenBudget"), m_indexer->policy().dailyTokenBudget);
                 value.insert(QStringLiteral("tokensUsedToday"), EmbeddingIndex::tokensUsedOn(m_database, QDateTime::currentDateTimeUtc()));
+                value.insert(QStringLiteral("requestInFlight"), m_indexer->requestInFlight(libraryId));
+                value.insert(QStringLiteral("waitingForChat"), m_interactiveBusy && m_indexer->policy().yieldToChat);
+                value.insert(QStringLiteral("spending"), SpendingLedger::libraryOverview(m_database, libraryId, QDateTime::currentDateTimeUtc())
+                                                             .value(SpendingLedger::Purpose::embeddings));
+                if (m_indexer->requestInFlight(libraryId) && value.value(QStringLiteral("lifecycle")).toString() == QStringLiteral("preparing")) {
+                    value.insert(QStringLiteral("lifecycle"), QStringLiteral("running"));
+                }
                 emit status(libraryId, value);
             } catch (const std::exception &error) {
                 qWarning().noquote() << "[Embeddings] Status failed:" << error.what();
@@ -191,6 +242,7 @@ private:
     QTimer *m_statusTimer = nullptr;
     QTimer *m_syncTimer = nullptr;
     QSet<QString> m_pendingStatus;
+    bool m_interactiveBusy = false;
 };
 
 SemanticIndexService::SemanticIndexService(QObject *parent)
@@ -234,6 +286,20 @@ QString SemanticIndexService::destinationLabel() const
 bool SemanticIndexService::staysOnDevice() const
 {
     return currentEmbeddingConfig().staysOnDevice();
+}
+
+void SemanticIndexService::setInteractiveBusy(bool busy)
+{
+    if (SemanticIndexWorker *worker = m_worker) {
+        QMetaObject::invokeMethod(worker, [worker, busy]() { worker->setInteractiveBusy(busy); });
+    }
+}
+
+void SemanticIndexService::applyBackgroundSettings()
+{
+    if (SemanticIndexWorker *worker = m_worker) {
+        QMetaObject::invokeMethod(worker, [worker]() { worker->applySettings(); });
+    }
 }
 
 void SemanticIndexService::setMemoryConsent(const QString &libraryId, bool granted)
@@ -299,6 +365,7 @@ bool SemanticIndexService::start(const QString &databasePath)
     worker->moveToThread(&m_thread);
     connect(&m_thread, &QThread::finished, worker, &QObject::deleteLater);
     connect(worker, &SemanticIndexWorker::status, this, &SemanticIndexService::onStatus);
+    connect(worker, &SemanticIndexWorker::libraryIndexed, this, &SemanticIndexService::libraryIndexed);
     m_thread.setObjectName(QStringLiteral("ArchivistEmbeddings"));
     m_thread.start(QThread::LowPriority);
     m_worker = worker;
@@ -366,6 +433,13 @@ void SemanticIndexService::onStatus(const QString &libraryId, const QVariantMap 
         }                                                                                          \
     }
 
+void SemanticIndexService::enableAuthorized(const QString &libraryId, std::function<bool(CoreDatabase &database, const QString &destination)> authorized)
+{
+    if (SemanticIndexWorker *worker = m_worker; worker && !libraryId.isEmpty()) {
+        QMetaObject::invokeMethod(worker, [worker, libraryId, authorized = std::move(authorized)]() { worker->enable(libraryId, authorized); });
+    }
+}
+
 SEMANTIC_FORWARD(refresh)
 SEMANTIC_FORWARD(enable)
 SEMANTIC_FORWARD(disable)
@@ -373,6 +447,7 @@ SEMANTIC_FORWARD(pause)
 SEMANTIC_FORWARD(resume)
 SEMANTIC_FORWARD(cancel)
 SEMANTIC_FORWARD(sync)
+SEMANTIC_FORWARD(retrySkipped)
 
 #undef SEMANTIC_FORWARD
 }

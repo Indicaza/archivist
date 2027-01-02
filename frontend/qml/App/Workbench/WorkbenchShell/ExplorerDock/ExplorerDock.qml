@@ -72,6 +72,11 @@ Rectangle {
     readonly property bool noProjectOpen:
         CollectionStore.selectedCollectionId.length === 0
         && !CollectionStore.loading
+    // A Library is shown only inside an open project. Without one, the
+    // Library left selected from earlier would fill the sidebar and hide the
+    // empty state that offers "Open a folder", leaving no way to add one.
+    readonly property bool browsingLibrary: !noProjectOpen
+        && LibraryStore.selectedLibraryId.length > 0
     property string pendingRevealLibraryId: ""
     property string pendingRevealFileId: ""
     property string pendingRevealRelativePath: ""
@@ -2145,6 +2150,18 @@ Rectangle {
                                 value: root.libraryIndexForId(LibraryStore.selectedLibraryId)
                             }
 
+                            // ComboBox moves to the first entry by itself when its model
+                            // changes, which the Binding above doesn't undo; it would then
+                            // show an entry that isn't the selected one. Put it back.
+                            function syncCurrentIndex() {
+                                var wanted = root.libraryIndexForId(LibraryStore.selectedLibraryId)
+                                if (currentIndex !== wanted) {
+                                    currentIndex = wanted
+                                }
+                            }
+                            onCountChanged: syncCurrentIndex()
+                            onCurrentIndexChanged: Qt.callLater(syncCurrentIndex)
+
                             onActivated: function(index) {
                                 var library = root.scopedLibraries[index]
                                 if (library) {
@@ -2445,7 +2462,7 @@ Rectangle {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 25
                     color: root.theme.surfaceBg
-                    visible: LibraryStore.selectedLibraryId.length > 0
+                    visible: root.browsingLibrary
 
                     Rectangle {
                         anchors.left: parent.left
@@ -2510,17 +2527,100 @@ Rectangle {
                     }
                 }
 
-                Button {
+                // The Library's readiness: browsable at once, then keyword
+                // search, semantic search and librarian research as
+                // preparation reaches them. Opens the search and Wiki
+                // controls; "Details" opens Background Activity.
+                Item {
                     id: knowledgeToggle
+
+                    property bool checked: false
+                    readonly property var readiness: {
+                        Preparation.revision
+                        return Preparation.ready && LibraryStore.selectedLibraryId.length > 0
+                            ? Preparation.library(LibraryStore.selectedLibraryId) : ({})
+                    }
+                    readonly property string status: String(readiness.status || "")
+                    readonly property bool needsYou: (readiness.attention || []).length > 0
+
+                    objectName: "explorer.libraryReadiness"
                     Layout.fillWidth: true
-                    visible: LibraryStore.selectedLibraryId.length > 0
-                    checkable: true
-                    flat: true
-                    text: checked ? "Hide search and Wiki settings" : "Search and Wiki settings"
+                    Layout.preferredHeight: 26
+                    visible: root.browsingLibrary
+
+                    Rectangle {
+                        anchors.fill: parent
+                        color: readinessMouse.containsMouse ? root.theme.hoverBg : "transparent"
+                    }
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 6
+                        spacing: 6
+
+                        Rectangle {
+                            Layout.preferredWidth: 6
+                            Layout.preferredHeight: 6
+                            radius: 3
+                            color: knowledgeToggle.needsYou ? root.theme.warning
+                                : knowledgeToggle.status === "completed" ? root.theme.success
+                                : knowledgeToggle.status === "paused" ? root.theme.mutedText
+                                : root.theme.accent
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: String(knowledgeToggle.readiness.headline || "Search and Wiki")
+                            color: root.theme.mutedText
+                            font.pixelSize: root.theme.textMetadataSize
+                            font.weight: root.theme.textWeightStrong
+                            elide: Text.ElideRight
+                            verticalAlignment: Text.AlignVCenter
+                        }
+
+                        Text {
+                            text: "Details"
+                            visible: Preparation.ready
+                            color: detailsMouse.containsMouse ? root.theme.appText : root.theme.mutedText
+                            font.pixelSize: root.theme.textMetadataSize
+                            font.weight: root.theme.textWeightStrong
+
+                            MouseArea {
+                                id: detailsMouse
+
+                                anchors.fill: parent
+                                anchors.margins: -4
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: Preparation.showActivity(LibraryStore.selectedLibraryId)
+                            }
+                        }
+
+                        Text {
+                            text: knowledgeToggle.checked ? "▴" : "▾"
+                            color: root.theme.mutedText
+                            font.pixelSize: root.theme.textMetadataSize
+                        }
+                    }
+
+                    MouseArea {
+                        id: readinessMouse
+
+                        anchors.fill: parent
+                        anchors.rightMargin: 60
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: knowledgeToggle.checked = !knowledgeToggle.checked
+                    }
+
+                    ToolTip.visible: readinessMouse.containsMouse
+                    ToolTip.delay: 700
+                    ToolTip.text: knowledgeToggle.checked ? "Hide search and Wiki controls" : "Search and Wiki controls"
                 }
 
                 SemanticIndexStrip {
-                    visible: knowledgeToggle.checked
+                    visible: knowledgeToggle.checked && root.browsingLibrary
                     Layout.fillWidth: true
                     Layout.preferredHeight: implicitHeight
                     theme: root.theme
@@ -2528,7 +2628,7 @@ Rectangle {
                 }
 
                 WikiStrip {
-                    visible: knowledgeToggle.checked
+                    visible: knowledgeToggle.checked && root.browsingLibrary
                     Layout.fillWidth: true
                     Layout.preferredHeight: implicitHeight
                     theme: root.theme
@@ -2615,6 +2715,7 @@ Rectangle {
                     id: libraryList
 
                     anchors.fill: parent
+                    visible: root.browsingLibrary
                     anchors.leftMargin: 7
                     anchors.rightMargin: 7
                     anchors.topMargin: 3
@@ -2705,7 +2806,7 @@ Rectangle {
                         anchors.centerIn: parent
                         width: Math.min(260, Math.max(120, parent.width - 28))
                         spacing: 10
-                        visible: visibleTree.count === 0
+                        visible: visibleTree.count === 0 || !root.browsingLibrary
 
                         Text {
                             width: parent.width

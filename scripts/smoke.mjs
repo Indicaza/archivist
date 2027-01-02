@@ -679,6 +679,11 @@ export async function runSmoke({
   const undecoded = [...new Set([...logText.matchAll(/Error decoding: (\S+): Unsupported image format/g)].map((match) => match[1]))];
   check("Images decode", undecoded.length === 0, undecoded.length ? `${undecoded.length} images failed, e.g. ${undecoded.slice(0, 2).join(", ")}` : "no decoding errors");
 
+  // GuardedApplication keeps the app up when an exception escapes an event
+  // handler, but whatever that handler was doing never finished.
+  const escaped = [...logText.matchAll(/\[Crash guard\][^\n]*/g)].map((match) => match[0]);
+  check("No escaped exceptions", escaped.length === 0, escaped.length ? `${escaped.length}: ${escaped[0]}` : "none");
+
   result.ok = checks.every((entry) => entry.ok);
   result.hints = result.ok ? [] : diagnose(logText, result);
   result.logTail = result.ok ? "" : tail(logText);

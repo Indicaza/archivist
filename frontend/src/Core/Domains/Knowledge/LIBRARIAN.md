@@ -116,6 +116,12 @@ Per Library (`knowledge_librarian_settings`, migration 24):
   every call (`LibrarianPolicy::admitModelCall`) with a token estimate;
   actual usage and an estimated cost are recorded per run and per day
   (`knowledge_librarian_usage`).
+- Preparation runs (trigger `preparation`, started by the initial pass in
+  [PREPARATION.md](../Preparation/PREPARATION.md)) skip the call caps above.
+  Instead every call reserves its estimated cost in the spending ledger
+  before it is sent (`LibrarianPolicy::reserveModelCall`) and commits the
+  reported usage afterwards; a refused reservation stops the pass, which
+  waits for the next allowance or the person's approval.
 - Provider health: a retryable or auth failure backs off every librarian of
   the Library (1 min doubling to 1 h); a success clears it.
 - Model: the Library's choice or `gpt-6.1-terra`, through the existing OpenAI

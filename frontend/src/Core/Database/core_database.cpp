@@ -3,6 +3,9 @@
 #include "../core_error.h"
 
 #include <algorithm>
+#include <QDateTime>
+#include <QThread>
+#include <QDebug>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -335,7 +338,7 @@ void CoreDatabase::open(const QString &path)
     }
 
     m_path = info.absoluteFilePath();
-    sqlite3_busy_timeout(m_database, 5000);
+    sqlite3_busy_timeout(m_database, defaultBusyTimeoutMs);
     exec(QStringLiteral("PRAGMA foreign_keys = ON"));
     exec(QStringLiteral("PRAGMA journal_mode = WAL"));
 }
@@ -365,6 +368,20 @@ sqlite3 *CoreDatabase::handle() const
     return m_database;
 }
 
+void CoreDatabase::setBusyTimeout(int milliseconds)
+{
+    if (m_database) {
+        sqlite3_busy_timeout(m_database, std::max(0, milliseconds));
+    }
+}
+
+bool CoreDatabase::isBusy(const std::exception &error)
+{
+    const auto *core = dynamic_cast<const CoreError *>(&error);
+    const int code = core ? core->details().value(QStringLiteral("sqliteCode"), -1).toInt() : -1;
+    return code == SQLITE_BUSY || code == SQLITE_LOCKED;
+}
+
 void CoreDatabase::exec(const QString &sql)
 {
     if (!m_database) {
@@ -383,8 +400,31 @@ void CoreDatabase::exec(const QString &sql)
         throw CoreError(
             QStringLiteral("SQLite exec failed (%1): %2 · %3")
                 .arg(resultCode)
-                .arg(message, sql.simplified().left(160))
+                .arg(message, sql.simplified().left(160)),
+            {{QStringLiteral("sqliteCode"), resultCode & 0xff}}
         );
+    }
+}
+
+qint64 CoreDatabase::beginTiming()
+{
+    m_timing = true;
+    m_firstStatement.clear();
+    return QDateTime::currentMSecsSinceEpoch();
+}
+
+void CoreDatabase::endTiming(qint64 started, bool committed)
+{
+    m_timing = false;
+    const qint64 held = QDateTime::currentMSecsSinceEpoch() - started;
+
+    if (held >= slowTransactionMs) {
+        const QThread *thread = QThread::currentThread();
+        qWarning().noquote() << QStringLiteral("[Core] Held the write lock for %1 ms (%2) on thread %3; first statement: %4")
+                                    .arg(held)
+                                    .arg(committed ? QStringLiteral("committed") : QStringLiteral("rolled back"))
+                                    .arg(thread && !thread->objectName().isEmpty() ? thread->objectName() : QStringLiteral("unnamed"))
+                                    .arg(m_firstStatement.isEmpty() ? QStringLiteral("none") : m_firstStatement);
     }
 }
 
@@ -392,6 +432,10 @@ SqliteStatement CoreDatabase::prepare(const QString &sql)
 {
     if (!m_database) {
         throw CoreError(QStringLiteral("The database is not open."));
+    }
+
+    if (m_timing && m_firstStatement.isEmpty()) {
+        m_firstStatement = sql.simplified().left(120);
     }
 
     return SqliteStatement(m_database, sql);

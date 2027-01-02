@@ -187,6 +187,16 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Retrieval/embedding_config.h
     src/Core/Domains/Retrieval/embedding_index.cpp
     src/Core/Domains/Retrieval/embedding_index.h
+    src/Core/Domains/Preparation/preparation_service.cpp
+    src/Core/Domains/Preparation/preparation_service.h
+    src/Core/Domains/Preparation/preparation_store.cpp
+    src/Core/Domains/Preparation/preparation_store.h
+    src/Core/Domains/Spending/background_settings.cpp
+    src/Core/Domains/Spending/background_settings.h
+    src/Core/Domains/Spending/spending_ledger.cpp
+    src/Core/Domains/Spending/spending_ledger.h
+    src/Core/Domains/Spending/spending_pricing.cpp
+    src/Core/Domains/Spending/spending_pricing.h
     src/Core/Domains/Retrieval/embedding_indexer.cpp
     src/Core/Domains/Retrieval/embedding_indexer.h
     src/Core/Domains/Retrieval/hybrid_retrieval.cpp
@@ -717,6 +727,8 @@ qt_add_executable(archivist-qt
     src/App/Services/interface_scale.cpp
     src/App/Services/interface_scale.h
     src/App/Services/library_updates.cpp
+    src/App/Services/guarded_application.cpp
+    src/App/Services/guarded_application.h
     src/App/Services/library_updates.h
     src/App/Services/live_recorder.cpp
     src/App/Services/live_recorder.h
@@ -757,6 +769,7 @@ qt_add_qml_module(archivist-qt
         qml/App/Topbar/CodeThemePicker.qml
         qml/App/Topbar/ProfileButton.qml
         qml/App/Topbar/ProfileMenu.qml
+        qml/App/BackgroundActivity/BackgroundActivityDialog.qml
         qml/App/Dialogs/AppDialog.qml
         qml/App/Dialogs/DialogSection.qml
         qml/App/Settings/SettingsDialog.qml
@@ -1452,6 +1465,10 @@ if(ARCHIVIST_BUILD_TESTS)
     )
     set_target_properties(core-library-files-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME core-library-files-test COMMAND core-library-files-test)
+    qt_add_executable(core-preparation-test tests/core_preparation_test.cpp)
+    target_link_libraries(core-preparation-test PRIVATE archivist-core Qt6::Test)
+    set_target_properties(core-preparation-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME core-preparation-test COMMAND core-preparation-test)
     qt_add_executable(core-library-path-lookup-test tests/core_library_path_lookup_test.cpp)
     target_link_libraries(core-library-path-lookup-test PRIVATE archivist-core Qt6::Test)
     set_target_properties(core-library-path-lookup-test PROPERTIES MACOSX_BUNDLE FALSE)
@@ -1574,6 +1591,17 @@ if(ARCHIVIST_BUILD_TESTS)
     set_target_properties(library-updates-test PROPERTIES MACOSX_BUNDLE FALSE)
     add_test(NAME library-updates-test COMMAND library-updates-test)
     set_tests_properties(library-updates-test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+    # An exception escaping an event handler is logged, not fatal.
+    qt_add_executable(guarded-application-test
+        tests/guarded_application_test.cpp
+        src/App/Services/guarded_application.cpp
+        src/App/Services/guarded_application.h
+    )
+    target_include_directories(guarded-application-test PRIVATE src)
+    target_link_libraries(guarded-application-test PRIVATE Qt6::Gui Qt6::Test)
+    set_target_properties(guarded-application-test PROPERTIES MACOSX_BUNDLE FALSE)
+    add_test(NAME guarded-application-test COMMAND guarded-application-test)
+    set_tests_properties(guarded-application-test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
     # Editor saves land in their own Library or worktree (M1 9e).
     qt_add_executable(document-saves-test
         tests/document_saves_test.cpp

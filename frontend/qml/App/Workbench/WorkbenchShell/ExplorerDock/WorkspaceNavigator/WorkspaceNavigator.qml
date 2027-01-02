@@ -118,6 +118,18 @@ Item {
                         )
                     }
 
+                    // ComboBox moves to the first entry by itself when its model
+                    // changes, which the Binding above doesn't undo; it would then
+                    // show an entry that isn't the selected one. Put it back.
+                    function syncCurrentIndex() {
+                        var wanted = root.collectionIndexForId(CollectionStore.selectedCollectionId)
+                        if (currentIndex !== wanted) {
+                            currentIndex = wanted
+                        }
+                    }
+                    onCountChanged: syncCurrentIndex()
+                    onCurrentIndexChanged: Qt.callLater(syncCurrentIndex)
+
                     onActivated: function(index) {
                         var collection = root.collectionOptions[index]
                         if (collection) {

@@ -33,6 +33,7 @@
 #include "Core/Domains/AI/ai_settings.h"
 #include "Core/Domains/Ide/ide_server.h"
 #include "Core/Domains/Knowledge/knowledge_service.h"
+#include "Core/Domains/Preparation/preparation_service.h"
 #include "Core/Domains/Retrieval/semantic_index_service.h"
 #include "Core/Domains/Themes/code_theme_library.h"
 #include "Core/core_runtime.h"
@@ -211,6 +212,7 @@ const QList<QmlService> &all()
             singleton<MemoryManagerStore>("MemoryManager"),
             singleton<MessageBlockParser>("MessageBlocks"),
             singleton<OnboardingStore>("Onboarding"),
+            singleton<Preparation::PreparationService>("Preparation"),
             singleton<RuntimeTraceStore>("RuntimeTrace"),
             singleton<Retrieval::SemanticIndexService>("SemanticIndex"),
             singleton<ShellStore>("Shell"),

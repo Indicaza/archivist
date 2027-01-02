@@ -2,6 +2,7 @@
 
 #include "Core/Database/core_database.h"
 
+#include <QHash>
 #include <QList>
 #include <QString>
 #include <QVariantList>
@@ -71,7 +72,30 @@ QVariantMap updateFileLocation(
     const QString &extension
 );
 
+// Closes scans left "running" by an earlier session (all of them when
+// olderThanMinutes < 0, at start-up); returns how many.
+int closeInterruptedScans(CoreDatabase &database, int olderThanMinutes = -1);
 QVariantMap createScan(CoreDatabase &database, const QString &libraryId);
+// Upserts files[from, from + count) and stamps them with the scan, so a
+// large scan can be recorded in several short transactions; count < 0 means
+// to the end.
+void recordScannedFiles(CoreDatabase &database, const QString &scanId, const QString &libraryId, const QList<ScannedFile> &files, qsizetype from = 0, qsizetype count = -1);
+// What the catalog holds for each relative path, to tell which scanned
+// files changed (a read: no write lock).
+struct CatalogedFile
+{
+    QString id;
+    QString name;
+    QString extension;
+    qint64 sizeBytes = 0;
+    QString modifiedAt;
+    QString status;
+};
+QHash<QString, CatalogedFile> catalogedFiles(CoreDatabase &database, const QString &libraryId);
+void markFilesMissing(CoreDatabase &database, const QString &libraryId, const QStringList &fileIds);
+// Closes the scan. Unless filesRecorded, records `files` first and marks
+// every file this scan didn't stamp as missing; with filesRecorded the
+// caller recorded the changes and marked missing files itself.
 QVariantMap completeScan(
     CoreDatabase &database,
     const QString &scanId,
@@ -79,7 +103,9 @@ QVariantMap completeScan(
     const QList<ScannedFile> &files,
     int discoveredFileCount,
     int ignoredEntryCount,
-    int errorCount
+    int errorCount,
+    bool filesRecorded = false,
+    int catalogedFileCount = -1
 );
 QVariantMap failScan(CoreDatabase &database, const QString &scanId, const QString &libraryId, const QString &errorMessage);
 

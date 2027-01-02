@@ -11,6 +11,8 @@
 
 #include <QDebug>
 
+#include <algorithm>
+
 using namespace Librarian;
 
 namespace LibrarianRuns
@@ -37,6 +39,13 @@ QVariantMap startRun(CoreDatabase &database, const QString &libraryId, const QSt
 
         if (librarian == Kind::research && !topic.isEmpty()) {
             runRequest.insert(QStringLiteral("topic"), topic.left(300));
+        }
+
+        // A preparation run's research plan says how many subjects to take
+        // on (the run and day call caps don't apply to it; the spending
+        // ledger does).
+        if (librarian == Kind::research && trigger == Trigger::preparation && request.contains(QStringLiteral("maxTopics"))) {
+            runRequest.insert(QStringLiteral("maxTopics"), std::clamp(request.value(QStringLiteral("maxTopics")).toInt(), 1, 12));
         }
 
         const LibrarianStore::RunStart start = LibrarianStore::startRun(database, libraryId, librarian, trigger, runRequest);

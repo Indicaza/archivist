@@ -1193,8 +1193,16 @@ private slots:
         const QString researchJob = KnowledgeJobs::runJobs(fixture.database, research.value(QStringLiteral("id")).toString()).first().toMap().value(QStringLiteral("id")).toString();
         fixture.database.transaction([&]() { KnowledgeJobs::cancel(fixture.database, researchJob); });
         QCOMPARE(fixture.count(QStringLiteral("SELECT COUNT(*) FROM knowledge_librarian_runs WHERE status = 'running'")), 2);
+        // Its request was out when it quit: reserved, never settled.
+        fixture.database.prepare(QStringLiteral(
+            "INSERT INTO spending_ledger (id, library_id, purpose, phase, destination, model, status, estimated_tokens, estimated_usd, reference, session, usage_day, usage_month, created_at) "
+            "VALUES ('left-out', ?, 'librarian', 'initial', 'openai', 'gpt-5-mini', 'reserved', 1000, 0.012, ?, 'previous-process', '2026-12-31', '2026-12', '2026-12-31T10:00:00.000Z')"))
+            .bind(1, libraryId).bind(2, rootJob).run();
 
         fixture.startScheduler();
+        // Counted at its estimate (without the reservation margin), not left
+        // reserved for ever.
+        QCOMPARE(fixture.database.prepare(QStringLiteral("SELECT status || '/' || usage_source FROM spending_ledger WHERE id = 'left-out'")).scalar().toString(), QStringLiteral("committed/interrupted"));
         // The finished run is closed (its only job was cancelled).
         QCOMPARE(LibrarianStore::run(fixture.database, research.value(QStringLiteral("id")).toString())->value(QStringLiteral("status")).toString(), RunStatus::cancelled);
         // The interrupted job runs again and its run completes.
@@ -1222,6 +1230,19 @@ private slots:
         QCOMPARE(run.value(QStringLiteral("modelCalls")).toInt(), 0);
         QCOMPARE(fixture.script->requests.size(), calls);
         QCOMPARE(LibrarianPolicy::admitModelCall(fixture.database, libraryId, {}, 10, fixture.clock()()).code, QStringLiteral("LIBRARIAN_DAILY_BUDGET"));
+        // Audit of 83c845b: preparation is bounded by the spending ledger,
+        // not the librarians' daily caps, yet operator precedence applied
+        // the daily token cap to it anyway.
+        {
+            const QVariantMap preparation = fixture.database.transaction([&]() { return LibrarianRuns::startRun(fixture.database, libraryId, Kind::research, Trigger::preparation); });
+            const QString preparationRun = preparation.value(QStringLiteral("id")).toString();
+            const int dailyTokens = LibrarianStore::settings(fixture.database, libraryId).dailyTokenBudget;
+            QVERIFY(LibrarianPolicy::admitModelCall(fixture.database, libraryId, preparationRun, 10, fixture.clock()()).ok);
+            QVERIFY(LibrarianPolicy::admitModelCall(fixture.database, libraryId, preparationRun, dailyTokens + 1, fixture.clock()()).ok);
+            QCOMPARE(LibrarianPolicy::admitModelCall(fixture.database, libraryId, {}, dailyTokens + 1, fixture.clock()()).code, QStringLiteral("LIBRARIAN_DAILY_BUDGET"));
+            fixture.database.transaction([&]() { LibrarianRuns::cancelRun(fixture.database, preparationRun); });
+            QVERIFY(fixture.settle());
+        }
 
         // A run budget in tokens is enforced before the call is sent.
         fixture.database.transaction([&]() {

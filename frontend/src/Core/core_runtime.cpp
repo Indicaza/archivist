@@ -1,5 +1,7 @@
 #include "core_runtime.h"
 
+#include "Core/Domains/Libraries/library_file_repository.h"
+
 #include "Core/Domains/Retrieval/embedding_settings.h"
 #include "Core/Domains/Memory/memory_store.h"
 
@@ -136,6 +138,7 @@ public:
         try {
             if (!m_database.isOpen()) {
                 m_database.open(m_databasePath);
+                m_database.setBusyTimeout(CoreDatabase::backgroundBusyTimeoutMs);
             }
 
             result.value = m_database.transaction([&]() { return job(m_database); });
@@ -186,6 +189,7 @@ CoreDatabase &taskConnection(const QString &path)
     if (!connection || !connection->isOpen() || connection->path() != path) {
         connection = std::make_unique<CoreDatabase>();
         connection->open(path);
+        connection->setBusyTimeout(CoreDatabase::backgroundBusyTimeoutMs);
     }
 
     return *connection;
@@ -237,6 +241,11 @@ bool CoreRuntime::start(const QString &databasePath)
             }
         } catch (const std::exception &error) {
             qWarning() << "[Memory] Upgrade skipped:" << error.what();
+        }
+        // Scans an earlier session left running (it quit or crashed during
+        // one) would block every later scan of their Library.
+        if (const int closed = LibraryFileRepository::closeInterruptedScans(m_reader); closed > 0) {
+            qInfo() << "[Core] Closed" << closed << "interrupted Library scans";
         }
         // The embedding model chosen in Settings, before anything embeds
         // (embedding_settings.h): a later change waits for the next start.

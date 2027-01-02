@@ -1,5 +1,6 @@
 #include "library_file_repository.h"
 
+#include <algorithm>
 #include <QDir>
 
 #include "Core/Support/core_values.h"
@@ -252,8 +253,22 @@ QVariantMap updateFileLocation(
     return *file;
 }
 
+int closeInterruptedScans(CoreDatabase &database, int olderThanMinutes)
+{
+    auto statement = database.prepare(QStringLiteral(
+        "UPDATE library_scans SET status = 'failed', completed_at = %1, error_count = 1, "
+        "error_message = 'The scan was interrupted.' WHERE status = 'running' AND (?1 < 0 OR started_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?2))"
+    ).arg(nowSql));
+    statement.bind(1, olderThanMinutes).bind(2, QStringLiteral("-%1 minutes").arg(std::max(0, olderThanMinutes))).run();
+    return static_cast<int>(database.changes());
+}
+
 QVariantMap createScan(CoreDatabase &database, const QString &libraryId)
 {
+    // A scan that ran this long was cut off (the app quit or crashed during
+    // it); it must not block every later scan.
+    closeInterruptedScans(database, 30);
+
     const auto running =
         database.prepare(QStringLiteral("SELECT id FROM library_scans WHERE library_id = ? AND status = 'running' LIMIT 1"))
             .bind(1, libraryId)
@@ -272,15 +287,7 @@ QVariantMap createScan(CoreDatabase &database, const QString &libraryId)
     return requireScan(database, scanId, QStringLiteral("The new Library scan could not be loaded."));
 }
 
-QVariantMap completeScan(
-    CoreDatabase &database,
-    const QString &scanId,
-    const QString &libraryId,
-    const QList<ScannedFile> &files,
-    int discoveredFileCount,
-    int ignoredEntryCount,
-    int errorCount
-)
+void recordScannedFiles(CoreDatabase &database, const QString &scanId, const QString &libraryId, const QList<ScannedFile> &files, qsizetype from, qsizetype count)
 {
     auto upsert = database.prepare(QStringLiteral(
                                        "INSERT INTO library_files (id, library_id, relative_path, name, extension, size_bytes, "
@@ -294,7 +301,10 @@ QVariantMap completeScan(
     )
                                        .arg(nowSql));
 
-    for (const ScannedFile &file : files) {
+    const qsizetype end = count < 0 ? files.size() : std::min(files.size(), from + count);
+
+    for (qsizetype index = std::max<qsizetype>(0, from); index < end; ++index) {
+        const ScannedFile &file = files.at(index);
         upsert.bind(1, newId())
             .bind(2, libraryId)
             .bind(3, file.relativePath)
@@ -307,8 +317,59 @@ QVariantMap completeScan(
             .run();
         upsert.reset();
     }
+}
 
-    if (errorCount == 0) {
+QHash<QString, CatalogedFile> catalogedFiles(CoreDatabase &database, const QString &libraryId)
+{
+    QHash<QString, CatalogedFile> result;
+    auto statement = database.prepare(QStringLiteral(
+        "SELECT id, relative_path, name, extension, size_bytes, modified_at, status FROM library_files WHERE library_id = ?"));
+    statement.bind(1, libraryId);
+
+    for (const QVariantMap &row : statement.all()) {
+        result.insert(row.value(QStringLiteral("relative_path")).toString(), CatalogedFile{
+            row.value(QStringLiteral("id")).toString(),
+            row.value(QStringLiteral("name")).toString(),
+            row.value(QStringLiteral("extension")).toString(),
+            row.value(QStringLiteral("size_bytes")).toLongLong(),
+            row.value(QStringLiteral("modified_at")).toString(),
+            row.value(QStringLiteral("status")).toString(),
+        });
+    }
+
+    return result;
+}
+
+void markFilesMissing(CoreDatabase &database, const QString &libraryId, const QStringList &fileIds)
+{
+    auto statement = database.prepare(QStringLiteral(
+        "UPDATE library_files SET status = 'missing', updated_at = %1 WHERE library_id = ? AND id = ? AND status != 'missing'").arg(nowSql));
+
+    for (const QString &id : fileIds) {
+        statement.bind(1, libraryId).bind(2, id).run();
+        statement.reset();
+    }
+}
+
+QVariantMap completeScan(
+    CoreDatabase &database,
+    const QString &scanId,
+    const QString &libraryId,
+    const QList<ScannedFile> &files,
+    int discoveredFileCount,
+    int ignoredEntryCount,
+    int errorCount,
+    bool filesRecorded,
+    int catalogedFileCount
+)
+{
+    if (!filesRecorded) {
+        recordScannedFiles(database, scanId, libraryId, files);
+    }
+
+    // When the caller recorded only what changed, it marked the missing
+    // files itself (unchanged rows aren't stamped with this scan).
+    if (errorCount == 0 && !filesRecorded) {
         database
             .prepare(QStringLiteral(
                          "UPDATE library_files SET status = 'missing', updated_at = %1 WHERE library_id = ? "
@@ -335,7 +396,7 @@ QVariantMap completeScan(
                      .arg(nowSql))
         .bind(1, errorCount > 0 ? QStringLiteral("partial") : QStringLiteral("complete"))
         .bind(2, discoveredFileCount)
-        .bind(3, files.size())
+        .bind(3, catalogedFileCount >= 0 ? catalogedFileCount : files.size())
         .bind(4, ignoredEntryCount)
         .bind(5, errorCount)
         .bind(6, errorMessage)

@@ -3,6 +3,7 @@
 #include "App/Domains/Chat/chat_store.h"
 #include "App/Domains/Library/library_store.h"
 #include "Core/Domains/Knowledge/knowledge_service.h"
+#include "Core/Domains/Preparation/preparation_service.h"
 #include "Core/Domains/Retrieval/semantic_index_service.h"
 
 LibraryUpdates::LibraryUpdates(LibraryStore &library, ChatStore &chat, Targets targets, QObject *parent)
@@ -11,11 +12,19 @@ LibraryUpdates::LibraryUpdates(LibraryStore &library, ChatStore &chat, Targets t
     , m_chat(chat)
     , m_targets(std::move(targets))
 {
-    // A finished scan may have changed any indexed chunk.
-    connect(&m_library, &LibraryStore::scanningChanged, this, [this]() {
-        if (!m_library.scanning()) {
-            filesChanged(m_library.selectedLibraryId(), true);
+    // A finished scan may have changed any indexed chunk of the Library it
+    // scanned, which is not the one shown if the person switched meanwhile.
+    connect(&m_library, &LibraryStore::scanFinished, this, [this](const QString &libraryId, bool ok) {
+        if (libraryId.isEmpty()) {
+            return;
         }
+
+        // Only a scan that finished makes the catalog fresh.
+        if (ok && m_targets.noteCatalogChanged) {
+            m_targets.noteCatalogChanged(libraryId);
+        }
+
+        filesChanged(libraryId, true);
     });
     connect(&m_library, &LibraryStore::fileSaved, this, [this](const QString &libraryId) {
         filesChanged(libraryId, true);
@@ -36,19 +45,36 @@ LibraryUpdates::LibraryUpdates(LibraryStore &library, ChatStore &chat, Targets t
         filesChanged(libraryId, true);
     });
     connect(&m_chat, &ChatStore::activeRunChanged, this, [this]() {
+        const bool busy = !m_chat.activeRunId().isEmpty();
         if (m_targets.setWikiBusy) {
-            m_targets.setWikiBusy(!m_chat.activeRunId().isEmpty());
+            m_targets.setWikiBusy(busy);
+        }
+        if (m_targets.setBackgroundBusy) {
+            m_targets.setBackgroundBusy(busy);
         }
     });
 }
 
-LibraryUpdates::Targets LibraryUpdates::targetsFor(Knowledge::KnowledgeService &wiki, Retrieval::SemanticIndexService &semanticIndex)
+LibraryUpdates::Targets LibraryUpdates::targetsFor(Knowledge::KnowledgeService &wiki, Retrieval::SemanticIndexService &semanticIndex,
+                                                   Preparation::PreparationService *preparation)
 {
-    return {
+    Targets targets{
         [&semanticIndex](const QString &libraryId) { semanticIndex.sync(libraryId); },
         [&wiki](const QString &libraryId) { wiki.noteLibraryChanged(libraryId); },
         [&wiki](bool busy) { wiki.setInteractiveBusy(busy); },
+        {},
+        [&semanticIndex](bool busy) { semanticIndex.setInteractiveBusy(busy); },
     };
+
+    if (preparation) {
+        targets.noteCatalogChanged = [preparation](const QString &libraryId) { preparation->noteCatalogChanged(libraryId); };
+        targets.setBackgroundBusy = [preparation, &semanticIndex](bool busy) {
+            semanticIndex.setInteractiveBusy(busy);
+            preparation->setInteractiveBusy(busy);
+        };
+    }
+
+    return targets;
 }
 
 void LibraryUpdates::watchKnowledge(Knowledge::KnowledgeService &wiki)

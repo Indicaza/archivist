@@ -13,6 +13,9 @@
 #include "Core/Domains/Retrieval/semantic_index_service.h"
 #include "Core/Domains/Retrieval/vector_codec.h"
 #include "Core/Domains/Retrieval/vector_store.h"
+#include "Core/Domains/Spending/background_settings.h"
+#include "Core/Domains/Spending/spending_ledger.h"
+#include "Core/Domains/Spending/spending_pricing.h"
 
 #include <QDir>
 #include <QElapsedTimer>
@@ -68,6 +71,8 @@ struct FakeBackend
     QList<EmbeddingResult::Error> script; // errors to answer with first, in order
     bool hang = false;                  // never answer (until cancelled)
     int tokensPerInput = 7;
+    int maxInputCharacters = 0;          // >0: reject a request holding a longer input
+    EmbeddingResult::Error oversizeError = EmbeddingResult::Error::InvalidRequest;
 
     int inputCount() const
     {
@@ -98,7 +103,14 @@ public:
             return;
         }
 
-        const EmbeddingResult::Error error = m_backend->script.isEmpty() ? EmbeddingResult::Error::None : m_backend->script.takeFirst();
+        EmbeddingResult::Error error = m_backend->script.isEmpty() ? EmbeddingResult::Error::None : m_backend->script.takeFirst();
+        if (m_backend->maxInputCharacters > 0) {
+            for (const QString &input : inputs) {
+                if (input.size() > m_backend->maxInputCharacters) {
+                    error = m_backend->oversizeError;
+                }
+            }
+        }
         QTimer::singleShot(0, this, [this, inputs, config, error]() {
             EmbeddingResult result;
             result.error = error;
@@ -425,7 +437,7 @@ private slots:
         extraHeaders.clear();
         nextStatus = "200 OK";
         nextBody = R"({"data":[{"index":0,"embedding":[1,2,3]}]})";
-        QCOMPARE(run({QStringLiteral("x")}).error, EmbeddingResult::Error::InvalidRequest); // wrong dimensions
+        QCOMPARE(run({QStringLiteral("x")}).error, EmbeddingResult::Error::Configuration); // wrong dimensions
 
         // Offline: nothing listens.
         server.close();
@@ -458,7 +470,9 @@ private slots:
         QVERIFY(plain.documentPrefix.isEmpty() && plain.queryPrefix.isEmpty());
         QCOMPARE(plain.inputVersion, 1);
 
-        // The indexer sends documents with the document prefix.
+        // The indexer sends documents with the document prefix (a nomic
+        // model on this computer, as Settings > Search sets it up).
+        config.destination = QStringLiteral("local");
         Fixture fixture;
         fixture.open();
         const QString libraryId = fixture.createLibrary();
@@ -472,6 +486,39 @@ private slots:
         QVERIFY(settle(indexer));
         QCOMPARE(backend->calls.size(), 1);
         QVERIFY(backend->calls.first().first().startsWith(QStringLiteral("search_document: The vessel")));
+    }
+
+    // Audit of 4f165f2: an automatic enable is authorized inside the
+    // transaction that records consent, with the indexer's destination.
+    void anAutomaticEnableIsAuthorizedWhereConsentIsWritten()
+    {
+        Fixture fixture;
+        fixture.open();
+        const QString libraryId = fixture.createLibrary();
+        writeFile(fixture.root(), QStringLiteral("harbour.md"), QStringLiteral("The vessel rests at anchor in the harbour.\n"));
+        fixture.scan(libraryId);
+        auto backend = fixture.backend;
+        EmbeddingConfig config = testConfig();
+        config.destination = QStringLiteral("openai");
+        EmbeddingIndexer indexer(fixture.database, [backend]() -> std::unique_ptr<EmbeddingClient> {
+            return std::make_unique<FakeEmbeddingClient>(backend);
+        }, fastPolicy(), config);
+        QString asked;
+        bool insideTransaction = false;
+        QVERIFY(!indexer.enable(libraryId, [&](CoreDatabase &database, const QString &destination) {
+            asked = destination;
+            insideTransaction = database.inTransaction();
+            return false;
+        }));
+        QCOMPARE(asked, QStringLiteral("openai"));
+        QVERIFY(insideTransaction);
+        QVERIFY(!EmbeddingIndex::isLibraryEnabled(fixture.database, libraryId));
+        QVERIFY(!EmbeddingIndex::hasConsent(fixture.database, libraryId, EmbeddingIndex::SourceClass::files, QStringLiteral("openai")));
+        QVERIFY(settle(indexer));
+        QVERIFY(backend->calls.isEmpty());
+
+        QVERIFY(indexer.enable(libraryId, [](CoreDatabase &, const QString &) { return true; }));
+        QVERIFY(EmbeddingIndex::hasConsent(fixture.database, libraryId, EmbeddingIndex::SourceClass::files, QStringLiteral("openai")));
     }
 
     void embeddingSettingsAreStoredValidatedAndAppliedAtStart()
@@ -860,19 +907,43 @@ private slots:
         // Keyword search never depended on any of it.
         QVERIFY(!LibraryRetrieval::search(fixture.database, QStringLiteral("harbour"), libraryId, 8).value(QStringLiteral("candidates")).toList().isEmpty());
 
-        // Persistent outage: fails after maxAttempts, with the error kept.
+        // A provider outage never fails the job: it waits, backing off, and
+        // goes on when the provider answers again.
         writeFile(fixture.root(), QStringLiteral("harbour.md"), QStringLiteral("The harbour at dusk.\n"));
         fixture.scan(libraryId);
-        fixture.backend->script = {EmbeddingResult::Error::Server, EmbeddingResult::Error::Server, EmbeddingResult::Error::Server};
+        fixture.backend->hang = true;
+        indexer->sync(libraryId);
+        QTRY_COMPARE(indexer->activeRequests(), 1);
+        fixture.backend->hang = false;
+        indexer->pause(libraryId);
+        fixture.backend->script = {EmbeddingResult::Error::Server, EmbeddingResult::Error::Server, EmbeddingResult::Error::Server,
+                                   EmbeddingResult::Error::Network};
+        IndexerPolicy slow = policy;
+        slow.baseBackoffMs = 60000; // long enough to look at the waiting job
+        slow.maxBackoffMs = 60000;
+        indexer->setPolicy(slow);
+        indexer->resume(libraryId);
+        QTRY_COMPARE_WITH_TIMEOUT(fixture.job(libraryId).value(QStringLiteral("pauseReason")).toString(), EmbeddingIndex::PauseReason::provider, 5000);
+        QCOMPARE(fixture.jobStatus(libraryId), EmbeddingIndex::JobStatus::queued);
+        QCOMPARE(fixture.job(libraryId).value(QStringLiteral("errorMessage")).toString(), QStringLiteral("scripted failure"));
+        QCOMPARE(EmbeddingIndex::libraryStatus(fixture.database, libraryId, testConfig()).value(QStringLiteral("lifecycle")).toString(), QStringLiteral("waiting-provider"));
+        indexer->setPolicy(policy);
+        indexer->resume(libraryId);
+        QTRY_COMPARE_WITH_TIMEOUT(fixture.jobStatus(libraryId), EmbeddingIndex::JobStatus::completed, 5000);
+        QVERIFY(fixture.job(libraryId).value(QStringLiteral("errorMessage")).isNull());
+
+        // Replies that aren't usable embeddings fail after maxAttempts.
+        writeFile(fixture.root(), QStringLiteral("harbour.md"), QStringLiteral("The harbour at night.\n"));
+        fixture.scan(libraryId);
+        fixture.backend->script = {EmbeddingResult::Error::Malformed, EmbeddingResult::Error::Malformed, EmbeddingResult::Error::Malformed};
         indexer->sync(libraryId);
         QTRY_COMPARE_WITH_TIMEOUT(fixture.jobStatus(libraryId), EmbeddingIndex::JobStatus::failed, 5000);
-        QCOMPARE(fixture.job(libraryId).value(QStringLiteral("errorMessage")).toString(), QStringLiteral("scripted failure"));
         QCOMPARE(EmbeddingIndex::libraryStatus(fixture.database, libraryId, testConfig()).value(QStringLiteral("state")).toString(), QStringLiteral("failed"));
         // The periodic sync leaves a fresh failure alone.
         indexer->sync(libraryId);
         QCOMPARE(fixture.jobStatus(libraryId), EmbeddingIndex::JobStatus::failed);
         // The changed text is still found by keyword search meanwhile.
-        QVERIFY(!LibraryRetrieval::search(fixture.database, QStringLiteral("dusk"), libraryId, 8).value(QStringLiteral("candidates")).toList().isEmpty());
+        QVERIFY(!LibraryRetrieval::search(fixture.database, QStringLiteral("night"), libraryId, 8).value(QStringLiteral("candidates")).toList().isEmpty());
 
         // A refused key pauses instead of retrying.
         fixture.backend->script = {EmbeddingResult::Error::Unauthorized};
@@ -888,29 +959,228 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(fixture.jobStatus(libraryId), EmbeddingIndex::JobStatus::completed, 5000);
     }
 
-    void spendingLimitsPauseBeforeSending()
+
+    // Before migration 44, Resume after a budget pause kept the job's own
+    // token count, so the job paused again at once without sending
+    // anything. Spending is the ledger's now: Resume continues while the
+    // allowance has room, and no control resets what was spent.
+    void resumeAfterABudgetStopContinuesWithoutResettingSpending()
+    {
+        Fixture fixture;
+        fixture.open();
+        const QString libraryId = fixture.createLibrary();
+        for (int i = 0; i < 6; ++i)
+            writeFile(fixture.root(), QStringLiteral("f%1.md").arg(i), QStringLiteral("winter snow %1\n").arg(i));
+        fixture.scan(libraryId);
+        // Room for one batch (three inputs) of the six; the reservation
+        // margin and the token estimate decide exactly how much is needed.
+        const Spending::Price price = Spending::embeddingPrice(QStringLiteral("openai"), testConfig().model);
+        const double perBatch = Spending::costUsd(price, 3 * Spending::estimateTokens(QStringLiteral("winter snow 0\n")), 0) * SpendingLedger::reservationMargin;
+        QVERIFY(BackgroundSettings::save(fixture.database, {{QStringLiteral("initialEmbeddingsUsd"), perBatch * 1.5}}).value(QStringLiteral("ok")).toBool());
+        auto indexer = fixture.indexer();
+        indexer->enable(libraryId);
+        QVERIFY(settle(*indexer));
+        QCOMPARE(fixture.backend->calls.size(), 1);
+        QCOMPARE(fixture.jobStatus(libraryId), EmbeddingIndex::JobStatus::paused);
+        QCOMPARE(fixture.job(libraryId).value(QStringLiteral("pauseReason")).toString(), EmbeddingIndex::PauseReason::authorization);
+        QCOMPARE(EmbeddingIndex::libraryStatus(fixture.database, libraryId, testConfig()).value(QStringLiteral("lifecycle")).toString(), QStringLiteral("needs-authorization"));
+        QVERIFY(fixture.job(libraryId).value(QStringLiteral("errorMessage")).toString().contains(QStringLiteral("Approve more")));
+
+        // Resume, Cancel + Resume, or a brand-new job: none of them spends
+        // past the allowance.
+        indexer->resume(libraryId);
+        QVERIFY(settle(*indexer));
+        indexer->cancel(libraryId);
+        indexer->resume(libraryId);
+        QVERIFY(settle(*indexer));
+        QCOMPARE(fixture.backend->calls.size(), 1);
+        QCOMPARE(fixture.job(libraryId).value(QStringLiteral("pauseReason")).toString(), EmbeddingIndex::PauseReason::authorization);
+
+        // A person authorizes more: Resume finishes the work, and only the
+        // three inputs not yet embedded are sent.
+        SpendingLedger::grant(fixture.database, libraryId, SpendingLedger::Purpose::embeddings, SpendingLedger::Phase::initial, 1.0, 0, {}, QDateTime::currentDateTimeUtc());
+        indexer->resume(libraryId);
+        QVERIFY(settle(*indexer));
+        QCOMPARE(fixture.jobStatus(libraryId), EmbeddingIndex::JobStatus::completed);
+        QCOMPARE(fixture.backend->inputCount(), 6);
+        const auto spent = SpendingLedger::budget(fixture.database, BackgroundSettings::load(fixture.database), libraryId,
+                                                  SpendingLedger::Purpose::embeddings, SpendingLedger::Phase::initial, QDateTime::currentDateTimeUtc());
+        QCOMPARE(spent.requests, 2);
+        QCOMPARE(spent.reservedUsd, 0.0);
+        QVERIFY(spent.committedUsd > 0);
+    }
+
+    // Before migration 44, one input the provider refused (a long single
+    // line: minified code, a data file) failed its whole batch and the job,
+    // so no file after it was ever embedded, and every retry repeated it.
+    void oneRefusedInputNeverBlocksTheLibrary()
+    {
+        for (const auto error : {EmbeddingResult::Error::InputRejected, EmbeddingResult::Error::InvalidRequest}) {
+            Fixture fixture;
+            fixture.open();
+            const QString libraryId = fixture.createLibrary();
+            writeFile(fixture.root(), QStringLiteral("a-bundle.md"), QString(5000, QLatin1Char('x')) + QStringLiteral("\n"));
+            for (int i = 0; i < 4; ++i)
+                writeFile(fixture.root(), QStringLiteral("b%1.md").arg(i), QStringLiteral("garden flower %1\n").arg(i));
+            fixture.scan(libraryId);
+            fixture.backend->maxInputCharacters = 4000;
+            fixture.backend->oversizeError = error;
+            auto indexer = fixture.indexer();
+            indexer->enable(libraryId);
+            QVERIFY(settle(*indexer, 10000));
+            QCOMPARE(fixture.jobStatus(libraryId), EmbeddingIndex::JobStatus::completed);
+            // Every other file is searchable by meaning.
+            QCOMPARE(fixture.count(QStringLiteral("SELECT COUNT(*) FROM embedding_sources WHERE locator LIKE 'b%'")), 4);
+
+            if (error == EmbeddingResult::Error::InputRejected) {
+                // Too long: sent shorter until the model takes it.
+                QCOMPARE(fixture.count(QStringLiteral("SELECT COUNT(*) FROM embedding_sources")), 5);
+                QCOMPARE(EmbeddingIndex::skippedInputs(fixture.database, libraryId, testConfig()).value(QStringLiteral("count")).toInt(), 0);
+            } else {
+                // Refused for another reason: skipped, reported, not retried.
+                QCOMPARE(fixture.count(QStringLiteral("SELECT COUNT(*) FROM embedding_sources")), 4);
+                const QVariantMap skipped = EmbeddingIndex::skippedInputs(fixture.database, libraryId, testConfig());
+                QCOMPARE(skipped.value(QStringLiteral("count")).toInt(), 1);
+                QCOMPARE(skipped.value(QStringLiteral("samples")).toList().value(0).toMap().value(QStringLiteral("relativePath")).toString(), QStringLiteral("a-bundle.md"));
+                const int requests = fixture.backend->calls.size();
+                indexer->sync(libraryId);
+                QVERIFY(settle(*indexer));
+                QCOMPARE(fixture.backend->calls.size(), requests);
+                // Retry skipped tries it once more.
+                fixture.backend->maxInputCharacters = 0;
+                indexer->retrySkipped(libraryId);
+                QVERIFY(settle(*indexer));
+                QCOMPARE(fixture.count(QStringLiteral("SELECT COUNT(*) FROM embedding_sources")), 5);
+            }
+        }
+    }
+
+    // A provider that refuses the very first input of a configuration
+    // that never made a vector is refusing the setup: the job asks for a
+    // configuration fix instead of skipping every file one by one.
+    void aRefusedConfigurationPausesInsteadOfSkippingEverything()
+    {
+        Fixture fixture;
+        fixture.open();
+        const QString libraryId = fixture.createLibrary();
+        writeFile(fixture.root(), QStringLiteral("a.md"), QStringLiteral("winter snow\n"));
+        writeFile(fixture.root(), QStringLiteral("b.md"), QStringLiteral("garden flower\n"));
+        fixture.scan(libraryId);
+        fixture.backend->maxInputCharacters = 1;
+        auto indexer = fixture.indexer();
+        indexer->enable(libraryId);
+        QVERIFY(settle(*indexer));
+        QCOMPARE(fixture.job(libraryId).value(QStringLiteral("pauseReason")).toString(), EmbeddingIndex::PauseReason::configuration);
+        QCOMPARE(EmbeddingIndex::skippedInputs(fixture.database, libraryId, testConfig()).value(QStringLiteral("count")).toInt(), 0);
+    }
+
+    // Long lines of code, data or non-Latin text are far more tokens than
+    // characters / 4: inputs are cut by a conservative token estimate.
+    void inputsStayWithinTheModelsTokenLimit()
+    {
+        EmbeddingConfig config = testConfig();
+        const QString data = QString(20000, QLatin1Char('{'));
+        QVERIFY(Spending::estimateTokens(embeddingInput(config, data, EmbeddingRole::Document)) <= config.maxInputTokens);
+        QCOMPARE(embeddingInput(config, QStringLiteral("plain words"), EmbeddingRole::Document), QStringLiteral("plain words"));
+        QVERIFY(embeddingInput(config, data, EmbeddingRole::Document, 2).size() <= config.maxInputTokens / 4);
+        QCOMPARE(Spending::estimateTokens(QStringLiteral("abcd efgh")), 2);
+        QCOMPARE(Spending::estimateTokens(QStringLiteral("a,b")), 3);
+    }
+
+    // A missing or refused key pauses; once the key is there (or changed)
+    // indexing goes on by itself at the next sync.
+    void aCredentialPauseResumesWhenTheKeyComesBack()
+    {
+        Fixture fixture;
+        fixture.open();
+        const QString libraryId = fixture.createLibrary();
+        writeFile(fixture.root(), QStringLiteral("a.md"), QStringLiteral("winter snow\n"));
+        fixture.scan(libraryId);
+        QString key;
+        auto indexer = fixture.indexer();
+        indexer->setCredentialProbe([&key]() { return key; });
+        fixture.backend->script = {EmbeddingResult::Error::NotConfigured};
+        indexer->enable(libraryId);
+        QVERIFY(settle(*indexer));
+        QCOMPARE(fixture.job(libraryId).value(QStringLiteral("pauseReason")).toString(), EmbeddingIndex::PauseReason::notConfigured);
+        indexer->syncAll();
+        QVERIFY(settle(*indexer));
+        QCOMPARE(fixture.jobStatus(libraryId), EmbeddingIndex::JobStatus::paused);
+
+        key = QStringLiteral("key-1");
+        fixture.backend->script = {EmbeddingResult::Error::Unauthorized};
+        indexer->syncAll();
+        QVERIFY(settle(*indexer));
+        QCOMPARE(fixture.job(libraryId).value(QStringLiteral("pauseReason")).toString(), EmbeddingIndex::PauseReason::unauthorized);
+        // The same refused key is not retried...
+        const int requests = fixture.backend->calls.size();
+        indexer->syncAll();
+        QVERIFY(settle(*indexer));
+        QCOMPARE(fixture.backend->calls.size(), requests);
+        // ...a changed one is.
+        key = QStringLiteral("key-2");
+        indexer->syncAll();
+        QVERIFY(settle(*indexer));
+        QCOMPARE(fixture.jobStatus(libraryId), EmbeddingIndex::JobStatus::completed);
+
+        // A person's pause is never undone by a sync.
+        writeFile(fixture.root(), QStringLiteral("a.md"), QStringLiteral("winter frost\n"));
+        fixture.scan(libraryId);
+        fixture.backend->hang = true;
+        indexer->sync(libraryId);
+        QTRY_COMPARE(indexer->activeRequests(), 1);
+        indexer->pause(libraryId);
+        fixture.backend->hang = false;
+        indexer->syncAll();
+        QVERIFY(settle(*indexer));
+        QCOMPARE(fixture.job(libraryId).value(QStringLiteral("pauseReason")).toString(), EmbeddingIndex::PauseReason::user);
+    }
+
+    void spendingLimitsStopBeforeSending()
     {
         Fixture fixture;
         fixture.open();
         const QString libraryId = fixture.createLibrary();
         writeFile(fixture.root(), QStringLiteral("a.md"), QStringLiteral("winter snow frost\n"));
         fixture.scan(libraryId);
-        IndexerPolicy policy = fastPolicy();
-        policy.dailyTokenBudget = 1; // less than any chunk
-        auto indexer = fixture.indexer(policy);
-        indexer->enable(libraryId);
-        QVERIFY(settle(*indexer));
-        QCOMPARE(fixture.backend->calls.size(), 0);
-        QCOMPARE(fixture.jobStatus(libraryId), EmbeddingIndex::JobStatus::paused);
-        QCOMPARE(fixture.job(libraryId).value(QStringLiteral("pauseReason")).toString(), EmbeddingIndex::PauseReason::budget);
 
-        IndexerPolicy perJob = fastPolicy();
-        perJob.maxJobTokens = 1;
-        auto limited = fixture.indexer(perJob);
-        limited->resume(libraryId);
-        QVERIFY(settle(*limited));
+        // The profile's daily limit renews by itself: the job waits for it.
+        QVERIFY(BackgroundSettings::save(fixture.database, {{QStringLiteral("profileDailyUsd"), 0.0}}).value(QStringLiteral("ok")).toBool());
+        auto indexer = fixture.indexer();
+        indexer->enable(libraryId);
+        QTRY_COMPARE_WITH_TIMEOUT(fixture.job(libraryId).value(QStringLiteral("pauseReason")).toString(), EmbeddingIndex::PauseReason::renewingBudget, 5000);
         QCOMPARE(fixture.backend->calls.size(), 0);
-        QVERIFY(fixture.job(libraryId).value(QStringLiteral("errorMessage")).toString().contains(QStringLiteral("limit")));
+        QCOMPARE(fixture.jobStatus(libraryId), EmbeddingIndex::JobStatus::queued);
+        QCOMPARE(QDateTime::fromString(fixture.job(libraryId).value(QStringLiteral("nextAttemptAt")).toString(), Qt::ISODateWithMs),
+                 SpendingLedger::nextDay(QDateTime::currentDateTimeUtc()));
+        QCOMPARE(EmbeddingIndex::libraryStatus(fixture.database, libraryId, testConfig()).value(QStringLiteral("lifecycle")).toString(), QStringLiteral("waiting-budget"));
+
+        // The next day (simulated) it goes on.
+        QVERIFY(BackgroundSettings::save(fixture.database, {{QStringLiteral("profileDailyUsd"), 1.0}}).value(QStringLiteral("ok")).toBool());
+        indexer->setClock([]() { return QDateTime::currentDateTimeUtc().addDays(1); });
+        indexer->syncAll();
+        QTRY_COMPARE_WITH_TIMEOUT(fixture.jobStatus(libraryId), EmbeddingIndex::JobStatus::completed, 5000);
+        QCOMPARE(fixture.backend->calls.size(), 1);
+
+        // A model without a price needs a token limit before paid work.
+        Fixture unpriced;
+        unpriced.open();
+        const QString other = unpriced.createLibrary();
+        writeFile(unpriced.root(), QStringLiteral("a.md"), QStringLiteral("winter snow frost\n"));
+        unpriced.scan(other);
+        EmbeddingConfig config = testConfig();
+        config.model = QStringLiteral("some-new-embedding-model");
+        auto backend = unpriced.backend;
+        EmbeddingIndexer custom(unpriced.database, [backend]() -> std::unique_ptr<EmbeddingClient> { return std::make_unique<FakeEmbeddingClient>(backend); },
+                                fastPolicy(), config);
+        custom.enable(other);
+        QVERIFY(settle(custom));
+        QCOMPARE(unpriced.backend->calls.size(), 0);
+        QCOMPARE(unpriced.job(other).value(QStringLiteral("pauseReason")).toString(), EmbeddingIndex::PauseReason::pricing);
+        QVERIFY(BackgroundSettings::save(unpriced.database, {{QStringLiteral("unpricedTokenLimit"), 10000}}).value(QStringLiteral("ok")).toBool());
+        custom.resume(other);
+        QVERIFY(settle(custom));
+        QCOMPARE(unpriced.jobStatus(other), EmbeddingIndex::JobStatus::completed);
     }
 
     void hybridEvidenceFitsContextAssemblyV3()

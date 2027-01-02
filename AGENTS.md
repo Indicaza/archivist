@@ -104,6 +104,7 @@ Match Archivist's existing visual language, not stock Qt styling. Reuse the Them
 | Chat scrolling or follow behaviour | `npm run dev:chat-trace`, reproduce once, then `npm run diagnose:chat-viewport`; the report is `runtime/logs/chat-viewport-diagnostic.txt` |
 | Panel and navigation state | `npm run diagnose:navigation` |
 | Editor language features | `npm run diagnose:language-support` |
+| Library preparation, background indexing or spending | `npm run diagnose:preparation` (redacted; `-- --db <file>` for a copy) |
 | A UI timing or interaction | the UI Lab: `npm run observatory:ui` (see the [Observatory guide](scripts/observatory/README.md)) |
 | Context for another session | `./scripts/qt-context` writes a bundle of the changed files at the repository root |
 

@@ -602,6 +602,7 @@ Module {
         isCreatable: false
         Property { name: "count"; type: "int"; isReadonly: true; notify: "draftsChanged" }
         Property { name: "attachmentRevision"; type: "int"; isReadonly: true; notify: "attachmentsChanged" }
+        Property { name: "fileFilters"; type: "QStringList"; isReadonly: true }
         Signal {
             name: "draftsChanged"
         }
@@ -2993,6 +2994,11 @@ Module {
         Property { name: "filePreviewError"; type: "QString"; isReadonly: true; notify: "filePreviewErrorChanged" }
         Property { name: "fileSaveError"; type: "QString"; isReadonly: true; notify: "fileSaveErrorChanged" }
         Signal {
+            name: "scanFinished"
+            Parameter { name: "libraryId"; type: "QString" }
+            Parameter { name: "ok"; type: "bool" }
+        }
+        Signal {
             name: "librariesChanged"
         }
         Signal {
@@ -3571,6 +3577,81 @@ Module {
     }
 
     Component {
+        name: "Preparation::PreparationService"
+        prototype: "QObject"
+        exports: ["Archivist.Services/Preparation 1.0"]
+        exportMetaObjectRevisions: [256]
+        isSingleton: true
+        isCreatable: false
+        Property { name: "ready"; type: "bool"; isReadonly: true; notify: "readyChanged" }
+        Property { name: "revision"; type: "int"; isReadonly: true; notify: "changed" }
+        Signal {
+            name: "readyChanged"
+        }
+        Signal {
+            name: "changed"
+            Parameter { name: "libraryId"; type: "QString" }
+        }
+        Signal {
+            name: "activityRequested"
+            Parameter { name: "libraryId"; type: "QString" }
+        }
+        Method {
+            name: "overview"
+            type: "QVariantMap"
+        }
+        Method {
+            name: "library"
+            type: "QVariantMap"
+            Parameter { name: "libraryId"; type: "QString" }
+        }
+        Method {
+            name: "pause"
+            Parameter { name: "libraryId"; type: "QString" }
+        }
+        Method {
+            name: "resume"
+            Parameter { name: "libraryId"; type: "QString" }
+        }
+        Method {
+            name: "cancel"
+            Parameter { name: "libraryId"; type: "QString" }
+        }
+        Method {
+            name: "retry"
+            Parameter { name: "libraryId"; type: "QString" }
+        }
+        Method {
+            name: "approveMore"
+            type: "QVariantMap"
+            Parameter { name: "libraryId"; type: "QString" }
+            Parameter { name: "purpose"; type: "QString" }
+            Parameter { name: "usd"; type: "double" }
+        }
+        Method {
+            name: "settings"
+            type: "QVariantMap"
+        }
+        Method {
+            name: "saveSettings"
+            type: "QVariantMap"
+            Parameter { name: "changes"; type: "QVariantMap" }
+        }
+        Method {
+            name: "noteCatalogChanged"
+            Parameter { name: "libraryId"; type: "QString" }
+        }
+        Method {
+            name: "showActivity"
+            Parameter { name: "libraryId"; type: "QString" }
+        }
+        Method {
+            name: "showActivity"
+            isCloned: true
+        }
+    }
+
+    Component {
         name: "RuntimeTraceStore"
         prototype: "QObject"
         exports: ["Archivist.Services/RuntimeTrace 1.0"]
@@ -3617,6 +3698,10 @@ Module {
             name: "statusChanged"
             Parameter { name: "libraryId"; type: "QString" }
         }
+        Signal {
+            name: "libraryIndexed"
+            Parameter { name: "libraryId"; type: "QString" }
+        }
         Method {
             name: "status"
             type: "QVariantMap"
@@ -3648,6 +3733,10 @@ Module {
         }
         Method {
             name: "sync"
+            Parameter { name: "libraryId"; type: "QString" }
+        }
+        Method {
+            name: "retrySkipped"
             Parameter { name: "libraryId"; type: "QString" }
         }
         Method {
