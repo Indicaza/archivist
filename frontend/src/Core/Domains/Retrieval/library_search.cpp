@@ -104,7 +104,7 @@ QVariantMap search(CoreDatabase &database, const Request &request)
                 "SELECT library_chunk_search.library_id AS libraryId, library_chunk_search.library_file_id AS fileId, "
                 "library_files.name AS name, library_files.relative_path AS relativePath, "
                 "library_chunks.start_line AS startLine, library_chunks.end_line AS endLine, "
-                "snippet(library_chunk_search, 5, '[', ']', ' … ', 14) AS excerpt, "
+                "snippet(library_chunk_search, 5, char(2), char(3), ' … ', 14) AS excerpt, "
                 "bm25(library_chunk_search, 0.0, 0.0, 0.0, 0.5, 0.8, 1.0) AS rank "
                 "FROM library_chunk_search "
                 "INNER JOIN library_chunks ON library_chunks.id = library_chunk_search.chunk_id "

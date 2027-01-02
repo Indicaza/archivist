@@ -122,6 +122,10 @@ public:
     // Adds or updates one Library in the list without reloading every Library.
     Q_INVOKABLE void includeLibrary(const QVariantMap &library);
     Q_INVOKABLE void clearFilePreview();
+    // Library Search: file names and paths, and the words inside indexed
+    // files, in the given Libraries. Keyword only (no provider), off the UI
+    // thread; answers with librarySearchFinished.
+    Q_INVOKABLE void searchLibraries(const QString &query, const QStringList &libraryIds);
 
     // Automatic preparation indexes scanned files in the background. While
     // it is not running (it failed to start), a scan indexes them itself so
@@ -133,6 +137,7 @@ signals:
     // A scan of `libraryId` finished (the Library shown when it started,
     // which may no longer be the one shown).
     void scanFinished(const QString &libraryId, bool ok);
+    void librarySearchFinished(const QString &query, const QVariantMap &result, const QString &error);
     void librariesChanged();
     void selectedLibraryIdChanged();
     void selectedLibraryChanged();

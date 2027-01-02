@@ -5,6 +5,7 @@
 #include "Core/Domains/Libraries/library_file_repository.h"
 #include "Core/Domains/Libraries/library_files.h"
 #include "Core/Domains/Libraries/library_repository.h"
+#include "Core/Domains/Retrieval/library_search.h"
 #include "Core/Domains/Worktrees/workspace_change_journal.h"
 #include "Core/core_runtime.h"
 
@@ -475,6 +476,25 @@ void LibraryStore::scheduleGitStatusRefresh()
     }
 
     m_gitStatusRefreshTimer.start();
+}
+
+void LibraryStore::searchLibraries(const QString &query, const QStringList &libraryIds)
+{
+    CoreRuntime *core = CoreRuntime::active();
+    if (!core) {
+        emit librarySearchFinished(query, {}, QStringLiteral("Archivist's data layer is not running. Restart the app."));
+        return;
+    }
+    LibrarySearch::Request request;
+    request.query = query;
+    request.libraryIds = libraryIds;
+    core->read(
+        [request](CoreDatabase &database) { return QVariant(LibrarySearch::search(database, request)); },
+        this,
+        [this, query](const CoreResult &result) {
+            emit librarySearchFinished(query, result.ok ? result.value.toMap() : QVariantMap{}, result.ok ? QString() : result.errorMessage);
+        }
+    );
 }
 
 void LibraryStore::refresh()

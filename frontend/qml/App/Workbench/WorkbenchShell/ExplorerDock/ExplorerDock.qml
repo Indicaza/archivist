@@ -6,6 +6,7 @@ import Archivist.Services 1.0
 import "../../../Files/FileIdentity.js" as FileIdentity
 import "ExplorerTree/ExplorerTree.js" as ExplorerTree
 import "ExplorerItem"
+import "LibrarySearch"
 import "SemanticIndexStrip"
 import "WikiStrip"
 import "WorkspaceNavigator"
@@ -26,6 +27,7 @@ Rectangle {
     // that tabs and panels dock into.
     readonly property string panelId: String(Shell.panelId || "")
     readonly property bool showsNavigator: panelId === "navigation.navigator"
+    readonly property bool showsSearch: panelId === "navigation.search"
     readonly property var panelItem: {
         Shell.railItems
         return Shell.railItem(root.panelId)
@@ -1865,7 +1867,7 @@ Rectangle {
         Loader {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            sourceComponent: root.showsNavigator ? libraryView : slotView
+            sourceComponent: root.showsNavigator ? libraryView : root.showsSearch ? librarySearchView : slotView
         }
 
         // The bottom of the sidebar: under every tab. Empty, it shows only
@@ -2924,6 +2926,17 @@ Rectangle {
                 }
 
             }
+        }
+    }
+
+    Component {
+        id: librarySearchView
+
+        LibrarySearchPanel {
+            theme: root.theme
+            dockWorkspace: root.dockWorkspace
+            libraries: root.noProjectOpen ? (LibraryStore.libraries || []) : (root.scopedLibraries || [])
+            Component.onCompleted: focusField()
         }
     }
 

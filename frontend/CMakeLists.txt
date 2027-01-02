@@ -795,6 +795,7 @@ qt_add_qml_module(archivist-qt
         qml/App/Workbench/WorkbenchShell/ExplorerDock/ExplorerTree/ExplorerTree.js
         qml/App/Workbench/WorkbenchShell/ExplorerDock/WorkspaceDragSession.qml
         qml/App/Workbench/WorkbenchShell/ExplorerDock/ExplorerItem/ExplorerItem.qml
+        qml/App/Workbench/WorkbenchShell/ExplorerDock/LibrarySearch/LibrarySearchPanel.qml
         qml/App/Workbench/WorkbenchShell/ExplorerDock/SemanticIndexStrip/SemanticIndexStrip.qml
         qml/App/Workbench/WorkbenchShell/ExplorerDock/WikiStrip/LibrarianPanel.qml
         qml/App/Workbench/WorkbenchShell/ExplorerDock/WikiStrip/WikiStrip.qml

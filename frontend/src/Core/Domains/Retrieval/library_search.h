@@ -27,7 +27,8 @@ struct Request
 // prefixes ("quil" finds "Quill"); every word must appear in a passage,
 // and only when none does is any word enough (`broadened`: true). One
 // match per file: its best passage, with `more` other passages. Excerpts
-// mark matched words with [ ]. Only available files of indexed documents.
+// mark matched words with U+0002 and U+0003 (brackets are common in code).
+// Only available files of indexed documents.
 [[nodiscard]] QVariantMap search(CoreDatabase &database, const Request &request);
 
 // The FTS5 expression for the words of `query`: each quoted, as a prefix,

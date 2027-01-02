@@ -354,7 +354,7 @@ private slots:
         result = LibrarySearch::search(fixture.database, request);
         QCOMPARE(paths(result.value(QStringLiteral("matches")).toList()), QStringList{QStringLiteral("characters/maelis-rook.md")});
         const QVariantMap match = result.value(QStringLiteral("matches")).toList().first().toMap();
-        QVERIFY2(match.value(QStringLiteral("excerpt")).toString().contains(QStringLiteral("[raven]")), qPrintable(match.value(QStringLiteral("excerpt")).toString()));
+        QVERIFY2(match.value(QStringLiteral("excerpt")).toString().contains(QStringLiteral("\u0002raven\u0003")), qPrintable(match.value(QStringLiteral("excerpt")).toString()));
         QVERIFY(match.value(QStringLiteral("startLine")).toInt() >= 1);
         QVERIFY(!result.value(QStringLiteral("broadened")).toBool());
 
