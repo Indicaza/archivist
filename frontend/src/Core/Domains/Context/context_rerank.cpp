@@ -199,7 +199,7 @@ bool foundByMeaning(const SearchCandidate &candidate)
     const QString producer = candidate.ref.producer;
     return producer.contains(QStringLiteral("semantic")) || producer.contains(QStringLiteral("hybrid")) || producer.contains(QStringLiteral("linked"))
         || producer.contains(QStringLiteral("alias"))
-        || producer.contains(QStringLiteral("compaction")) || candidate.reason.contains(QStringLiteral("meaning"));
+        || producer.contains(QStringLiteral("compaction")) || producer.contains(QStringLiteral("standing")) || candidate.reason.contains(QStringLiteral("meaning"));
 }
 
 Outcome apply(const QStringList &queries, const QList<SearchCandidate> &candidates, const QList<double> &modelScores, const Policy &policy)

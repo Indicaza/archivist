@@ -2242,6 +2242,49 @@ private slots:
     // computer, never does, through search, history, a replacement quoted
     // for a historical result, reranking or a planned query. Ordinary
     // memories still go; another Agent's never do.
+    // "Please call me Captain from now on" shares no word with "What should
+    // you call me?" or "Plan my week", yet it holds for both: a standing
+    // preference reaches every request the Agent answers, and only its own.
+    void standingPreferencesReachEveryRequest()
+    {
+        FakeOpenAI server;
+        useContextAssembly();
+        {
+            CoreDatabase database;
+            database.open(m_databasePath);
+            const QString hatId = UserHats::defaultHatId(database);
+            const auto remember = [&](const QString &agent, const QString &content, const QString &kind, const QString &statementType, const QString &origin) {
+                Memory::NewMemory memory;
+                memory.kind = kind;
+                memory.statementType = statementType;
+                memory.origin = origin;
+                memory.agentId = agent;
+                memory.hatId = hatId;
+                memory.content = content;
+                memory.personAuthored = origin == Memory::Origin::person;
+                QVERIFY2(!Memory::remember(database, memory).memory.isEmpty(), qPrintable(content));
+            };
+            remember(AgentDefaults::defaultAgentId, QStringLiteral("Please call me Captain from now on."), Memory::Kind::procedural, Memory::StatementType::preference, Memory::Origin::person);
+            remember(QStringLiteral("another-agent"), QStringLiteral("Always sign replies as the Quartermaster."), Memory::Kind::procedural, Memory::StatementType::preference, Memory::Origin::person);
+            remember(AgentDefaults::defaultAgentId, QStringLiteral("The ferry to Ilse leaves at noon."), Memory::Kind::semantic, Memory::StatementType::fact, Memory::Origin::person);
+        }
+        qputenv("OPENAI_API_KEY", "test-key");
+        qputenv("OPENAI_BASE_URL", server.baseUrl().toUtf8());
+        AIRuntime runtime;
+        QVERIFY(runtime.start(m_databasePath));
+        for (const QString &question : {QStringLiteral("What should you use for my name?"), QStringLiteral("Plan my week.")}) {
+            const qsizetype before = server.requests.size();
+            server.responses.append(textTurn(QStringLiteral("r"), QStringLiteral("Aye.")));
+            const Turn turn = runTurn(runtime, question);
+            QVERIFY2(turn.events.contains(QStringLiteral("run.completed")), qPrintable(turn.events.join(QLatin1Char(','))));
+            const QString sent = QString::fromUtf8(QJsonDocument(server.requests.at(before)).toJson());
+            QVERIFY2(sent.contains(QStringLiteral("call me Captain")), qPrintable(question + QLatin1Char('\n') + sent.left(1500)));
+            // Another Agent's preference, and a fact the request doesn't touch, stay out.
+            QVERIFY(!sent.contains(QStringLiteral("Quartermaster")));
+            QVERIFY(!sent.contains(QStringLiteral("ferry")));
+        }
+    }
+
     void personalMemoriesNeverReachAnOffDeviceModel()
     {
         FakeOpenAI server;

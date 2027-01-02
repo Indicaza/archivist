@@ -69,6 +69,8 @@ constexpr int groundedToolRounds = 3;
 AIRuntime *activeAIRuntime = nullptr;
 constexpr int deltaFlushIntervalMs = 33;
 constexpr int maximumFocusedConversationMessages = 4;
+// Standing preferences offered with every request (Memory::standingPreferences).
+constexpr int standingPreferenceLimit = 4;
 
 // Thrown when a cancelled run tries to emit another event (Node's AbortError).
 struct RunAborted
@@ -2265,6 +2267,18 @@ ChatRunJob::PreparedContext ChatRunJob::prepareAssembly(
         if (m_plan.valid && m_plan.needsMemory) {
             for (const QString &query : std::as_const(m_plan.queries)) {
                 memories.candidates.append(ContextSources::memories(db(), query, reader, memoryPolicy).candidates);
+            }
+        }
+        // How the person asked to be addressed or worked with holds for every
+        // request, whatever its words ("What should you call me?" shares
+        // none with "Please call me Captain from now on").
+        QSet<QString> found;
+        for (const Context::SearchCandidate &candidate : std::as_const(memories.candidates)) {
+            found.insert(candidate.ref.sourceId);
+        }
+        for (const Context::SearchCandidate &candidate : ContextSources::standingPreferences(db(), reader, standingPreferenceLimit).candidates) {
+            if (!found.contains(candidate.ref.sourceId)) {
+                memories.candidates.append(candidate);
             }
         }
         memoryStep.done(1, {{QStringLiteral("memories"), memories.candidates.size()}});

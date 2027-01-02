@@ -126,6 +126,11 @@ void setAsideHistorical(CoreDatabase &database, Retrieval &retrieval, bool keep)
     const QVector<float> &queryVector = {}
 );
 
+// The person's standing preferences (Memory::standingPreferences) as Memory
+// candidates, producer "memory-standing": they apply to every request, so
+// word coverage never drops them (Context::Rerank).
+[[nodiscard]] Retrieval standingPreferences(CoreDatabase &database, const Memory::Reader &reader, int limit);
+
 // Structured compaction (CONTEXT_ASSEMBLY.md, "Compaction"): one reference
 // item standing in for the person's messages that did not fit, oldest
 // first, one line per message: what they asked or said, its date and the
