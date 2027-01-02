@@ -682,6 +682,7 @@ Module {
         Property { name: "archivedChats"; type: "QVariantList"; isReadonly: true; notify: "archivedChatsChanged" }
         Property { name: "selectedChatId"; type: "QString"; isReadonly: true; notify: "selectedChatIdChanged" }
         Property { name: "selectedChat"; type: "QVariantMap"; isReadonly: true; notify: "selectedChatChanged" }
+        Property { name: "pendingChatUpdates"; type: "QVariantMap"; isReadonly: true; notify: "pendingChatUpdatesChanged" }
         Property { name: "messages"; type: "QVariantList"; isReadonly: true; notify: "messagesChanged" }
         Property { name: "messageModel"; type: "QAbstractItemModel"; isPointer: true; isReadonly: true }
         Property { name: "attachments"; type: "QVariantList"; isReadonly: true; notify: "attachmentsChanged" }
@@ -712,6 +713,12 @@ Module {
         Property { name: "contextErrorMessage"; type: "QString"; isReadonly: true; notify: "contextErrorMessageChanged" }
         Property { name: "lastProvider"; type: "QString"; isReadonly: true; notify: "completionMetadataChanged" }
         Property { name: "lastModel"; type: "QString"; isReadonly: true; notify: "completionMetadataChanged" }
+        Signal {
+            name: "messageSearchFinished"
+            Parameter { name: "query"; type: "QString" }
+            Parameter { name: "results"; type: "QVariantList" }
+            Parameter { name: "error"; type: "QString" }
+        }
         Signal {
             name: "sendFailed"
             Parameter { name: "chatId"; type: "QString" }
@@ -769,6 +776,9 @@ Module {
         }
         Signal {
             name: "respondingChanged"
+        }
+        Signal {
+            name: "pendingChatUpdatesChanged"
         }
         Signal {
             name: "activeRunChanged"
@@ -966,6 +976,10 @@ Module {
         }
         Method {
             name: "clearError"
+        }
+        Method {
+            name: "searchMessages"
+            Parameter { name: "query"; type: "QString" }
         }
     }
 
@@ -2999,6 +3013,12 @@ Module {
             Parameter { name: "ok"; type: "bool" }
         }
         Signal {
+            name: "librarySearchFinished"
+            Parameter { name: "query"; type: "QString" }
+            Parameter { name: "result"; type: "QVariantMap" }
+            Parameter { name: "error"; type: "QString" }
+        }
+        Signal {
             name: "librariesChanged"
         }
         Signal {
@@ -3208,6 +3228,11 @@ Module {
         }
         Method {
             name: "clearFilePreview"
+        }
+        Method {
+            name: "searchLibraries"
+            Parameter { name: "query"; type: "QString" }
+            Parameter { name: "libraryIds"; type: "QStringList" }
         }
     }
 
