@@ -1716,6 +1716,22 @@ void ChatStore::refreshMessageWork(const QString &messageId)
     );
 }
 
+void ChatStore::searchMessages(const QString &query)
+{
+    CoreRuntime *core = CoreRuntime::active();
+    if (!core) {
+        emit messageSearchFinished(query, {}, coreUnavailableMessage());
+        return;
+    }
+    core->read(
+        [query](CoreDatabase &database) { return QVariant(ChatRepository::searchMessages(database, query, 20)); },
+        this,
+        [this, query](const CoreResult &result) {
+            emit messageSearchFinished(query, result.ok ? result.value.toList() : QVariantList{}, result.ok ? QString() : result.errorMessage);
+        }
+    );
+}
+
 void ChatStore::refresh()
 {
     if (m_loadingChats) {

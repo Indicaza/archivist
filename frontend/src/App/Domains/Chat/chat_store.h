@@ -135,8 +135,12 @@ public:
     Q_INVOKABLE void restoreChat(const QString &chatId);
     Q_INVOKABLE void deleteChat(const QString &chatId);
     Q_INVOKABLE void clearError();
+    // Words of every active conversation (ChatRepository::searchMessages),
+    // off the UI thread; answers with messageSearchFinished.
+    Q_INVOKABLE void searchMessages(const QString &query);
 
 signals:
+    void messageSearchFinished(const QString &query, const QVariantList &results, const QString &error);
     // An organizing action was applied: refresh projects; createdChatId is
     // set when it started a new chat (already selected).
     // A message couldn't start (nothing was stored). Composers restore it.

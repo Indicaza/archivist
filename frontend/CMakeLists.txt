@@ -202,7 +202,9 @@ qt_add_library(archivist-core STATIC
     src/Core/Domains/Retrieval/hybrid_retrieval.cpp
     src/Core/Domains/Retrieval/hybrid_retrieval.h
     src/Core/Domains/Retrieval/library_retrieval.cpp
+    src/Core/Domains/Retrieval/library_search.cpp
     src/Core/Domains/Retrieval/library_retrieval.h
+    src/Core/Domains/Retrieval/library_search.h
     src/Core/Domains/Retrieval/semantic_index_service.cpp
     src/Core/Domains/Retrieval/semantic_index_service.h
     src/Core/Domains/Retrieval/vector_codec.cpp

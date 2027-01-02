@@ -25,12 +25,14 @@ Button {
     // Shown on hover at the end of the row.
     property string hoverIconName: ""
     property string hoverToolTip: ""
+    // A second, quieter line under the label (a search match's words).
+    property string detail: ""
 
     signal hoverActionRequested()
     signal disclosureToggled()
     signal contextMenuRequested()
 
-    implicitHeight: 28
+    implicitHeight: detail.length > 0 ? 44 : 28
     hoverEnabled: true
     focusPolicy: Qt.StrongFocus
     padding: 0
@@ -128,14 +130,31 @@ Button {
             }
         }
 
-        Text {
+        ColumnLayout {
             Layout.fillWidth: true
             Layout.alignment: Qt.AlignVCenter
-            text: root.label
-            color: root.current || root.lit || root.strong ? root.theme.appText : root.theme.mutedText
-            font.pixelSize: root.theme.textCaptionSize
-            font.weight: root.current || root.strong ? Font.DemiBold : Font.Normal
-            elide: Text.ElideRight
+            spacing: 1
+
+            Text {
+                Layout.fillWidth: true
+                text: root.label
+                color: root.current || root.lit || root.strong ? root.theme.appText : root.theme.mutedText
+                font.pixelSize: root.theme.textCaptionSize
+                font.weight: root.current || root.strong ? Font.DemiBold : Font.Normal
+                elide: Text.ElideRight
+            }
+
+            Text {
+                Layout.fillWidth: true
+                visible: root.detail.length > 0
+                text: root.detail
+                textFormat: Text.StyledText
+                color: root.theme.mutedText
+                linkColor: root.theme.appText
+                font.pixelSize: root.theme.textMetadataSize
+                elide: Text.ElideRight
+                maximumLineCount: 1
+            }
         }
 
         Text {

@@ -1,6 +1,7 @@
 #include "Core/Support/secret_store.h"
 #include "Core/Database/core_database.h"
 #include "Core/Domains/Retrieval/library_retrieval.h"
+#include "Core/Domains/Retrieval/library_search.h"
 #include "Core/Domains/Context/context_assembler.h"
 #include "Core/Domains/Context/context_sources.h"
 #include "Core/Domains/Libraries/library_files.h"
@@ -302,6 +303,80 @@ private slots:
         QCOMPARE(exactMatch({QStringLiteral("parseConfig")}, QStringLiteral("src/a.cpp"), QStringLiteral("a.cpp"), QStringLiteral("void parseConfig();")), ExactMatch::Identifier);
         // Case-sensitive and bounded: no partial identifiers.
         QCOMPARE(exactMatch({QStringLiteral("parseConfig")}, QStringLiteral("src/a.cpp"), QStringLiteral("a.cpp"), QStringLiteral("parseconfig parseConfigFile")), ExactMatch::None);
+    }
+
+    // Library Search (the rail's search panel) finds files by name or path
+    // and by the words inside them, with no embeddings: it works when
+    // semantic search is off or failing. Only the chosen Libraries are read.
+    void librarySearchFindsNamesPathsAndWordsWithoutEmbeddings()
+    {
+        Fixture fixture;
+        QVERIFY(fixture.directory.isValid());
+        fixture.open();
+        const QString lore = fixture.createLibrary(QStringLiteral("lore"));
+        const QString other = fixture.createLibrary(QStringLiteral("other"));
+        const auto write = [&](const QString &library, const QString &path, const QString &text) {
+            const QString full = QDir(fixture.root(library)).filePath(path);
+            QDir().mkpath(QFileInfo(full).absolutePath());
+            QFile file(full);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(text.toUtf8());
+        };
+        write(QStringLiteral("lore"), QStringLiteral("characters/odalys-venn.md"), QStringLiteral("# Odalys Venn\n\nShe writes to Maelis by raven every winter.\n"));
+        write(QStringLiteral("lore"), QStringLiteral("characters/maelis-rook.md"), QStringLiteral("# Maelis Rook\n\nHer raven Quill carries letters to Harrowgate.\n"));
+        write(QStringLiteral("lore"), QStringLiteral("locations/harrowgate.md"), QStringLiteral("# Harrowgate\n\nA walled town.\n"));
+        write(QStringLiteral("other"), QStringLiteral("raven.md"), QStringLiteral("A raven in another Library.\n"));
+        fixture.scan(lore);
+        fixture.scan(other);
+
+        LibrarySearch::Request request;
+        request.libraryIds = {lore};
+        const auto paths = [](const QVariantList &rows) {
+            QStringList result;
+            for (const QVariant &row : rows) {
+                result.append(row.toMap().value(QStringLiteral("relativePath")).toString());
+            }
+            return result;
+        };
+
+        request.query = QStringLiteral("harrow");
+        QVariantMap result = LibrarySearch::search(fixture.database, request);
+        QCOMPARE(paths(result.value(QStringLiteral("files")).toList()), QStringList{QStringLiteral("locations/harrowgate.md")});
+        // Content: Maelis's file says Harrowgate; the town's own file too.
+        QCOMPARE(paths(result.value(QStringLiteral("matches")).toList()).size(), 2);
+
+        request.query = QStringLiteral("characters/odalys");
+        result = LibrarySearch::search(fixture.database, request);
+        QCOMPARE(paths(result.value(QStringLiteral("files")).toList()), QStringList{QStringLiteral("characters/odalys-venn.md")});
+
+        // Every word, as a prefix, inside one file.
+        request.query = QStringLiteral("rav lett");
+        result = LibrarySearch::search(fixture.database, request);
+        QCOMPARE(paths(result.value(QStringLiteral("matches")).toList()), QStringList{QStringLiteral("characters/maelis-rook.md")});
+        const QVariantMap match = result.value(QStringLiteral("matches")).toList().first().toMap();
+        QVERIFY2(match.value(QStringLiteral("excerpt")).toString().contains(QStringLiteral("[raven]")), qPrintable(match.value(QStringLiteral("excerpt")).toString()));
+        QVERIFY(match.value(QStringLiteral("startLine")).toInt() >= 1);
+        QVERIFY(!result.value(QStringLiteral("broadened")).toBool());
+
+        // No file holds every word: any word, marked as broadened.
+        request.query = QStringLiteral("winter Quill");
+        result = LibrarySearch::search(fixture.database, request);
+        QCOMPARE(paths(result.value(QStringLiteral("matches")).toList()).size(), 2);
+        QVERIFY(result.value(QStringLiteral("broadened")).toBool());
+
+        // Other Libraries stay out unless chosen.
+        request.query = QStringLiteral("raven");
+        QVERIFY(!paths(LibrarySearch::search(fixture.database, request).value(QStringLiteral("matches")).toList()).contains(QStringLiteral("raven.md")));
+        request.libraryIds = {lore, other};
+        QVERIFY(paths(LibrarySearch::search(fixture.database, request).value(QStringLiteral("matches")).toList()).contains(QStringLiteral("raven.md")));
+
+        // Punctuation, LIKE wildcards and FTS syntax are text, never syntax.
+        request.query = QStringLiteral("\"*) OR % _");
+        result = LibrarySearch::search(fixture.database, request);
+        QVERIFY(result.value(QStringLiteral("files")).toList().isEmpty());
+        request.libraryIds = {};
+        request.query = QStringLiteral("raven");
+        QVERIFY(LibrarySearch::search(fixture.database, request).value(QStringLiteral("matches")).toList().isEmpty());
     }
 
     void fusionIsDeterministicWeightedAndKeepsExactMatches()

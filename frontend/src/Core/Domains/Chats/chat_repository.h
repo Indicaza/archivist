@@ -16,6 +16,13 @@ constexpr int maximumFileAttachments = 8;
 
 [[nodiscard]] QVariantList activeChats(CoreDatabase &database);
 [[nodiscard]] QVariantList archivedChats(CoreDatabase &database);
+// What the person typed in the conversation sidebar, matched against the
+// words of every active conversation (message_search, FTS5), newest match
+// first, one entry per conversation: {chatId, messageId, role, excerpt,
+// createdAt}. The excerpt marks matched words with [ ]. Each word of the
+// query matches as a prefix ("quil" finds "Quill"); punctuation is ignored.
+// An empty or wordless query returns nothing.
+[[nodiscard]] QVariantList searchMessages(CoreDatabase &database, const QString &query, int limit = 20);
 [[nodiscard]] std::optional<QVariantMap> chatById(CoreDatabase &database, const QString &chatId);
 // Throws "Chat not found." or the archived-chat message.
 QVariantMap requireActiveChat(CoreDatabase &database, const QString &chatId);
